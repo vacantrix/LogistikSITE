@@ -21,7 +21,7 @@ type OrderInput = {
 
 function validateOrder(o: OrderInput): string | null {
   if (!o.external_id?.trim()) return 'Не заполнен external_id'
-  if (!o.number?.trim()) return 'Не заполнен номер заявки'
+  if (!o.number?.trim()) return 'Не заполнен номер заказа'
   if (!o.customer?.trim()) return 'Не заполнен заказчик'
   if (!o.product?.trim()) return 'Не заполнена номенклатура'
   if (!o.load_point?.trim()) return 'Не заполнен пункт погрузки'

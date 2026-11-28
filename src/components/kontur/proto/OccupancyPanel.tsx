@@ -158,7 +158,7 @@ export function OccupancyBoard({ state, nowTick, busy, free, off, counts, week, 
               dot="bg-emerald-500"
               title="На линии"
               count={counts.on_trip}
-              hint="Активные рейсы: водитель, состав, текущее плечо и момент освобождения. Кнопка «Рейс» открывает карточку в «Заявках»."
+              hint="Активные рейсы: водитель, состав, текущее плечо и момент освобождения. Кнопка «Рейс» открывает карточку в «Заказах»."
               maxH="max-h-96"
             >
               {busyVisible.filter((r) => r.kind === 'on_trip').map((r) => (
@@ -173,7 +173,7 @@ export function OccupancyBoard({ state, nowTick, busy, free, off, counts, week, 
               dot="bg-blue-600"
               title="Назначены"
               count={counts.assigned}
-              hint="Рейс составлен в «Заявках» (включая грузы ATI.SU, взятые в план), выезд ещё по плану — состав занят под заявку."
+              hint="Рейс составлен в «Заказах» (включая грузы ATI.SU, взятые в план), выезд ещё по плану — состав занят под заказ."
               maxH="max-h-72"
             >
               {busyVisible.filter((r) => r.kind === 'assigned').map((r) => (
@@ -188,7 +188,7 @@ export function OccupancyBoard({ state, nowTick, busy, free, off, counts, week, 
               dot="bg-slate-400"
               title="Свободны · резерв для планирования"
               count={counts.free}
-              hint="Водители в строю без рейса. Состав — из закреплений; «—» значит состав не закреплён, технику подберёт умный подбор в «Заявках»."
+              hint="Водители в строю без рейса. Состав — из закреплений; «—» значит состав не закреплён, технику подберёт умный подбор в «Заказах»."
               maxH="max-h-96"
               action={
                 <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => onMarkOpen(null)}>
@@ -297,8 +297,8 @@ export function OccupancyBoard({ state, nowTick, busy, free, off, counts, week, 
               <InfoTip label="Как считается готовность">
                 Зелёное — сколько занятых составов вернётся из рейсов по дням (момент «освободится»
                 по плановым выгрузкам — та же формула, что в подборе). Фиолетовая полоска —
-                плановые погрузки этого дня (заявки 1С + грузы ATI.SU): сколько составов
-                загрузится. Столбец «сегодня» — план резерва для нового планирования в «Заявках».
+                плановые погрузки этого дня (заказы 1С + грузы ATI.SU): сколько составов
+                загрузится. Столбец «сегодня» — план резерва для нового планирования в «Заказах».
               </InfoTip>
             </div>
             <div className="grid grid-cols-7 gap-1.5" role="img" aria-label="График возвращения составов и плановых погрузок на неделю">
@@ -428,7 +428,7 @@ function OnTripRow({ row, nowTick, onOpenTrip }: { row: BusyRow; nowTick: number
         <div className="text-[11px] text-slate-400">{row.freesPoint ?? ''}</div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => onOpenTrip(trip.id)} title="Открыть карточку рейса в «Заявках»">
+        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => onOpenTrip(trip.id)} title="Открыть карточку рейса в «Заказах»">
           <ClipboardList className="mr-1 h-3.5 w-3.5" />Рейс
         </Button>
       </div>
@@ -454,7 +454,7 @@ function AssignedRow({ row, nowTick, onOpenTrip }: { row: BusyRow; nowTick: numb
         <div className="flex items-center gap-1.5">
           <CalendarClock className="shrink-0 h-3 w-3 text-blue-600" aria-hidden />
           <span className="truncate">
-            погрузка {load ? fmtFrees(load, nowTick) : 'по окну заявки'} · {curLeg ? `${curLeg.loadPoint} → ${curLeg.unloadPoint}` : '—'}
+            погрузка {load ? fmtFrees(load, nowTick) : 'по окну заказа'} · {curLeg ? `${curLeg.loadPoint} → ${curLeg.unloadPoint}` : '—'}
           </span>
           {(curLeg?.cargoSource === 'ati' || !!curLeg?.dealId) && (
             <Pill className="shrink-0 bg-violet-100 text-violet-700" title="Плечо груза с биржи ATI.SU — сделка в разделе ATI.SU">ATI.SU</Pill>
@@ -462,7 +462,7 @@ function AssignedRow({ row, nowTick, onOpenTrip }: { row: BusyRow; nowTick: numb
         </div>
         <div className="truncate text-[11px] text-slate-400">{[row.customer, curLeg?.cargoDesc].filter(Boolean).join(' · ') || '—'}</div>
       </div>
-      <Button size="sm" variant="outline" className="h-7 shrink-0 text-xs" onClick={() => onOpenTrip(trip.id)} title="Открыть карточку рейса в «Заявках»">
+      <Button size="sm" variant="outline" className="h-7 shrink-0 text-xs" onClick={() => onOpenTrip(trip.id)} title="Открыть карточку рейса в «Заказах»">
         <ClipboardList className="mr-1 h-3.5 w-3.5" />Рейс
       </Button>
     </div>

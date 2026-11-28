@@ -185,7 +185,7 @@ export const MONITOR_KPIS: {
   { id: 'on_map', label: 'на карте', statuses: ['on_map'], tone: 'emerald' }, // особая группа: виден на карте
 ]
 
-// —— Статусы заявки 1С (раздел «Заявки 1С»): единый словарь контура ——
+// —— Статусы заказа 1С (раздел «Заказы»): единый словарь контура ——
 // В БД хранится стадия new/ready_to_plan/planned/quarantine; «planned» уточняется
 // по состоянию рейса (in_trip/done) — так реестр показывает честный жизненный цикл.
 // Цвета согласованы со словарём привлечённого транспорта (src/lib/status.ts):
@@ -194,11 +194,11 @@ export const MONITOR_KPIS: {
 export type OrderDisplayStatus = 'new' | 'ready_to_plan' | 'planned' | 'in_trip' | 'done' | 'quarantine'
 
 export const ORDER_STATUS_META: Record<OrderDisplayStatus, { dot: string; label: string }> = {
-  new: { dot: 'bg-sky-500', label: 'Новая' },
+  new: { dot: 'bg-sky-500', label: 'Новый' },
   ready_to_plan: { dot: 'bg-violet-500', label: 'К планированию' },
-  planned: { dot: 'bg-blue-600', label: 'Запланирована' },
+  planned: { dot: 'bg-blue-600', label: 'Запланирован' },
   in_trip: { dot: 'bg-emerald-500', label: 'В рейсе' },
-  done: { dot: 'bg-emerald-600', label: 'Выполнена' },
+  done: { dot: 'bg-emerald-600', label: 'Выполнен' },
   quarantine: { dot: 'bg-orange-500', label: 'Карантин' },
 }
 

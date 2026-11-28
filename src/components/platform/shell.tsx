@@ -24,7 +24,7 @@
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
   ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
-  Gavel, History, Inbox, LayoutGrid, ListChecks, Loader2, LogOut, Mail, MessagesSquare, MoreHorizontal, Network, Phone, Radar, Save, ScanSearch, ScrollText, ShieldCheck, SlidersHorizontal, Smartphone, Star, Terminal, Truck,
+  Files, Gavel, History, Inbox, LayoutGrid, ListChecks, Loader2, LogOut, Mail, MessagesSquare, MoreHorizontal, Network, Phone, Radar, Save, ScanSearch, ScrollText, ShieldCheck, SlidersHorizontal, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users,
 } from 'lucide-react'
 import {
@@ -54,9 +54,9 @@ import { activateAccount, api, getSessionToken, listAccounts } from '@/lib/api'
  *
  *  Шапка — три колонки-меню (Task: «оптимизация места в шапке»):
  *  group = attracted — «Привлечённый» (площадка, торги, сверка, реестры),
- *  own — «Собственный» (заявки 1С, ATI.SU, планирование, мониторинг),
- *  funcs — «Функции» (справочники, ИИ-помощник, избранное, журнал событий
- *  и логи платформы — всё нетранспортное), admin — служебное меню «Управление».
+ *  own — «Собственный» (заказы, реестр, ATI.SU, планирование, мониторинг),
+ *  funcs — «Функции» (справочники, отчёты, ИИ-помощник, избранное, журнал
+ *  событий и логи платформы — всё нетранспортное), admin — служебное меню «Управление».
  *  Колонки открываются наведением (плавно), внутри — все разделы группы.
  *  Видимость каждого раздела дополнительно закрыта правом section:* (SECTION_PERM). */
 type NavGroup = 'attracted' | 'own' | 'funcs' | 'admin'
@@ -71,21 +71,22 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   { key: 'requests', label: 'Реестр заявок', roles: ['logist', 'admin'], group: 'attracted' },
   { key: 'registry', label: 'Реестр рейсов', roles: ['logist', 'admin'], group: 'attracted' },
   { key: 'edo', label: 'Подписать ЭДО', roles: ['logist', 'carrier', 'admin'], group: 'attracted', muted: true },
-  { key: 'reports', label: 'Отчёты', roles: ['logist', 'admin'], group: 'attracted' },
   { key: 'support', label: 'Обращения', roles: ['logist', 'carrier', 'admin'], group: 'attracted' },
   { key: 'contacts', label: 'Память контактов', roles: ['logist', 'admin'], group: 'attracted' },
 
-  { key: 'own-requests', label: 'Заявки 1С', roles: ['logist', 'admin'], group: 'own' },
+  { key: 'own-requests', label: 'Заказы', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-atisu', label: 'ATI.SU', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-planning', label: 'Планирование', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-monitor', label: 'Мониторинг', roles: ['logist', 'admin'], group: 'own' },
+  { key: 'own-registry', label: 'Реестр рейсов и заказов', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-audit', label: 'Аудит контура', roles: ['admin'], group: 'own' },
   { key: 'driver-app', label: 'Приложение водителя', roles: ['admin'], group: 'own' },
 
   // — «Функции» — нетранспортные разделы платформы: единый справочник парка
-  // (привлечённый транспорт и собственный парк АЭМЗ), ИИ-помощник, избранное,
-  // журнал событий и логи платформы
+  // (привлечённый транспорт и собственный парк АЭМЗ), отчёты, ИИ-помощник,
+  // избранное, журнал событий и логи платформы
   { key: 'directory', label: 'Справочники', roles: ['logist', 'carrier', 'admin'], group: 'funcs' },
+  { key: 'reports', label: 'Отчёты', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'ai', label: 'ИИ-помощник', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'favorites', label: 'Избранное', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'journal', label: 'Журнал событий', roles: ['logist', 'admin'], group: 'funcs' },
@@ -124,10 +125,11 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   contacts: { Icon: BookUser, short: 'Контакты' },
   ai: { Icon: Bot, short: 'ИИ' },
   favorites: { Icon: Star, short: 'Избранное' },
-  'own-requests': { Icon: Inbox, short: 'Заявки 1С' },
+  'own-requests': { Icon: Inbox, short: 'Заказы' },
   'own-atisu': { Icon: Gavel, short: 'ATI.SU' },
   'own-planning': { Icon: CalendarDays, short: 'Планирование' },
   'own-monitor': { Icon: Radar, short: 'Мониторинг' },
+  'own-registry': { Icon: Files, short: 'Реестр' },
   'own-audit': { Icon: ScrollText, short: 'Аудит' },
   'driver-app': { Icon: Smartphone, short: 'Водитель' },
 }
@@ -317,6 +319,7 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   'own-atisu': 'section:ownAtisu',
   'own-planning': ['section:ownPlanning', 'section:ownOccupancy'],
   'own-monitor': 'section:ownMonitor',
+  'own-registry': 'section:ownRegistry',
   'own-audit': 'section:ownAudit',
   'driver-app': 'section:driverApp',
 }

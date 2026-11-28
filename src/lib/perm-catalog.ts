@@ -78,6 +78,7 @@ export type PermKey =
   | 'section:ownOccupancy'
   | 'section:ownPlanning'
   | 'section:ownMonitor'
+  | 'section:ownRegistry'
   | 'section:ownDirectory'
   | 'section:ownAudit'
   | 'section:driverApp'
@@ -151,8 +152,8 @@ export const PERMS: PermItem[] = [
   { key: 'notify:agent', group: 'Справочники', contours: L, risk: 'normal', label: 'Уведомить агента', hint: 'Рассылка перевозчикам об истекающих документах' },
 
   // ——— собственный транспорт (диспетчерский контур) ———
-  { key: 'own:process', group: 'Собственный транспорт', contours: L, risk: 'important', label: 'Обработка заявок 1С', hint: 'Перевод заявки в план, карантин и коррекции в «Заявках» собственного транспорта' },
-  { key: 'own:assign', group: 'Собственный транспорт', contours: L, risk: 'critical', label: 'Назначение собственного состава', hint: 'Подбор и назначение тягача, прицепа и водителя на заявку, привязка состава' },
+  { key: 'own:process', group: 'Собственный транспорт', contours: L, risk: 'important', label: 'Обработка заказов 1С', hint: 'Перевод заказа в план, карантин и коррекции в «Заказах» собственного транспорта' },
+  { key: 'own:assign', group: 'Собственный транспорт', contours: L, risk: 'critical', label: 'Назначение собственного состава', hint: 'Подбор и назначение тягача, прицепа и водителя на заказ, привязка состава' },
   { key: 'own:plan', group: 'Собственный транспорт', contours: L, risk: 'normal', label: 'Планирование собственного парка', hint: 'Ручной план, закрытие и снятие событий в «Планировании»' },
   { key: 'own:atisu', group: 'Собственный транспорт', contours: L, risk: 'important', label: 'Сделки ATI.SU', hint: 'Согласование и назначение грузов ATI.SU на собственный состав' },
   { key: 'own:directory', group: 'Собственный транспорт', contours: L, risk: 'important', label: 'Справочники парка', hint: 'Добавление и правка водителей, тягачей и прицепов собственного парка' },
@@ -163,7 +164,7 @@ export const PERMS: PermItem[] = [
   { key: 'section:verify', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Проверка документов', hint: 'Вкладка «Проверка документов»' },
   { key: 'section:requests', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Реестр заявок', hint: 'Вкладка «Реестр заявок»' },
   { key: 'section:registry', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Реестр рейсов', hint: 'Вкладка «Реестр рейсов»' },
-  { key: 'section:reports', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Отчёты', hint: 'Вкладка «Отчёты»' },
+  { key: 'section:reports', group: 'Разделы: функции', contours: L, risk: 'normal', label: 'Отчёты', hint: 'Вкладка «Отчёты»: сводные отчёты по заявкам и рейсам с выгрузкой' },
   { key: 'section:journal', group: 'Разделы: функции', contours: L, risk: 'normal', label: 'Журнал событий', hint: 'Вкладка «Журнал событий»: кто что делал на платформе — действия пользователей, заявки, рейсы, документы' },
   { key: 'section:logs', group: 'Разделы: функции', contours: L, risk: 'important', label: 'Логи платформы', hint: 'Вкладка «Логи платформы»: живой лог всех действий без исключения — включая попытки входа и действия диспетчерской' },
   { key: 'section:my', group: 'Разделы: кабинет перевозчика', contours: C, risk: 'normal', label: 'Мои заявки', hint: 'Вкладка «Мои заявки» в кабинете перевозчика' },
@@ -173,12 +174,13 @@ export const PERMS: PermItem[] = [
   { key: 'section:directory', group: 'Разделы: общие', contours: ['logist', 'carrier', 'admin'], risk: 'normal', label: 'Справочники', hint: 'Единый справочник платформы: привлечённый транспорт, а с правом «Справочники парка» — и собственный парк АЭМЗ' },
   { key: 'section:support', group: 'Разделы: общие', contours: ['logist', 'carrier', 'admin'], risk: 'normal', label: 'Обращения', hint: 'Вкладка «Обращения»' },
   { key: 'section:contacts', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Память контактов', hint: 'Вкладка «Память контактов»: с кем работали и какие сделки заключались' },
-  { key: 'section:ownRequests', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Заявки 1С', hint: 'Вкладка «Заявки» собственного транспорта: реестр 1С и карточка рейса' },
+  { key: 'section:ownRequests', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Заказы', hint: 'Вкладка «Заказы» собственного транспорта: заказы из 1С и карточка рейса' },
   { key: 'section:ownAtisu', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'ATI.SU', hint: 'Вкладка «ATI.SU»: биржа и согласованные грузы' },
   { key: 'section:ai', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'ИИ-помощник', hint: 'Вкладка «ИИ-помощник»: нейросеть-консультант по грузам и машинам ATI.SU; права жёстко ограничены (запись — только свой список и журнал)' },
   { key: 'section:ownOccupancy', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Занятость — вид «Сейчас»', hint: 'Вид «Сейчас» раздела «Планирование»: кто чем занят в моменте' },
   { key: 'section:ownPlanning', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Планирование — вид «График»', hint: 'Вид «График» раздела «Планирование»: доска Ганта погрузок, выгрузок и возвратов' },
   { key: 'section:ownMonitor', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Мониторинг', hint: 'Вкладка «Мониторинг»: статусы, геолокация и устройства' },
+  { key: 'section:ownRegistry', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Реестр рейсов и заказов', hint: 'Вкладка «Реестр рейсов и заказов»: все рейсы и заказы собственного транспорта — поиск и статусы, без рабочих действий' },
   { key: 'section:ownDirectory', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Справочники парка', hint: 'Контур «Собственный парк» в единых «Справочниках»: водители, тягачи и прицепы АЭМЗ' },
   { key: 'section:ownAudit', group: 'Разделы: собственный транспорт', contours: A, risk: 'important', label: 'Аудит контура', hint: 'Сквозной журнал действий платформы и диспетчерской' },
   { key: 'section:driverApp', group: 'Разделы: управление', contours: A, risk: 'normal', label: 'Приложение водителя', hint: 'Вкладка «Приложение водителя»: веб-версия, APK, состояние сервиса и GPS' },
@@ -260,7 +262,7 @@ export const LOGIST_VIEW_SECTIONS: PermKey[] = [
 ]
 export const OWN_VIEW_SECTIONS: PermKey[] = [
   'section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy',
-  'section:ownPlanning', 'section:ownMonitor', 'section:ownDirectory', 'section:ai',
+  'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory', 'section:ai',
 ]
 export const ADMIN_VIEW_SECTIONS: PermKey[] = [
   'section:settings', 'section:adminUsers', 'section:adminDb', 'section:arch', 'section:neural', 'section:llm',
@@ -278,7 +280,7 @@ export const TEMPLATE_SEEDS: TemplateSeed[] = [
       'draft:create', 'draft:edit', 'draft:delete', 'docs:upload',
       'directory:addManual', 'directory:edit',
       ...LOGIST_VIEW_SECTIONS.filter((k) => k !== 'section:reports' && k !== 'section:journal'),
-      'section:ownRequests', 'section:ownPlanning', 'section:ownOccupancy', 'section:ownDirectory',
+      'section:ownRequests', 'section:ownPlanning', 'section:ownOccupancy', 'section:ownRegistry', 'section:ownDirectory',
       'own:process', 'own:plan', 'own:directory',
     ] },
   { contour: 'logist', name: 'Наблюдатель', description: 'Видит все разделы привлечённого и собственного транспорта, ничего не меняет. Для стажёров и руководства.', perms: [...LOGIST_VIEW_SECTIONS, ...OWN_VIEW_SECTIONS] },

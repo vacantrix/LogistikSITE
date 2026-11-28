@@ -46,7 +46,7 @@ export function AtiSuPanel({ state, initialSub = 'search', onChanged, onOpenTrip
   initialSub?: 'search' | 'deals'
   /** обновление состояния после планирования груза (связка с «Занятостью» и «Планированием») */
   onChanged?: () => void
-  /** переход к карточке рейса запланированного груза в «Заявках» */
+  /** переход к карточке рейса запланированного груза в «Заказах» */
   onOpenTrip?: (tripId: string) => void
   /** переход к разделу «ИИ-помощник» (список нейросети) из окна поиска */
   onOpenAi?: () => void
