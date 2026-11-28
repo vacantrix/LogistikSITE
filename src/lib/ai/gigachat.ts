@@ -14,6 +14,7 @@
 //  • таймауты на каждый вызов — модель не может «подвесить» платформу.
 import https from 'node:https'
 import crypto from 'node:crypto'
+import { apiCallLine, logTech } from '@/lib/tech-log'
 import { DEFAULT_GIGA_MODEL } from './models'
 
 const CLIENT_ID = process.env.GIGACHAT_CLIENT_ID ?? ''
@@ -56,8 +57,30 @@ function httpsRequest(
   body?: string,
   timeoutMs = 20000,
 ): Promise<{ status: number; body: string }> {
+  // техническая консоль («Логи»): каждый вызов нейросети фиксируется — метод,
+  // адрес, параметры (без секретов), код ответа и длительность. Авторизация GigaChat
+  // тоже проходит через эту функцию — виден весь цикл работы нейросети.
+  const u = new URL(url)
+  const t0 = Date.now()
+  const trace = (status: number | null, respSnippet?: string) => {
+    const ms = Date.now() - t0
+    logTech({
+      kind: 'api',
+      level: status === null ? 'ERROR' : status >= 400 ? (status >= 500 ? 'ERROR' : 'WARN') : 'INFO',
+      method,
+      path: `gigachat${u.pathname}`,
+      status,
+      ms,
+      origin: 'Нейросеть GigaChat',
+      message: apiCallLine(method, `gigachat${u.pathname}`, status, ms),
+      detail: JSON.stringify({
+        модель: (body ? safeModelFromBody(body) : null) ?? MODEL,
+        ...(body ? { параметры: bodySnippet(body) } : {}),
+        ...(respSnippet ? { ответ: respSnippet } : {}),
+      }),
+    })
+  }
   return new Promise((resolve, reject) => {
-    const u = new URL(url)
     const req = https.request(
       {
         method,
@@ -71,14 +94,43 @@ function httpsRequest(
       (res) => {
         const chunks: Buffer[] = []
         res.on('data', (c: Buffer) => chunks.push(c))
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }))
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8')
+          trace(res.statusCode ?? 0, res.statusCode === 200 ? text.slice(0, 400) : text.slice(0, 600))
+          resolve({ status: res.statusCode ?? 0, body: text })
+        })
       },
     )
-    req.on('timeout', () => req.destroy(new Error(`GigaChat: таймаут запроса (${timeoutMs} мс)`)))
-    req.on('error', reject)
+    req.on('timeout', () => {
+      trace(null)
+      req.destroy(new Error(`GigaChat: таймаут запроса (${timeoutMs} мс)`))
+    })
+    req.on('error', (e) => { trace(null); reject(e) })
     if (body) req.write(body)
     req.end()
   })
+}
+
+/** Название модели из тела запроса — для строки трассировки */
+function safeModelFromBody(body: string): string | null {
+  try {
+    const parsed = JSON.parse(body) as { model?: string }
+    return typeof parsed.model === 'string' ? parsed.model : null
+  } catch {
+    return null
+  }
+}
+
+/** Тело запроса без секретов: авторизационная строка не попадает в консоль */
+function bodySnippet(body: string): string {
+  if (body.includes('grant_type')) return 'авторизация (секрет замазан)'
+  try {
+    const parsed = JSON.parse(body) as { messages?: { role: string; content: string }[] }
+    if (Array.isArray(parsed.messages)) {
+      return `${parsed.messages.length} сообщений · ${body.length} символов`
+    }
+  } catch { /* не JSON — покажем как есть */ }
+  return body.slice(0, 200)
 }
 
 // ——— токен доступа (кэш) ———
@@ -240,13 +292,35 @@ export async function gigachatStreamComplete(
           })
           res.on('end', () => {
             if (buf) feedLine(buf)
+            logTech({
+              kind: 'api', level: 'INFO', method: 'POST', path: 'gigachat/chat/completions (поток)',
+              status: 200, ms: Date.now() - t0, origin: 'Нейросеть GigaChat',
+              message: `Нейросеть GigaChat: ответ модели получен (${content.length} символов)`,
+              detail: JSON.stringify({ модель: modelName, символов: content.length, температура: opts.temperature ?? 0.3 }),
+            })
             if (!content.trim()) reject(new Error('GigaChat: пустой поток ответа'))
             else resolve({ content, model: modelName, latencyMs: Date.now() - t0 })
           })
         },
       )
-      req.on('timeout', () => req.destroy(new Error(`GigaChat: таймаут потокового запроса (${timeoutMs} мс)`)))
-      req.on('error', reject)
+      req.on('timeout', () => {
+        logTech({
+          kind: 'api', level: 'ERROR', method: 'POST', path: 'gigachat/chat/completions (поток)',
+          status: null, ms: Date.now() - t0, origin: 'Нейросеть GigaChat',
+          message: 'Нейросеть GigaChat: таймаут потокового запроса',
+          detail: JSON.stringify({ модель: opts.model ?? MODEL }),
+        })
+        req.destroy(new Error(`GigaChat: таймаут потокового запроса (${timeoutMs} мс)`))
+      })
+      req.on('error', (e) => {
+        logTech({
+          kind: 'api', level: 'ERROR', method: 'POST', path: 'gigachat/chat/completions (поток)',
+          status: null, ms: Date.now() - t0, origin: 'Нейросеть GigaChat',
+          message: `Нейросеть GigaChat: сбой потока (${e instanceof Error ? e.message : String(e)})`,
+          detail: JSON.stringify({ модель: opts.model ?? MODEL }),
+        })
+        reject(e)
+      })
       req.write(payload)
       req.end()
     })

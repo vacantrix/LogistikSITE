@@ -18,8 +18,8 @@ export const LEVEL_META: Record<PlatformLogLevel, { label: string; dot: string; 
 
 /** Виды строк технической консоли («Логи платформы») */
 export const TECH_KIND_META: Record<TechLogKind, { label: string; hint: string }> = {
-  api: { label: 'API', hint: 'Вызов API платформы' },
-  server: { label: 'СРВ', hint: 'Событие серверной части' },
+  api: { label: 'API', hint: 'Вызов API: человеком из вкладки, платформой или нейросетью' },
+  server: { label: 'СРВ', hint: 'Событие серверной части и входящие вызовы внешних систем' },
   client: { label: 'КЛТ', hint: 'Событие браузера' },
   system: { label: 'СИС', hint: 'Системное событие' },
 }
@@ -83,6 +83,8 @@ export const TYPE_LABEL: Record<string, string> = {
   AI_FAVORITE_ADDED: 'В избранное ИИ', AI_FAVORITE_REMOVED: 'Избранное ИИ убрано',
   AI_SAVED_MESSAGE_ADDED: 'Сообщение сохранено', AI_SAVED_MESSAGE_DELETED: 'Сообщение удалено',
   AI_RIGHTS_CHANGED: 'Права ИИ изменены', AI_REPORT_DOWNLOADED: 'Отчёт ИИ скачан',
+  // интерфейс (действия человека в окне — русскими словами, не программистскими)
+  UI_CLICK: 'Действие в интерфейсе',
   // служебное
   ACCESS_CHANGED: 'Права изменены', ACCESS_MIGRATED: 'Перенос прав',
   SETTINGS_CHANGED: 'Настройки платформы',

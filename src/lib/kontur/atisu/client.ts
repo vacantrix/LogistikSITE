@@ -1,3 +1,4 @@
+import { tracedFetch } from '@/lib/tech-outgoing'
 // HTTP-клиент ATI.SU (api.ati.su): Bearer-токен из .env, обязательные заголовки,
 // троттлинг 10 rps, retry на 429 с удвоением паузы и на обрывы сокета.
 // Требования «Требования и ограничения» ATI.SU (с 01.07.2022): https, gzip/deflate/br,
@@ -61,7 +62,7 @@ async function rawCall(method: 'GET' | 'POST', path: string, body?: unknown): Pr
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
   try {
-    const res = await fetch(BASE + path, {
+    const res = await tracedFetch('Платформа → ATI.SU', BASE + path, {
       method,
       headers: headers(),
       body: body !== undefined ? JSON.stringify(body) : undefined,

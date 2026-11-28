@@ -1,3 +1,4 @@
+import { tracedFetch } from '@/lib/tech-outgoing'
 /**
  * DaData Suggest API — подсказки адресов России (ФИАС/ГАР).
  * Основной источник подсказок адреса в /api/suggest: точнее OSM на российских
@@ -53,7 +54,7 @@ export async function dadataAddress(q: string, count = 8, timeoutMs = 5000): Pro
   const key = dadataApiKey()
   if (!key) return null
   try {
-    const res = await fetch(DADATA_URL, {
+    const res = await tracedFetch('Платформа → Дадата', DADATA_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

@@ -10,6 +10,7 @@
  */
 import { db } from '@/lib/db'
 import { diadocConfig, diadocEnabled } from '@/lib/diadoc/config'
+import { tracedFetch } from '@/lib/tech-outgoing'
 
 export class DiadocError extends Error {
   constructor(message: string, readonly status: number, readonly details?: string) {
@@ -142,7 +143,7 @@ async function call(path: string, opts: CallOptions = {}): Promise<Response> {
       headers['Content-Type'] = 'application/xml; charset=utf-8'
       body = opts.xml
     }
-    const res = await fetch(url, { method: opts.method ?? 'GET', headers, body, signal: AbortSignal.timeout(60_000) })
+    const res = await tracedFetch('Платформа → Диадок', url, { method: opts.method ?? 'GET', headers, body, signal: AbortSignal.timeout(60_000) })
     // токен отозван или истёк раньше срока — один раз обновляем принудительно
     if (res.status === 401 && !refreshedAfter401) {
       refreshedAfter401 = true

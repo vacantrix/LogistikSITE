@@ -28,6 +28,8 @@ export interface TechLogInput {
   status?: number | null
   ms?: number | null
   origin?: string | null
+  /** полные параметры вызова (тело запроса/ответа, секреты замазаны) — JSON-строка */
+  detail?: string | null
   /** epoch ms (по умолчанию — сейчас) */
   ts?: number
 }
@@ -48,11 +50,40 @@ export function logTech(input: TechLogInput): void {
       ms: input.ms ?? null,
       message: (input.message ?? '').slice(0, 500),
       origin: input.origin ?? null,
+      detail: input.detail ? redactSecrets(input.detail).slice(0, 2400) : null,
     }
     store.buf.push(entry)
     if (store.buf.length > CAPACITY) store.buf.splice(0, store.buf.length - CAPACITY)
   } catch {
     // консоль не должна ломать вызывающий код
+  }
+}
+
+/** Замазать секреты в деталях вызова: пароли, токены, ключи авторизации */
+const SECRET_KEY_RE = /(password|passwd|token|secret|authorization|auth|apikey|api_key|accesskey|cookie|clientid|client_secret)/i
+
+/** Рекурсивно замазать секретные ключи в разобранном JSON (объект/массив) */
+function redactValue(v: unknown, depth = 0): unknown {
+  if (depth > 6 || v === null || typeof v !== 'object') return v
+  if (Array.isArray(v)) return v.slice(0, 50).map((x) => redactValue(x, depth + 1))
+  const out: Record<string, unknown> = {}
+  for (const [k, val] of Object.entries(v as Record<string, unknown>).slice(0, 50)) {
+    out[k] = SECRET_KEY_RE.test(k) ? '***' : redactValue(val, depth + 1)
+  }
+  return out
+}
+
+/** Детали вызова без секретов: JSON разбирается и чистится, иначе — грубое замазывание по подстрокам */
+export function redactSecrets(raw: string): string {
+  const s = raw.slice(0, 2400)
+  // длинные base64-блоки (встроенные картинки, подписи) не читаемы человеком — замазываем
+  const b64 = s.replace(/[A-Za-z0-9+/]{200,}={0,2}/g, (m) => `[данные · ${m.length} символов]`)
+  try {
+    return JSON.stringify(redactValue(JSON.parse(b64)))
+  } catch {
+    return b64
+      .replace(/("?[^"]*(password|token|secret|authorization|client_secret)[^"]*"?\s*[:=]\s*)"[^"]*"/gi, '$1"***"')
+      .replace(/((password|token|secret|client_secret)=)[^&\s]*/gi, '$1***')
   }
 }
 

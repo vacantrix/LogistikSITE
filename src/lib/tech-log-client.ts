@@ -4,9 +4,10 @@
  * Перехватчик вызовов API из браузера для технической консоли («Логи»).
  *
  * Один раз пропатчивает window.fetch: каждый вызов /api/* (из api-клиента,
- * из диспетчерской, из карт) записывается — метод, путь, код ответа и
- * сколько миллисекунд шёл вызов. Строки короткие: это журнал работы кода,
- * а не действий людей (те — в «Журнале событий»).
+ * из диспетчерской, из карт) записывается — метод, путь, код ответа,
+ * сколько миллисекунд шёл вызов и с какими параметрами (тело запроса,
+ * секреты замазаны). Строки короткие, но раскрываются в полные детали:
+ * это журнал работы кода, а не действий людей (те — в «Журнале событий»).
  *
  * Буфер копится в браузере и раз в 5 секунд уходит батчем в
  * POST /api/platform-log/tech (fire-and-forget). Сам батч и тайлы карты
@@ -14,13 +15,15 @@
  */
 import { getSessionToken } from '@/lib/api'
 
-/** Что копим до отправки: только факты вызова, без тел и заголовков */
+/** Что копим до отправки: факт вызова + параметры (без заголовков) */
 interface CallRec {
   ts: number
   method: string
   path: string
   status: number | null
   ms: number
+  /** параметры вызова: тело запроса строкой (секреты замазаны), если были */
+  detail?: string | null
 }
 
 const FLUSH_MS = 5_000
@@ -48,7 +51,8 @@ export function installTechLogger(): void {
     ).toUpperCase()
     const t0 = Date.now()
     const started = performance.now()
-    const settle = (status: number | null) => recordCall(url, method, status, t0, Math.round(performance.now() - started))
+    const detail = bodyDetail(input, init)
+    const settle = (status: number | null) => recordCall(url, method, status, t0, Math.round(performance.now() - started), detail)
     return original(input, init).then(
       (res) => { settle(res.status); return res },
       (err) => { settle(null); throw err },
@@ -60,16 +64,48 @@ export function installTechLogger(): void {
   window.addEventListener('pagehide', flush)
 }
 
-function recordCall(rawUrl: string, method: string, status: number | null, ts: number, ms: number): void {
+function recordCall(rawUrl: string, method: string, status: number | null, ts: number, ms: number, detail: string | null): void {
   try {
     // только вызовы API платформы; без самого отчёта (цикл) и тайлов карты (шум)
     if (!rawUrl.includes('/api/')) return
     if (rawUrl.includes('/api/platform-log/tech')) return
     if (rawUrl.includes('/api/map-tile/')) return
-    buf.push({ ts, method: method.slice(0, 8), path: cleanPath(rawUrl), status, ms })
+    buf.push({ ts, method: method.slice(0, 8), path: cleanPath(rawUrl), status, ms, detail })
     if (buf.length > BUF_MAX) buf.splice(0, buf.length - BUF_MAX)
   } catch {
     // консоль не должна ломать вызовы
+  }
+}
+
+/** Тело запроса для деталей вызова (секреты замазаны): строки JSON/текста —
+ *  да; FormData (файлы), Blob и потоки — только признак, без содержимого. */
+function bodyDetail(input: RequestInfo | URL, init?: RequestInit): string | null {
+  try {
+    let body: unknown = init?.body
+    if (body === undefined && typeof input === 'object' && input !== null && !('href' in input)) body = (input as Request).body
+    if (body === undefined || body === null) return null
+    if (typeof body === 'string') {
+      const s = body.slice(0, 1200)
+      return JSON.stringify({ запрос: safeJsonSnippet(s) })
+    }
+    if (body instanceof FormData) {
+      const fields = [...body.keys()].slice(0, 30)
+      return JSON.stringify({ запрос: { форма: fields.length ? fields : 'пусто', файлы: [...body.getAll('files') ?? []].length } })
+    }
+    if (body instanceof Blob) return JSON.stringify({ запрос: { файл: `${body.type || 'бинарный'} · ${body.size} байт` } })
+    if (body instanceof ArrayBuffer) return JSON.stringify({ запрос: { бинарныеДанные: `${body.byteLength} байт` } })
+    return null
+  } catch {
+    return null
+  }
+}
+
+/** Строка тела запроса: если это JSON — замазать секреты и вернуть объектом */
+function safeJsonSnippet(raw: string): unknown {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return raw
   }
 }
 

@@ -15,6 +15,7 @@ import { LoginScreen } from '@/components/platform/login-screen'
 import { DriverAppTab } from '@/components/platform/driver-app'
 import { api, beginAddAccount, getSessionToken, UNAUTHORIZED_EVENT } from '@/lib/api'
 import { installTechLogger } from '@/lib/tech-log-client'
+import { installJournalClicks } from '@/lib/journal-clicks'
 import type { SessionUserDTO } from '@/lib/types'
 
 import BoardTab from '@/components/platform/board'
@@ -123,9 +124,13 @@ export default function Page() {
   }, [tab, user])
 
   // техническая консоль («Логи», Task: функции-журналы): перехватчик window.fetch
-  // записывает каждый вызов /api/* — метод, путь, код ответа, длительность — и
-  // батчами отправляет в /api/platform-log/tech. Один раз за жизнь страницы.
+  // записывает каждый вызов /api/* — метод, путь, код ответа, длительность и
+  // параметры — и батчами отправляет в /api/platform-log/tech. Один раз за жизнь страницы.
   useEffect(() => { installTechLogger() }, [])
+
+  // «Журнал событий» фиксирует и клики человека (Task: журнал — что происходило
+  // для пользователя): нажатые кнопки и переходы пишутся русскими словами.
+  useEffect(() => { installJournalClicks() }, [])
 
   // журнал платформы (Task 76): неперехваченные ошибки интерфейса уходят в
   // «Журнал событий» (троттлинг — не чаще раза в 5 секунд, без спама)

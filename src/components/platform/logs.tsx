@@ -2,21 +2,23 @@
 
 /**
  * «Логи платформы» (Task: функции-журналы) — ТЕХНИЧЕСКАЯ консоль платформы:
- * журнал работы кода, а не действий людей (те — в «Журнале событий»).
+ * полный журнал работы кода — что и как вызывается, точно на каждое действие.
+ *
+ * Источники ленты (видно ВСЁ, что происходит, и кто инициатор):
+ *  — человек: каждый вызов /api/* из любой открытой вкладки (перехватчик
+ *    lib/tech-log-client.ts) — с параметрами запроса, кодом ответа и временем;
+ *  — платформа: исходящие вызовы серверного кода (ATI.SU, Диадок, Дадата,
+ *    2ГИС, OCR-сервис…) — метка «Платформа → сервис»;
+ *  — нейросеть: вызовы GigaChat — модель, параметры, длительность, ответ;
+ *  — внешние системы: входящие вызовы 1С и приложения водителя (middleware).
  *
  * Каждая строка короткая, как серверный лог:
- *   12:34:56  API  GET /api/state  200  84 мс
- * и сбои одной строкой:
- *   12:34:56  СРВ  [SERVER_ERROR] Серверная ошибка: …
+ *   12:34:56  API  GET /api/state  200  84 мс · кто
+ * и кликом раскрывается в полные параметры вызова (секреты замазаны).
  *
- * Источник — перехватчик window.fetch (src/lib/tech-log-client.ts): каждый
- * вызов /api/* из любой открытой вкладки уходит в кольцевой буфер сервера
- * (src/lib/tech-log.ts) и возвращается сюда. Плюс зеркала предупреждений и
- * ошибок сервера из lib/platform-log и системные события (старт сервера).
- *
- * Лента живая: автообновление каждые 5 секунд (переключатель «Онлайн»)
- * плюс догрузка по liveTick шины WS. Буфер в памяти процесса — как
- * `docker logs`: перезапуск сервера очищает ленту.
+ * Буфер в памяти процесса (кольцевой, 2000 строк) — как `docker logs`:
+ * перезапуск сервера очищает ленту. Лента живая: автообновление каждые 5
+ * секунд (переключатель «Онлайн») плюс догрузка по liveTick шины WS.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -106,7 +108,7 @@ export default function LogsTab({ liveTick }: TabProps) {
     return entries.filter((e) => {
       if (kind !== 'all' && e.kind !== kind) return false
       if (!needle) return true
-      return [e.message, e.path, e.method, e.origin, e.status !== null ? String(e.status) : '']
+      return [e.message, e.path, e.method, e.origin, e.detail, e.status !== null ? String(e.status) : '']
         .some((v) => (v ?? '').toLowerCase().includes(needle))
     })
   }, [entries, q, kind])
@@ -125,7 +127,7 @@ export default function LogsTab({ liveTick }: TabProps) {
         eyebrow="Функции"
         tone="amber"
         title="Логи платформы"
-        desc="Техническая консоль платформы: каждый вызов API — метод, путь, код ответа и сколько он шёл, плюс сбои сервера и интерфейса и системные события. Строки короткие, лента живая. Кто и что делал — в «Журнале событий»."
+        desc="Полный технический журнал работы платформы: каждый вызов точно — кем открыт (человек из вкладки, платформа, нейросеть, 1С или приложение водителя), метод, путь, параметры запроса, код ответа и длительность. Кликните строку — раскроются полные параметры. Кто и что делал по-человечески — в «Журнале событий»."
       >
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500" role="status">
@@ -221,15 +223,16 @@ export default function LogsTab({ liveTick }: TabProps) {
             </CardContent>
           </Card>
 
-          {/* Консоль */}
-          <Card className="overflow-hidden border-slate-800 bg-slate-950 shadow-sm">
+          {/* Консоль (data-journal-off: клики по строкам консоли не пишутся в журнал) */}
+          <Card className="overflow-hidden border-slate-800 bg-slate-950 shadow-sm" data-journal-off>
             <div className="flex items-center gap-2 border-b border-white/10 px-4 py-2.5">
-              <Terminal className="h-4 w-4 text-amber-300" aria-hidden />
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-300">Техническая консоль</span>
-              <span className="ml-auto font-mono text-[11px] text-slate-500">
-                {updatedAt ? `обновлено ${fmtLogClock(updatedAt)}` : '—'}
-              </span>
-            </div>
+                <Terminal className="h-4 w-4 text-amber-300" aria-hidden />
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-300">Техническая консоль</span>
+                <span className="hidden font-mono text-[11px] text-slate-500 sm:inline">— кликните строку, чтобы увидеть параметры вызова</span>
+                <span className="ml-auto shrink-0 font-mono text-[11px] text-slate-500">
+                  {updatedAt ? `обновлено ${fmtLogClock(updatedAt)}` : '—'}
+                </span>
+              </div>
             {filtered.length === 0 ? (
               <div className="p-6">
                 <EmptyState
@@ -267,39 +270,81 @@ export default function LogsTab({ liveTick }: TabProps) {
   )
 }
 
-/** Строка консоли: время · вид · суть. Коротко — как серверный лог */
+/** Строка консоли: время · вид · суть · кто вызвал. Клик раскрывает полные
+ *  параметры вызова — тело запроса/ответа с замазанными секретами. */
 function ConsoleRow({ e }: { e: TechLogEntryDTO }) {
+  const [open, setOpen] = useState(false)
   const meta = TECH_KIND_META[e.kind]
   const title =
     e.kind === 'api'
       ? `${e.method} ${e.path} → ${e.status ?? 'сбой сети'}${e.ms !== null ? ` · ${e.ms} мс` : ''}${e.origin ? ` · ${e.origin}` : ''}`
       : `${e.message}${e.path ? ` (${e.path})` : ''}${e.origin ? ` · ${e.origin}` : ''}`
   return (
-    <div
-      className="flex w-full items-center gap-3 px-4 py-1.5 font-mono text-[12px] leading-relaxed hover:bg-white/5"
-      title={title}
-    >
-      {/* время */}
-      <span className="w-[64px] shrink-0 text-slate-500">{fmtClock(e.ts)}</span>
-      {/* вид строки */}
-      <span
-        className={`w-[44px] shrink-0 rounded px-1.5 py-0.5 text-center text-[10px] font-semibold ${KIND_CHIP[e.kind]}`}
-        title={meta.hint}
+    <div className="border-b border-white/5 last:border-b-0">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        title={title}
+        className="flex w-full items-center gap-3 px-4 py-1.5 text-left font-mono text-[12px] leading-relaxed hover:bg-white/5"
       >
-        {meta.label}
-      </span>
-      {e.kind === 'api' ? (
-        <>
-          <span className="w-[42px] shrink-0 font-semibold text-slate-200">{e.method}</span>
-          <span className={`w-[46px] shrink-0 text-right ${statusCls(e.status)}`}>{e.status ?? 'СБОЙ'}</span>
-          <span className="min-w-0 flex-1 truncate text-slate-300">{e.path}</span>
-          <span className={`shrink-0 text-slate-500 ${e.ms !== null && e.ms > 2000 ? 'text-amber-300' : ''}`}>
-            {e.ms !== null ? `${e.ms} мс` : ''}
+        {/* время */}
+        <span className="w-[64px] shrink-0 text-slate-500">{fmtClock(e.ts)}</span>
+        {/* вид строки */}
+        <span
+          className={`w-[44px] shrink-0 rounded px-1.5 py-0.5 text-center text-[10px] font-semibold ${KIND_CHIP[e.kind]}`}
+          title={meta.hint}
+        >
+          {meta.label}
+        </span>
+        {e.kind === 'api' ? (
+          <>
+            <span className="w-[42px] shrink-0 font-semibold text-slate-200">{e.method}</span>
+            <span className={`w-[46px] shrink-0 text-right ${statusCls(e.status)}`}>{e.status ?? 'СБОЙ'}</span>
+            <span className="min-w-0 flex-1 truncate text-slate-300">{e.path}</span>
+            <span className={`shrink-0 text-slate-500 ${e.ms !== null && e.ms > 2000 ? 'text-amber-300' : ''}`}>
+              {e.ms !== null ? `${e.ms} мс` : ''}
+            </span>
+          </>
+        ) : (
+          <span className={`min-w-0 flex-1 truncate ${LEVEL_TEXT[e.level] ?? 'text-slate-100'}`}>{e.message}</span>
+        )}
+        {/* кто вызвал: человек (логин), платформа, нейросеть, внешняя система */}
+        {e.origin && (
+          <span className="hidden shrink-0 max-w-[180px] truncate rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-400 md:inline-block" title={`Кто: ${e.origin}`}>
+            {e.origin}
           </span>
-        </>
-      ) : (
-        <span className={`min-w-0 flex-1 truncate ${LEVEL_TEXT[e.level] ?? 'text-slate-100'}`}>{e.message}</span>
+        )}
+      </button>
+      {open && (
+        <div className="space-y-2 border-t border-white/5 bg-white/[0.03] px-4 py-2.5">
+          <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-slate-400">
+            <span>вид: {meta.hint}</span>
+            {e.kind === 'api' && <span>метод: {e.method}</span>}
+            {e.kind === 'api' && <span>код: {e.status ?? 'сбой сети'}</span>}
+            {e.ms !== null && <span>длительность: {e.ms} мс</span>}
+            {e.origin && <span>кто вызвал: {e.origin}</span>}
+          </div>
+          {e.path && <div className="break-all font-mono text-[11px] text-slate-300">{e.path}</div>}
+          {e.detail && (
+            <div>
+              <div className="mb-1 font-mono text-[10px] uppercase tracking-wide text-slate-500">параметры вызова (секреты замазаны)</div>
+              <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-white/10 bg-slate-900/80 p-3 font-mono text-[11px] leading-relaxed text-slate-300 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-700 [&::-webkit-scrollbar-track]:bg-transparent">
+                {prettyDetail(e.detail)}
+              </pre>
+            </div>
+          )}
+        </div>
       )}
     </div>
   )
+}
+
+/** Параметры вызова по-человечески: JSON — с отступами, иначе — как есть */
+function prettyDetail(detail: string): string {
+  try {
+    return JSON.stringify(JSON.parse(detail), null, 2)
+  } catch {
+    return detail
+  }
 }

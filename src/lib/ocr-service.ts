@@ -26,6 +26,7 @@
 import type { DocType, OcrOutput } from '@/lib/verify'
 import { nnSettings, scanKey, shrinkImage } from '@/lib/nn'
 import { templateFor } from '@/lib/ocr-templates'
+import { tracedFetch } from '@/lib/tech-outgoing'
 
 /** Виды документов, которые проверяет платформа */
 const KNOWN_TYPES = new Set<DocType>(['PASSPORT_PHOTO', 'PASSPORT_REG', 'STS', 'REQUEST_DOC', 'POA'])
@@ -57,7 +58,7 @@ export interface OcrServiceStatus {
 export async function ocrServiceStatus(): Promise<OcrServiceStatus> {
   if (!ocrServiceEnabled()) return { running: false }
   try {
-    const res = await fetch(`${BASE}/health`, {
+    const res = await tracedFetch('Платформа → OCR-сервис', `${BASE}/health`, {
       headers: headers(),
       signal: AbortSignal.timeout(3000),
       cache: 'no-store',
@@ -195,7 +196,7 @@ export async function ocrServiceOcr(
     // шаблон документа (конструктор администратора): какие поля движку искать; null — вид отключён
     const template = await templateFor(type).catch(() => null)
     if (!template) return { kind: 'unsupported' }
-    const res = await fetch(`${BASE}/ocr`, {
+    const res = await tracedFetch('Платформа → OCR-сервис', `${BASE}/ocr`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({
