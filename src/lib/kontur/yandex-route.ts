@@ -1,3 +1,4 @@
+import { tracedFetch } from '@/lib/tech-outgoing'
 /**
  * Маршрут офиса из Яндекс.Карт.
  *
@@ -279,7 +280,7 @@ export function parseYandexRoutePage(html: string): RoadRoute | null {
 export async function fetchYandexRoadRoute(link: string): Promise<RoadRoute | null> {
   if (!isYandexMapsLink(link)) return null
   try {
-    const res = await fetch(yandexRoutePageUrl(link), {
+    const res = await tracedFetch('Платформа → Яндекс', yandexRoutePageUrl(link), {
       headers: {
         'User-Agent': YANDEX_UA,
         'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.5',
@@ -322,7 +323,7 @@ export async function fetchRoadRoute(waypoints: RouteWaypoint[]): Promise<RoadRo
   const path = `${points}?overview=full&geometries=geojson&alternatives=false&steps=false`
   for (const base of osrmBases()) {
     try {
-      const res = await fetch(`${base}/${path}`, {
+      const res = await tracedFetch('Платформа → маршрутный сервис', `${base}/${path}`, {
         signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(OSRM_TIMEOUT_MS) : undefined,
         cache: 'no-store',
       })

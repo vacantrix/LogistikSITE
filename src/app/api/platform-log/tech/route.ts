@@ -8,13 +8,14 @@ export const dynamic = 'force-dynamic'
 /**
  * Техническая консоль платформы — раздел «Логи» (Task: функции-журналы).
  *
- * GET  — лента коротких строк о работе кода: вызовы API (метод, путь, код,
- *        длительность), сбои сервера и интерфейса, системные события. Только
- *        логист и администрация. Фильтры: kind (api|server|client|system),
- *        q — поиск по пути/сообщению, limit.
+ * GET  — лента строк о работе кода: вызовы API (метод, путь, код,
+ *        длительность, полные параметры вызова), сбои сервера и интерфейса,
+ *        системные события, исходящие вызовы платформы внешним сервисам
+ *        и нейросети. Только логист и администрация. Фильтры: kind
+ *        (api|server|client|system), q — поиск по пути/сообщению, limit.
  * POST — приём батча вызовов API из браузера (перехватчик window.fetch):
- *        любая активная сессия сообщает свои вызовы, чтобы консоль видела
- *        работу всех открытых вкладок. Ограничение батча — 200 вызовов.
+ *        любая активная сессия сообщает свои вызовы — с параметрами запроса
+ *        (секреты замазываются на сервере ещё раз). Ограничение батча — 200 вызовов.
  */
 export async function GET(req: NextRequest) {
   const auth = await requireUser('admin', 'logist')
@@ -50,6 +51,7 @@ interface IncomingCall {
   path?: unknown
   status?: unknown
   ms?: unknown
+  detail?: unknown
 }
 
 export async function POST(req: NextRequest) {
@@ -71,7 +73,8 @@ export async function POST(req: NextRequest) {
     const tsRaw = typeof c?.ts === 'number' && Number.isFinite(c.ts) ? Math.trunc(c.ts) : now
     const ts = Math.min(Math.max(tsRaw, now - 10 * 60_000), now)
     const level: TechLogLevel = status === null ? 'ERROR' : status >= 500 ? 'ERROR' : status >= 400 ? 'WARN' : 'INFO'
-    logTech({ kind: 'api', level, method, path, status, ms, ts, origin: auth.login, message: apiCallLine(method, path, status, ms) })
+    const detail = typeof c?.detail === 'string' && c.detail.trim() ? c.detail.slice(0, 2400) : null
+    logTech({ kind: 'api', level, method, path, status, ms, ts, origin: auth.login, message: apiCallLine(method, path, status, ms), detail })
   }
 
   return NextResponse.json({ ok: true, accepted: calls.length })

@@ -7,6 +7,7 @@ import {
   formatAddress, formatPlace, issuerTemplates, placeAt, placeRank, regionFromText,
   type PhotonFeature, type SuggestKind, type Suggestion,
 } from '@/lib/suggest'
+import { tracedFetch } from '@/lib/tech-outgoing'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,7 +24,7 @@ const BIAS = { lat: '45.04', lon: '38.98' }
 
 async function photon(path: string, params: Record<string, string>): Promise<PhotonFeature[]> {
   const url = `${PHOTON}${path}?${new URLSearchParams(params)}`
-  const res = await fetch(url, {
+  const res = await tracedFetch('Платформа → геокодер Photon', url, {
     headers: { 'User-Agent': 'AEMZ-Logistika/1.0', Accept: 'application/json' },
     signal: AbortSignal.timeout(6000),
   })

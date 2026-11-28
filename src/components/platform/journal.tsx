@@ -2,13 +2,16 @@
 
 /**
  * «Журнал событий» (Task 76, Task: функции-журналы) — единый журнал всей
- * платформы для логиста: каждое действие показывает, кто его сделал, что
+ * платформы для человека: каждое событие показывает, кто его сделал, что
  * произошло, когда и с каким объектом.
  *
  * Показывает:
  *  — действия всех пользователей обоих контуров: платформа (привлечённый
  *    транспорт) и диспетчерская (собственный транспорт) — с пометкой контура;
  *  — входы и попытки входа (неудачные — предупреждением);
+ *  — клики и переходы человека в интерфейсе — русскими словами, не
+ *    программистскими: «Нажата кнопка «Создать заявку»» (тип — действие в
+ *    интерфейсе, при желании скрываются переключателем);
  *  — заявки, ставки, документы, рейсы, справочники, контакты, ИИ, служебное;
  *  — предупреждения и логи ошибок сервера и интерфейса со стеком в подробностях.
  *
@@ -20,7 +23,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  AlertCircle, ChevronDown, Info, KeyRound, TriangleAlert, TimerReset,
+  AlertCircle, ChevronDown, Info, KeyRound, MousePointerClick, TriangleAlert, TimerReset,
 } from 'lucide-react'
 import {
   EmptyState, ErrorBlock, LoadingBlock, SectionHeader, StatusDot, type TabProps,
@@ -55,6 +58,8 @@ export default function JournalTab({ liveTick }: TabProps) {
   const [level, setLevel] = useState<LevelTab>('ALL')
   const [q, setQ] = useState('')
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  // клики в интерфейсе показываются по умолчанию (переключатель в панели фильтров)
+  const [showClicks, setShowClicks] = useState(true)
 
   // загрузка ленты (живой журнал: обновляется по liveTick шины WS и страховочным интервалом).
   // Цепочка промисов, как в колокольчике уведомлений — колбэк после ответа, без каскадных рендеров
@@ -70,17 +75,19 @@ export default function JournalTab({ liveTick }: TabProps) {
   useEffect(() => { if (liveTick > 0) void load() }, [liveTick, load])
 
   const entries = data?.entries ?? []
+  const clickCount = useMemo(() => entries.filter((e) => e.type === 'UI_CLICK').length, [entries])
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
     return entries.filter((e) => {
-      // таб уровня + поиск по всем полям записи
+      // переключатель «клики» + таб уровня + поиск по всем полям записи
+      if (!showClicks && e.type === 'UI_CLICK') return false
       if (level !== 'ALL' && e.level !== level) return false
       if (!needle) return true
       return [e.message, e.type, e.source, e.actorName, e.actorLogin, e.carrierName, e.requestNumber, e.ip, e.objectType]
         .some((v) => (v ?? '').toLowerCase().includes(needle))
     })
-  }, [entries, q, level])
+  }, [entries, q, level, showClicks])
 
   const tabCounts = useMemo(() => {
     const counts: Record<LevelTab, number> = { ALL: entries.length, INFO: 0, WARN: 0, ERROR: 0 }
@@ -108,7 +115,7 @@ export default function JournalTab({ liveTick }: TabProps) {
         eyebrow="Функции"
         tone="amber"
         title="Журнал событий"
-        desc="Все действия на платформе в одном месте: кем сделано, что сделано и когда — заявки, рейсы, документы, справочники, ИИ, входы и попытки входа, действия диспетчерской, предупреждения и ошибки. Техническая работа кода — вызовы API и задержки — в разделе «Логи платформы». Лента обновляется сама."
+        desc="Все события платформы в одном месте: кем сделано, что сделано и когда — заявки, рейсы, документы, справочники, ИИ, входы и попытки входа, действия диспетчерской, клики и переходы в интерфейсе (простыми словами), предупреждения и ошибки. Техническая сторона — код, вызовы и задержки — в разделе «Логи платформы». Лента обновляется сама."
       >
         <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
           Записей: {filtered.length}{filtered.length !== entries.length ? ` из ${entries.length}` : ''}
@@ -191,6 +198,25 @@ export default function JournalTab({ liveTick }: TabProps) {
                   })}
                 </TabsList>
               </Tabs>
+              {/* переключатель кликов: показывать действия человека в интерфейсе */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowClicks((prev) => !prev)}
+                  aria-pressed={showClicks}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm transition-colors ${
+                    showClicks
+                      ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                  }`}
+                >
+                  <MousePointerClick className="h-4 w-4" aria-hidden />
+                  Клики в интерфейсе: {showClicks ? 'показаны' : 'скрыты'}
+                  <Badge variant="outline" className={`h-5 border-slate-200 bg-white px-1.5 text-[10px] ${showClicks ? 'text-amber-700' : 'text-slate-500'}`}>
+                    {clickCount}
+                  </Badge>
+                </button>
+              </div>
               <Input
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
@@ -200,7 +226,7 @@ export default function JournalTab({ liveTick }: TabProps) {
             </CardContent>
           </Card>
 
-          {/* Лента */}
+          {/* Лента (data-journal-off: раскрытие строк журнала не пишется в сам журнал) */}
           {filtered.length === 0 ? (
             <EmptyState
               icon={<Info className="h-10 w-10" aria-hidden />}
@@ -210,7 +236,7 @@ export default function JournalTab({ liveTick }: TabProps) {
                 : 'Измените уровень или условия поиска'}
             />
           ) : (
-            <Card className="border-slate-200 shadow-sm">
+            <Card className="border-slate-200 shadow-sm" data-journal-off>
               <CardContent className="p-0">
                 <ul className="divide-y divide-slate-100">
                   {rowsWithDays.map(({ e, day }) => (

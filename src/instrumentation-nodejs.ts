@@ -7,6 +7,8 @@
  * а не только бизнес-события. Запись идёт через lib/platform-log (fire-and-forget):
  * сбой журналирования не влияет на ответ сервера.
  */
+import { apiCallLine, logTech } from '@/lib/tech-log'
+
 /**
  * Старт сервера:
  *  — фоновое подведение итогов торгов: срок вышел — победитель получает уведомление сразу,
@@ -22,9 +24,10 @@ export async function register(): Promise<void> {
   // Платформа работает по Москве — часовой пояс процесса задаём явно (APP_TZ — если нужен другой)
   process.env.TZ = process.env.APP_TZ || 'Europe/Moscow'
   // техническая консоль («Логи»): старт сервера — первая строка ленты после запуска
-  void import('@/lib/tech-log')
-    .then(({ logTech }) => logTech({ kind: 'system', message: 'Сервер платформы запущен' }))
-    .catch(() => { /* консоль не должна ломать старт */ })
+  logTech({ kind: 'system', message: 'Сервер платформы запущен' })
+  // техническая консоль: перехват исходящих вызовов серверного кода — что платформа
+  // вызывает вовне (ATI.SU, Диадок, Дадата, 2ГИС, OCR-сервис…) и чем отвечает нейросеть.
+  installOutgoingFetchTrace()
   // старые «Завод → Порт» и грузы без справочника — к справочникам (идемпотентно)
   await import('@/lib/data-fixes')
     .then(({ normalizeLegacyData }) => normalizeLegacyData())
@@ -76,4 +79,119 @@ export async function onRequestError(
   } catch {
     // журналирование не должно ломать обработку ошибок
   }
+}
+
+// ——— Перехват исходящих вызовов серверного кода («Логи»: полная картина) ———
+//
+// Патчит globalThis.fetch один раз за жизнь процесса: каждый исходящий вызов
+// серверного кода (ATI.SU, Диадок, Дадата, 2ГИС, Яндекс, OCR-сервис, мини-
+// сервисы) попадает в техническую консоль — метод, адрес, параметры (секреты
+// замазаны), код ответа и длительность. Инициатор виден в origin: «Платформа →
+// сервис» или «Нейросеть GigaChat». Так в «Логах» видно, что и как вызывается
+// со стороны платформы — а не только со стороны человека в браузере.
+//
+// Фильтры: свой origin (порт 3000) и служебные пути Next не пишутся, чтобы
+// не заспамить ленту внутренними переадресациями; ошибки трассировки никогда
+// не ломают сам вызов.
+
+type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
+/** Кто инициатор исходящего вызова — по адресу, куда идёт запрос */
+function outgoingOrigin(host: string, port: string): string {
+  const h = host.toLowerCase()
+  if (h.includes('gigachat') || h.includes('sberbank') || h.includes('giga')) return 'Нейросеть GigaChat'
+  if (h.includes('ati.su')) return 'Платформа → ATI.SU'
+  if (h.includes('sbis') || h.includes('diadoc')) return 'Платформа → Диадок'
+  if (h.includes('dadata')) return 'Платформа → Дадата'
+  if (h.includes('2gis')) return 'Платформа → 2ГИС'
+  if (h.includes('yandex')) return 'Платформа → Яндекс'
+  if (h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1') {
+    if (port === '3020' || h.includes('ocr')) return 'Платформа → OCR-сервис'
+    if (port === '3003' || h.includes('ws')) return 'Платформа → WS-шина'
+    return `Платформа → мини-сервис :${port}`
+  }
+  return `Платформа → ${h}`
+}
+
+/** Писать ли вызов в консоль: http/https, не свой сервер и не внутренности Next */
+function shouldTraceOutgoing(u: URL): boolean {
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
+  const self =
+    (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]' || u.hostname === '::1')
+    && (u.port === '3000' || u.port === '')
+  if (self) return false
+  if (u.pathname.startsWith('/_next/')) return false
+  return true
+}
+
+/** Адрес без секретов: query-параметры token/t/password замазываются */
+function cleanOutgoingUrl(u: URL): string {
+  for (const k of [...u.searchParams.keys()]) {
+    if (/^(t|token|password|secret|key)$/i.test(k)) u.searchParams.set(k, '***')
+  }
+  return `${u.host}${u.pathname}${u.search}`.slice(0, 300)
+}
+
+function installOutgoingFetchTrace(): void {
+  const g = globalThis as unknown as { __aemzOutgoingTrace?: boolean }
+  if (g.__aemzOutgoingTrace) return
+  g.__aemzOutgoingTrace = true
+  const original = globalThis.fetch as FetchLike
+  if (typeof original !== 'function') return
+  const traced: FetchLike = async function tracedFetch(input, init) {
+    // адрес вызова: относительные пути и не-http(s) — трассировка не нужна
+    let u: URL | null = null
+    try {
+      const raw = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      u = new URL(raw)
+    } catch {
+      u = null
+    }
+    if (!u || !shouldTraceOutgoing(u)) return original.call(globalThis, input, init)
+    const method = String(
+      init?.method ?? (typeof input === 'object' && input !== null && !('href' in input) && 'method' in input ? input.method : 'GET'),
+    ).toUpperCase()
+    const t0 = Date.now()
+    // параметры вызова: тело запроса строкой (секреты замажет logTech)
+    let detail: string | null = null
+    try {
+      if (typeof init?.body === 'string') detail = JSON.stringify({ запрос: init.body.slice(0, 1200) })
+      else if (init?.body instanceof FormData) detail = JSON.stringify({ запрос: { форма: [...init.body.keys()].slice(0, 30) } })
+      else if (init?.body instanceof Blob) detail = JSON.stringify({ запрос: { файл: `${init.body.type || 'бинарный'} · ${init.body.size} байт` } })
+    } catch { /* детали не критичны */ }
+    const path = cleanOutgoingUrl(u)
+    const origin = outgoingOrigin(u.hostname, u.port)
+    try {
+      const res = await original.call(globalThis, input, init)
+      const ms = Date.now() - t0
+      logTech({
+        kind: 'api',
+        level: res.status >= 500 ? 'ERROR' : res.status >= 400 ? 'WARN' : 'INFO',
+        method,
+        path,
+        status: res.status,
+        ms,
+        origin,
+        message: apiCallLine(method, path, res.status, ms),
+        detail,
+      })
+      return res
+    } catch (e) {
+      const ms = Date.now() - t0
+      const why = e instanceof Error ? e.message : String(e)
+      logTech({
+        kind: 'api',
+        level: 'ERROR',
+        method,
+        path,
+        status: null,
+        ms,
+        origin,
+        message: `${method} ${path} → сбой сети (${why})`,
+        detail,
+      })
+      throw e
+    }
+  }
+  globalThis.fetch = traced as typeof globalThis.fetch
 }
