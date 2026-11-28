@@ -1,4 +1,5 @@
 /** Общие DTO платформы (клиент + сервер) */
+import type { ActorKind } from '@/lib/log-actor'
 
 /** Статусы заявки. DELETED (Task 65) — мягкое удаление: запись остаётся в реестре
  *  заявок со статусом «Удалена», но исчезает с площадки и из кабинетов перевозчиков */
@@ -729,11 +730,32 @@ export interface PlatformLogEntryDTO {
   createdAt: string
 }
 
-/** Ответ GET /api/platform-log — лента + статистика за 24 часа */
+/** Профиль для фильтра «кто действует»: конкретный участник последних записей
+ *  журнала — сотрудник, перевозчик или водитель (для оценки работы логиста
+ *  и помощи техподдержке по действиям перевозчика) */
+export interface JournalProfileDTO {
+  /** ключ профиля: логин, а если логина нет — имя */
+  key: string
+  login: string | null
+  name: string | null
+  role: string | null
+  /** вид участника: сотрудник / перевозчик / водитель */
+  kind: ActorKind
+  /** сколько записей в последних — активность участника */
+  count: number
+  /** когда действовал последний раз */
+  lastAt: string
+}
+
+/** Ответ GET /api/platform-log — лента + профили + статистика за 24 часа */
 export interface PlatformLogDTO {
   entries: PlatformLogEntryDTO[]
+  /** активные участники последних записей — фильтр «профиль» */
+  profiles: JournalProfileDTO[]
   stats: {
     counts24h: Record<PlatformLogLevel, number>
+    /** сколько действий у каждого вида участников за 24 часа — чипы «кто действует» */
+    kinds24h: Record<ActorKind, number>
     /** попытки входа за 24 часа: успешные и отклонённые */
     logins24h: { success: number; failed: number }
     lastErrorAt: string | null
