@@ -397,7 +397,7 @@ export const api = {
 
   /** Журнал событий и логи платформы (Task 76, логист и администрация):
    *  лента всех действий обоих контуров + статистика за 24 ч */
-  platformLog: (params?: { level?: string; q?: string; limit?: number; contour?: string; type?: string; source?: string; actor?: string }) => {
+  platformLog: (params?: { level?: string; q?: string; limit?: number; contour?: string; type?: string; source?: string; actor?: string; kind?: string; actorLogin?: string; actorName?: string }) => {
     const sp = new URLSearchParams(Object.entries(params ?? {}).filter(([, v]) => v !== undefined && v !== '') as [string, string][])
     return fetch(`/api/platform-log${sp.toString() ? `?${sp}` : ''}`, withAuth({ cache: 'no-store' })).then(json<PlatformLogDTO>)
   },

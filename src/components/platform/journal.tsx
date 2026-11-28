@@ -15,15 +15,24 @@
  *  — заявки, ставки, документы, рейсы, справочники, контакты, ИИ, служебное;
  *  — предупреждения и логи ошибок сервера и интерфейса со стеком в подробностях.
  *
- * Строка: время · уровень · кто сделал · что произошло. Раскрывается в
- * подробности: тип, источник, пользователь, IP, устройство, объект, до/после.
- * Дни разделены заголовками — журнал читается как дневник платформы.
+ * Фильтры «кто действует» (Task: профили в журнале — оценка работы логиста
+ * и помощь техподдержке по действиям перевозчика):
+ *  — чипы видов участников: сотрудники, перевозчики, водители, нейросеть,
+ *    интеграции, система — с числом действий за сутки;
+ *  — выбор конкретного профиля: кто из людей и перевозчиков действовал
+ *    в последних записях и сколько раз — видно всю ленту одного участника.
+ *
+ * Строка: время · уровень · кто сделал (кружок окрашен по виду участника) ·
+ * что произошло. Раскрывается в подробности: тип, вид участника, источник,
+ * пользователь, IP, устройство, объект, до/после. Дни разделены заголовками —
+ * журнал читается как дневник платформы.
  *
  * Лента живая: автообновление каждые 15 секунд + догрузка по liveTick шины WS.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertCircle, ChevronDown, Info, KeyRound, MousePointerClick, TriangleAlert, TimerReset,
+  AlertCircle, Bot, Car, ChevronDown, Info, KeyRound, MousePointerClick, Server,
+  TriangleAlert, TimerReset, Truck, Users, Webhook, type LucideIcon,
 } from 'lucide-react'
 import {
   EmptyState, ErrorBlock, LoadingBlock, SectionHeader, StatusDot, type TabProps,
@@ -34,12 +43,29 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
+import { ACTOR_KINDS, ACTOR_KIND_META, actorKindOf, type ActorKind } from '@/lib/log-actor'
 import { fmtDateTime } from '@/lib/status'
-import type { PlatformLogDTO, PlatformLogLevel, PlatformLogEntryDTO } from '@/lib/types'
+import type { PlatformLogDTO, PlatformLogLevel, PlatformLogEntryDTO, JournalProfileDTO } from '@/lib/types'
 
 type LevelTab = 'ALL' | PlatformLogLevel
+
+/** Иконка вида участника — на чипах фильтра «кто действует» */
+const KIND_ICON: Record<ActorKind, LucideIcon> = {
+  human: Users,
+  carrier: Truck,
+  driver: Car,
+  ai: Bot,
+  integration: Webhook,
+  system: Server,
+}
+
+/** Значение «все участники» в списке профилей */
+const PROFILE_ALL = '__all__'
 
 /** Заголовок дня: «Сегодня», «Вчера» или дата */
 function dayLabel(iso: string): string {
@@ -60,19 +86,41 @@ export default function JournalTab({ liveTick }: TabProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   // клики в интерфейсе показываются по умолчанию (переключатель в панели фильтров)
   const [showClicks, setShowClicks] = useState(true)
+  // «кто действует»: вид участника (серверный фильтр — глубокая история) и
+  // конкретный профиль (сотрудник, перевозчик, водитель)
+  const [kind, setKind] = useState<ActorKind | 'all'>('all')
+  const [profileKey, setProfileKey] = useState<string | null>(null)
+
+  const profiles = useMemo(() => data?.profiles ?? [], [data])
+  const selectedProfile = useMemo(
+    () => profiles.find((p) => p.key === profileKey) ?? null,
+    [profiles, profileKey],
+  )
 
   // загрузка ленты (живой журнал: обновляется по liveTick шины WS и страховочным интервалом).
-  // Цепочка промисов, как в колокольчике уведомлений — колбэк после ответа, без каскадных рендеров
+  // Цепочка промисов, как в колокольчике уведомлений — колбэк после ответа, без каскадных рендеров.
+  // Фильтры «кто действует» передаются на сервер: по виду участника и профилю
+  // собирается вся история, а не только последние показанные записи
   const load = useCallback(() => {
-    return api.platformLog({ limit: 300 })
+    return api.platformLog({
+      limit: 300,
+      kind: kind === 'all' ? undefined : kind,
+      actorLogin: selectedProfile?.login ?? undefined,
+      actorName: selectedProfile?.name ?? undefined,
+    })
       .then((res) => { setData(res); setError(null) })
       .catch((e) => setError(e instanceof Error ? e.message : 'Неизвестная ошибка'))
-  }, [])
+  }, [kind, selectedProfile])
 
-  // первичная загрузка + догрузка по live-событиям шины и общему «пульсу» платформы
-  // (page.tsx, каждые 15 с) — локальный интервал больше не нужен: один источник такта
+  // текущая загрузка для «пульса» шины: смена фильтра не должна вызывать лишний запрос
+  const loadRef = useRef(load)
+  useEffect(() => { loadRef.current = load })
+
+  // первичная загрузка + смена фильтров («кто действует» передаётся на сервер)
   useEffect(() => { void load() }, [load])
-  useEffect(() => { if (liveTick > 0) void load() }, [liveTick, load])
+  // догрузка по live-событиям шины и общему «пульсу» платформы (page.tsx, каждые 15 с) —
+  // локальный интервал больше не нужен: один источник такта
+  useEffect(() => { if (liveTick > 0) void loadRef.current() }, [liveTick])
 
   const entries = data?.entries ?? []
   const clickCount = useMemo(() => entries.filter((e) => e.type === 'UI_CLICK').length, [entries])
@@ -109,13 +157,15 @@ export default function JournalTab({ liveTick }: TabProps) {
     return out
   }, [filtered])
 
+  const filtersActive = kind !== 'all' || profileKey !== null
+
   return (
     <div>
       <SectionHeader
         eyebrow="Функции"
         tone="amber"
         title="Журнал событий"
-        desc="Все события платформы в одном месте: кем сделано, что сделано и когда — заявки, рейсы, документы, справочники, ИИ, входы и попытки входа, действия диспетчерской, клики и переходы в интерфейсе (простыми словами), предупреждения и ошибки. Техническая сторона — код, вызовы и задержки — в разделе «Логи платформы». Лента обновляется сама."
+        desc="Все события платформы в одном месте: кем сделано, что сделано и когда — заявки, рейсы, документы, справочники, ИИ, входы и попытки входа, действия диспетчерской, клики и переходы в интерфейсе (простыми словами), предупреждения и ошибки. Фильтруйте по участникам: сотрудник, перевозчик, водитель, нейросеть, интеграция или система — и по конкретному профилю, чтобы оценить работу логиста или подсказать перевозчику, что он нажимает не так. Техническая сторона — код, вызовы и задержки — в разделе «Логи платформы». Лента обновляется сама."
       >
         <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
           Записей: {filtered.length}{filtered.length !== entries.length ? ` из ${entries.length}` : ''}
@@ -175,7 +225,7 @@ export default function JournalTab({ liveTick }: TabProps) {
             </Card>
           </div>
 
-          {/* Табы уровней + поиск */}
+          {/* Табы уровней + фильтры «кто действует» + поиск */}
           <Card className="border-slate-200 shadow-sm">
             <CardContent className="space-y-3 p-4">
               <Tabs value={level} onValueChange={(v) => setLevel(v as LevelTab)}>
@@ -198,7 +248,51 @@ export default function JournalTab({ liveTick }: TabProps) {
                   })}
                 </TabsList>
               </Tabs>
-              {/* переключатель кликов: показывать действия человека в интерфейсе */}
+
+              {/* чипы «кто действует»: вид участника — фильтр на сервере (вся история вида) */}
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Кто действует">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Кто действует</span>
+                <button
+                  type="button"
+                  onClick={() => { setKind('all'); setProfileKey(null) }}
+                  aria-pressed={kind === 'all'}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm transition-colors ${
+                    kind === 'all'
+                      ? 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                  }`}
+                >
+                  Все участники
+                </button>
+                {ACTOR_KINDS.map((k) => {
+                  const meta = ACTOR_KIND_META[k]
+                  const Icon = KIND_ICON[k]
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => { setKind(k); setProfileKey(null) }}
+                      aria-pressed={kind === k}
+                      title={meta.hint}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm transition-colors ${
+                        kind === k ? meta.chip : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" aria-hidden />
+                      {meta.label}
+                      <Badge
+                        variant="outline"
+                        className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500"
+                        title="Действий за последние 24 часа"
+                      >
+                        {stats?.kinds24h[k] ?? 0}
+                      </Badge>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {/* профиль: конкретный сотрудник, перевозчик или водитель + переключатель кликов */}
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -216,6 +310,29 @@ export default function JournalTab({ liveTick }: TabProps) {
                     {clickCount}
                   </Badge>
                 </button>
+                <Select
+                  value={profileKey ?? PROFILE_ALL}
+                  onValueChange={(v) => {
+                    setProfileKey(v === PROFILE_ALL ? null : v)
+                    // профиль — тоже ответ «кто действует»: вид участника сбрасываем,
+                    // иначе «сотрудник + вид перевозчик» даст пустую ленту
+                    setKind('all')
+                  }}
+                >
+                  <SelectTrigger
+                    className="h-9 w-full sm:w-[300px]"
+                    aria-label="Профиль: чьи действия показывать"
+                    title="Чьи действия показывать: конкретный сотрудник, перевозчик или водитель"
+                  >
+                    <SelectValue placeholder="Профиль: все участники" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-72">
+                    <SelectItem value={PROFILE_ALL}>Профиль: все участники</SelectItem>
+                    {profiles.map((p) => (
+                      <ProfileItem key={p.key} p={p} />
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <Input
                 value={q}
@@ -232,7 +349,9 @@ export default function JournalTab({ liveTick }: TabProps) {
               icon={<Info className="h-10 w-10" aria-hidden />}
               title={entries.length === 0 ? 'Журнал пуст' : 'Ничего не найдено'}
               hint={entries.length === 0
-                ? 'Как только на платформе что-то произойдёт — событие появится здесь'
+                ? (filtersActive
+                    ? 'С такими фильтрами записей нет — выберите другого участника или профиль'
+                    : 'Как только на платформе что-то произойдёт — событие появится здесь')
                 : 'Измените уровень или условия поиска'}
             />
           ) : (
@@ -258,6 +377,21 @@ export default function JournalTab({ liveTick }: TabProps) {
   )
 }
 
+/** Пункт списка профилей: точка вида участника, имя и активность */
+function ProfileItem({ p }: { p: JournalProfileDTO }) {
+  const meta = ACTOR_KIND_META[p.kind]
+  return (
+    <SelectItem value={p.key} className="gap-2">
+      <span className={`h-2 w-2 shrink-0 rounded-full ${meta.dot}`} aria-hidden />
+      <span className="truncate">{p.name || p.login}</span>
+      <span className="text-slate-400">— {meta.one.toLowerCase()}</span>
+      <Badge variant="outline" className="h-5 shrink-0 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500" title={`Действий в последних записях журнала · последнее: ${fmtDateTime(p.lastAt)}`}>
+        {p.count}
+      </Badge>
+    </SelectItem>
+  )
+}
+
 /** Строка журнала (с заголовком дня) + раскрывающиеся подробности */
 function JournalRow({ e, day, expanded, onToggle }: {
   e: PlatformLogEntryDTO
@@ -267,6 +401,8 @@ function JournalRow({ e, day, expanded, onToggle }: {
 }) {
   const meta = LEVEL_META[e.level]
   const actor = actorLabel(e)
+  const kind = actorKindOf(e)
+  const kindMeta = ACTOR_KIND_META[kind]
   return (
     <li>
       {day && (
@@ -285,9 +421,12 @@ function JournalRow({ e, day, expanded, onToggle }: {
         <span className="w-[104px] shrink-0 font-mono text-[11px] leading-5 text-slate-500">{fmtLogTime(e.createdAt)}</span>
         {/* уровень */}
         <StatusDot dot={meta.dot} tone={meta.tone} className="w-[88px] shrink-0">{meta.label}</StatusDot>
-        {/* кто сделал: кружок с инициалами и имя */}
-        <span className="hidden w-[150px] shrink-0 items-center gap-1.5 text-sm text-slate-700 md:flex" title={`${actor}${e.actorLogin ? ` (${e.actorLogin})` : ''}`}>
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[9px] font-bold text-slate-500" aria-hidden>
+        {/* кто сделал: кружок с инициалами (окрашен по виду участника) и имя */}
+        <span
+          className="hidden w-[150px] shrink-0 items-center gap-1.5 text-sm text-slate-700 md:flex"
+          title={`${kindMeta.one} · ${actor}${e.actorLogin ? ` (${e.actorLogin})` : ''}`}
+        >
+          <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold ${kindMeta.avatar}`} aria-hidden>
             {actorInitials(e)}
           </span>
           <span className="truncate">{actor}</span>
@@ -321,6 +460,7 @@ function JournalRow({ e, day, expanded, onToggle }: {
       {expanded && (
         <div className="space-y-2 border-t border-slate-100 bg-slate-50/60 px-4 py-3 text-xs">
           <div className="flex flex-wrap gap-2">
+            <Chip label="Кто" value={`${kindMeta.one}${kind === 'human' || kind === 'carrier' || kind === 'driver' ? '' : ' (без человека)'}`} />
             <Chip label="Тип" value={typeLabelOf(e.type)} />
             <Chip label="Код" value={e.type} mono />
             <Chip label="Источник" value={e.source} mono />
