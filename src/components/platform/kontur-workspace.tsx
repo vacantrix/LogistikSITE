@@ -4,8 +4,9 @@
  * Рабочее пространство собственного транспорта внутри единой оболочки «АЭМЗ Поток».
  *
  * Раньше диспетчерская была отдельным кабинетом /kontur со своей шапкой и входом.
- * Теперь её разделы — нижний уровень навигации платформы: «Заявки 1С», ATI.SU,
- * «Планирование» (доска «Сейчас» + график «Гант»), «Мониторинг» и «Аудит контура».
+ * Теперь её разделы — нижний уровень навигации платформы: «Заказы», ATI.SU,
+ * «Планирование» (доска «Сейчас» + график «Гант»), «Мониторинг», сводный
+ * «Реестр рейсов и заказов» и «Аудит контура».
  * Данные по-прежнему отдаёт /kontur/api/state: один источник для всех панелей.
  * Справочники парка живут в единых «Справочниках» платформы (контур «Собственный
  * парк»), занятость — вид «Сейчас» раздела «Планирование».
@@ -27,6 +28,7 @@ import { RequestsPanel } from '@/components/kontur/proto/RequestsPanel'
 import { AtiSuPanel } from '@/components/kontur/proto/AtiSuPanel'
 import { MonitoringPanel } from '@/components/kontur/proto/MonitoringPanel'
 import { PlanningPanel } from '@/components/kontur/proto/PlanningPanel'
+import { RegistryPanel } from '@/components/kontur/proto/RegistryPanel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/kontur/ui/table'
 
 /** Строка сквозного журнала (контракт /kontur/api/contour-audit) */
@@ -46,17 +48,19 @@ type ContourAuditEntry = {
 }
 
 const TITLES: Partial<Record<TabKey, string>> = {
-  'own-requests': 'Заявки 1С',
+  'own-requests': 'Заказы',
   'own-atisu': 'ATI.SU',
   'own-planning': 'Планирование',
   'own-monitor': 'Мониторинг',
+  'own-registry': 'Реестр рейсов и заказов',
   'own-audit': 'Аудит контура',
 }
 
 // Описания разделов — под значком «i» заголовка (постоянных надписей в интерфейсе нет)
 const TITLES_DESC: Partial<Record<TabKey, string>> = {
-  'own-requests': 'Заявки приходят из 1С автоматически (документ «Заказы грузоотправителей»). Логист ведёт заявку до рейса: проверка → состав из собственного парка → карточка рейса.',
+  'own-requests': 'Заказы приходят из 1С автоматически (документ «Заказы грузоотправителей»). Логист ведёт заказ до рейса: проверка → состав из собственного парка → карточка рейса.',
   'own-planning': 'Единая доска работы парка в двух видах: «Сейчас» — кто чем занят в моменте, «График» — план во времени. Один поиск, одни фильтры и одна очередь планирования на оба вида.',
+  'own-registry': 'Сводный реестр собственного транспорта: все рейсы и заказы в одном окне — поиск, статусы и карточки. Рабочие действия — в «Заказах» и «Планировании».',
 }
 
 const ALERT_ICONS: Record<Alert['kind'], ReactNode> = {
@@ -210,7 +214,8 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
   const [focusDevice, setFocusDevice] = useState<{ id: string; ts: number } | null>(null)
   const [atisuSub, setAtisuSub] = useState<'search' | 'deals'>('search')
   const [error, setError] = useState('')
-  // переход от нейросети с фильтрами (ai-links → filters): own-requests — поиск q,
+  // переход от нейросети с фильтрами (ai-links → filters): own-requests — поиск q
+  // в рабочем реестре (общий state), own-registry — поиск передаётся панели реестра,
   // own-atisu — фильтры витрины грузов (применяет AtiSuMarketPanel по ts)
   useEffect(() => {
     if (!navFilters || navFilters.tab !== 'own-requests') return
@@ -219,6 +224,8 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
   }, [navFilters])
   const atisuFilters =
     navFilters && navFilters.tab === 'own-atisu' ? { filters: navFilters.filters, ts: navFilters.ts } : null
+  const registryQuery =
+    navFilters && navFilters.tab === 'own-registry' ? { q: navFilters.filters.q?.trim() ?? '', ts: navFilters.ts } : null
 
   const refresh = useCallback(async () => {
     try {
@@ -313,7 +320,7 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
         >
           <span className="mr-1 text-xs font-medium text-amber-700">Требует внимания:</span>
           {newOrders > 0 && (
-            <AttentionChip icon={<Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="новые заявки" count={newOrders} onClick={() => onNavigate('own-requests')} />
+            <AttentionChip icon={<Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="новые заказы" count={newOrders} onClick={() => onNavigate('own-requests')} />
           )}
           {ackPending > 0 && (
             <AttentionChip icon={<UserX className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="не подтверждено" count={ackPending} onClick={() => onNavigate('own-requests')} />
@@ -395,6 +402,14 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
               onFocusDeviceConsumed={() => setFocusDevice(null)}
               onOpenTrip={openTripAnywhere}
               onOpenRequests={() => onNavigate('own-requests')}
+            />
+          )}
+          {tab === 'own-registry' && (
+            <RegistryPanel
+              state={state}
+              onChanged={onChanged}
+              onOpenOrder={findOrder}
+              initialQuery={registryQuery}
             />
           )}
           {tab === 'own-audit' && <ContourAuditPanel liveTick={liveTick} />}

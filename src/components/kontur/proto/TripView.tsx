@@ -18,12 +18,14 @@ import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, Arr
 import { apiFetch as fetch } from '@/lib/kontur/base-path'
 
 export function TripView({
-  tripId, state, onChanged, onBack,
+  tripId, state, onChanged, onBack, backLabel = 'К заказам',
 }: {
   tripId: string
   state: StateResponse
   onChanged: () => void
   onBack?: () => void
+  /** подпись кнопки возврата: «К заказам» в разделе «Заказы», «К реестру» — в реестре */
+  backLabel?: string
 }) {
   const { toast } = useToast()
   const [detail, setDetail] = useState<TripDetail | null>(null)
@@ -147,11 +149,11 @@ export function TripView({
 
   return (
     <div className="space-y-4">
-      {/* Возврат к реестру заявок (раздел «Заявки», drill-down) */}
+      {/* Возврат к реестру заказов (раздел «Заказы» или «Реестр», drill-down) */}
       {onBack && (
         <div>
           <Button size="sm" variant="outline" onClick={onBack}>
-            <ArrowLeft className="h-4 w-4" />К заявкам
+            <ArrowLeft className="h-4 w-4" />{backLabel}
           </Button>
         </div>
       )}

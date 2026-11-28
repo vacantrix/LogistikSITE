@@ -156,9 +156,9 @@ export async function GET() {
         text: `Устройство ${d.id} · legacy-приложение`,
       })
   }
-  // Новые заявки
+  // Новые заказы
   const newOrders = orders.filter((o) => o.status === 'new').length
-  if (newOrders) alerts.push({ level: 'info', kind: 'new_orders', text: `Новые заявки: ${newOrders}` })
+  if (newOrders) alerts.push({ level: 'info', kind: 'new_orders', text: `Новые заказы: ${newOrders}` })
 
   return NextResponse.json({
     trips: trips.map((t) => ({

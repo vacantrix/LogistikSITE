@@ -114,7 +114,7 @@ export default function Page() {
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
   }, [])
 
-  // выбранный раздел живёт в адресе: ссылку можно сохранить, /kontur ведёт на «Заявки 1С»
+  // выбранный раздел живёт в адресе: ссылку можно сохранить, /kontur ведёт на «Заказы»
   useEffect(() => {
     if (!user) return
     const url = new URL(window.location.href)

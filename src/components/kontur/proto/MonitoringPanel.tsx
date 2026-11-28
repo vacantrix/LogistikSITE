@@ -611,7 +611,7 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
             { label: 'фото ТТН утрачено', value: docsLostCount, tone: docsLostCount > 0 ? 'danger' : 'ok' },
             { label: 'эскалация SLA', value: `${CONSTANTS.ACK_SLA_MIN} мин`, tone: 'slate' },
           ]}
-          action={onOpenRequests ? { label: 'Открыть заявки', onClick: onOpenRequests } : undefined}
+          action={onOpenRequests ? { label: 'Открыть заказы', onClick: onOpenRequests } : undefined}
         />
       </div>
 

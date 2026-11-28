@@ -1,10 +1,10 @@
 'use client'
 
 /**
- * «Заявки» — единый контур работы логиста (v1.12, система статусов заявки):
+ * «Заказы» — единый контур работы логиста с заказами 1С (v1.12, система статусов):
  * клик по строке реестра открывает модальную карточку (маршрут + карта, плитки
  * полей документа 1С, строки рейса, блок рейса и действия по статусу). Статусы —
- * жизненный цикл: Новая → К планированию → Запланирована → В рейсе → Выполнена,
+ * жизненный цикл: Новый → К планированию → Запланирован → В рейсе → Выполнен,
  * отдельная красная ветка — Карантин (ошибка приёма из 1С).
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -30,20 +30,20 @@ import {
   TRIP_STATUS_LABELS, ACK_LABELS, MONITOR_STATUSES, ORDER_STATUS_META, STATUS_LABELS,
   type OrderDisplayStatus,
 } from '@/lib/kontur/constants'
-import type { Leg, MatchCandidate, MatchResponse, Order, StateResponse, Trip } from '@/lib/kontur/client-types'
+import type { MatchCandidate, MatchResponse, Order, StateResponse } from '@/lib/kontur/client-types'
+import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK } from '@/lib/kontur/order-display'
 import { DotWord, InfoTip, Pill, StatusChip } from './bits'
 import { TripView } from './TripView'
 import { CallButton } from './CallButton'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 
-// Система статусов заявки: единый словарь контура (constants.ts) — точка + слово,
+// Система статусов заказа: единый словарь контура (constants.ts) — точка + слово,
 // как статусы рейсов в bits.tsx и реестр заявок привлечённого транспорта.
 type DisplayStatus = OrderDisplayStatus
-
 const ORDER_STATUS = ORDER_STATUS_META
 
-// Подсказки табов статусов (по наведению — вместо постоянных надписей)
+// Стадии жизненного цикла заказа (подсказки табов — по наведению вместо постоянных надписей)
 const STATUS_HINTS: Record<DisplayStatus, string> = {
   new: 'Пришли из 1С и ждут проверки логиста',
   ready_to_plan: 'Проверены — можно назначать состав',
@@ -52,12 +52,6 @@ const STATUS_HINTS: Record<DisplayStatus, string> = {
   done: 'Рейсы завершены — документы закрываются',
   quarantine: 'Пришли с ошибкой — требуют исправления в 1С',
 }
-
-// Стадии лестницы B5.1, на которых рейс уже выполняется
-const MOVING_LEG = new Set(['en_route_to_loading', 'at_loading', 'loaded', 'en_route', 'at_unloading', 'unloaded'])
-
-// Порядок реестра: сначала то, что требует действия, затем по ходу исполнения
-const ORDER_RANK: Record<DisplayStatus, number> = { quarantine: 0, new: 1, ready_to_plan: 2, planned: 3, in_trip: 4, done: 5 }
 
 type StatusFilter = 'all' | DisplayStatus
 type DateFilter = 'all' | 'today' | 'tomorrow' | 'week'
@@ -79,21 +73,8 @@ const fmtDate = (iso?: string | null): string => {
 const fmtCreated = (iso?: string | null): string =>
   iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
 
-/** Данные рейса, привязанного к заявке (плечо с orderId) */
-interface OrderTrip {
-  trip: Trip
-  leg: Leg
-}
-
-/** Отображаемый статус заявки: стадия из БД + уточнение по состоянию рейса */
-function displayStatus(o: Order, link?: OrderTrip): DisplayStatus {
-  if (o.status === 'new') return 'new'
-  if (o.status === 'ready_to_plan') return 'ready_to_plan'
-  if (o.status === 'quarantine') return 'quarantine'
-  if (link?.trip.status === 'completed') return 'done'
-  if (link && MOVING_LEG.has(link.leg.status)) return 'in_trip'
-  return 'planned'
-}
+const fmtT = (v?: number): string =>
+  v ? v.toLocaleString('ru-RU', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : ''
 
 /** Строки продукции из extra, записанных симулятором/1С */
 interface ExtraLines {
@@ -111,9 +92,6 @@ function parseExtra(raw?: string | null): ExtraLines | null {
     return null
   }
 }
-
-const fmtT = (v?: number): string =>
-  v ? v.toLocaleString('ru-RU', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : ''
 
 // Регион в начале адреса («Краснодарский край, Динской р-н, Динск») — не город
 const REGION_RE = /(край|область|республика|автономн|а\.о\.)/i
@@ -323,22 +301,14 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
     [state.bindings, planDriver],
   )
 
-  // карта заявка → рейс (плечо несёт orderId)
-  const tripByOrder = useMemo(() => {
-    const m = new Map<string, OrderTrip>()
-    for (const t of state.trips) {
-      for (const l of t.legs) {
-        if (l.orderId && !m.has(l.orderId)) m.set(l.orderId, { trip: t, leg: l })
-      }
-    }
-    return m
-  }, [state.trips])
+  // карта заказ → рейс (плечо несёт orderId) — общий словарь с реестром
+  const tripByOrder = useMemo(() => tripLinksByOrder(state.trips), [state.trips])
 
   // ——— счётчики сводки (по отображаемым статусам) ———
   const counts = useMemo(() => {
     const by = new Map<DisplayStatus, number>()
     for (const o of state.orders) {
-      const s = displayStatus(o, tripByOrder.get(o.id))
+      const s = orderDisplayStatus(o, tripByOrder.get(o.id))
       by.set(s, (by.get(s) ?? 0) + 1)
     }
     return by
@@ -361,7 +331,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
     }
     return state.orders
       .filter((o) => {
-        if (statusFilter !== 'all' && displayStatus(o, tripByOrder.get(o.id)) !== statusFilter) return false
+        if (statusFilter !== 'all' && orderDisplayStatus(o, tripByOrder.get(o.id)) !== statusFilter) return false
         if (!inRange(o.loadDatePlan)) return false
         if (!q) return true
         const hay = [
@@ -375,7 +345,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
         return hay.includes(q)
       })
       .sort((a, b) => {
-        const r = ORDER_RANK[displayStatus(a, tripByOrder.get(a.id))] - ORDER_RANK[displayStatus(b, tripByOrder.get(b.id))]
+        const r = ORDER_RANK[orderDisplayStatus(a, tripByOrder.get(a.id))] - ORDER_RANK[orderDisplayStatus(b, tripByOrder.get(b.id))]
         if (r !== 0) return r
         return (a.loadDatePlan ?? '').localeCompare(b.loadDatePlan ?? '') || a.number.localeCompare(b.number)
       })
@@ -388,7 +358,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
     setPlanDriver(pre?.driverId ?? '')
   }
 
-  /** Добавить заявку плечом к активному рейсу (действие из умного подбора) */
+  /** Добавить заказ плечом к активному рейсу (действие из умного подбора) */
   async function appendOrder(cand: MatchCandidate) {
     if (!openCard || !cand.tripId) return
     setAppendBusy(true)
@@ -404,8 +374,8 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
         return
       }
       toast({
-        title: 'Заявка добавлена плечом к рейсу',
-        description: `${data?.driverName ?? cand.driver.fullName} получает плечо в приложении; заявка — «Запланирована».`,
+        title: 'Заказ добавлен плечом к рейсу',
+        description: `${data?.driverName ?? cand.driver.fullName} получает плечо в приложении; заказ — «Запланирован».`,
       })
       onChanged()
     } finally {
@@ -468,7 +438,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
       }
       toast({
         title: 'Состав назначен из собственного парка',
-        description: 'Рейс создан, заявка — «Запланирована»; водитель получит назначение в приложении (подтверждение — SLA 30 мин).',
+        description: 'Рейс создан, заказ — «Запланирован»; водитель получит назначение в приложении (подтверждение — SLA 30 мин).',
       })
       setPlanOrder(null)
       onChanged()
@@ -516,7 +486,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
       body: JSON.stringify({ action: 'ready', orderId }),
     })
     if (res.ok) {
-      toast({ title: 'Заявка готова к планированию' })
+      toast({ title: 'Заказ готов к планированию' })
       onChanged()
     }
   }
@@ -528,11 +498,11 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
 
   return (
     <div className="space-y-4">
-      {/* Статусы заявки — табы-чипы с точками и счётчиками (как в реестре заявок привлечённого транспорта) */}
+      {/* Статусы заказа — табы-чипы с точками и счётчиками (как в реестре заявок привлечённого транспорта) */}
       <Tabs value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
         <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
           <TabsTrigger value="all" className="gap-1.5 data-[state=active]:bg-white">
-            Все заявки
+            Все заказы
             <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{state.orders.length}</Badge>
           </TabsTrigger>
           {(Object.keys(ORDER_STATUS) as DisplayStatus[]).map((s) => (
@@ -567,7 +537,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
           )}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <div className="text-xs text-slate-500">
-              Заявок: <b className="text-slate-700">{orders.length}</b> из {state.orders.length}
+              Заказов: <b className="text-slate-700">{orders.length}</b> из {state.orders.length}
             </div>
             <Button
               size="sm" variant="ghost" className="h-8 text-slate-500"
@@ -587,14 +557,14 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
         </div>
       </div>
 
-      {/* Реестр заявок */}
+      {/* Реестр заказов */}
       <Card className="rounded-xl border-slate-200 shadow-sm">
         <CardContent className="p-0">
           <div className={`max-h-[62vh] overflow-auto ${THIN_SCROLL}`}>
             <Table>
               <TableHeader className="sticky top-0 z-10 bg-white shadow-[0_1px_0_0_#e2e8f0]">
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-[130px]">Заявка</TableHead>
+                  <TableHead className="w-[130px]">Заказ</TableHead>
                   <TableHead>Заказчик</TableHead>
                   <TableHead className="max-w-[240px]">Продукция</TableHead>
                   <TableHead>Маршрут</TableHead>
@@ -608,14 +578,14 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
               <TableBody>
                 {orders.map((o) => {
                   const link = tripByOrder.get(o.id)
-                  const d = displayStatus(o, link)
+                  const d = orderDisplayStatus(o, link)
                   const meta = ORDER_STATUS[d]
                   return (
                     <TableRow
                       key={o.id}
                       data-order={o.number}
                       tabIndex={0}
-                      aria-label={`Открыть карточку заявки ${o.number}`}
+                      aria-label={`Открыть карточку заказа ${o.number}`}
                       className="cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none"
                       onClick={() => setOpenCardId(o.id)}
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenCardId(o.id) } }}
@@ -685,7 +655,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                               size="icon" variant="ghost"
                               className="h-8 w-8 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700"
                               onClick={() => markReady(o.id)}
-                              aria-label={`Перевести заявку ${o.number} в план`}
+                              aria-label={`Перевести заказ ${o.number} в план`}
                               title="Перевести в план"
                             >
                               <CircleCheck className="h-4 w-4" aria-hidden />
@@ -696,7 +666,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                               size="icon" variant="ghost"
                               className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
                               onClick={() => openPlan(o)}
-                              aria-label={`Назначить состав на заявку ${o.number}`}
+                              aria-label={`Назначить состав на заказ ${o.number}`}
                               title="Назначить состав"
                             >
                               <Truck className="h-4 w-4" aria-hidden />
@@ -707,7 +677,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                               size="icon" variant="ghost"
                               className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
                               onClick={() => setTripViewId(link.trip.id)}
-                              aria-label={`Карточка рейса заявки ${o.number}`}
+                              aria-label={`Карточка рейса заказа ${o.number}`}
                               title="Карточка рейса"
                             >
                               <Eye className="h-4 w-4" aria-hidden />
@@ -718,7 +688,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                               size="icon" variant="ghost"
                               className="h-8 w-8 text-orange-600 hover:bg-emerald-50 hover:text-emerald-700"
                               onClick={() => markReady(o.id)}
-                              aria-label={`Снять карантин с заявки ${o.number}`}
+                              aria-label={`Снять карантин с заказа ${o.number}`}
                               title="Снять карантин и вернуть в работу"
                             >
                               <ShieldCheck className="h-4 w-4" aria-hidden />
@@ -732,7 +702,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                 {orders.length === 0 && (
                   <TableRow className="hover:bg-transparent">
                     <TableCell colSpan={9} className="py-10 text-center text-sm font-medium text-slate-600">
-                      Заявок по фильтру нет
+                      Заказов по фильтру нет
                     </TableCell>
                   </TableRow>
                 )}
@@ -742,13 +712,13 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
         </CardContent>
       </Card>
 
-      {/* Карточка заявки: модальное окно (стиль LogistikSITE: маршрут, поля, действия) */}
+      {/* Карточка заказа: модальное окно (стиль LogistikSITE: маршрут, поля, действия) */}
       <Dialog open={!!openCard} onOpenChange={(v) => !v && setOpenCardId(null)}>
         <DialogContent className="max-h-[90vh] gap-3 overflow-y-auto sm:max-w-2xl" data-order-card={openCard?.number ?? ''}>
           {openCard && (() => {
             const o = openCard
             const link = tripByOrder.get(o.id)
-            const d = displayStatus(o, link)
+            const d = orderDisplayStatus(o, link)
             const extra = parseExtra(o.extra)
             const meta = ORDER_STATUS[d]
             const load = splitPoint(o.loadPoint)
@@ -759,7 +729,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                 {/* Заголовок: номер + статус + источник */}
                 <DialogHeader>
                   <DialogTitle className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-lg font-bold">
-                    Заявка {o.number}
+                    Заказ {o.number}
                     <DotWord dot={meta.dot}>{meta.label}</DotWord>
                     {o.source === '1c' ? (
                       <span title="Источник: 1С — «Заказы грузоотправителей»"><OneCMark /></span>
@@ -808,11 +778,11 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                 {o.status === 'quarantine' && o.quarantineReason && (
                   <div className="flex items-start gap-2 rounded-lg border border-orange-200 bg-orange-50 p-2.5 text-xs text-orange-700">
                     <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-                    <span><b>Карантин:</b> {o.quarantineReason}. Исправьте документ в 1С и отправьте повторно — заявка обновится.</span>
+                    <span><b>Карантин:</b> {o.quarantineReason}. Исправьте документ в 1С и отправьте повторно — заказ обновится.</span>
                   </div>
                 )}
 
-                {/* Поля заявки (документ 1С) */}
+                {/* Поля заказа (документ 1С) */}
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                   <FieldCard label="Заказчик">
                     <div className="truncate" title={o.customer}>{o.customer}</div>
@@ -906,7 +876,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   </div>
                 )}
 
-                {/* Умный подбор: кто и какой рейс подойдёт под заявку */}
+                {/* Умный подбор: кто и какой рейс подойдёт под заказ */}
                 {(d === 'new' || d === 'ready_to_plan') && (
                   <div className="rounded-lg border border-slate-200 p-3">
                     <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -931,11 +901,11 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                           ({match.order.weightSource === 'lines' ? 'строки 1С' : 'оценка'})
                         </div>
 
-                        {/* Рейсы в работе: добавить заявку плечом */}
+                        {/* Рейсы в работе: добавить заказ плечом */}
                         <div className="space-y-2">
                           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                             <Route className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                            Рейсы в работе — добавить заявку плечом
+                            Рейсы в работе — добавить заказ плечом
                           </div>
                           {match.trips.length === 0 ? (
                             <div className="text-xs text-slate-400">
@@ -965,7 +935,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                             Свободный состав — новый рейс
                           </div>
                           {match.compositions.length === 0 ? (
-                            <div className="text-xs text-slate-400">Свободного состава под вес заявки нет</div>
+                            <div className="text-xs text-slate-400">Свободного состава под вес заказа нет</div>
                           ) : (
                             match.compositions.map((c) => (
                               <MatchCandidateCard
@@ -997,7 +967,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   </div>
                 )}
 
-                {/* Действия по статусу заявки */}
+                {/* Действия по статусу заказа */}
                 <DialogFooter className="gap-2">
                   {d === 'new' && (
                     <Button size="sm" variant="outline" onClick={() => markReady(o.id)}>Перевести в план</Button>

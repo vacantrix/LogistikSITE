@@ -94,7 +94,7 @@ export function AtiSuMarketPanel({ state, mode, onModeChange, onDealsCount, onCh
   onDealsCount?: (active: number) => void
   /** обновление состояния после планирования груза — рейсы/занятость/график синхронны */
   onChanged?: () => void
-  /** переход к карточке рейса запланированного груза в «Заявках» */
+  /** переход к карточке рейса запланированного груза в «Заказах» */
   onOpenTrip?: (tripId: string) => void
   /** фильтры от нейросети (ai-links → filters): применяются к витрине и запускают поиск */
   appliedFilters?: { filters: Record<string, string>; ts: number } | null
@@ -1463,7 +1463,7 @@ function DealCard({ d, busy, planned, onDocs, onCancel, onRestore, onNote, onMat
                 variant="outline"
                 className="h-8"
                 onClick={() => onOpenTrip(planned.tripId)}
-                title="Открыть карточку рейса в «Заявках» — план погрузки/выгрузки и возврат на базу"
+                title="Открыть карточку рейса в «Заказах» — план погрузки/выгрузки и возврат на базу"
               >
                 <ClipboardList className="mr-1 h-3.5 w-3.5" />
                 Рейс

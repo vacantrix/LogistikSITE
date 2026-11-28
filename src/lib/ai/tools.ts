@@ -334,7 +334,7 @@ export function toAiReport(v: unknown): AiReport | null {
 
 /** Ссылка на раздел платформы (ai-links): ключ проверяется по каталогу, ярлык подставляется при пустом;
  *  фильтры — по белым спискам раздела (own-atisu: from/to/weight/volume/bodies/payments/minRate;
- *  board/requests/own-requests: q) */
+ *  board/requests/own-requests/own-registry: q) */
 function toLinkRef(v: unknown): AiLinkRef | null {
   if (!v || typeof v !== 'object') return null
   const o = v as Record<string, unknown>

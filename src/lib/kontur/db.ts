@@ -34,6 +34,15 @@ function scopedWhere<W extends object>(where: W | undefined): { AND: [W, { carri
   return { AND: [where ?? ({} as W), { carrierId: OWN_CARRIER_ID }] }
 }
 
+/** Вставка «свой парк» в условие WhereUniqueInput (findUnique/update/delete/
+ *  upsert): уникальное поле (id) должно остаться на верхнем уровне — обёртка AND
+ *  прячет его, и Prisma отвергает запрос («needs at least one of `id` arguments»).
+ *  Extended where unique разрешает неуникальный фильтр рядом с уникальным полем,
+ *  поэтому carrierId просто добавляется к исходному условию. */
+function scopedUniqueWhere<W extends object>(where: W | undefined): W & { carrierId: string } {
+  return { ...(where ?? ({} as W)), carrierId: OWN_CARRIER_ID }
+}
+
 /** Скоуп одной модели справочника парка: чтения и записи не выходят из парка.
  *  Имена моделей — клиентские (driver / vehicle / trailer), таблицы — платформенные. */
 function ownParkExtension(model: 'driver' | 'vehicle' | 'trailer') {
@@ -51,11 +60,11 @@ function ownParkExtension(model: 'driver' | 'vehicle' | 'trailer') {
       return query(args)
     },
     async findUnique({ args, query }: { args: { where?: object }; query: (args: unknown) => unknown }) {
-      args.where = scopedWhere(args.where)
+      args.where = scopedUniqueWhere(args.where)
       return query(args)
     },
     async findUniqueOrThrow({ args, query }: { args: { where?: object }; query: (args: unknown) => unknown }) {
-      args.where = scopedWhere(args.where)
+      args.where = scopedUniqueWhere(args.where)
       return query(args)
     },
     async count({ args, query }: { args: { where?: object }; query: (args: unknown) => unknown }) {
@@ -83,7 +92,7 @@ function ownParkExtension(model: 'driver' | 'vehicle' | 'trailer') {
       return query(args)
     },
     async update({ args, query }: { args: { where?: object }; query: (args: unknown) => unknown }) {
-      args.where = scopedWhere(args.where)
+      args.where = scopedUniqueWhere(args.where)
       return query(args)
     },
     async updateMany({ args, query }: { args: { where?: object }; query: (args: unknown) => unknown }) {
@@ -91,12 +100,12 @@ function ownParkExtension(model: 'driver' | 'vehicle' | 'trailer') {
       return query(args)
     },
     async upsert({ args, query }: { args: { where?: object; create: object; update: object }; query: (args: unknown) => unknown }) {
-      args.where = scopedWhere(args.where)
+      args.where = scopedUniqueWhere(args.where)
       args.create = toOwnPark(args.create)
       return query(args)
     },
     async delete({ args, query }: { args: { where?: object }; query: (args: unknown) => unknown }) {
-      args.where = scopedWhere(args.where)
+      args.where = scopedUniqueWhere(args.where)
       return query(args)
     },
     async deleteMany({ args, query }: { args: { where?: object }; query: (args: unknown) => unknown }) {

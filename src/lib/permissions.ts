@@ -192,13 +192,29 @@ async function backfillSectionPerms(): Promise<void> {
         ? [...LOGIST_VIEW_SECTIONS, ...OWN_VIEW_SECTIONS]
         : line
           ? ['section:board', 'section:drafts', 'section:verify', 'section:requests', 'section:directory', 'section:support',
-              'section:ownRequests', 'section:ownPlanning', 'section:ownOccupancy', 'section:ownDirectory']
+              'section:ownRequests', 'section:ownPlanning', 'section:ownOccupancy', 'section:ownRegistry', 'section:ownDirectory']
           : [...LOGIST_VIEW_SECTIONS, ...OWN_VIEW_SECTIONS]
     }
     for (const key of sectionKeys) {
       if (inContour(t.contour, key)) rows.push({ templateId: t.id, key })
     }
   }
+  if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
+}
+
+/**
+ * Новый раздел «Реестр рейсов и заказов» собственного транспорта. Существующие
+ * должности уже хранят свои section:*, поэтому backfillSectionPerms их не трогает —
+ * выдаём право адресно: кто видел «Заказы», тот видит и сводный реестр. Идемпотентно.
+ */
+async function backfillOwnRegistryPerm(): Promise<void> {
+  const templates = await db.accessTemplate.findMany({
+    where: { contour: { in: ['logist', 'admin'] } },
+    select: { id: true, perms: { where: { key: { in: ['section:ownRequests', 'section:ownRegistry'] } }, select: { key: true } } },
+  })
+  const rows = templates
+    .filter((t) => t.perms.some((p) => p.key === 'section:ownRequests') && !t.perms.some((p) => p.key === 'section:ownRegistry'))
+    .map((t) => ({ templateId: t.id, key: 'section:ownRegistry' }))
   if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
 }
 
@@ -303,6 +319,7 @@ export async function ensureAccess(): Promise<void> {
     await backfillSectionPerms()
     await backfillDriverAppPerm()
     await backfillOwnTransportPerms()
+    await backfillOwnRegistryPerm()
     await backfillAiPerms()
     await backfillLlmPerm()
     await backfillLogsPerm()

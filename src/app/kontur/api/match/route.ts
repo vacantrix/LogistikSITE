@@ -3,8 +3,8 @@ import { buildMatchForOrder } from '@/lib/kontur/matching'
 
 export const dynamic = 'force-dynamic'
 
-// Умный подбор под заявку: GET /api/match?orderId=… — рейсы, к которым заявку
-// выгодно добавить плечом, и свободный состав под новый рейс (клик по заявке).
+// Умный подбор под заказ: GET /api/match?orderId=… — рейсы, к которым заказ
+// выгодно добавить плечом, и свободный состав под новый рейс (клик по заказу).
 export async function GET(req: Request) {
   const orderId = new URL(req.url).searchParams.get('orderId')
   if (!orderId) {
@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   }
   const result = await buildMatchForOrder(orderId)
   if (!result) {
-    return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заявка не найдена' } }, { status: 404 })
+    return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заказ не найден' } }, { status: 404 })
   }
   return NextResponse.json(result)
 }
