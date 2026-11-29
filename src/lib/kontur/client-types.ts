@@ -28,7 +28,7 @@ export type AccountBrief = {
 export type Order = {
   id: string; externalId: string; number: string; customer: string; product: string
   loadPoint: string; unloadPoint: string; tariff?: number | null; kp?: string | null
-  source: string; status: string; quarantineReason?: string | null; createdAt: string
+  source: string; status: string; createdAt: string
   loadDatePlan?: string | null; unloadDatePlan?: string | null
   extra?: string | null; updatedAt?: string | null
 }

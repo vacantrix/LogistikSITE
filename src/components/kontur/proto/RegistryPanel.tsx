@@ -58,7 +58,6 @@ const ORDER_FILTERS: { value: OrderFilter; label: string; hint: string }[] = [
   { value: 'planned', label: ORDER_STATUS_META.planned.label, hint: 'Состав назначен — ожидает подтверждения водителя и выезда' },
   { value: 'in_trip', label: ORDER_STATUS_META.in_trip.label, hint: 'Рейсы выполняются — детали на карточках рейсов' },
   { value: 'done', label: ORDER_STATUS_META.done.label, hint: 'Рейсы завершены — документы закрываются' },
-  { value: 'quarantine', label: ORDER_STATUS_META.quarantine.label, hint: 'Пришли с ошибкой — требуют исправления в 1С' },
 ]
 
 // Точка-и-слово статуса рейса и подтверждения водителя (цвет несёт точка)
@@ -422,11 +421,6 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
                           <TableCell>
                             <div className="font-mono text-xs font-semibold text-slate-900">{o.number}</div>
                             <div className="truncate font-mono text-[10px] text-slate-400" title={o.externalId}>{o.externalId}</div>
-                            {o.status === 'quarantine' && o.quarantineReason && (
-                              <div className="mt-0.5 max-w-[120px] text-[10px] leading-tight text-orange-600" title={o.quarantineReason}>
-                                {o.quarantineReason}
-                              </div>
-                            )}
                           </TableCell>
                           <TableCell className="text-slate-800">{o.customer}</TableCell>
                           <TableCell className="max-w-[220px]">

@@ -185,3 +185,16 @@
 .markdown-view.markdown-view-dark hr { border-top-color: #27272a; }
 .markdown-view.markdown-view-dark th, .markdown-view.markdown-view-dark td { border-color: #27272a; }
 .markdown-view.markdown-view-dark th { background: #18181b; color: #d4d4d8; }
+
+/* ——— Подсветка цели перехода из ленты «Требует внимания» ———
+   Клик по чипу («не подтверждено», «фото ожидается», «без ставок»…)
+   приводит не просто в раздел, а к самой строке-проблеме: строка коротко
+   вспыхивает янтарной рамкой и сама гаснет. Анимация одна на всё:
+   строки таблиц, карточки очередей и черновиков — одинаковый язык. */
+@keyframes attention-flash {
+  0%, 65% { background-color: #fef3c7; box-shadow: inset 0 0 0 2px #f59e0b; }
+  100% { background-color: transparent; box-shadow: inset 0 0 0 0 transparent; }
+}
+.attention-flash {
+  animation: attention-flash 3.2s ease-out 1 both;
+}

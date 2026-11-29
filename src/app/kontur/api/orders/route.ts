@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   if (body.action === 'ready') {
     const o = await db.order.update({
       where: { id: body.orderId },
-      data: { status: 'ready_to_plan', quarantineReason: null },
+      data: { status: 'ready_to_plan' },
     })
     return NextResponse.json({ ok: true, order: o })
   }

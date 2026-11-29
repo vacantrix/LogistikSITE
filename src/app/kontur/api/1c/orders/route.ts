@@ -190,7 +190,6 @@ export async function GET(req: Request) {
     new: 'Новая',
     ready_to_plan: 'К планированию',
     planned: 'В рейсе',
-    quarantine: 'Карантин',
   }
 
   const data = ids.map((externalId) => {
@@ -212,7 +211,6 @@ export async function GET(req: Request) {
       platformStatus,
       platformStatusRu: CONTOUR_STATUS_LABELS[platformStatus],
       oneCStatus: toOneCStatus(platformStatus),
-      quarantineReason: o.quarantineReason ?? null,
       updatedAt: o.updatedAt,
       trip: t
         ? {
@@ -229,8 +227,9 @@ export async function GET(req: Request) {
   return NextResponse.json({ ok: true, data })
 }
 
-// B7.1.1: POST /1c/orders — upsert по external_id, partial-batch, карантин с причиной.
-// Дубль -> обновление. Повтор безопасен (идемпотентность).
+// B7.1.1: POST /1c/orders — upsert по external_id, partial-batch. Брак (не заполнены
+// обязательные поля) отклоняется с причиной и не сохраняется. Дубль -> обновление.
+// Повтор безопасен (идемпотентность).
 export async function POST(req: Request) {
   const body = await req.json()
   const orders: OrderInput[] = body.orders ?? []
@@ -267,7 +266,7 @@ export async function POST(req: Request) {
     const keepPlanned = existing?.status === 'planned'
     await db.order.upsert({
       where: { externalId: data.externalId },
-      update: { ...data, ...(keepPlanned ? {} : { status: 'new' }), quarantineReason: null },
+      update: { ...data, ...(keepPlanned ? {} : { status: 'new' }) },
       create: { ...data, status: 'new' },
     })
     accepted.push(data.externalId)

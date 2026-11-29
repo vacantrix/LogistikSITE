@@ -50,7 +50,10 @@ TMP_DB="$TMP_DIR/kontur.db"
 DATABASE_URL="file:$TMP_DB" bunx prisma db push --schema prisma/kontur.prisma --accept-data-loss >/dev/null 2>&1
 
 # 4) пересоздание Dispatch*-таблиц в базе платформы и возврат строк из бэкапа
-bun "$SCRIPT_DIR/kontur-db.cjs" restore "$TMP_DB" "$DB_PATH" "$BACKUP_DB"
+#    (бэкап мог не сниматься — чистая база: старые строки возвращать не нужно)
+BACKUP_ARG=""
+if [[ -f "$BACKUP_DB" ]]; then BACKUP_ARG="$BACKUP_DB"; fi
+bun "$SCRIPT_DIR/kontur-db.cjs" restore "$TMP_DB" "$DB_PATH" "$BACKUP_ARG"
 
 rm -rf "$TMP_DIR"
 echo "[kontur-db] Dispatch*-таблицы в общей базе — готово"

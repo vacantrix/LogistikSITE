@@ -18,7 +18,6 @@ const MOVING_LEG = new Set(['en_route_to_loading', 'at_loading', 'loaded', 'en_r
 export function orderDisplayStatus(o: Order, link?: OrderTrip): OrderDisplayStatus {
   if (o.status === 'new') return 'new'
   if (o.status === 'ready_to_plan') return 'ready_to_plan'
-  if (o.status === 'quarantine') return 'quarantine'
   if (link?.trip.status === 'completed') return 'done'
   if (link && MOVING_LEG.has(link.leg.status)) return 'in_trip'
   return 'planned'
@@ -37,4 +36,4 @@ export function tripLinksByOrder(trips: Trip[]): Map<string, OrderTrip> {
 
 /** Порядок сводного реестра заказов: сначала то, что требует действия,
  *  затем по ходу исполнения (как рабочий реестр «Заказы») */
-export const ORDER_RANK: Record<OrderDisplayStatus, number> = { quarantine: 0, new: 1, ready_to_plan: 2, planned: 3, in_trip: 4, done: 5 }
+export const ORDER_RANK: Record<OrderDisplayStatus, number> = { new: 1, ready_to_plan: 2, planned: 3, in_trip: 4, done: 5 }

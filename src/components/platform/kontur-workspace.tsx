@@ -23,7 +23,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useCan } from '@/components/platform/perms'
 import { IoButtons } from '@/components/platform/io-buttons'
 import { AttentionChip, Pill, SectionHeader, useLiveTab, type TabKey } from '@/components/platform/common'
-import type { Alert, StateResponse } from '@/lib/kontur/client-types'
+import type { Alert, StateResponse, Trip } from '@/lib/kontur/client-types'
 import { authFetch } from '@/lib/kontur/session-token'
 import { RequestsPanel } from '@/components/kontur/proto/RequestsPanel'
 import { AtiSuPanel } from '@/components/kontur/proto/AtiSuPanel'
@@ -213,6 +213,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
   const [query, setQuery] = useState('')
   const [focusTrip, setFocusTrip] = useState<{ id: string; ts: number } | null>(null)
   const [focusDevice, setFocusDevice] = useState<{ id: string; ts: number } | null>(null)
+  // цель подсветки в реестре заказов: чип «Требует внимания» ведёт не просто
+  // в раздел, а к самой строке — заказ подсвечивается и плавно гаснет
+  const [focusOrder, setFocusOrder] = useState<{ id: string; ts: number } | null>(null)
   const [atisuSub, setAtisuSub] = useState<'search' | 'deals'>('search')
   const [error, setError] = useState('')
   // переход от нейросети с фильтрами (ai-links → filters): own-requests — поиск q
@@ -275,6 +278,20 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
     onNavigate('own-requests')
     setFocusTrip({ id: tripId, ts: Date.now() })
   }
+  // ——— чипы «Требуют внимания»: прямо к строке-проблеме (заказ) или карточке рейса ———
+  function openOrderRow(orderId: string) {
+    onNavigate('own-requests')
+    setQuery('')
+    setFocusOrder({ id: orderId, ts: Date.now() })
+  }
+  /** рейс с проблемой: есть связанный заказ — к его строке в реестре (подсветка);
+  *  заказ не привязан (например, обратное плечо ATI.SU) — к карточке рейса */
+  function openTripProblem(trip: Trip | null) {
+    if (!trip) { onNavigate('own-requests'); return }
+    const orderId = trip.legs.find((l) => l.orderId)?.orderId
+    if (orderId) openOrderRow(orderId)
+    else openTripAnywhere(trip.id)
+  }
   function findOrder(number: string) {
     setQuery(number)
     onNavigate('own-requests')
@@ -286,6 +303,11 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
   const docsLost = state?.trips.reduce((n, t) => n + t.legs.filter((l) => l.docsLost).length, 0) ?? 0
   const attentionTotal = newOrders + ackPending + docsPending + docsLost
   const showRequestAttention = can('section:ownRequests')
+  // первые в очереди проблемы — цели переходов чипов (какие строки подсвечивать)
+  const firstNewOrder = state?.orders.find((o) => o.status === 'new') ?? null
+  const firstAckTrip = state?.trips.find((t) => t.ackStatus === 'pending' && t.status === 'active') ?? null
+  const firstDocsTrip = state?.trips.find((t) => t.legs.some((l) => l.docsPending)) ?? null
+  const firstLostTrip = state?.trips.find((t) => t.legs.some((l) => l.docsLost)) ?? null
 
   // Алерты фильтруются правами: мониторинг — только тем, кто видит мониторинг,
   // очередь 1С — администрации, остальное — тем, кто работает с заявками.
@@ -328,16 +350,32 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
         >
           <span className="mr-1 text-xs font-medium text-amber-700">Требует внимания:</span>
           {newOrders > 0 && (
-            <AttentionChip icon={<Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="новые заказы" count={newOrders} onClick={() => onNavigate('own-requests')} />
+            <AttentionChip
+              icon={<Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="новые заказы" count={newOrders}
+              title="Перейти к первому новому заказу — строка подсветится"
+              onClick={() => (firstNewOrder ? openOrderRow(firstNewOrder.id) : onNavigate('own-requests'))}
+            />
           )}
           {ackPending > 0 && (
-            <AttentionChip icon={<UserX className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="не подтверждено" count={ackPending} onClick={() => onNavigate('own-requests')} />
+            <AttentionChip
+              icon={<UserX className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="не подтверждено" count={ackPending}
+              title="Перейти к рейсу без подтверждения водителя"
+              onClick={() => openTripProblem(firstAckTrip)}
+            />
           )}
           {docsPending > 0 && (
-            <AttentionChip icon={<Camera className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="фото ожидается" count={docsPending} onClick={() => onNavigate('own-requests')} />
+            <AttentionChip
+              icon={<Camera className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="фото ожидается" count={docsPending}
+              title="Перейти к рейсу с недоставленными фото ТТН"
+              onClick={() => openTripProblem(firstDocsTrip)}
+            />
           )}
           {docsLost > 0 && (
-            <AttentionChip icon={<CameraOff className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="фото утрачено" count={docsLost} onClick={() => onNavigate('own-requests')} />
+            <AttentionChip
+              icon={<CameraOff className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="фото утрачено" count={docsLost}
+              title="Перейти к рейсу с утраченным фото"
+              onClick={() => openTripProblem(firstLostTrip)}
+            />
           )}
         </div>
       )}
@@ -394,6 +432,8 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
               query={query}
               focusTrip={focusTrip}
               onFocusTripConsumed={() => setFocusTrip(null)}
+              focusOrder={focusOrder}
+              onFocusOrderConsumed={() => setFocusOrder(null)}
             />
           )}
           {tab === 'own-atisu' && (

@@ -73,7 +73,9 @@ if (mode === 'restore') {
   // что ещё живо в базе (мог остаться после одиночного запуска без пуша) —
   // тоже сохраняем, чтобы пересоздание таблиц ничего не теряло
   const live = listTables(dst)
-  const liveBackup = new Database(`${backupPath}.live`)
+  // бэкап мог не передаваться (чистая база): живая копия — во временный файл
+  const liveBackupPath = backupPath ? `${backupPath}.live` : `${dst}.kontur-live-tmp`
+  const liveBackup = new Database(liveBackupPath)
   liveBackup.run('PRAGMA foreign_keys=OFF')
   for (const t of live) {
     liveBackup.run(`DROP TABLE IF EXISTS "${t.name}"`)
@@ -117,6 +119,10 @@ if (mode === 'restore') {
   }
 
   console.log(`[kontur-db] таблиц контура: ${merged}, строк возвращено: ${restored}, индексов: ${idx}`)
+  // временная живая копия (без бэкапа) больше не нужна
+  if (!backupPath) {
+    try { require('fs').rmSync(liveBackupPath, { force: true }) } catch { /* не критично */ }
+  }
   process.exit(0)
 }
 
