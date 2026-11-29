@@ -1076,6 +1076,47 @@ const techLogDataset: IoDataset = {
 
 // ——————————————————————————————— реестр наборов ———————————————————————————————
 
+/** Журнал нейропроверки водителей: когда и кто проверял паспорт, чем закончилось */
+const driverVerificationsDataset: IoDataset = {
+  id: 'driver-verifications',
+  title: 'Нейропроверка водителей — журнал проверок паспортов',
+  sheet: 'Проверки',
+  file: 'neyroproverka-voditeley',
+  importable: false,
+  permView: 'section:verify',
+  columns: [
+    { key: 'checkedAt', header: 'Дата и время', width: 18, example: '13.12.2026 11:20' },
+    { key: 'driver', header: 'Водитель', width: 30, example: 'Иванов Иван Иванович' },
+    { key: 'company', header: 'Компания', width: 26, example: 'Собственный парк АЭМЗ' },
+    { key: 'status', header: 'Итог', width: 16, example: 'Проверен' },
+    { key: 'message', header: 'Что сверило', width: 60, example: 'Паспорт сверён со справочником нейросетью — расхождений нет' },
+    { key: 'source', header: 'Откуда', width: 22, example: 'Экран «Водители»' },
+    { key: 'checkedBy', header: 'Кто проверил', width: 20, example: 'Смирнова Елена' },
+    { key: 'quality', header: 'Качество фото', width: 14, example: '88' },
+    { key: 'engine', header: 'Нейросеть', width: 16, example: 'paddle-ocr' },
+  ],
+  instruction: ['Выгрузка журнала нейропроверки паспортов водителей: экран «Проверка документов» → «Водители» и сверки при подтверждении заявок.'],
+  loadRows: async () => {
+    const [checks, drivers] = await Promise.all([
+      db.driverVerification.findMany({ orderBy: { checkedAt: 'desc' }, take: 500 }),
+      db.driver.findMany({ include: { carrier: { select: { name: true, ownFleet: true } } } }),
+    ])
+    const driverName = new Map(drivers.map((d) => [d.id, d.fullName]))
+    const companyOf = new Map(drivers.map((d) => [d.id, d.carrier.ownFleet ? 'Собственный парк АЭМЗ' : d.carrier.name]))
+    return checks.map((c) => ({
+      checkedAt: fmtDateTime(c.checkedAt),
+      driver: driverName.get(c.driverId) ?? '—',
+      company: companyOf.get(c.driverId) ?? '—',
+      status: c.status === 'PASSED' ? 'Проверен' : 'Не прошёл',
+      message: c.message ?? '',
+      source: c.source === 'request' ? 'Сверка заявки' : 'Экран «Водители»',
+      checkedBy: c.checkedBy,
+      quality: c.quality ?? '',
+      engine: c.engine ?? '',
+    }))
+  },
+}
+
 export const IO_DATASETS: IoDataset[] = [
   driversDataset(true),        // directory-drivers — справочники, привлечённый транспорт
   trucksDataset(true),         // directory-trucks
@@ -1091,6 +1132,7 @@ export const IO_DATASETS: IoDataset[] = [
   contactsDataset,             // contacts — «Память контактов»
   journalDataset,              // journal — «Журнал событий»
   techLogDataset,              // tech-log — «Логи платформы»
+  driverVerificationsDataset,  // driver-verifications — журнал нейропроверки водителей
 ]
 
 export function ioDataset(id: string): IoDataset | undefined {

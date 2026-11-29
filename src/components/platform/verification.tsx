@@ -34,6 +34,7 @@ import {
   EmptyState, ErrorBlock, InfoTip, LoadingBlock, NoticeLine, SectionHeader, StatusBadge, StatusDot, WithTip, type TabProps,
 } from '@/components/platform/common'
 import { DocumentPreviewModal, ZoomableThumb } from '@/components/platform/document-preview'
+import { DriverVerifyPanel } from '@/components/platform/driver-verify'
 import { isPositiveIssue } from '@/lib/doc-issues'
 import { useCan } from '@/components/platform/perms'
 import { Button } from '@/components/ui/button'
@@ -243,7 +244,39 @@ function queueState(
   return flagged ? 'pending' : 'new'
 }
 
-export default function VerificationTab({ activeCarrierId: _activeCarrierId, onNavigate, liveTick }: TabProps) {
+export default function VerificationTab(props: TabProps) {
+  // вид раздела: сверка заявок или нейропроверка водителей (единый справочник).
+  // По умолчанию — заявки; экран «Водители» открывается и из «Справочников»
+  // кнопкой «На проверку» (переход с предвыбранными водителями). Переход может
+  // прийти и до монтирования (переход между разделами — вкладка монтируется
+  // уже с фильтрами), и после (переключение внутри раздела) — поэтому
+  // ленивая инициализация + корректировка при смене входа (как в page.tsx)
+  const wantsDrivers = (nf: TabProps['navFilters']): boolean =>
+    nf?.tab === 'verify' && nf.filters.mode === 'drivers'
+  const [mode, setMode] = useState<'requests' | 'drivers'>(() => (wantsDrivers(props.navFilters) ? 'drivers' : 'requests'))
+  const [navSnap, setNavSnap] = useState(props.navFilters ?? null)
+  if (navSnap !== (props.navFilters ?? null)) {
+    setNavSnap(props.navFilters ?? null)
+    if (wantsDrivers(props.navFilters)) setMode('drivers')
+  }
+  return (
+    <div className="space-y-4">
+      <Tabs value={mode} onValueChange={(v) => setMode(v === 'drivers' ? 'drivers' : 'requests')}>
+        <TabsList aria-label="Вид проверки">
+          <TabsTrigger value="requests">Заявки</TabsTrigger>
+          <TabsTrigger value="drivers">Водители — паспорта</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {mode === 'requests' ? (
+        <RequestsVerifyPanel {...props} />
+      ) : (
+        <DriverVerifyPanel navFilters={props.navFilters ?? null} liveTick={props.liveTick} />
+      )}
+    </div>
+  )
+}
+
+function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, liveTick }: TabProps) {
   const { toast } = useToast()
   const [requests, setRequests] = useState<RequestDTO[] | null>(null)
   const [carriersLoaded, setCarriersLoaded] = useState(false)

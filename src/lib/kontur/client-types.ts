@@ -3,6 +3,8 @@ export type Driver = {
   id: string; fullName: string; phone: string; status: string; statusComment?: string | null
   birthDate?: string | null; passport?: string | null; licenseUntil?: string | null
   createdAt?: string | null
+  /** нейропроверка паспорта: NONE — не проверен, PASSED — проверен, FAILED — не прошёл */
+  verifyStatus?: 'NONE' | 'PASSED' | 'FAILED'; verifiedAt?: string | null
 }
 export type Vehicle = {
   id: string; brand: string; plate: string; capacityT?: number | null; volumeM3?: number | null

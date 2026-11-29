@@ -317,7 +317,7 @@ export interface CrewInput {
 }
 
 export interface CrewOk {
-  driver: { id: string; fullName: string }
+  driver: { id: string; fullName: string; verifyStatus: string }
   truck: { id: string; brand: string; plate: string }
   trailer: { id: string; plate: string; type: string }
 }
@@ -403,7 +403,7 @@ export async function validateCrew(
   }
 
   return {
-    driver: { id: driver.id, fullName: driver.fullName },
+    driver: { id: driver.id, fullName: driver.fullName, verifyStatus: driver.verifyStatus },
     truck: { id: truck.id, brand: truck.brand, plate: truck.plate },
     trailer: { id: trailer.id, plate: trailer.plate, type: trailer.type },
   }
