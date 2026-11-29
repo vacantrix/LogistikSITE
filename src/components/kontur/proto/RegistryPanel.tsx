@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
 import { Card, CardContent } from '@/components/kontur/ui/card'
+import { IoButtons } from '@/components/platform/io-buttons'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/kontur/ui/table'
@@ -211,6 +212,11 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
               <RotateCcw className="mr-1 h-3.5 w-3.5" />Сбросить
             </Button>
           )}
+          {/* выгрузка текущего вида реестра: рейсы или заказы (Task: загрузка/выгрузка) */}
+          <IoButtons
+            dataset={view === 'trips' ? 'own-registry-trips' : 'own-registry-orders'}
+            label={view === 'trips' ? 'Выгрузить рейсы' : 'Выгрузить заказы'}
+          />
         </div>
       </div>
 

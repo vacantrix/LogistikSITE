@@ -31,6 +31,8 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/kontur/ui/table'
 import { useToast } from '@/hooks/use-toast'
+import { IoButtons } from '@/components/platform/io-buttons'
+import { useCan } from '@/components/platform/perms'
 import type { Driver, StateResponse, Trailer, Vehicle } from '@/lib/kontur/client-types'
 import { expiryInfo, rowTint, worseState, type ExpiryState } from '@/lib/kontur/client-types'
 import { DotWord, InfoTip, Pill } from './bits'
@@ -193,6 +195,7 @@ function DirFilterBar({ query, onQuery, expiry, onExpiry, status, onStatus, stat
 
 export function DirectoriesPanel({ state, onChanged }: { state: StateResponse; onChanged: () => void }) {
   const { toast } = useToast()
+  const can = useCan()
   const [open, setOpen] = useState<SectionKind | null>(null)
   const [addKind, setAddKind] = useState<SectionKind | null>(null)
   const [editing, setEditing] = useState<{ kind: SectionKind; id: string; title: string } | null>(null)
@@ -731,6 +734,14 @@ export function DirectoriesPanel({ state, onChanged }: { state: StateResponse; o
                 <h2 className="text-base font-bold text-slate-900">{SECTION_TITLES[open]}</h2>
                 <Badge variant="outline" className="border-slate-300 bg-slate-50 text-slate-600">{total}</Badge>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
+                  {/* загрузка и выгрузка этого справочника парка: свой шаблон на
+                      каждую сущность (Task: загрузка/выгрузка). Загрузка — по праву
+                      own:directory, выгрузка — по праву раздела */}
+                  <IoButtons
+                    dataset={open === 'drivers' ? 'own-drivers' : open === 'trucks' ? 'own-trucks' : 'own-trailers'}
+                    importable={can('own:directory')}
+                    onDone={onChanged}
+                  />
                   <Button size="sm" className="h-9 gap-1.5" onClick={() => openAdd(open)}>
                     <Plus className="h-4 w-4" aria-hidden />
                     Добавить вручную

@@ -21,6 +21,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/hooks/use-toast'
 import { useCan } from '@/components/platform/perms'
+import { IoButtons } from '@/components/platform/io-buttons'
 import { AttentionChip, Pill, SectionHeader, useLiveTab, type TabKey } from '@/components/platform/common'
 import type { Alert, StateResponse } from '@/lib/kontur/client-types'
 import { authFetch } from '@/lib/kontur/session-token'
@@ -301,9 +302,16 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
       {/* шапка — общий SectionHeader платформы: надзаголовок контура тем же
           словарём, что и привлечённый транспорт (синий) и ИИ (янтарный) */}
       <SectionHeader eyebrow="Собственный транспорт" tone="emerald" title={title} desc={TITLES_DESC[tab]}>
-        <Button variant="outline" size="sm" className="h-9" onClick={() => void refresh()}>
-          <RefreshCw className="mr-1 h-3.5 w-3.5" />Обновить
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* «Заказы»: шаблон + загрузка файла (наполнение из 1С/Excel) и выгрузка
+              раздела (Task: загрузка/выгрузка). Загрузка — по праву обработки заказов */}
+          {tab === 'own-requests' && (
+            <IoButtons dataset="own-orders" importable={can('own:process')} onDone={() => void refresh()} />
+          )}
+          <Button variant="outline" size="sm" className="h-9" onClick={() => void refresh()}>
+            <RefreshCw className="mr-1 h-3.5 w-3.5" />Обновить
+          </Button>
+        </div>
       </SectionHeader>
 
       {error && (
