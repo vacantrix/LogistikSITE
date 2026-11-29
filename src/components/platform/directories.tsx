@@ -34,13 +34,14 @@ import {
   Plus,
   Search,
   Send,
+  ShieldCheck,
   Truck,
   User,
   Users,
   Wrench,
 } from 'lucide-react'
 import {
-  ErrorBlock, ExpiryBadge, InfoTip, LoadingBlock, SectionHeader, StatusDot, type TabProps,
+  ErrorBlock, ExpiryBadge, InfoTip, LoadingBlock, SectionHeader, StatusDot, type TabKey, type TabProps,
 } from '@/components/platform/common'
 import { DocumentPreviewModal, ZoomableThumb } from '@/components/platform/document-preview'
 import { IoButtons } from '@/components/platform/io-buttons'
@@ -48,6 +49,7 @@ import { useCan } from '@/components/platform/perms'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
@@ -342,7 +344,7 @@ export default function DirectoriesTab(props: TabProps) {
     return (
       <div>
         {switcher}
-        <OwnParkDirectory liveTick={props.liveTick} />
+        <OwnParkDirectory liveTick={props.liveTick} onNavigate={props.onNavigate} />
       </div>
     )
   }
@@ -356,7 +358,7 @@ export default function DirectoriesTab(props: TabProps) {
 
 /** Контур «Собственный парк АЭМЗ»: живые данные /api/state — шина WS и «пульс»
  *  платформы перечитывают их без перезагрузки, как в «Планировании» и «Мониторинге» */
-function OwnParkDirectory({ liveTick }: { liveTick: number }) {
+function OwnParkDirectory({ liveTick, onNavigate }: { liveTick: number; onNavigate?: (tab: TabKey, opts?: { filters?: Record<string, string> }) => void }) {
   const [state, setState] = useState<StateResponse | null>(null)
   const [error, setError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
@@ -383,7 +385,7 @@ function OwnParkDirectory({ liveTick }: { liveTick: number }) {
   return (
     <div>
       <SectionHeader eyebrow="Собственный транспорт" tone="emerald" title="Справочники парка" />
-      <DirectoriesPanel state={state} onChanged={() => setReloadKey((k) => k + 1)} />
+      <DirectoriesPanel state={state} onChanged={() => setReloadKey((k) => k + 1)} onNavigate={onNavigate} />
     </div>
   )
 }
@@ -423,6 +425,10 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
   const [photoLoading, setPhotoLoading] = useState(false)
   // полноразмерный просмотр документа: поворот, зум, скачивание (Task 62)
   const [preview, setPreview] = useState<{ src: string; title: string; fileName: string; downloadUrl: string } | null>(null)
+  // отмеченные водители для нейропроверки паспорта («На проверку»): справочник
+  // наполняется любым способом без проверки, но окончательно выбрать водителя в
+  // рейс нельзя — переход в «Проверка документов» → «Водители» с предвыбором
+  const [verifySel, setVerifySel] = useState<Set<string>>(new Set())
 
   // открытие окна фото: подтягиваем загруженные и проверенные документы записи
   useEffect(() => {
@@ -467,7 +473,14 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
     setDirExpiry('all')
     setDirCarrier('all')
     setDirOwnership('all')
+    setVerifySel(new Set())
   }, [])
+
+  // переход в нейропроверку: отмеченные водители предвыбираются на экране «Водители»
+  const goVerify = (): void => {
+    const ids = [...verifySel]
+    onNavigate('verify', ids.length > 0 ? { filters: { mode: 'drivers', driverIds: ids.join(',') } } : { filters: { mode: 'drivers' } })
+  }
 
   // на весь экран: блокируем прокрутку фона и закрываем по Escape
   useEffect(() => {
@@ -894,6 +907,19 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                 <h2 className="text-base font-bold text-slate-900">{KIND_TITLES[section.kind]}</h2>
                 <Badge variant="outline" className="border-slate-300 bg-slate-50 text-slate-600">{total}</Badge>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
+                  {/* нейропроверка паспортов отмеченных водителей: загрузить запись можно
+                      и без проверки, но окончательно выбрать водителя в рейс — нельзя.
+                      Переход в «Проверка документов» → «Водители» с предвыбором */}
+                  {open === 'drivers' && (
+                    <Button
+                      size="sm" variant="outline" className="h-9 gap-1.5"
+                      onClick={goVerify}
+                      aria-label={verifySel.size > 0 ? `Проверить паспорт: отмечено ${verifySel.size}` : 'Перейти к нейропроверке водителей'}
+                    >
+                      <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden />
+                      На проверку{verifySel.size > 0 ? ` (${verifySel.size})` : ''}
+                    </Button>
+                  )}
                   {!isLogist && role === 'carrier' && open === 'drivers' && (
                     <Button size="sm" variant="outline" className="h-9 gap-1.5" onClick={() => onNavigate('apply')}>
                       Подать документы
@@ -962,11 +988,25 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                       <>
                         <TableHeader>
                           <TableRow className="bg-slate-50">
+                            <TableHead className="w-10">
+                              <Checkbox
+                                checked={driversFlat.length > 0 && driversFlat.every(({ d }) => verifySel.has(d.id)) ? true : driversFlat.some(({ d }) => verifySel.has(d.id)) ? 'indeterminate' : false}
+                                onCheckedChange={(v) => setVerifySel((prev) => {
+                                  const next = new Set(prev)
+                                  const ids = driversFlat.map(({ d }) => d.id)
+                                  if (v === true) ids.forEach((id) => next.add(id))
+                                  else ids.forEach((id) => next.delete(id))
+                                  return next
+                                })}
+                                aria-label="Выбрать всех видимых водителей"
+                              />
+                            </TableHead>
                             <TableHead>ФИО</TableHead>
                             {isStaff && <TableHead>Перевозчик</TableHead>}
                             <TableHead>Дата рождения</TableHead>
                             <TableHead>Паспорт</TableHead>
                             <TableHead>Принадлежность</TableHead>
+                            <TableHead>Нейропроверка</TableHead>
                             <TableHead>Добавлен</TableHead>
                             <TableHead className="w-10"><span className="sr-only">Фото документов</span></TableHead>
                             {canEditRows && <TableHead className="w-10"><span className="sr-only">Изменить</span></TableHead>}
@@ -979,10 +1019,18 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                               ownershipType: d.ownershipType,
                               ownerName: d.ownerName === '—' ? '' : d.ownerName,
                               leaseContract: d.leaseContract === '—' ? '' : d.leaseContract,
-                            })} onPhotos={() => setPhotoView({ kind: 'driver', id: d.id, title: d.fullName })} />
+                            })} onPhotos={() => setPhotoView({ kind: 'driver', id: d.id, title: d.fullName })}
+                              selected={verifySel.has(d.id)}
+                              onToggleSelect={(on) => setVerifySel((prev) => {
+                                const next = new Set(prev)
+                                if (on) next.add(d.id)
+                                else next.delete(d.id)
+                                return next
+                              })}
+                            />
                           ))}
                           {driversFlat.length === 0 && (
-                            <TableRow><TableCell colSpan={7} className="text-center text-slate-400">Записей нет</TableCell></TableRow>
+                            <TableRow><TableCell colSpan={isStaff ? 10 : 9} className="text-center text-slate-400">Записей нет</TableCell></TableRow>
                           )}
                         </TableBody>
                       </>
@@ -1265,14 +1313,32 @@ function PhotosButton({ title, onOpen }: { title: string; onOpen: () => void }) 
   )
 }
 
-function DriverRow({ d, carrierName, showCarrier, showEdit, onEdit, onPhotos }: { d: DriverDTO; carrierName: string; showCarrier: boolean; showEdit: boolean; onEdit: () => void; onPhotos: () => void }) {
+function DriverRow({ d, carrierName, showCarrier, showEdit, onEdit, onPhotos, selected, onToggleSelect }: {
+  d: DriverDTO
+  carrierName: string
+  showCarrier: boolean
+  showEdit: boolean
+  onEdit: () => void
+  onPhotos: () => void
+  /** отмечен для нейропроверки паспорта (кнопка «На проверку») */
+  selected: boolean
+  onToggleSelect: (on: boolean) => void
+}) {
   return (
-    <TableRow>
+    <TableRow className={selected ? 'bg-emerald-50/40' : undefined}>
+      <TableCell>
+        <Checkbox checked={selected} onCheckedChange={(v) => onToggleSelect(v === true)} aria-label={`Отметить для нейропроверки: ${d.fullName}`} />
+      </TableCell>
       <TableCell className="font-medium text-slate-800">{d.fullName}</TableCell>
       {showCarrier && <TableCell className="whitespace-nowrap text-slate-600">{carrierName}</TableCell>}
       <TableCell className="whitespace-nowrap text-slate-600">{d.birthDate}</TableCell>
       <TableCell className="whitespace-nowrap font-mono text-xs text-slate-600">{d.passport}</TableCell>
       <OwnershipCell type={d.ownershipType} owner={d.ownerName} contract={d.leaseContract} />
+      <TableCell>
+        {d.verifyStatus === 'PASSED' ? <StatusDot dot="bg-emerald-500">проверен</StatusDot>
+          : d.verifyStatus === 'FAILED' ? <StatusDot dot="bg-red-500" tone="danger">не прошёл</StatusDot>
+          : <StatusDot dot="bg-amber-500" tone="warning">не проверен</StatusDot>}
+      </TableCell>
       <TableCell className="whitespace-nowrap text-xs text-slate-400">{fmtCreated(d.createdAt)}</TableCell>
       <TableCell>
         <PhotosButton title={d.fullName} onOpen={onPhotos} />

@@ -2051,6 +2051,7 @@ def _run_isolated(path, step=0, min_quality=0):
 if __name__ == "__main__":
     # CLI для analyze_subprocess: python3 engine.py <image>
     import json as _json
+    import os as _os
     import sys as _sys
     # ребёнок расходуемый (OOM → родитель повторит с меньшим кадром): при нехватке памяти
     # система должна убить ЕГО, а не платформу. oom_score_adj выше — жертва первее

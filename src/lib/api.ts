@@ -1,6 +1,6 @@
 /** Клиентский слой запросов к API платформы */
 import type {
-  AccessDataDTO, AccessUserInput, AdminDbTableDTO, AdminDbTableData, AdminUserDTO, CargoTypeDTO, CarrierDTO, DiadocInfoDTO, DirectoryPhotoDTO, DriverDTO, DriverIntakeSaved, EdoPackageDTO, EventFeedItem, FileNodeDTO, FileReadDTO, IntakeDocVerdict, IntakeResult, NnLimitsDTO, NnStatusDTO, NnSettingsDTO, NnTestResultDTO, NnUpstreamDTO, OcrFieldDTO, OcrTemplateDTO, NotificationDTO, PlatformLogDTO, ProfileDTO, RequestDTO, ReportSummary, SessionUserDTO, SettingsDTO, TechLogDTO, TicketDTO, TicketThreadDTO, TrailerDTO, TruckDTO, VehicleIntakeResult,
+  AccessDataDTO, AccessUserInput, AdminDbTableDTO, AdminDbTableData, AdminUserDTO, CargoTypeDTO, CarrierDTO, DiadocInfoDTO, DirectoryPhotoDTO, DriverDTO, DriverIntakeSaved, DriverVerifyItemDTO, DriverVerifyResultItemDTO, EdoPackageDTO, EventFeedItem, FileNodeDTO, FileReadDTO, IntakeDocVerdict, IntakeResult, NnLimitsDTO, NnStatusDTO, NnSettingsDTO, NnTestResultDTO, NnUpstreamDTO, OcrFieldDTO, OcrTemplateDTO, NotificationDTO, PlatformLogDTO, ProfileDTO, RequestDTO, ReportSummary, SessionUserDTO, SettingsDTO, TechLogDTO, TicketDTO, TicketThreadDTO, TrailerDTO, TruckDTO, VehicleIntakeResult,
 } from '@/lib/types'
 import type { ReportId, ReportPreview, ReportSettings } from '@/lib/reports/catalog'
 import type { EtrnT1Input } from '@/lib/diadoc/waybill'
@@ -223,6 +223,14 @@ export const api = {
   /** Фото/документы записи справочника — для модального окна предосмотра (Task 54) */
   directoryPhotos: (kind: 'driver' | 'truck' | 'trailer', id: string) =>
     fetch(`/api/directory/photos?kind=${kind}&id=${id}`, withAuth({ cache: 'no-store' })).then(json<{ photos: DirectoryPhotoDTO[] }>),
+  /** Единый список водителей с состоянием нейропроверки («Проверка документов» → «Водители») */
+  driverVerifyList: () =>
+    fetch('/api/drivers/verify', withAuth({ cache: 'no-store' })).then(json<{ drivers: DriverVerifyItemDTO[] }>),
+  /** Пакетная нейропроверка паспортов отмеченных водителей — фоновая задача OCR, итог по опросу */
+  verifyDrivers: (items: { driverId: string; fileName: string; dataUri: string }[]) =>
+    runOcrJob<{ results: DriverVerifyResultItemDTO[] }>(
+      fetch('/api/drivers/verify', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) })).then(json<{ jobId: string }>),
+    ),
   /** Обновить запись базы аккаунта (в т.ч. сроки действия документов и справочник грузов) */
   updateDirectory: (kind: 'carrier' | 'driver' | 'truck' | 'trailer' | 'cargo', id: string, data: Record<string, unknown>) =>
     fetch('/api/directory', withAuth({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, data }) })).then(json<{ ok: boolean; cargoType?: CargoTypeDTO }>),

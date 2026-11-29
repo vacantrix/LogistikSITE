@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { authFetch } from '@/lib/kontur/session-token'
 import {
   ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Database, Link2, Loader2, Pencil, Plus,
-  Search, Send, Truck, User, Wrench, X,
+  Search, Send, ShieldCheck, Truck, User, Wrench, X,
 } from 'lucide-react'
 import { Badge } from '@/components/kontur/ui/badge'
 import { Button } from '@/components/kontur/ui/button'
@@ -33,9 +33,11 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { IoButtons } from '@/components/platform/io-buttons'
 import { useCan } from '@/components/platform/perms'
+import type { TabKey } from '@/components/platform/common'
 import type { Driver, StateResponse, Trailer, Vehicle } from '@/lib/kontur/client-types'
 import { expiryInfo, rowTint, worseState, type ExpiryState } from '@/lib/kontur/client-types'
 import { DotWord, InfoTip, Pill } from './bits'
+import { Checkbox } from '@/components/kontur/ui/checkbox'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 const PAGE_SIZE = 25
@@ -193,7 +195,12 @@ function DirFilterBar({ query, onQuery, expiry, onExpiry, status, onStatus, stat
   )
 }
 
-export function DirectoriesPanel({ state, onChanged }: { state: StateResponse; onChanged: () => void }) {
+export function DirectoriesPanel({ state, onChanged, onNavigate }: {
+  state: StateResponse
+  onChanged: () => void
+  /** переход в раздел нейропроверки водителей («Проверка документов» → «Водители») */
+  onNavigate?: (tab: TabKey, opts?: { filters?: Record<string, string> }) => void
+}) {
   const { toast } = useToast()
   const can = useCan()
   const [open, setOpen] = useState<SectionKind | null>(null)
@@ -202,6 +209,11 @@ export function DirectoriesPanel({ state, onChanged }: { state: StateResponse; o
   const [form, setForm] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [notifying, setNotifying] = useState(false)
+
+  // отмеченные водители для нейропроверки паспорта (кнопка «На проверку»):
+  // справочник можно наполнить без проверки, но окончательно выбрать водителя
+  // в рейс без нейропроверки нельзя — переход в «Проверка документов» → «Водители»
+  const [verifySel, setVerifySel] = useState<Set<string>>(new Set())
 
   // ——— фильтры раздела (действуют в полноэкранной таблице) ———
   const [dirQuery, setDirQuery] = useState('')
@@ -231,7 +243,15 @@ export function DirectoriesPanel({ state, onChanged }: { state: StateResponse; o
     setDirQuery('')
     setDirExpiry('all')
     setDirStatus('all')
+    setVerifySel(new Set())
   }, [])
+
+  // переход в нейропроверку: отмеченные водители предвыбираются на экране «Водители»
+  const goVerify = (): void => {
+    if (!onNavigate) return
+    const ids = [...verifySel]
+    onNavigate('verify', ids.length > 0 ? { filters: { mode: 'drivers', driverIds: ids.join(',') } } : { filters: { mode: 'drivers' } })
+  }
 
   // полноэкранный раздел: блокируем прокрутку фона, закрытие по Escape
   useEffect(() => {
@@ -420,13 +440,34 @@ export function DirectoriesPanel({ state, onChanged }: { state: StateResponse; o
   const pageSafe = Math.min(page, pageCount)
   const pageRows = flat.slice((pageSafe - 1) * PAGE_SIZE, pageSafe * PAGE_SIZE)
 
+  /** бейдж нейропроверки паспорта: единый справочник — статус виден и здесь */
+  const verifyBadge = (d: Driver) => {
+    const st = d.verifyStatus ?? 'NONE'
+    if (st === 'PASSED') return <DotWord dot="bg-emerald-500">проверен</DotWord>
+    if (st === 'FAILED') return <DotWord dot="bg-red-500" tone="danger">не прошёл</DotWord>
+    return <DotWord dot="bg-amber-500" tone="warning">не проверен</DotWord>
+  }
+
   const driverRow = (d: Driver) => (
     <TableRow key={d.id} className={rowTint([expiryInfo(d.licenseUntil).state])}>
+      <TableCell>
+        <Checkbox
+          checked={verifySel.has(d.id)}
+          onCheckedChange={(v) => setVerifySel((prev) => {
+            const next = new Set(prev)
+            if (v === true) next.add(d.id)
+            else next.delete(d.id)
+            return next
+          })}
+          aria-label={`Отметить для нейропроверки: ${d.fullName}`}
+        />
+      </TableCell>
       <TableCell className="font-medium text-slate-800">{d.fullName}</TableCell>
       <TableCell className="whitespace-nowrap font-mono text-xs text-slate-600">{d.phone}</TableCell>
       <TableCell className="whitespace-nowrap text-slate-600">{d.birthDate || '—'}</TableCell>
       <TableCell className="whitespace-nowrap font-mono text-xs text-slate-600">{d.passport || '—'}</TableCell>
       <TableCell><ExpiryBadge date={d.licenseUntil} /></TableCell>
+      <TableCell>{verifyBadge(d)}</TableCell>
       <TableCell>
         {busyDriverIds.has(d.id) ? <DotWord dot="bg-blue-500">в рейсе</DotWord>
           : d.status === 'active' ? <DotWord dot="bg-emerald-500">готов к работе</DotWord>
@@ -734,6 +775,19 @@ export function DirectoriesPanel({ state, onChanged }: { state: StateResponse; o
                 <h2 className="text-base font-bold text-slate-900">{SECTION_TITLES[open]}</h2>
                 <Badge variant="outline" className="border-slate-300 bg-slate-50 text-slate-600">{total}</Badge>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
+                  {/* нейропроверка паспортов отмеченных водителей: загрузить запись можно
+                      и без проверки, но окончательно выбрать водителя в рейс — нельзя.
+                      Переход в «Проверка документов» → «Водители» с предвыбором */}
+                  {open === 'drivers' && onNavigate && (
+                    <Button
+                      size="sm" variant="outline" className="h-9 gap-1.5"
+                      onClick={goVerify}
+                      aria-label={verifySel.size > 0 ? `Проверить паспорт: отмечено ${verifySel.size}` : 'Перейти к нейропроверке водителей'}
+                    >
+                      <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden />
+                      На проверку{verifySel.size > 0 ? ` (${verifySel.size})` : ''}
+                    </Button>
+                  )}
                   {/* загрузка и выгрузка этого справочника парка: свой шаблон на
                       каждую сущность (Task: загрузка/выгрузка). Загрузка — по праву
                       own:directory, выгрузка — по праву раздела */}
@@ -767,11 +821,25 @@ export function DirectoriesPanel({ state, onChanged }: { state: StateResponse; o
                     <>
                       <TableHeader>
                         <TableRow className="bg-slate-50">
+                          <TableHead className="w-10">
+                            <Checkbox
+                              checked={pageRows.length > 0 && pageRows.every((d) => verifySel.has(d.id)) ? true : pageRows.some((d) => verifySel.has(d.id)) ? 'indeterminate' : false}
+                              onCheckedChange={(v) => setVerifySel((prev) => {
+                                const next = new Set(prev)
+                                const ids = pageRows.map((d) => (d as Driver).id)
+                                if (v === true) ids.forEach((id) => next.add(id))
+                                else ids.forEach((id) => next.delete(id))
+                                return next
+                              })}
+                              aria-label="Выбрать всех водителей на странице"
+                            />
+                          </TableHead>
                           <TableHead>ФИО</TableHead>
                           <TableHead>Телефон</TableHead>
                           <TableHead>Дата рождения</TableHead>
                           <TableHead>Паспорт</TableHead>
                           <TableHead>ВУ до</TableHead>
+                          <TableHead>Нейропроверка</TableHead>
                           <TableHead>Статус</TableHead>
                           <TableHead>Добавлен</TableHead>
                           <TableHead className="w-10"><span className="sr-only">Изменить</span></TableHead>
@@ -780,7 +848,7 @@ export function DirectoriesPanel({ state, onChanged }: { state: StateResponse; o
                       <TableBody>
                         {pageRows.map((d) => driverRow(d as Driver))}
                         {flat.length === 0 && (
-                          <TableRow><TableCell colSpan={8} className="py-6 text-center text-slate-400">Записей по фильтрам не найдено</TableCell></TableRow>
+                          <TableRow><TableCell colSpan={10} className="py-6 text-center text-slate-400">Записей по фильтрам не найдено</TableCell></TableRow>
                         )}
                       </TableBody>
                     </>

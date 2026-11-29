@@ -9,6 +9,7 @@ import { diadocEnabled } from '@/lib/diadoc/config'
 import {
   applyCrew, finalizeExpired, inTx, loadRequestFor, losingBidders, lostNotice, minActiveBid, money, parseRuDate, TRUCK_TYPES, validateCrew,
 } from '@/lib/requests'
+import { verifyDriverByRequestDocs } from '@/lib/driver-verify'
 import { allowedFor, permDenied, type PermKey } from '@/lib/permissions'
 import { scopeAllows } from '@/lib/transport-scope'
 
@@ -323,6 +324,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             : 'OWNED'
           const crew = await validateCrew(tx, r, { driverId: body.driverId, truckId: body.truckId, trailerId: body.trailerId })
           if (typeof crew === 'string') return fail(crew)
+          // нейропроверка водителя (единый справочник): окончательно утвердить экипаж
+          // без проверки паспорта нейросетью нельзя (черновое указание — можно) —
+          // экран «Проверка документов» → «Водители»
+          if (action === 'approve-crew' && crew.driver.verifyStatus !== 'PASSED') {
+            return fail(`Водитель ${crew.driver.fullName} не прошёл нейропроверку паспорта — проверьте его в разделе «Проверка документов» → «Водители» и повторите`)
+          }
           await applyCrew(tx, r, crew)
           await tx.request.update({ where: { id }, data: { executorRole, transportOwnership } })
           const who = `${crew.driver.fullName}, ${crew.truck.brand} (${crew.truck.plate}) + ${crew.trailer.plate}`
@@ -348,6 +355,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         // ------- логист: сверка -------
         case 'confirm': {
           if (r.status !== 'AT_LOGIST') fail('Подтвердить можно заявку в статусе «У логиста»')
+          // нейропроверка водителя (единый справочник): сверка паспорта заявки считается
+          // проверкой водителя (нейросеть уже прочитала паспорт и сверила со справочником);
+          // без проверенного паспорта ни в заявке, ни в справочнике — подтвердить нельзя
+          if (r.driverId) {
+            const drv = await tx.driver.findUnique({ where: { id: r.driverId }, select: { id: true, fullName: true, verifyStatus: true } })
+            if (drv && drv.verifyStatus !== 'PASSED') {
+              const byRequest = await verifyDriverByRequestDocs(tx, id, drv.id, { login: auth.login, name: auth.name, role: auth.role })
+              if (!byRequest) {
+                return fail(`Водитель ${drv.fullName} не прошёл нейропроверку паспорта — проверьте его в разделе «Проверка документов» → «Водители» и повторите`)
+              }
+            }
+          }
           // ЭДО (Task 76): рейс подтвердился — транспортная накладная доступна к подписанию
           // в разделе «Подписать ЭДО» (скан и реквизиты добираются там же, при чтении)
           const tripSeq = r.number.replace(/^Z-/, '')

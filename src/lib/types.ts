@@ -33,7 +33,66 @@ export interface DriverDTO {
   ownerName: string
   /** договор-основание (для аренды/лизинга) */
   leaseContract: string
+  /** нейропроверка паспорта: NONE — не проверен, PASSED — проверен, FAILED — не прошёл */
+  verifyStatus: 'NONE' | 'PASSED' | 'FAILED'
+  verifiedAt: string | null
   createdAt: string
+}
+
+// ——— нейропроверка паспортов водителей («Проверка документов» → «Водители») ———
+
+/** строка сверки паспорта со справочником */
+export interface DriverVerifyRowDTO {
+  label: string
+  /** ожидаемое из справочника; null — сверка не требовалась */
+  expected: string | null
+  /** распознано нейросетью */
+  actual: string
+  kind: 'fio' | 'digits' | 'text'
+  /** итог сверки; null — сравнивать было не с чем */
+  match: boolean | null
+}
+
+/** последняя проверка водителя */
+export interface DriverVerifyCheckDTO {
+  status: 'PASSED' | 'FAILED'
+  message: string | null
+  engine: string | null
+  quality: number | null
+  checkedAt: string
+  checkedBy: string
+  /** manual — экран «Водители», request — сверка паспорта заявки при подтверждении */
+  source: 'manual' | 'request'
+  rows: DriverVerifyRowDTO[]
+  issues: string[]
+}
+
+/** водитель в едином списке нейропроверки (оба контура) */
+export interface DriverVerifyItemDTO {
+  id: string
+  fullName: string
+  phone: string
+  passport: string
+  birthDate: string
+  carrierId: string
+  carrierName: string
+  /** собственный парк АЭМЗ */
+  isOwn: boolean
+  verifyStatus: 'NONE' | 'PASSED' | 'FAILED'
+  verifiedAt: string | null
+  lastCheck: DriverVerifyCheckDTO | null
+}
+
+/** итог пакетной проверки одного водителя */
+export interface DriverVerifyResultItemDTO {
+  driverId: string
+  fullName: string
+  carrierName: string
+  status: 'PASSED' | 'FAILED'
+  message: string
+  engine: string | null
+  quality: number | null
+  rows: DriverVerifyRowDTO[]
 }
 
 export interface TruckDTO {

@@ -36,6 +36,11 @@ model Driver {
   licenseUntil  String? // ВУ действительно до, ДД.ММ.ГГГГ
   status        String   @default("active") // active/vacation/sick/other
   statusComment String?
+  // нейропроверка паспорта (единый справочник платформы): NONE — не проверен,
+  // PASSED — проверен нейросетью, FAILED — не прошёл; без PASSED водителя
+  // нельзя окончательно выбрать в рейс (состав рейса парка проверяет статус)
+  verifyStatus  String   @default("NONE")
+  verifiedAt    DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   @@map("Driver")

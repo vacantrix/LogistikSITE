@@ -608,6 +608,16 @@ export async function changeComposition(
   const trip = await db.trip.findUnique({ where: { id: tripId } })
   if (!trip) throw new Error('Рейс не найден')
   if (!reason?.trim()) throw new Error('Причина обязательна (B8.4)')
+  // нейропроверка водителя (единый справочник): окончательно поставить водителя
+  // в рейс парка без проверки паспорта нейросетью нельзя —
+  // экран «Проверка документов» → «Водители» (Task: единая нейропроверка)
+  if (changes.driverId && changes.driverId !== trip.driverId) {
+    const driver = await db.driver.findUnique({ where: { id: changes.driverId }, select: { fullName: true, verifyStatus: true } })
+    if (!driver) throw new Error('Водитель не найден')
+    if (driver.verifyStatus !== 'PASSED') {
+      throw new Error(`Водитель ${driver.fullName} не прошёл нейропроверку паспорта — проверьте его в разделе «Проверка документов» → «Водители»`)
+    }
+  }
   const now = new Date()
   const old = { driverId: trip.driverId, vehicleId: trip.vehicleId, trailerId: trip.trailerId }
   await db.trip.update({

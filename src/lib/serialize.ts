@@ -190,9 +190,12 @@ export function toDriverDTO(d: Driver): DriverDTO {
     phone: d.phone, birthPlace: d.birthPlace, address: d.address, citizenship: d.citizenship,
     passportIssuedBy: d.passportIssuedBy, passportIssuedDate: d.passportIssuedDate, position: d.position,
     ownershipType: ownership(d.ownershipType), ownerName: d.ownerName, leaseContract: d.leaseContract,
+    verifyStatus: d.verifyStatus === 'PASSED' ? 'PASSED' : d.verifyStatus === 'FAILED' ? 'FAILED' : 'NONE',
+    verifiedAt: d.verifiedAt?.toISOString() ?? null,
     createdAt: d.createdAt.toISOString(),
   }
 }
+
 export function toTruckDTO(t: Truck): TruckDTO {
   return {
     id: t.id, carrierId: t.carrierId, brand: t.brand, plate: t.plate, vin: t.vin, sts: t.sts,

@@ -191,8 +191,14 @@ model Driver {
   ownershipType      String   @default("OWNED")
   ownerName          String   @default("—") // собственник / контрагент (ИП / ООО «Название»)
   leaseContract      String   @default("—") // договор-основание (для аренды/лизинга)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @default(now()) @updatedAt
+  // нейропроверка паспорта (единый справочник): загрузить запись можно без проверки,
+  // но окончательно выбрать водителя в рейс без нейропроверки нельзя —
+  // approve-crew/confirm в привлечённом контуре и состав рейса парка проверяют статус
+  verifyStatus      String    @default("NONE") // NONE — не проверен, PASSED — проверен, FAILED — не прошёл
+  verifiedAt        DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @default(now()) @updatedAt
+  verifications     DriverVerification[]
 }
 
 model Truck {
@@ -265,6 +271,33 @@ model DirectoryPhoto {
   createdAt DateTime @default(now())
 
   @@index([kind, refId])
+}
+
+/**
+ * Нейропроверка паспорта водителя (PaddleOCR): история сверок фото паспорта
+ * с данными справочника. Последняя проверка задаёт Driver.verifyStatus.
+ * Проверки выполняются на экране «Проверка документов» → «Водители» (выбор
+ * водителей галочками, загрузка фото, сверка) и автоматически при подтверждении
+ * заявки (сверка паспорта заявки = нейропроверка водителя).
+ */
+model DriverVerification {
+  id         String   @id @default(cuid())
+  driverId   String
+  driver     Driver   @relation(fields: [driverId], references: [id])
+  fileName   String   @default("")
+  status     String // PASSED | FAILED
+  engine     String? // движок распознавания (paddle-ocr…)
+  quality    Float? // качество фото 0..100
+  fields     String? // JSON: распознанные поля паспорта
+  confidence String? // JSON: уверенность по полям 0..1
+  issues     String? // JSON: список проблем распознавания
+  rows       String? // JSON: сверка со справочником [{label, expected, actual, kind, match}]
+  message    String? // человекочитаемый итог проверки
+  source     String   @default("manual") // manual — экран проверки, request — сверка заявки
+  checkedBy  String // кто выполнил проверку (имя из сессии)
+  checkedAt  DateTime @default(now())
+
+  @@index([driverId, checkedAt])
 }
 
 // ============ Directory: cargos (единый справочник грузов) ============
