@@ -66,7 +66,7 @@ export const TYPE_LABEL: Record<string, string> = {
   // документы и рейсы
   DOCS_VERIFIED: 'Проверка документов', OCR_FAILED: 'Сбой распознавания',
   TRIP_CONFIRMED: 'Сверка подтверждена', DOCS_RETURNED: 'Возврат на доработку',
-  TRIP_CLOSED: 'Рейс закрыт', ETRN_1C: 'Накладная получена',
+  TRIP_CLOSED: 'Рейс закрыт',
   EDO_PACK_CREATED: 'Комплект документов', EDO_SIGNED: 'Документ подписан',
   DIADOC_SENT: 'Накладная отправлена', DIADOC_STATUS: 'Статус накладной', DIADOC_ERROR: 'Ошибка накладной',
   // контакты и сделки
@@ -92,7 +92,7 @@ export const TYPE_LABEL: Record<string, string> = {
   NN_TEMPLATE_SAVED: 'Шаблон распознавания', NN_TEMPLATE_DELETED: 'Шаблон удалён',
   FILE_SAVED: 'Файл сохранён', FILE_DOWNLOADED: 'Файл скачан',
   DOC_CHECKED: 'Проверка документа', REPORT_EXPORTED: 'Выгрузка отчёта',
-  NOTIFICATIONS_READ: 'Уведомления прочитаны', '1C_PING': 'Проверка связи 1С', '1C_PING_DENIED': 'Проверка 1С отклонена',
+  NOTIFICATIONS_READ: 'Уведомления прочитаны',
   DRIVER_APP_CHANGED: 'Приложение водителя',
   AI_LIST_CLEARED: 'Список ИИ очищен',
   REQUESTS_BULK_ASSIGNED_DENIED: 'Массовое назначение отклонено',
@@ -103,7 +103,7 @@ export const TYPE_LABEL: Record<string, string> = {
 
 /** Объекты диспетчерской (собственный транспорт) — коды из аудита контура */
 const KONTUR_OBJECTS: Record<string, string> = {
-  order: 'Заявка 1С', leg: 'Рейс', trip: 'Рейс', status_event: 'Статус рейса',
+  order: 'Заявка', leg: 'Рейс', trip: 'Рейс', status_event: 'Статус рейса',
   driver: 'Водитель', vehicle: 'Тягач', trailer: 'Прицеп',
   plan_entry: 'Событие плана', ati_deal: 'Сделка ATI.SU', call_task: 'Задание звонка',
   vehicle_binding: 'Привязка состава', file: 'Файл',

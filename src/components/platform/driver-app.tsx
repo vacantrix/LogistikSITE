@@ -25,7 +25,6 @@ type DriverStatus = {
   activeTrips?: number
   events?: number
   journalSeq?: number
-  pendingOutbox?: number
   position?: {
     lat: number
     lon: number
@@ -229,7 +228,6 @@ export function DriverAppTab({ liveTick = 0 }: { liveTick?: number }) {
             <Row label="Водитель" value={status?.driverId ? `${status.driverId.slice(0, 8)}…` : '—'} />
             <Row label="Рейсы" value={status ? `${status.activeTrips ?? 0} активн. / ${status.trips ?? 0} всего` : '—'} />
             <Row label="Журнал" value={status ? `seq ${status.journalSeq ?? 0}` : '—'} />
-            <Row label="Очередь outbox" value={status ? `${status.pendingOutbox ?? 0}` : '—'} />
             <Row
               label="GPS"
               value={status?.position

@@ -15,7 +15,7 @@
  * Общее у видов: один поиск (водитель/госномер/маршрут), общие фильтры-чипы
  * и одна лента KPI-плиток (7 плиток вместо прежних 16) — клик по плитке
  * фильтрует текущий вид, а «Недоступны»/«Просрочено» сами переключают вид.
- * Одна общая колонка «Ждёт планирования»: заказы 1С + сделки ATI.SU + грузы
+ * Одна общая колонка «Ждёт планирования»: заказы + сделки ATI.SU + грузы
  * в плане + обратки. Вид запоминается в браузере (localStorage).
  *
  * СИСТЕМА ПРОСРОЧКИ (вид «График»): событие, чей срок прошёл, а факт не закрыт,
@@ -92,7 +92,7 @@ function manualEntryOverdue(p: { date: string; time?: string | null; closedAt?: 
 
 // ——— раскраска полос графика ———
 
-type SegKind = 'deadhead' | 'load' | 'run1c' | 'runAti' | 'unload' | 'base'
+type SegKind = 'deadhead' | 'load' | 'runOrder' | 'runAti' | 'unload' | 'base'
 
 /** Состояние события: впереди/сейчас · прошло и закрыто (серое) · просрочка (красный пульс) */
 export type SegState = 'active' | 'done' | 'overdue'
@@ -117,7 +117,7 @@ function segCls(kind: SegKind, state: SegState): string {
       return 'h-6 min-w-[12px] rounded-[5px] bg-blue-500 shadow-sm'
     case 'unload':
       return 'h-6 min-w-[12px] rounded-[5px] bg-amber-500 shadow-sm'
-    case 'run1c':
+    case 'runOrder':
       return 'h-5 rounded-full bg-emerald-500'
     case 'runAti':
       return 'h-5 rounded-full bg-violet-500'
@@ -331,7 +331,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
   }), [busy, free, off, state.drivers.length])
 
   // ——— недельная готовность: сколько составов вернётся по дням ———
-  // плюс плановые погрузки по дням (заказы 1С + грузы ATI.SU) — фиолетовой полосой
+  // плюс плановые погрузки по дням (заказы + грузы ATI.SU) — фиолетовой полосой
   const week = useMemo<WeekDay[]>(() => {
     const start = new Date(nowTick); start.setHours(0, 0, 0, 0)
     const days = Array.from({ length: 7 }, (_, i) => {
@@ -434,7 +434,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
     }
   }
 
-  // ——— общая колонка «Ждёт планирования»: сделки ATI.SU + заказы 1С + грузы в плане + обратки ———
+  // ——— общая колонка «Ждёт планирования»: сделки ATI.SU + заказы + грузы в плане + обратки ———
   const waitingColumn = (
     <div className="space-y-4">
       <Card className="rounded-xl border-slate-200 shadow-sm">
@@ -448,7 +448,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
             )}
             <InfoTip label="Что здесь">
               Согласованные на бирже грузы ATI.SU «в силе» (кнопка «В план» назначает состав —
-              общий подбор с «Заказами»), заказы 1С в статусе «к планированию» и грузы,
+              общий подбор с «Заказами»), заказы в статусе «к планированию» и грузы,
               уже назначенные составом («в плане» — кнопка «Снять» освободит состав).
               Предварительные сделки ждут обмена документами. Назначенный груз занимает
               состав на доске «Сейчас» и появляется полосой в графике. Их же видно
@@ -559,7 +559,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
           )}
           {plan.newOrders > 0 && (
             <p className="text-[11px] text-slate-500">
-              Новых заказов из 1С: {plan.newOrders} — сначала проверьте их в «Заказах».
+              Новых заказов: {plan.newOrders} — сначала проверьте их в «Заказах».
             </p>
           )}
         </CardContent>
@@ -662,7 +662,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
         <KpiTile value={overdueTotal} label="Просрочено" dot="bg-red-500" hint="События, чей срок прошёл, а факт не закрыт: погрузки/выгрузки рейсов, планы логиста, грузы без состава. В графике пульсируют красным"
           active={!showNow && chip === 'overdue'}
           onClick={() => { if (showNow) switchView('gantt'); setChip('overdue') }} />
-        <KpiTile value={waitingCount} label="Ждут планирования" dot="bg-violet-500" hint="Согласованные грузы ATI.SU без состава и заказы 1С «к планированию» — колонка «Ждёт планирования»" />
+        <KpiTile value={waitingCount} label="Ждут планирования" dot="bg-violet-500" hint="Согласованные грузы ATI.SU без состава и заказы «к планированию» — колонка «Ждёт планирования»" />
         <KpiTile value={repairCount} label="Ремонт" dot="bg-red-500" hint="Тягачи и прицепы с флагом ремонта в «Справочниках» — в назначение не попадают, пока флаг не снят"
           onClick={canOccupy ? () => { if (!showNow) switchView('now') } : undefined} />
       </div>
@@ -913,13 +913,13 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
           : e.kind === 'unload' ? 'unload'
           : e.kind === 'base_return' ? 'base'
           : e.kind === 'deadhead' ? 'deadhead'
-          : e.source === 'ati' ? 'runAti' : 'run1c'
+          : e.source === 'ati' ? 'runAti' : 'runOrder'
         const state: SegState = e.overdue ? 'overdue' : e.done ? 'done' : 'active'
         const wPx = ((end - start) / winMs) * laneW
         // подпись внутри полосы — только если точно влезает, без обрезки;
         // для узких полос хода — короткая форма «→ Город»
         let text = ''
-        if (kind === 'run1c' || kind === 'runAti') {
+        if (kind === 'runOrder' || kind === 'runAti') {
           if (wPx >= estPx(e.label)) text = e.label
           else {
             const short = `→ ${e.label.split(' → ')[1] ?? ''}`
@@ -1006,7 +1006,7 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
         overdue,
         tip: overdue
           ? `ПРОСРОЧКА: плановая погрузка заказа прошла, состав не назначен · ${w.order.loadPoint.split(',')[0]} → ${w.order.unloadPoint.split(',')[0]} — клик откроет заказ в «Заказах»`
-          : `Заказ 1С «к планированию» · ${w.order.loadPoint.split(',')[0]} → ${w.order.unloadPoint.split(',')[0]} — клик откроет заказ в «Заказах»`,
+          : `Заказ «к планированию» · ${w.order.loadPoint.split(',')[0]} → ${w.order.unloadPoint.split(',')[0]} — клик откроет заказ в «Заказах»`,
         cls: overdue ? 'border-red-400 bg-red-200 anim-overdue' : 'border-slate-400 bg-slate-100',
         labelCls: overdue ? 'text-red-700' : 'text-slate-600',
         onClick: () => onFindOrder(w.order.number),
@@ -1143,7 +1143,7 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
               </span>
             )}
             {/* данные прежних плиток «сегодня»: погрузки, выгрузки, возвраты на базу */}
-            <Pill className="bg-blue-50 text-blue-700" title="Плановые погрузки сегодня — заказы 1С, грузы ATI.SU и ручной план">
+            <Pill className="bg-blue-50 text-blue-700" title="Плановые погрузки сегодня — заказы, грузы ATI.SU и ручной план">
               погрузок сегодня: {s.loadsToday}
             </Pill>
             <Pill className="bg-amber-50 text-amber-700" title="Плановые выгрузки сегодня по всем рейсам">
@@ -1155,7 +1155,7 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
             {/* Легенда: форма блока кодирует тип операции, цвет — состояние */}
             <span className="ml-auto hidden flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-medium text-slate-500 xl:flex">
               <span className="inline-flex items-center gap-1"><span className="h-3 w-2.5 rounded-[3px] bg-blue-500" aria-hidden />погрузка</span>
-              <span className="inline-flex items-center gap-1"><span className="h-2 w-4 rounded-full bg-emerald-500" aria-hidden />ход · 1С</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2 w-4 rounded-full bg-emerald-500" aria-hidden />ход</span>
               <span className="inline-flex items-center gap-1"><span className="h-2 w-4 rounded-full bg-violet-500" aria-hidden />ход · ATI.SU</span>
               <span className="inline-flex items-center gap-1"><span className="h-3 w-2.5 rounded-[3px] bg-amber-500" aria-hidden />выгрузка</span>
               <span className="inline-flex items-center gap-1"><span className="h-2 w-4 rounded-full bg-teal-600" aria-hidden />на базу</span>
@@ -1470,7 +1470,7 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
       </Card>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        {/* Общая колонка «Ждёт планирования» (сделки ATI.SU + заказы 1С + в плане + обратки) */}
+        {/* Общая колонка «Ждёт планирования» (сделки ATI.SU + заказы + в плане + обратки) */}
         <div className="xl:col-span-2">{waitingColumn}</div>
 
         {/* Правая колонка: ручной план логиста */}

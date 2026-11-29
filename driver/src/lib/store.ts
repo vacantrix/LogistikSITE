@@ -22,7 +22,7 @@ import type {
   TripSnapshot,
 } from '@/lib/protocol'
 import { START_F, routeLengthM } from '@/lib/demo/route-data'
-import { DEMO_HISTORY, DEMO_ORDERS, PRETRIP_STEPS, type HistoryEntry, type Order1C } from '@/lib/demo/orders-data'
+import { DEMO_HISTORY, DEMO_ORDERS, PRETRIP_STEPS, type HistoryEntry, type DriverOrder } from '@/lib/demo/orders-data'
 import { fetchRouteForOrder, routeFromCoords, type RealRoute } from '@/lib/demo/real-route'
 
 /** Реальная длина дорожной ломаной, м (63 км А-146) — для пересчёта f. */
@@ -32,13 +32,13 @@ export type View = 'orders' | 'history' | 'map' | 'trip' | 'marks' | 'chat' | 's
 export type ConnectionState = 'online' | 'syncing' | 'offline'
 
 /**
- * Воркфлоу заявки (поток 1С → диспетчерская → водитель):
+ * Воркфлоу заявки (платформа → диспетчерская → водитель):
  *   idle — заявка получена, водитель ещё не принял;
  *   routing — заявку приняли, строим маршрут (OSRM по дорогам OSM);
  *   route_ready — маршрут построен, можно переходить к фотофиксации;
  *   prep — предрейсовые фото (ТС × 3, документы заявки, ВУ, паспорт);
  *   in_progress — «Начать маршрут» нажата, рейс идёт (открываются все доступы);
- *   completed — рейс завершён, заявка в «Истории», ждём новую из 1С.
+ *   completed — рейс завершён, заявка в «Истории», ждём новый заказ.
  */
 export type OrderStage = 'idle' | 'routing' | 'route_ready' | 'prep' | 'in_progress' | 'completed'
 
@@ -101,8 +101,8 @@ interface AzmzState {
   traffic: TrafficSnapshot | null
   trafficSince: number
 
-  /** Заявки из 1С (демо-сид + refresh с /api/1c/orders). */
-  orders: Order1C[]
+  /** Заказы из платформы (демо-сид + refresh с /api/orders). */
+  orders: DriverOrder[]
   /** Номер активной заявки (взятой водителем). */
   activeOrderNumber: string | null
   /** Стадия воркфлоу заявки. */
@@ -153,15 +153,15 @@ interface AzmzState {
   setSimRunning: (on: boolean) => void
   advanceSim: (dtSec: number) => void
 
-  /** Воркфлоу заявки из 1С. */
-  setOrders: (orders: Order1C[]) => void
+  /** Воркфлоу заказа из платформы. */
+  setOrders: (orders: DriverOrder[]) => void
   acceptOrder: (number: string) => void
   beginPretrip: () => void
   completePretripStep: (stepId: string, photo?: string) => void
   startRoute: () => void
   /** Повторный запрос маршрута (если в прошлый раз был фолбэк). */
   refetchRealRoute: () => void
-  /** Рейс завершён: заявка → «История», ждём новую из 1С. */
+  /** Рейс завершён: заявка → «История», ждём новый заказ. */
   completeActiveTrip: () => void
 
   resetDemo: () => void
@@ -458,8 +458,8 @@ export const useAzmz = create<AzmzState>()(
         }
       },
 
-      // --- воркфлоу заявки из 1С ------------------------------------------------
-      // merge, а не замена: локальный статус «выполнена» главнее демо-сида 1С,
+      // --- воркфлоу заказа из платформы ------------------------------------------------
+      // merge, а не замена: локальный статус «выполнена» главнее демо-сида платформы,
       // иначе после рефреша выполненная заявка вернётся в список назначенных
       setOrders: (incoming) => {
         const activeNumber = get().activeOrderNumber
@@ -625,15 +625,15 @@ export const useAzmz = create<AzmzState>()(
           view: 'orders',
         })
         get().showToast('Рейс завершён — заявка сохранена в «Истории»')
-        // обратный канал в 1С: рейс закрыт (в проде — статус заявки «Выполнен»)
-        void fetch('/api/1c/orders', {
+        // обратный канал на платформу: рейс закрыт (статус заказа «Выполнен»)
+        void fetch('/api/orders', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ orderId: o.number, action: 'COMPLETE_TRIP' }),
         }).catch(() => {
-          /* тестовый режим: ответ 1С не блокирует водительский флоу */
+          /* тестовый режим: ответ платформы не блокирует водительский флоу */
         })
-        // имитация потока 1С: через 7 с диспетчерская назначает следующую заявку
+        // имитация потока заказов: через 7 с диспетчерская назначает следующую заявку
         window.setTimeout(() => {
           const st = get()
           if (st.activeOrderNumber || st.orderStage !== 'completed') return
@@ -644,15 +644,15 @@ export const useAzmz = create<AzmzState>()(
               x.number === next.number ? { ...x, status: 'ASSIGNED' as const, assignedBy: 'Диспетчер Е. Крылова' } : x,
             ),
           })
-          // и фиксируем назначение в демо-1С, чтобы рефреш не сбросил статус
-          void fetch('/api/1c/orders', {
+          // и фиксируем назначение на платформе, чтобы рефреш не сбросил статус
+          void fetch('/api/orders', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ orderId: next.number, action: 'ASSIGN' }),
           }).catch(() => {
             /* тестовый режим */
           })
-          get().showToast(`Из 1С: назначена заявка ${next.number} — откройте «Главную»`)
+          get().showToast(`Назначен заказ ${next.number} — откройте «Главную»`)
         }, 7_000)
       },
 
@@ -712,7 +712,7 @@ export const useAzmz = create<AzmzState>()(
 )
 
 /** Отпечаток офисного маршрута заявки: меняется — перестраиваем линию. */
-function routeSignature(o?: Order1C): string {
+function routeSignature(o?: DriverOrder): string {
   if (!o) return ''
   const first = o.routeCoords?.[0]
   const last = o.routeCoords?.[o.routeCoords.length - 1]

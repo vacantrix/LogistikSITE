@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CalendarDays, FilePen, Pencil, Plus, Send, Trash2, Truck } from 'lucide-react'
 import {
-  EmptyState, ErrorBlock, InfoTip, LoadingBlock, ModeBadge, NoticeLine, OneCMark, Pill, SectionHeader, StatusDot, type TabProps,
+  EmptyState, ErrorBlock, InfoTip, LoadingBlock, ModeBadge, NoticeLine, Pill, SectionHeader, StatusDot, type TabProps,
 } from '@/components/platform/common'
 import { useCan } from '@/components/platform/perms'
 import { RoutePointsInline } from '@/components/platform/route-dialog'
@@ -185,16 +185,6 @@ export default function DraftsTab({ onNavigate, liveTick, navFilters }: TabProps
                   <CardContent className="space-y-3 p-4">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-slate-900">{r.number}</span>
-                      {/* заявка пришла из 1С через интеграцию (Task: onec-stub-install) */}
-                      {r.onecRef && (
-                        <Pill
-                          className="max-w-[240px] border border-slate-200 bg-slate-50 text-slate-600"
-                          title={`Заявка из 1С, документ: ${r.onecRef}`}
-                        >
-                          <OneCMark className="h-3 w-3 text-[7px]" />
-                          <span className="truncate">из 1С</span>
-                        </Pill>
-                      )}
                       {origin.unanswered ? (
                         <StatusDot dot="bg-amber-500" tone="warning">Торги без ставок</StatusDot>
                       ) : (

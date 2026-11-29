@@ -3,9 +3,6 @@ export const CONSTANTS = {
   CLOCK_SKEW_FLAG_MIN: 60, // порог флага clock_skew, минут
   CLOCK_SKEW_ALERT_COUNT: 3, // событий с clock_skew для systematic_skew
   CLOCK_SKEW_WINDOW_HOURS: 24,
-  OUTBOX_STALE_HOURS: 24, // без ack -> stale
-  OUTBOX_FAILED_HOURS: 72, // stale -> failed_delivery (не удаляется)
-  OUTBOX_ACKED_RETENTION_DAYS: 30,
   LEGACY_ALERT_COUNT: 5, // legacy-событий от устройства за окно -> алерт + upgrade_required
   LEGACY_WINDOW_HOURS: 24,
   ACK_SLA_MIN: 30, // эскалация неподтверждённого назначения
@@ -185,11 +182,11 @@ export const MONITOR_KPIS: {
   { id: 'on_map', label: 'на карте', statuses: ['on_map'], tone: 'emerald' }, // особая группа: виден на карте
 ]
 
-// —— Статусы заказа 1С (раздел «Заказы»): единый словарь контура ——
+// —— Статусы заказа (раздел «Заказы»): единый словарь контура ——
 // В БД хранится стадия new/ready_to_plan/planned; «planned» уточняется
 // по состоянию рейса (in_trip/done) — так реестр показывает честный жизненный цикл.
-// Бракованные документы 1С отклоняются при приёме (не сохраняются), поэтому
-// отдельной ветки ошибочных заказов в контуре нет.
+// Заказы попадают в контур загрузкой файла (шаблон Excel): бракованные строки
+// отклоняются при загрузке с причиной и в базу не попадают.
 // Цвета согласованы со словарём привлечённого транспорта (src/lib/status.ts):
 // sky — новое, violet — в работе, blue — у логиста, emerald — в рейсе/успех.
 export type OrderDisplayStatus = 'new' | 'ready_to_plan' | 'planned' | 'in_trip' | 'done'

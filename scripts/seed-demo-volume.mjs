@@ -3,7 +3,7 @@
  *
  * Детерминированно добавляет рейсы, заявки, черновики, ставки, документы,
  * события, уведомления, обращения и экипажи. Скрипт идемпотентен: повторный
- * запуск ничего не дублирует (маркер — onecRef «demo-vol-*»).
+ * запуск ничего не дублирует (маркер — номер заявки «VOL-*»).
  *
  * Запуск: node --env-file=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/seed-demo-volume.mjs
  */
@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 
 const prisma = new PrismaClient()
 
-const MARK = 'demo-vol-'
+const MARK = 'VOL-'
 const START_NUMBER = 1100
 const DAY = 86_400_000
 /** 1 сентября 2026, 09:00 МСК */
@@ -94,7 +94,7 @@ async function chunks(model, rows, size) {
 }
 
 async function main() {
-  const seeded = await prisma.request.findFirst({ where: { onecRef: { startsWith: MARK } }, select: { id: true } })
+  const seeded = await prisma.request.findFirst({ where: { number: { startsWith: MARK } }, select: { id: true } })
   if (seeded) {
     console.log('Демо-данные уже добавлены — пропускаем.')
     return
@@ -232,7 +232,7 @@ async function main() {
       const loadDate = ruDate(loadAt)
 
       requestRows.push({
-        id, number: `Z-${number}`, onecRef: `${MARK}${number}`,
+        id, number: `${MARK}${number}`,
         fromPoint,
         toPoint: fromPoint === 'Абинск'
           ? `${city}${r() < 0.4 ? `, ${pick(r, ['ул. Заводская, д. 12', 'ул. Промышленная, д. 4', 'Портовая ул. 1', 'ш. Московское, 15'])}` : ''}`
@@ -264,7 +264,7 @@ async function main() {
         createdAt, updatedAt: loadAt,
       })
 
-      requestMeta.push({ id, number: `Z-${number}`, status: part.status, createdAt, loadAt, carrier, driver, truck, trailer, city, tonnage, startRate, bestRate, km })
+      requestMeta.push({ id, number: `${MARK}${number}`, status: part.status, createdAt, loadAt, carrier, driver, truck, trailer, city, tonnage, startRate, bestRate, km })
 
       /* ——— ставки ——— */
       if (part.status !== 'DRAFT' && part.status !== 'DELETED') {
@@ -316,13 +316,13 @@ async function main() {
 
       /* ——— события ——— */
       const ev = (type, message, at) => eventSpecs.push({ id: randomUUID(), requestId: id, carrierId: isWinnerStatus ? carrier.id : null, type, message, createdAt: at })
-      ev('REQUEST_CREATED', `Заявка №Z-${number} создана: ${fromPoint} → ${city}, ${cargoName}, ${tonnage} т`, createdAt)
-      if (part.status !== 'DRAFT') ev('REQUEST_CREATED', `Заявка №Z-${number} опубликована на площадке, стартовая ставка ${nf.format(startRate)} ₽/т`, new Date(createdAt.getTime() + 3_600_000))
-      if (isWinnerStatus && bestRate != null) ev('BID_PLACED', `${carrier.name}: ставка ${nf.format(bestRate)} ₽/т — лучшая по заявке №Z-${number}`, new Date(createdAt.getTime() + 28 * 3_600_000))
+      ev('REQUEST_CREATED', `Заявка №${MARK}${number} создана: ${fromPoint} → ${city}, ${cargoName}, ${tonnage} т`, createdAt)
+      if (part.status !== 'DRAFT') ev('REQUEST_CREATED', `Заявка №${MARK}${number} опубликована на площадке, стартовая ставка ${nf.format(startRate)} ₽/т`, new Date(createdAt.getTime() + 3_600_000))
+      if (isWinnerStatus && bestRate != null) ev('BID_PLACED', `${carrier.name}: ставка ${nf.format(bestRate)} ₽/т — лучшая по заявке №${MARK}${number}`, new Date(createdAt.getTime() + 28 * 3_600_000))
       if (isWinnerStatus) ev('CREW_ASSIGNED', `Экипаж назначен: ${driver?.fullName ?? 'водитель'}, ${truck ? `${truck.brand} · ${truck.plate}` : 'ТС'}`, new Date(createdAt.getTime() + 40 * 3_600_000))
-      if (['AT_LOGIST', 'CONFIRMED', 'CLOSED'].includes(part.status)) ev('DOCS_VERIFIED', `Документы по заявке №Z-${number} проверены, пакет принят`, new Date(createdAt.getTime() + 52 * 3_600_000))
-      if (part.status === 'CONFIRMED' || part.status === 'CLOSED') ev('TRIP_CONFIRMED', `Рейс №Z-${number} подтверждён, пропуск оформлен`, new Date(loadAt.getTime() - 12 * 3_600_000))
-      if (part.status === 'CLOSED') ev('TRIP_CLOSED', `Рейс №Z-${number} закрыт, документы приняты бухгалтерией`, new Date(loadAt.getTime() + 30 * 3_600_000))
+      if (['AT_LOGIST', 'CONFIRMED', 'CLOSED'].includes(part.status)) ev('DOCS_VERIFIED', `Документы по заявке №${MARK}${number} проверены, пакет принят`, new Date(createdAt.getTime() + 52 * 3_600_000))
+      if (part.status === 'CONFIRMED' || part.status === 'CLOSED') ev('TRIP_CONFIRMED', `Рейс №${MARK}${number} подтверждён, пропуск оформлен`, new Date(loadAt.getTime() - 12 * 3_600_000))
+      if (part.status === 'CLOSED') ev('TRIP_CLOSED', `Рейс №${MARK}${number} закрыт, документы приняты бухгалтерией`, new Date(loadAt.getTime() + 30 * 3_600_000))
 
       number++
     }

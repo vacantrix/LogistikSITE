@@ -7,7 +7,7 @@
  * (канал 2 — снимок пометок по bbox маршрута). Индикатор связи — три состояния:
  * зелёный «На связи», оранжевый «Отправка: N», красный «Офлайн. В очереди: N».
  *
- * Заявки из 1С (GET /api/1c/orders) тянем тем же циклом раз в 5 с: назначение
+ * Заказы из платформы (GET /api/orders) тянем тем же циклом раз в 5 с: назначение
  * диспетчера должно появляться «по ходу», без перезапуска приложения.
  * Запрос выполняется и в демо-офлайн-режиме: входящие заявки не зависят от
  * очереди исходящих операций, а при реальном отсутствии сети fetch просто
@@ -26,7 +26,7 @@ import type {
   PushResponse,
   TrafficSnapshot,
 } from './protocol'
-import type { Order1C } from './demo/orders-data'
+import type { DriverOrder } from './demo/orders-data'
 
 /**
  * Резервный polling. Основной канал входящих — длинный запрос /sync/wait:
@@ -211,22 +211,22 @@ async function doPosition(): Promise<void> {
   }
 }
 
-/** Заявки из «1С»: поллинг каждые 5 с, новые назначения — тост водителю. */
+/** Заказы из платформы: поллинг каждые 5 с, новые назначения — тост водителю. */
 async function doOrders(): Promise<void> {
   try {
-    const res = await fetch('/api/1c/orders', {
+    const res = await fetch('/api/orders', {
       cache: 'no-store',
       headers: { 'X-Driver-Id': DRIVER_ID },
     })
     if (!res.ok) return
-    const d = (await res.json()) as { orders?: Order1C[] }
+    const d = (await res.json()) as { orders?: DriverOrder[] }
     if (!d.orders?.length) return
     const st = useAzmz.getState()
     const known = new Set(st.orders.map((o) => o.number))
     const fresh = d.orders.find((o) => o.status === 'ASSIGNED' && !known.has(o.number))
     st.setOrders(d.orders)
     if (fresh && !useAzmz.getState().activeOrderNumber) {
-      useAzmz.getState().showToast(`Из 1С: назначена заявка ${fresh.number} — откройте «Главную»`)
+      useAzmz.getState().showToast(`Назначен заказ ${fresh.number} — откройте «Главную»`)
     }
   } catch {
     // сеть недоступна — останемся на локальных данных, повторим следующим циклом

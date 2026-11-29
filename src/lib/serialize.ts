@@ -56,7 +56,7 @@ export function eventVisibleTo(
   if (e.carrierId) return e.carrierId === me
   if (PUBLIC_EVENT_TYPES.has(e.type)) return true
   if (BID_EVENT_TYPES.has(e.type)) return false // старые записи без carrierId — не раскрываем
-  return winnerId === me // процесс по рейсу (документы, сверка, 1С) — только победителю
+  return winnerId === me // процесс по рейсу (документы, сверка) — только победителю
 }
 
 export function toCargoTypeDTO(c: CargoType & { _count?: { requests: number } }): CargoTypeDTO {
@@ -119,8 +119,6 @@ export function toRequestDTO(r: RequestFull, viewer: Viewer): RequestDTO {
     passPackage: seesTrip ? r.passPackage : false,
     etrnStatus: seesTrip ? r.etrnStatus : 'NONE',
     verifyComment: seesTrip ? r.verifyComment : null,
-    // документ 1С — только персоналу (пометка «из 1С» на черновиках)
-    onecRef: isLogist ? r.onecRef ?? null : null,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
     savings,

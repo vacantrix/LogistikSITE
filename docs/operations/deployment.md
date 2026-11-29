@@ -25,7 +25,7 @@ bun install
 
 # секреты
 Copy-Item .env.example .env.local
-notepad .env.local      # DATABASE_URL, AUTH_SECRET, ONEC_API_KEY, OCR_*, DIADOC_*
+notepad .env.local      # DATABASE_URL, AUTH_SECRET, OCR_*, DIADOC_*
 
 # база и учётные записи
 npm run db:push

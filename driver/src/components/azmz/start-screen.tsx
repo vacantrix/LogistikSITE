@@ -32,14 +32,14 @@ import { timeAgo } from '@/lib/format'
 const fmtDT = (iso: string) =>
   new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-/** POST в 1С (обратный канал статусов). Демо: журнал в /api/1c/orders. */
-function postTo1C(action: 'ACCEPT' | 'PRETRIP_STEP' | 'START_ROUTE', orderId: string, stepId?: string): void {
-  void fetch('/api/1c/orders', {
+/** POST на платформу (обратный канал статусов). Демо: журнал в /api/orders. */
+function postOrderStatus(action: 'ACCEPT' | 'PRETRIP_STEP' | 'START_ROUTE', orderId: string, stepId?: string): void {
+  void fetch('/api/orders', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ orderId, action, stepId }),
   }).catch(() => {
-    /* тестовый режим: ответ 1С не блокирует водительский флоу */
+    /* тестовый режим: ответ платформы не блокирует водительский флоу */
   })
 }
 
@@ -172,7 +172,7 @@ export function StartScreen() {
 
   const take = (o: NonNullable<typeof assigned>) => {
     acceptOrder(o.number)
-    postTo1C('ACCEPT', o.number)
+    postOrderStatus('ACCEPT', o.number)
   }
 
   const openCamera = (stepId: string) => {
@@ -188,7 +188,7 @@ export function StartScreen() {
     try {
       const thumb = await fileToThumb(f)
       completePretripStep(stepId, thumb)
-      postTo1C('PRETRIP_STEP', active?.number ?? '', stepId)
+      postOrderStatus('PRETRIP_STEP', active?.number ?? '', stepId)
     } catch {
       showToast('Не удалось прочитать снимок — попробуйте ещё раз')
     }
@@ -197,12 +197,12 @@ export function StartScreen() {
   const demoShot = (stepId: string) => {
     const def = PRETRIP_STEPS.find((d) => d.id === stepId)
     completePretripStep(stepId, demoPhoto(def?.label ?? 'шаг'))
-    postTo1C('PRETRIP_STEP', active?.number ?? '', stepId)
+    postOrderStatus('PRETRIP_STEP', active?.number ?? '', stepId)
   }
 
   const start = () => {
     if (!active) return
-    postTo1C('START_ROUTE', active.number)
+    postOrderStatus('START_ROUTE', active.number)
     startRoute()
   }
 

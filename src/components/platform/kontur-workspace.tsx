@@ -59,7 +59,7 @@ const TITLES: Partial<Record<TabKey, string>> = {
 
 // Описания разделов — под значком «i» заголовка (постоянных надписей в интерфейсе нет)
 const TITLES_DESC: Partial<Record<TabKey, string>> = {
-  'own-requests': 'Заказы приходят из 1С автоматически (документ «Заказы грузоотправителей»). Логист ведёт заказ до рейса: проверка → состав из собственного парка → карточка рейса.',
+  'own-requests': 'Заказы загружаются файлом по шаблону Excel (или вводятся вручную). Логист ведёт заказ до рейса: проверка → состав из собственного парка → карточка рейса.',
   'own-planning': 'Единая доска работы парка в двух видах: «Сейчас» — кто чем занят в моменте, «График» — план во времени. Один поиск, одни фильтры и одна очередь планирования на оба вида.',
   'own-registry': 'Сводный реестр собственного транспорта: все рейсы и заказы в одном окне — поиск, статусы и карточки. Рабочие действия — в «Заказах» и «Планировании».',
 }
@@ -68,8 +68,6 @@ const ALERT_ICONS: Record<Alert['kind'], ReactNode> = {
   trip_ack: <UserX className="h-3.5 w-3.5" />,
   leg_docs: <Camera className="h-3.5 w-3.5" />,
   leg_docs_lost: <CameraOff className="h-3.5 w-3.5" />,
-  outbox_stale: <Clock3 className="h-3.5 w-3.5" />,
-  outbox_failed: <CircleAlert className="h-3.5 w-3.5" />,
   device_skew: <Timer className="h-3.5 w-3.5" />,
   device_legacy: <Smartphone className="h-3.5 w-3.5" />,
   new_orders: <Inbox className="h-3.5 w-3.5" />,
@@ -263,10 +261,6 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
       setFocusDevice({ id: a.deviceId, ts: Date.now() })
       return
     }
-    if (a.kind === 'outbox_stale' || a.kind === 'outbox_failed') {
-      onNavigate('own-monitor')
-      return
-    }
     if (a.kind === 'new_orders') onNavigate('own-requests')
   }
 
@@ -310,9 +304,8 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
   const firstLostTrip = state?.trips.find((t) => t.legs.some((l) => l.docsLost)) ?? null
 
   // Алерты фильтруются правами: мониторинг — только тем, кто видит мониторинг,
-  // очередь 1С — администрации, остальное — тем, кто работает с заявками.
+  // остальное — тем, кто работает с заявками.
   const alerts = (state?.alerts ?? []).filter((a) => {
-    if (a.kind === 'outbox_stale' || a.kind === 'outbox_failed') return can('section:ownAudit')
     if (a.kind === 'device_skew' || a.kind === 'device_legacy') return can('section:ownMonitor')
     return can('section:ownRequests')
   })
@@ -325,8 +318,8 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
           словарём, что и привлечённый транспорт (синий) и ИИ (янтарный) */}
       <SectionHeader eyebrow="Собственный транспорт" tone="emerald" title={title} desc={TITLES_DESC[tab]}>
         <div className="flex flex-wrap items-center gap-2">
-          {/* «Заказы»: шаблон + загрузка файла (наполнение из 1С/Excel) и выгрузка
-              раздела (Task: загрузка/выгрузка). Загрузка — по праву обработки заказов */}
+          {/* «Заказы»: шаблон + загрузка файла и выгрузка раздела
+              (Task: загрузка/выгрузка). Загрузка — по праву обработки заказов */}
           {tab === 'own-requests' && (
             <IoButtons dataset="own-orders" importable={can('own:process')} onDone={() => void refresh()} />
           )}

@@ -458,7 +458,7 @@ async function main() {
       winnerId: carrierA.id, passPackage: true, etrnStatus: 'SENT',
       createdAt: hoursAgo(96), updatedAt: hoursAgo(70),
       bids: { create: [{ carrierId: carrierA.id, amount: 10400, isWinner: true, createdAt: hoursAgo(84) }] },
-      events: { create: { type: 'CONFIRMED_1C', message: 'Документы сверены и подтверждены — рейс выполняется', createdAt: hoursAgo(70) } },
+      events: { create: { type: 'confirmed', message: 'Документы сверены и подтверждены — рейс выполняется', createdAt: hoursAgo(70) } },
     },
   })
   await db.request.create({
@@ -469,7 +469,7 @@ async function main() {
       winnerId: carrierB.id, passPackage: true, etrnStatus: 'SIGNED',
       createdAt: hoursAgo(190), updatedAt: hoursAgo(150),
       bids: { create: [{ carrierId: carrierB.id, amount: 5150, isWinner: true, createdAt: hoursAgo(178) }] },
-      events: { create: { type: 'CONFIRMED_1C', message: 'Рейс закрыт — ЭТрН подписана, оплата проведена', createdAt: hoursAgo(150) } },
+      events: { create: { type: 'confirmed', message: 'Рейс закрыт — ЭТрН подписана, оплата проведена', createdAt: hoursAgo(150) } },
     },
   })
 

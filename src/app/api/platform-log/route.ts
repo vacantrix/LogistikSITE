@@ -33,13 +33,11 @@ const AI_WHERE: Prisma.PlatformLogWhereInput = {
     { source: { startsWith: 'api/admin/nn' } },
   ],
 }
-/** …событие внешней системы (1С, Диадок, интеграционные входы) */
+/** …событие внешней системы (Диадок, интеграционные входы) */
 const INTEGRATION_WHERE: Prisma.PlatformLogWhereInput = {
   OR: [
-    { source: { startsWith: '1c/' } },
     { source: { startsWith: 'diadoc/' } },
     { source: { startsWith: 'integration/' } },
-    { source: { startsWith: 'kontur/1c' } },
   ],
 }
 /** …у записи есть человек-актёр (логин или имя) */

@@ -406,23 +406,22 @@ function FlowArrows({ down, up }: { down: string[]; up: string[] }) {
 }
 
 /**
- * Потоковая карта: что и куда течёт между контурами. Три контура — пользователи
- * и 1С, сервер АЭМЗ, узел нейросети. Между ними — пары стрелок: что уходит вниз
+ * Потоковая карта: что и куда течёт между контурами. Три контура — пользователи,
+ * сервер АЭМЗ, узел нейросети. Между ними — пары стрелок: что уходит вниз
  * и что возвращается наверх. Живые точки — из /api/architecture/status.
  */
 function SchematicMap({ status }: { status: StatusItem[] | null }) {
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 shadow-sm sm:p-4">
-      {/* уровень 1 — пользователи и 1С */}
+      {/* уровень 1 — пользователи */}
       <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 p-3">
         <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
           <Users className="h-3.5 w-3.5" aria-hidden />
-          Пользователи и системы — работают одновременно
+          Пользователи — работают одновременно
         </p>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <SchemeBox status={status} icon={Monitor} label="Перевозчик" sub="браузер: заявки, документы, обращения" />
           <SchemeBox status={status} icon={Monitor} label="Логист / администрация" sub="браузер: торги, сверка, чаты, настройки" />
-          <SchemeBox status={status} statusId="onec" icon={Building2} label="1С:ERP грузоотправителя" sub="заказы и статусы по X-API-Key" />
         </div>
       </div>
 
@@ -430,12 +429,10 @@ function SchematicMap({ status }: { status: StatusItem[] | null }) {
         down={[
           'заявки, ставки, фото и сканы документов (до 20 фото за подачу)',
           'обращения и чаты: перевозчик ↔ логист/администрация',
-          '1С: заказы на перевозку → черновики заявок, подтверждения накладных',
         ]}
         up={[
           'статусы, уведомления и события в реальном времени',
           'вердикты проверок, документы и печатные формы',
-          '1С: реестр рейсов, статусы, документы',
         ]}
       />
 

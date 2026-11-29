@@ -331,13 +331,12 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
   const simRow = allRows.find((r) => r.driverId === simDriverId) ?? null
   const summary = data?.summary
 
-  // SLA и интеграционные счётчики контура (из /api/state)
+  // SLA-счётчики контура (из /api/state)
   const ackPending = state?.trips.filter((t) => t.ackStatus === 'pending' && t.status === 'active').length ?? 0
   const docsPendingCount = state?.trips.reduce((n, t) => n + t.legs.filter((l) => l.docsPending).length, 0) ?? 0
   const docsLostCount = state?.trips.reduce((n, t) => n + t.legs.filter((l) => l.docsLost).length, 0) ?? 0
   const legacyDevices = state?.devices.filter((d) => d.isLegacy).length ?? 0
   const skewDevices = state?.devices.filter((d) => d.systematicSkew).length ?? 0
-  const outbox = state?.outboxStats ?? null
 
   if (!data) {
     return (
@@ -359,8 +358,8 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
               <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
             </span>
             <span className="text-sm font-bold text-slate-900">Мониторинг · парк АЭМЗ</span>
-            <Pill className="bg-slate-100 text-slate-600" title="Момент последнего успешного опроса телеметрии">
-              обновлено {new Date(data.meta.generatedAt).toLocaleTimeString('ru-RU')}
+            <Pill className="bg-slate-100 text-slate-600" title="Момент последнего успешного опроса телеметрии (по московскому времени)">
+              обновлено {new Date(data.meta.generatedAt).toLocaleTimeString('ru-RU', { timeZone: CONSTANTS.TZ_DISPLAY })}
             </Pill>
             {autoMove && (
               <Pill className="bg-slate-100 text-slate-600">
@@ -581,17 +580,7 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
       </Card>
 
       {/* 5. Системный мониторинг контура */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <SystemCard
-          title="Обмен с 1С"
-          icon={<Route className="h-4 w-4" />}
-          items={outbox ? [
-            { label: 'в очереди', value: outbox.pending, tone: outbox.pending > 0 ? 'slate' : 'ok' },
-            { label: 'подтверждено', value: outbox.acked, tone: 'ok' },
-            { label: 'stale (>24 ч без ответа)', value: outbox.stale, tone: outbox.stale > 0 ? 'warn' : 'ok' },
-            { label: 'failed (не доставлено)', value: outbox.failed, tone: outbox.failed > 0 ? 'danger' : 'ok' },
-          ] : []}
-        />
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <SystemCard
           title="Устройства и покрытие"
           icon={<Smartphone className="h-4 w-4" />}
@@ -1326,7 +1315,7 @@ function MonitorMap({ rows, selectedId, pickMode, onPick, follow, centerReq, gen
       {/* Оверлей: счётчик + авто-обновление + кнопка общего масштаба */}
       <div className="absolute right-2 top-2 z-[500] flex flex-col items-end gap-1.5">
         <div className="rounded-md bg-white/95 px-2 py-1 text-[10px] font-medium text-slate-600 shadow">
-          {rows.filter((r) => r.appInstalled && r.point).length} объектов на карте · {new Date(generatedAt).toLocaleTimeString('ru-RU')}
+          {rows.filter((r) => r.appInstalled && r.point).length} объектов на карте · {new Date(generatedAt).toLocaleTimeString('ru-RU', { timeZone: CONSTANTS.TZ_DISPLAY })}
         </div>
         <button
           type="button"

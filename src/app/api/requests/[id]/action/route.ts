@@ -380,7 +380,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
               ...(typeof body.comment === 'string' && body.comment.trim() ? { verifyComment: body.comment.trim().slice(0, 500) } : { verifyComment: null }),
             },
           })
-          await event('CONFIRMED_1C', 'Документы сверены и подтверждены — рейс выполняется')
+          await event('DOCS_CONFIRMED', 'Документы сверены и подтверждены — рейс выполняется')
           await event('PASS_SENT', 'Пакет на пропуск сформирован из заявки — логист загружает на платформу порта')
           await event('ETRN_SENT', 'Транспортная накладная подготовлена — ждёт подписания сторонами')
           notes.push({

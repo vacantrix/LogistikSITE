@@ -5,8 +5,6 @@
  *    справочника точек («Абинск», «Санкт-Петербург», …);
  *  — груз без ссылки на справочник получает её, если название однозначно
  *    узнаётся (например, «металлолом» → «Перевозка металлолома»);
- *  — старые тексты событий и уведомлений про передачу данных в 1С — к единым
- *    формулировкам «рейс выполняется» / Диадок (интеграция с 1С пока не используется);
  *  — «АО «АЭМЗ»» в реквизитах документов ЭДО → «ООО «АЭМЗ»»; поручение экспедитору — номер ПОР-…;
  *  — фейковые подписи «КЭП АЭМЗ»/«КЭП перевозчика» в старых документах (автодобор
  *    закрытых рейсов до Диадока) — честная «Отметка платформы»; подписи из Диадока не трогаем;
@@ -55,18 +53,9 @@ export async function normalizeLegacyData(): Promise<void> {
     if (data.fromPoint || data.toPoint) points++
     if (data.cargoTypeId) cargo++
   }
-  const has1c = [{ message: { contains: '1C' } }, { message: { contains: '1С' } }]
-  const events = await db.event.updateMany({
-    where: { type: 'CONFIRMED_1C', OR: has1c },
-    data: { message: 'Документы сверены и подтверждены — рейс выполняется' },
-  })
   const etrn = await db.event.updateMany({
     where: { type: 'ETRN_SENT', message: { contains: 'Логистика.Про' } },
     data: { message: 'Транспортная накладная подготовлена — ждёт подписания сторонами' },
-  })
-  const notes = await db.notification.updateMany({
-    where: { type: 'DOCS_CONFIRMED', body: { contains: '1С' } },
-    data: { body: 'Логист сверил пакет — рейс выполняется: пропуск готовится, документы ждут подписания' },
   })
   const org = await db.$executeRaw`UPDATE "EdoDocument" SET payload = REPLACE(payload, 'АО «АЭМЗ»', 'ООО «АЭМЗ»') WHERE payload LIKE '%АО «АЭМЗ»%'`
     // профили сотрудников — та же организационно-правовая форма, что в документах
@@ -78,7 +67,7 @@ export async function normalizeLegacyData(): Promise<void> {
   const kepAemz = await db.$executeRaw`UPDATE "EdoDocument" SET "aemzSigner" = 'Отметка платформы (Диадок не подключён)' WHERE "aemzSigner" = 'КЭП АЭМЗ' AND "diadocMessageId" IS NULL`
   const kepParty = await db.$executeRaw`UPDATE "EdoDocument" SET "partySigner" = 'Отметка платформы (Диадок не подключён)' WHERE "partySigner" IN ('КЭП перевозчика', 'КЭП экспедитора') AND "diadocMessageId" IS NULL`
   const kepLine = await db.$executeRaw`UPDATE "EdoDocument" SET payload = REPLACE(payload, 'подписи КЭП сторон', 'подписи сторон') WHERE payload LIKE '%подписи КЭП сторон%'`
-  const texts = events.count + etrn.count + notes.count + org + orderNo + kepAemz + kepParty + kepLine
+  const texts = etrn.count + org + orderNo + kepAemz + kepParty + kepLine
 
   const edoDocs = await db.edoDocument.findMany({
     select: { id: true, requestId: true, kind: true, aemzSigned: true, partySigned: true, diadocMessageId: true },
@@ -98,6 +87,6 @@ export async function normalizeLegacyData(): Promise<void> {
     console.log(`[data-fixes] удалены дубли документов ЭДО: ${dupes.length}`)
   }
   if (points || cargo || texts) {
-    console.log(`[data-fixes] точки маршрута приведены к городам: ${points}, груз связан со справочником: ${cargo}, тексты про 1С обновлены: ${texts}`)
+    console.log(`[data-fixes] точки маршрута приведены к городам: ${points}, груз связан со справочником: ${cargo}, старые тексты обновлены: ${texts}`)
   }
 }

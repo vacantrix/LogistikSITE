@@ -88,18 +88,12 @@ export type AuditDto = {
   field?: string | null; was?: string | null; became?: string | null; comment?: string | null; at: string
 }
 export type NeedsReviewEvent = StatusEventDto
-export type OutboxItem = {
-  id: number; eventType: string; payload: string; state: string
-  firstSeenAt: string; attempts: number; ackedAt?: string | null; lastAttemptAt?: string | null
-}
 // Структурированный алерт B8.2: текст для показа + машина навигации,
 // чтобы лицевая панель рисовала кнопку-ссылку «к проблеме», а не сырой текст.
 export type AlertKind =
   | 'trip_ack' // рейс: назначение не подтверждено (эскалация)
   | 'leg_docs' // плечо: документы не доставлены (фото ожидается)
   | 'leg_docs_lost' // плечо: документ утрачен
-  | 'outbox_stale' // 1С не забирает события из очереди
-  | 'outbox_failed' // события не доставлены в 1С
   | 'device_skew' // устройство: систематический сдвиг часов
   | 'device_legacy' // устройство: legacy-приложение
   | 'new_orders' // новые заявки (инфо)
@@ -132,8 +126,7 @@ export type StateResponse = {
   vehicles: Vehicle[]; trailers: Trailer[]; bindings: Binding[]
   deals: AtiDealDto[]
   planEntries: PlanEntryDto[]
-  needsReview: NeedsReviewEvent[]; outbox: OutboxItem[]
-  outboxStats: { pending: number; stale: number; failed: number; acked: number }
+  needsReview: NeedsReviewEvent[]
   alerts: Alert[]
 }
 export type TripDetail = {

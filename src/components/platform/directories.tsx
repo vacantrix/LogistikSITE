@@ -417,6 +417,20 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
   const [dirCarrier, setDirCarrier] = useState('all')
   // принадлежность записи: собственный парк / наёмный / аренда-лизинг (Task 62)
   const [dirOwnership, setDirOwnership] = useState<'all' | OwnershipType>('all')
+  // переход «Открыть» из блока «Сроки документов»: открыть раздел, снять фильтры
+  // и подсветить конкретную запись (attention-flash), прокрутив её в центр экрана
+  const [flashRow, setFlashRow] = useState<{ id: string; ts: number } | null>(null)
+
+  // подсветка записи после перехода: прокрутка к строке и мягкое затухание (~3,3 с,
+  // как у чипов «Требуют внимания» в разделах контура)
+  useEffect(() => {
+    if (!flashRow) return
+    const scrollTimer = window.setTimeout(() => {
+      document.getElementById(`dir-row-${flashRow.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 120)
+    const clearTimer = window.setTimeout(() => setFlashRow(null), 3300)
+    return () => { window.clearTimeout(scrollTimer); window.clearTimeout(clearTimer) }
+  }, [flashRow])
   // ——— модальное окно «Прикрепленные документы» (Task 54 + статусы Task 62) ———
   const [photoView, setPhotoView] = useState<{
     kind: Kind; id: string; title: string; expiry?: { techTill?: string }
@@ -584,6 +598,17 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
   }, [visibleCarriers])
 
   const expiredCount = expiryItems.filter((i) => i.info.state === 'expired').length
+
+  /** «Открыть» из блока «Сроки документов»: открыть раздел справочника на весь экран,
+   *  снять фильтры (запись с плохим сроком должна быть видна) и подсветить её строку */
+  const openAtRow = (tab: SectionKind, id: string) => {
+    setDirQuery('')
+    setDirExpiry('all')
+    setDirCarrier('all')
+    setDirOwnership('all')
+    setOpen(tab)
+    setFlashRow({ id, ts: Date.now() })
+  }
 
   const openAdd = (kind: Kind) => {
     setForm({ carrierId: isStaff ? (carriers?.[0]?.id ?? '') : (activeCarrierId ?? ''), ownershipType: 'OWNED' })
@@ -798,8 +823,9 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                     <span className="text-xs text-slate-500">{item.docLabel}</span>
                     <ExpiryBadge date={item.info.date} className="ml-auto" />
                     <button
-                      onClick={() => setOpen(item.tab)}
+                      onClick={() => openAtRow(item.tab, item.key)}
                       className="rounded-md px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50"
+                      title="Открыть раздел и показать эту запись"
                     >
                       Открыть
                     </button>
@@ -1014,7 +1040,7 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                         </TableHeader>
                         <TableBody>
                           {driversFlat.map(({ d, carrierName }) => (
-                            <DriverRow key={d.id} d={d} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} onEdit={() => openEdit('driver', d.id, {
+                            <DriverRow key={d.id} d={d} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} flash={flashRow?.id === d.id} onEdit={() => openEdit('driver', d.id, {
                               fullName: d.fullName, birthDate: d.birthDate, passport: d.passport,
                               ownershipType: d.ownershipType,
                               ownerName: d.ownerName === '—' ? '' : d.ownerName,
@@ -1053,7 +1079,7 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                         </TableHeader>
                         <TableBody>
                           {trucksFlat.map(({ t, carrierName }) => (
-                            <TruckRow key={t.id} t={t} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} onEdit={() => openEdit('truck', t.id, {
+                            <TruckRow key={t.id} t={t} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} flash={flashRow?.id === t.id} onEdit={() => openEdit('truck', t.id, {
                               brand: t.brand, plate: t.plate, vin: t.vin, sts: t.sts,
                               techTill: t.techTill === '—' ? '' : t.techTill, owner: t.owner,
                               ownershipType: t.ownershipType,
@@ -1084,7 +1110,7 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                         </TableHeader>
                         <TableBody>
                           {trailersFlat.map(({ z, carrierName }) => (
-                            <TrailerRow key={z.id} z={z} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} onEdit={() => openEdit('trailer', z.id, {
+                            <TrailerRow key={z.id} z={z} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} flash={flashRow?.id === z.id} onEdit={() => openEdit('trailer', z.id, {
                               plate: z.plate, type: z.type, sts: z.sts, techTill: z.techTill === '—' ? '' : z.techTill,
                               owner: z.owner === '—' ? '' : z.owner,
                               ownershipType: z.ownershipType,
@@ -1313,11 +1339,13 @@ function PhotosButton({ title, onOpen }: { title: string; onOpen: () => void }) 
   )
 }
 
-function DriverRow({ d, carrierName, showCarrier, showEdit, onEdit, onPhotos, selected, onToggleSelect }: {
+function DriverRow({ d, carrierName, showCarrier, showEdit, flash, onEdit, onPhotos, selected, onToggleSelect }: {
   d: DriverDTO
   carrierName: string
   showCarrier: boolean
   showEdit: boolean
+  /** подсветка attention-flash — переход из «Сроков документов» */
+  flash: boolean
   onEdit: () => void
   onPhotos: () => void
   /** отмечен для нейропроверки паспорта (кнопка «На проверку») */
@@ -1325,7 +1353,7 @@ function DriverRow({ d, carrierName, showCarrier, showEdit, onEdit, onPhotos, se
   onToggleSelect: (on: boolean) => void
 }) {
   return (
-    <TableRow className={selected ? 'bg-emerald-50/40' : undefined}>
+    <TableRow id={`dir-row-${d.id}`} className={flash ? 'attention-flash' : selected ? 'bg-emerald-50/40' : undefined}>
       <TableCell>
         <Checkbox checked={selected} onCheckedChange={(v) => onToggleSelect(v === true)} aria-label={`Отметить для нейропроверки: ${d.fullName}`} />
       </TableCell>
@@ -1355,10 +1383,10 @@ function DriverRow({ d, carrierName, showCarrier, showEdit, onEdit, onPhotos, se
   )
 }
 
-function TruckRow({ t, carrierName, showCarrier, showEdit, onEdit, onPhotos }: { t: TruckDTO; carrierName: string; showCarrier: boolean; showEdit: boolean; onEdit: () => void; onPhotos: () => void }) {
+function TruckRow({ t, carrierName, showCarrier, showEdit, flash, onEdit, onPhotos }: { t: TruckDTO; carrierName: string; showCarrier: boolean; showEdit: boolean; flash: boolean; onEdit: () => void; onPhotos: () => void }) {
   const tech = expiryInfo(t.techTill)
   return (
-    <TableRow className={rowTint([tech.state])}>
+    <TableRow id={`dir-row-${t.id}`} className={flash ? `attention-flash ${rowTint([tech.state])}` : rowTint([tech.state])}>
       <TableCell className="font-medium text-slate-800">{t.brand}</TableCell>
       {showCarrier && <TableCell className="whitespace-nowrap text-slate-600">{carrierName}</TableCell>}
       <TableCell className="whitespace-nowrap font-mono text-sm font-semibold text-slate-800">{t.plate}</TableCell>
@@ -1382,10 +1410,10 @@ function TruckRow({ t, carrierName, showCarrier, showEdit, onEdit, onPhotos }: {
   )
 }
 
-function TrailerRow({ z, carrierName, showCarrier, showEdit, onEdit, onPhotos }: { z: TrailerDTO; carrierName: string; showCarrier: boolean; showEdit: boolean; onEdit: () => void; onPhotos: () => void }) {
+function TrailerRow({ z, carrierName, showCarrier, showEdit, flash, onEdit, onPhotos }: { z: TrailerDTO; carrierName: string; showCarrier: boolean; showEdit: boolean; flash: boolean; onEdit: () => void; onPhotos: () => void }) {
   const tech = expiryInfo(z.techTill)
   return (
-    <TableRow className={rowTint([tech.state])}>
+    <TableRow id={`dir-row-${z.id}`} className={flash ? `attention-flash ${rowTint([tech.state])}` : rowTint([tech.state])}>
       <TableCell className="whitespace-nowrap font-mono text-sm font-semibold text-slate-800">{z.plate}</TableCell>
       {showCarrier && <TableCell className="whitespace-nowrap text-slate-600">{carrierName}</TableCell>}
       <TableCell className="text-slate-600">{z.type}</TableCell>
