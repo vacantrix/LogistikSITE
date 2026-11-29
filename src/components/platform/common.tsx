@@ -18,7 +18,7 @@ import { AGENT_STATUS_LABEL, DOC_STATUS_META, MODE_META, REQUEST_STATUS_META } f
 import { expiryInfo } from '@/lib/expiry'
 import type { DocStatus, RequestMode, RequestStatus } from '@/lib/types'
 
-export type TabKey = 'board' | 'drafts' | 'apply' | 'my' | 'crew' | 'verify' | 'registry' | 'requests' | 'directory' | 'reports' | 'journal' | 'logs' | 'edo' | 'support' | 'contacts' | 'nn' | 'llm' | 'settings' | 'admin-users' | 'admin-db' | 'arch'
+export type TabKey = 'board' | 'drafts' | 'apply' | 'my' | 'crew' | 'verify' | 'registry' | 'requests' | 'directory' | 'reports' | 'journal' | 'edo' | 'support' | 'contacts' | 'nn' | 'llm' | 'settings' | 'admin-users' | 'admin-db' | 'arch'
   | 'own-requests' | 'own-atisu' | 'own-planning' | 'own-monitor' | 'own-registry' | 'own-audit' | 'ai'
   | 'favorites'
   | 'driver-app'
@@ -454,16 +454,5 @@ export function ErrorBlock({ message, onRetry }: { message: string; onRetry?: ()
   )
 }
 
-/** Фирменный знак «1С»: оранжево-красная плашка с белой надписью — помечает
- *  артефакты интеграции 1С (пункт меню симулятора, бейдж «из 1С» на черновиках).
- *  Размер задаётся классом, надпись масштабируется через em от размера контейнера. */
-export function OneCMark({ className = 'h-4 w-4 text-[9px]' }: { className?: string }) {
-  return (
-    <span
-      className={`inline-flex shrink-0 items-center justify-center rounded-[4px] bg-gradient-to-br from-[#F7941D] to-[#EE3124] font-bold leading-none tracking-tight text-white shadow-sm ${className}`}
-      aria-hidden
-    >
-      1С
-    </span>
-  )
-}
+/** Фирменный знак «1С» удалён вместе с 1С-интеграцией: наполнение платформы —
+ *  загрузка файлов по шаблону Excel, реальная интеграция по API — позже, по факту. */

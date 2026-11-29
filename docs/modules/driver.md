@@ -9,7 +9,7 @@ GPS. Админки и чужих заявок здесь нет.
 | PWA | `https://logistiksite.vacantrix.ru/driver` |
 | APK | `https://logistiksite.vacantrix.ru/dl/Drivemobile.apk` |
 | API | `https://logistiksite.vacantrix.ru/api/driver/v1/*` |
-| Заявки 1С | `/api/1c/orders` с `X-Driver-Id` |
+| Заказы | `/api/orders` с `X-Driver-Id` |
 
 ## 1. Устройство
 
@@ -22,12 +22,11 @@ driver/
 ├── prisma/schema.prisma     Trip, TripPoint, TripEvent, RoadMark, Chat, SyncJournal
 ├── download/azmz-karkas/    Android-проект (Kotlin/Compose/Room/WorkManager)
 ├── download/azmz-driver.apk канонический APK
-└── kontur-1c/               автономный локальный «Контур» (legacy)
 ```
 
 `next.config.ts`: `output: "standalone"`, `basePath: "/driver"`,
 `Service-Worker-Allowed: /driver`. Снаружи gateway проксирует `/driver/*`,
-`/api/driver/*`, `/api/1c/*`, `/api/2gis/*`, `/api/mapstyle`,
+`/api/driver/*`, `/api/orders`, `/api/2gis/*`, `/api/mapstyle`,
 `/api/maptiles/*`, `/api/demo/*`, `/api/stand/*` на :3102.
 
 ## 2. Экраны
@@ -94,7 +93,7 @@ MapLibre worker отдаётся по `/driver/maplibre-gl-worker.mjs`; без �
 
 ## 6. Заявки
 
-`GET /api/1c/orders` с `X-Driver-Id` возвращает доступные водителю заявки.
+`GET /api/orders` с `X-Driver-Id` возвращает доступные водителю заказы.
 `DISPATCH`-заявка принимается кнопкой «Взять заявку»; после принятия
 появляются ETA, остаток расстояния и время в пути, пересчитанные по активной
 линии. Демо-точки и события фильтруются по активному `trip.id`, поэтому чужие

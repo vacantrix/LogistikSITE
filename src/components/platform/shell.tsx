@@ -42,7 +42,7 @@ import { NotificationBell } from '@/components/platform/notification-bell'
 import { LogoMark } from '@/components/platform/logo-mark'
 import { useCan } from '@/components/platform/perms'
 import type { PermKey } from '@/lib/perm-catalog'
-import { OneCMark, Pill, type RoleKind, type TabKey } from '@/components/platform/common'
+import { Pill, type RoleKind, type TabKey } from '@/components/platform/common'
 import type { ProfileDTO, SessionUserDTO } from '@/lib/types'
 import { activateAccount, api, getSessionToken, listAccounts } from '@/lib/api'
 
@@ -84,13 +84,12 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
 
   // — «Функции» — нетранспортные разделы платформы: единый справочник парка
   // (привлечённый транспорт и собственный парк АЭМЗ), отчёты, ИИ-помощник,
-  // избранное, журнал событий и логи платформы
+  // избранное, журнал платформы (события и тех-консоль)
   { key: 'directory', label: 'Справочники', roles: ['logist', 'carrier', 'admin'], group: 'funcs' },
   { key: 'reports', label: 'Отчёты', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'ai', label: 'ИИ-помощник', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'favorites', label: 'Избранное', roles: ['logist', 'admin'], group: 'funcs' },
-  { key: 'journal', label: 'Журнал событий', roles: ['logist', 'admin'], group: 'funcs' },
-  { key: 'logs', label: 'Логи платформы', roles: ['logist', 'admin'], group: 'funcs' },
+  { key: 'journal', label: 'Журнал платформы', roles: ['logist', 'admin'], group: 'funcs' },
 
   { key: 'nn', label: 'PaddleOCR', roles: ['admin'], group: 'admin' },
   { key: 'llm', label: 'Облачная LLM', roles: ['admin'], group: 'admin' },
@@ -114,7 +113,6 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   directory: { Icon: FolderOpen, short: 'Справочники' },
   reports: { Icon: BarChart3, short: 'Отчёты' },
   journal: { Icon: History, short: 'Журнал' },
-  logs: { Icon: Terminal, short: 'Логи' },
   nn: { Icon: Brain, short: 'PaddleOCR' },
   llm: { Icon: CloudCog, short: 'LLM' },
   settings: { Icon: SlidersHorizontal, short: 'Настройки' },
@@ -304,7 +302,6 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   directory: ['section:directory', 'section:ownDirectory'],
   reports: 'section:reports',
   journal: 'section:journal',
-  logs: 'section:logs',
   support: 'section:support',
   contacts: 'section:contacts',
   ai: 'section:ai',
@@ -743,24 +740,6 @@ function AccountMenu({ user, profile, compact, canEditProfile, onLogout, onAddAc
               </button>
             )}
 
-            {/* заглушка 1С (демо-стенд): только у стороны грузоотправителя —
-                перевозчик из 1С заявки не отправляет (Task: onec-stub-install) */}
-            {user.role !== 'carrier' && (
-              <DropdownMenuItem
-                onSelect={() => {
-                  // окно без 'noopener': с этой опцией window.open обязан вернуть null,
-                  // и запасной переход срабатывал бы всегда — платформа «уезжала» со страницы.
-                  // Опенер обнуляем вручную (страница того же origin — это безопасно).
-                  const win = window.open('/1c-simulator/start.html', '_blank')
-                  if (win) { try { win.opener = null } catch { /* ignore */ } }
-                  else window.location.assign('/1c-simulator/start.html') // вкладку заблокировал браузер — открываем здесь
-                }}
-                className="gap-2.5"
-              >
-                <OneCMark className="h-4 w-4 text-[9px]" />
-                Симулятор 1С «Заказы»
-              </DropdownMenuItem>
-            )}
             {others.length > 0 && (
               <>
                 <DropdownMenuLabel className="text-xs font-medium text-slate-500">Сменить аккаунт</DropdownMenuLabel>

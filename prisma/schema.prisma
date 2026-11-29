@@ -14,7 +14,7 @@ model Carrier {
   name         String
   inn          String
   // собственный парк АЭМЗ (справочники внутреннего контура): такая «компания» —
-  // не контрагент площадки — она не участвует в торгах, заявках, отчётах и выгрузке в 1С
+  // не контрагент площадки — она не участвует в торгах, заявках, отчётах
   ownFleet     Boolean   @default(false)
   // роль исполнителя рейса: CARRIER — перевозит сам (заказ-заявка на перевозку),
   // FORWARDER — экспедитор, организует перевозку (поручение экспедитору)
@@ -26,7 +26,7 @@ model Carrier {
   contractDate String
   access       Boolean   @default(true)
   createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @default(now()) @updatedAt // для инкрементальной выгрузки в 1С
+  updatedAt    DateTime  @default(now()) @updatedAt // для инкрементальной синхронизации
   drivers      Driver[]
   trucks       Truck[]
   trailers     Trailer[]
@@ -176,12 +176,12 @@ model Driver {
   birthDate          String   @default("")
   passport           String   @default("")
   phone              String   @default("—") // телефон водителя
-  birthPlace         String   @default("—") // место рождения (для 1С и пропуска в порт)
+  birthPlace         String   @default("—") // место рождения (для кадрового учёта и пропуска в порт)
   address            String   @default("—") // адрес регистрации / место жительства (для пропуска в порт)
-  citizenship        String   @default("—") // гражданство (для 1С)
-  passportIssuedBy   String   @default("—") // кем выдан паспорт (для 1С)
-  passportIssuedDate String   @default("—") // дата выдачи паспорта (для 1С)
-  position           String   @default("—") // должность (для 1С)
+  citizenship        String   @default("—") // гражданство (для кадрового учёта)
+  passportIssuedBy   String   @default("—") // кем выдан паспорт (для кадрового учёта)
+  passportIssuedDate String   @default("—") // дата выдачи паспорта (для кадрового учёта)
+  position           String   @default("—") // должность (для кадрового учёта)
   // ——— справочник собственного парка АЭМЗ (единый справочник: одна таблица Driver
   // на оба контура; собственный парк лежит у Carrier-«АЭМЗ» с ownFleet = true) ———
   licenseUntil       String? // ВУ действительно до, ДД.ММ.ГГГГ
@@ -337,11 +337,6 @@ model Request {
    * логист, создавший заявку (Task 66 — колонка «Логист / Создатель» в реестре заявок)
    */
   createdBy          String         @default("—")
-  /**
-   * документ-основание в 1С («ЗП-0012 от 28.10.2026»), если черновик пришёл через
-   * POST /api/integration/1c/requests — ключ идемпотентности: повтор не создаёт дубль
-   */
-  onecRef            String?        @unique
   tonnage            Float
   truckType          String
   mode               String // AUCTION | CLOSED
@@ -562,7 +557,7 @@ model DiadocState {
 /**
  * Журнал событий платформы (Task 76, раздел «Журнал событий» у логиста).
  * Сюда пишутся: бизнес-события всех заявок и кабинетов (вход/выход, ставки,
- * документы, ЭДО, интеграция с 1С), предупреждения и ошибки сервера —
+ * документы, ЭДО, интеграции), предупреждения и ошибки сервера —
  * в том числе необработанные (через instrumentation.ts → onRequestError)
  * и ошибки клиентской части (эндпоинт /api/platform-log/client).
  * level: INFO | WARN | ERROR.
@@ -571,7 +566,7 @@ model PlatformLog {
   id            String   @id @default(cuid())
   level         String   @default("INFO") // INFO | WARN | ERROR
   type          String // вид события: LOGIN | LOGOUT | REQUEST_CREATED | BID_PLACED | … | SERVER_ERROR | CLIENT_ERROR
-  source        String   @default("platform") // источник: api/requests/action, auth/login, browser, 1c/etrn…
+  source        String   @default("platform") // источник: api/requests/action, auth/login, browser, kontur/api/orders…
   actorLogin    String? // кто выполнил действие (логин учётки)
   actorName     String? // имя пользователя
   actorRole     String? // logist | carrier

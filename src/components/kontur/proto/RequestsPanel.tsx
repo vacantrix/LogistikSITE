@@ -1,16 +1,16 @@
 'use client'
 
 /**
- * «Заказы» — единый контур работы логиста с заказами 1С (v1.12, система статусов):
+ * «Заказы» — единый контур работы логиста с заказами (v1.12, система статусов):
  * клик по строке реестра открывает модальную карточку (маршрут + карта, плитки
- * полей документа 1С, строки рейса, блок рейса и действия по статусу). Статусы —
+ * полей документа, строки рейса, блок рейса и действия по статусу). Статусы —
  * жизненный цикл: Новый → К планированию → Запланирован → В рейсе → Выполнен.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { authFetch } from '@/lib/kontur/session-token'
 import { withBasePath } from '@/lib/kontur/base-path'
 import {
-  CalendarDays, Check, CircleCheck, ClipboardList, ExternalLink, Eye, MapPin, Pin, Route,
+  CalendarDays, Check, CircleCheck, ClipboardList, Eye, MapPin, Pin, Route,
   Smartphone, Sparkles, TriangleAlert, Truck, UserX, Warehouse,
 } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
@@ -24,7 +24,6 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useToast } from '@/hooks/use-toast'
-import { OneCMark } from '@/components/platform/common'
 import {
   TRIP_STATUS_LABELS, ACK_LABELS, MONITOR_STATUSES, ORDER_STATUS_META, STATUS_LABELS,
   type OrderDisplayStatus,
@@ -44,7 +43,7 @@ const ORDER_STATUS = ORDER_STATUS_META
 
 // Стадии жизненного цикла заказа (подсказки табов — по наведению вместо постоянных надписей)
 const STATUS_HINTS: Record<DisplayStatus, string> = {
-  new: 'Пришли из 1С и ждут проверки логиста',
+  new: 'Загружены файлом и ждут проверки логиста',
   ready_to_plan: 'Проверены — можно назначать состав',
   planned: 'Состав назначен — ожидает подтверждения водителя и выезда',
   in_trip: 'Рейсы выполняются — детали на карточках рейсов',
@@ -74,7 +73,7 @@ const fmtCreated = (iso?: string | null): string =>
 const fmtT = (v?: number): string =>
   v ? v.toLocaleString('ru-RU', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : ''
 
-/** Строки продукции из extra, записанных симулятором/1С */
+/** Строки продукции из extra загруженного документа */
 interface ExtraLines {
   lines?: { product?: string; qty?: number; point?: string; spec?: string; customer?: string }[]
   loadWindow?: string
@@ -570,13 +569,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
             </div>
             <Button
               size="sm" variant="ghost" className="h-8 text-slate-500"
-              onClick={() => window.open(withBasePath('/1c-simulator/index.html'), '_blank', 'noopener')}
-              title="Демо-режим: форма документа 1С"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />Симулятор 1С
-            </Button>
-            <Button
-              size="sm" variant="ghost" className="h-8 text-slate-500"
               onClick={() => window.open(withBasePath('/phone-bridge/index.html'), '_blank', 'noopener')}
               title="Демо-режим: звонок с телефона логиста"
             >
@@ -749,11 +741,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   <DialogTitle className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-lg font-bold">
                     Заказ {o.number}
                     <DotWord dot={meta.dot}>{meta.label}</DotWord>
-                    {o.source === '1c' ? (
-                      <span title="Источник: 1С — «Заказы грузоотправителей»"><OneCMark /></span>
-                    ) : (
-                      <Pill className="bg-slate-100 text-slate-600">{o.source === 'manual' ? 'ручной ввод' : o.source}</Pill>
-                    )}
+                    <Pill className="bg-slate-100 text-slate-600">{o.source === 'manual' ? 'ручной ввод' : 'загружен файлом'}</Pill>
                   </DialogTitle>
                 </DialogHeader>
 
@@ -792,7 +780,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   )}
                 </div>
 
-                {/* Поля заказа (документ 1С) */}
+                {/* Поля заказа (загруженный документ) */}
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                   <FieldCard label="Заказчик">
                     <div className="truncate" title={o.customer}>{o.customer}</div>
@@ -814,16 +802,16 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                     {o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽/т` : '—'}
                     {o.kp && <div className="mt-0.5 font-mono text-[11px] font-normal text-slate-500" title={`Спецификация/КП: ${o.kp}`}>{o.kp}</div>}
                   </FieldCard>
-                  <FieldCard label="Документ 1С">
+                  <FieldCard label="Документ">
                     <div className="truncate font-mono text-xs" title={o.externalId}>{o.externalId}</div>
                     <div className="mt-0.5 text-[11px] font-normal text-slate-500">создан {fmtCreated(o.createdAt)}</div>
                   </FieldCard>
                 </div>
 
-                {/* Строки рейса 1С (если переданы документом) */}
+                {/* Строки рейса (если переданы документом) */}
                 {extra?.lines?.length ? (
                   <div className="rounded-lg border border-slate-200 p-3">
-                    <div className="mb-1.5 text-xs font-medium text-slate-500">Строки рейса 1С (машина)</div>
+                    <div className="mb-1.5 text-xs font-medium text-slate-500">Строки рейса (машина)</div>
                     <ul className="space-y-1 text-xs text-slate-700">
                       {extra.lines.map((l, i) => (
                         <li key={i} className="flex flex-wrap items-baseline gap-x-2">
@@ -896,7 +884,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                       </span>
                       <InfoTip label="Как считается подбор">
                         Подбор по дате и времени погрузки (успевает ли к окну), географии (порожний пробег от точки
-                        освобождения до пункта погрузки), весу груза из строк 1С против ёмкости тягача, срокам ВУ
+                        освобождения до пункта погрузки), весу груза из строк рейса против ёмкости тягача, срокам ВУ
                         и техосмотра на весь период рейса, онлайн-статусу водителя из «Мониторинга» и закреплению
                         состава (водитель ↔ тягач ↔ прицеп — «родная» машина в приоритете). Балл 100 — идеальное
                         совпадение.
@@ -908,7 +896,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                       <div className="space-y-3">
                         <div className="text-xs text-slate-500">
                           Считаем под погрузку {fmtCreated(match.order.loadAt)} · груз {match.order.weightT.toLocaleString('ru-RU')} т{' '}
-                          ({match.order.weightSource === 'lines' ? 'строки 1С' : 'оценка'})
+                          ({match.order.weightSource === 'lines' ? 'строки рейса' : 'оценка'})
                         </div>
 
                         {/* Рейсы в работе: добавить заказ плечом */}

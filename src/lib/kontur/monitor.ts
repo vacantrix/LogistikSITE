@@ -300,7 +300,7 @@ export type MonitorRow = {
   etaMin: number | null // оценочный остаток времени до выгрузки, мин
   etaAt: string | null // оценочное время прибытия
   cargo: { desc: string | null; weightT: number | null; volumeM3: number | null } | null
-  order: { number: string; customer: string } | null // заявка 1С текущего плеча
+  order: { number: string; customer: string } | null // заказ текущего плеча
   docsPending: boolean // фото ТТН ожидается по текущему плечу
   docsLost: boolean // фото ТТН утрачено
   speedKmh: number | null
@@ -345,7 +345,7 @@ export type MonitorState = {
  * Оценочный ETA до выгрузки: GPS-дистанция по прямой переводится в пробег
  * по дороге (ETA_ROAD_K), делится на среднюю скорость режима движения и
  * дополняется обязательными отдыхами водителя (правило 4.5 ч / 45 мин).
- * Прогноз ориентировочный — для планирования, не для сверки с 1С.
+ * Прогноз ориентировочный — для планирования, не для точной сверки.
  */
 function etaMinutes(kmStraight: number): number {
   const roadKm = kmStraight * CONSTANTS.ETA_ROAD_K
@@ -431,7 +431,7 @@ export async function buildMonitorState(): Promise<MonitorState> {
     db.driverOnline.findMany(),
   ])
 
-  // Контекст для карточки объекта: заказы 1С, прицепы, хронология статусов плеч
+  // Контекст для карточки объекта: заказы, прицепы, хронология статусов плеч
   const [orders, trailers] = await Promise.all([
     db.order.findMany({ select: { id: true, number: true, customer: true } }),
     db.trailer.findMany({ select: { id: true, brand: true, plate: true } }),

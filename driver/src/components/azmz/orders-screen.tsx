@@ -12,7 +12,7 @@
 import { useRef } from 'react'
 import { MapPin, Truck } from 'lucide-react'
 import { useAzmz } from '@/lib/store'
-import type { Order1C } from '@/lib/demo/orders-data'
+import type { DriverOrder } from '@/lib/demo/orders-data'
 
 const fmtDT = (iso: string) =>
   new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -34,7 +34,7 @@ export function OrdersScreen() {
   const active = orders.find((o) => o.number === activeOrderNumber) ?? null
   const listOrders = orders.filter((o) => o.number !== activeOrderNumber && o.status !== 'DONE')
 
-  const orderCard = (o: Order1C) => {
+  const orderCard = (o: DriverOrder) => {
     const assigned = o.status === 'ASSIGNED'
     return (
       <button

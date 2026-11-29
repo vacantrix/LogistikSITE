@@ -100,7 +100,7 @@ model Order {
   unloadDatePlan   DateTime?
   tariff           Float?
   kp               String?
-  source           String    @default("1c") // 1c/manual/csv
+  source           String    @default("manual") // manual/csv
   extra            String?
   status           String    @default("new") // new/ready_to_plan/planned
   createdAt        DateTime  @default(now())
@@ -136,7 +136,7 @@ model Leg {
   tripId         String
   seq            Int
   type           String    @default("main") // main/return/empty_return
-  cargoSource    String? // 1c/ati/manual
+  cargoSource    String? // ati/manual
   loadPoint      String
   unloadPoint    String
   loadDatePlan   DateTime?
@@ -212,7 +212,7 @@ model StatusEvent {
 model TripEvent {
   id      String   @id @default(uuid())
   tripId  String
-  type    String // assigned/ack/problem/composition_change/incident_opened/incident_closed/waiting_return/cancelled
+  type    String // assigned/ack/problem/composition_change/incident_opened/incident_closed/waiting_return/cancelled/confirmed
   actorId String?
   payload String? // JSON
   at      DateTime @default(now())
@@ -288,20 +288,6 @@ model FileRec {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   @@map("DispatchFileRec")
-}
-
-// B4.21
-model Outbox1c {
-  id            Int      @id @default(autoincrement())
-  eventType     String
-  payload       String // JSON
-  state         String   @default("pending") // pending/acked/stale/failed_delivery
-  firstSeenAt   DateTime @default(now())
-  lastAttemptAt DateTime?
-  attempts      Int      @default(0)
-  ackedAt       DateTime?
-  lastError     String?
-  @@map("DispatchOutbox1c")
 }
 
 // Задача звонка — контур «моста на телефон» логиста. Клик «Позвонить» в кабинете

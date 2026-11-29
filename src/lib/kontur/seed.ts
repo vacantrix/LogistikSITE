@@ -2,12 +2,13 @@
 // Компактный набор, покрывающий все жизненные стадии и алерты:
 //   парк — 8 водителей, 8 тягачей, 6 прицепов (часть с истекающими/истёкшими
 //   документами — блок «Сроки документов» в Справочниках);
-//   заказы — 10 документов 1С во всех стадиях: новые, к планированию,
-//   запланированные, в рейсе, выполненные (карантина больше нет: брак
-//   отклоняется при приёме из 1С и в базе не хранится);
+//   заказы — 10 во всех стадиях: новые, к планированию,
+//   запланированные, в рейсе, выполненные;
 //   рейсы — 4: в пути (двухточечный развоз), ожидает подтверждения водителя
 //   (SLA-алерт), завершённый с недоставленным документом обратки (алерт),
 //   чисто завершённый.
+// Наполнение контура в работе — загрузка файла (шаблон Excel в разделе «Заказы»);
+// эти данные — только кнопка «Пересоздать демо-данные».
 // Парк — собственный АЭМЗ: справочники единые с платформой (таблицы
 // Driver/Truck/Trailer, служебный перевозчик-«АЭМЗ» с ownFleet = true, скоуп
 // зашит в клиенте контура); назначение — из своего парка.
@@ -35,7 +36,6 @@ export async function seedDemo() {
   await db.statusEvent.deleteMany()
   await db.tripEvent.deleteMany()
   await db.fileRec.deleteMany()
-  await db.outbox1c.deleteMany()
   await db.leg.deleteMany()
   await db.trip.deleteMany()
   await db.order.deleteMany()
@@ -87,61 +87,61 @@ export async function seedDemo() {
     CORE_TRAILERS.map((t) => db.trailer.create({ data: { carrierId: 'aemz-own-fleet', ...t } })),
   )
 
-  // --- Заказы 1С (P1): 10 документов во всех стадиях контура ---
+  // --- Заказы (десев демо): 10 во всех стадиях контура ---
   type OrderRow = Prisma.OrderCreateInput
   const ordersData: OrderRow[] = [
     {
-      externalId: '1C-2026-0201', number: 'ЗК-2101', customer: 'ООО «Кубань Металлобаза»',
+      externalId: 'ЗК-2101', number: 'ЗК-2101', customer: 'ООО «Кубань Металлобаза»',
       product: 'Арматура А500С 14 мм', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Краснодар, ул. Тепличная, 42',
       loadDatePlan: daysAgo(0), unloadDatePlan: daysAgo(-1), tariff: 1380, kp: 'КП-401', status: 'new',
     },
     {
-      externalId: '1C-2026-0202', number: 'ЗК-2102', customer: 'ООО «ЕвроМетСервис»',
+      externalId: 'ЗК-2102', number: 'ЗК-2102', customer: 'ООО «ЕвроМетСервис»',
       product: 'Проволока ВР-1 4 мм', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Новороссийск, ул. Портовая, 17',
       loadDatePlan: daysAgo(-1), unloadDatePlan: daysAgo(-1), tariff: 1520, kp: null, status: 'new',
     },
     {
-      externalId: '1C-2026-0203', number: 'ЗК-2103', customer: 'АО «Кропоткинский Элеватор»',
+      externalId: 'ЗК-2103', number: 'ЗК-2103', customer: 'АО «Кропоткинский Элеватор»',
       product: 'Катанка К8', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Кропоткин, ул. Первомайская, 104',
       loadDatePlan: daysAgo(-2), unloadDatePlan: daysAgo(-2), tariff: 1240, kp: 'КП-407', status: 'new',
     },
     {
-      externalId: '1C-2026-0204', number: 'ЗК-2104', customer: 'ООО «АрмавирСтройДеталь»',
+      externalId: 'ЗК-2104', number: 'ЗК-2104', customer: 'ООО «АрмавирСтройДеталь»',
       product: 'Уголок 75×75×6', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Армавир, ул. Кочубея, 184',
       loadDatePlan: daysAgo(-1), unloadDatePlan: daysAgo(-2), tariff: 2050, kp: 'КП-411', status: 'ready_to_plan',
     },
     {
-      externalId: '1C-2026-0205', number: 'ЗК-2105', customer: 'ООО «ЕйскПортТрейд»',
+      externalId: 'ЗК-2105', number: 'ЗК-2105', customer: 'ООО «ЕйскПортТрейд»',
       product: 'Швеллер 18П', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Ейск, ул. Армавирская, 70',
       loadDatePlan: daysAgo(-2), unloadDatePlan: daysAgo(-3), tariff: 1870, kp: null, status: 'ready_to_plan',
     },
     {
-      externalId: '1C-2026-0206', number: 'ЗК-2106', customer: 'ООО «ГеленджикСтройИнвест»',
+      externalId: 'ЗК-2106', number: 'ЗК-2106', customer: 'ООО «ГеленджикСтройИнвест»',
       product: 'Труба профильная 80×80×5', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Геленджик, ул. Островского, 15',
       loadDatePlan: daysAgo(0), unloadDatePlan: daysAgo(-1), tariff: 1690, kp: 'КП-415', status: 'planned', // рейс 2 (Лапин, ack pending)
     },
     {
-      externalId: '1C-2026-0207', number: 'ЗК-2107', customer: 'ООО «ТихорецкМаш»',
+      externalId: 'ЗК-2107', number: 'ЗК-2107', customer: 'ООО «ТихорецкМаш»',
       product: 'Круг 14 А500С', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Тихорецк, ул. Красная, 60',
       loadDatePlan: daysAgo(-1), unloadDatePlan: daysAgo(0), tariff: 1480, kp: null, status: 'planned', // рейс 1, плечо 1 (en_route)
     },
     {
-      externalId: '1C-2026-0208', number: 'ЗК-2108', customer: 'ООО «Усть-Лабинск Агро»',
+      externalId: 'ЗК-2108', number: 'ЗК-2108', customer: 'ООО «Усть-Лабинск Агро»',
       product: 'Полоса 40×4', loadPoint: 'Тихорецк, ул. Красная, 60', unloadPoint: 'Усть-Лабинск, ул. Крестьянская, 118',
       loadDatePlan: daysAgo(0), unloadDatePlan: daysAgo(-1), tariff: 760, kp: null, status: 'planned', // рейс 1, плечо 2 (at_loading): развоз двумя точками
     },
     {
-      externalId: '1C-2026-0209', number: 'ЗК-2109', customer: 'ООО «ЛабинскМеталл»',
+      externalId: 'ЗК-2109', number: 'ЗК-2109', customer: 'ООО «ЛабинскМеталл»',
       product: 'Лист г/к 3 мм', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Лабинск, ул. Победы, 67',
       loadDatePlan: daysAgo(-4), unloadDatePlan: daysAgo(-3), tariff: 1730, kp: 'КП-402', status: 'planned', // рейс 3 (Черных, завершён)
     },
     {
-      externalId: '1C-2026-0210', number: 'ЗК-2110', customer: 'ООО «КореновскЗерно»',
+      externalId: 'ЗК-2110', number: 'ЗК-2110', customer: 'ООО «КореновскЗерно»',
       product: 'Балка 20Б1', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Кореновск, ул. Линейная, 33',
       loadDatePlan: daysAgo(-6), unloadDatePlan: daysAgo(-5), tariff: 1590, kp: null, status: 'planned', // рейс 4 (Бабенко, завершён чисто)
     },
   ]
-  const orders = await Promise.all(ordersData.map((o) => db.order.create({ data: { ...o, source: '1c' } })))
+  const orders = await Promise.all(ordersData.map((o) => db.order.create({ data: { ...o, source: 'manual' } })))
   const order = (n: string) => orders.find((o) => o.number === n)!
 
   // --- Устройства B4.23: одно legacy (алерт обновления приложения) ---
@@ -162,7 +162,7 @@ export async function seedDemo() {
   })
   const leg11 = await db.leg.create({
     data: {
-      tripId: trip1.id, seq: 1, type: 'main', cargoSource: '1c',
+      tripId: trip1.id, seq: 1, type: 'main', cargoSource: 'manual',
       loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Тихорецк, ул. Красная, 60',
       loadDatePlan: daysAgo(-1), unloadDatePlan: daysAgo(0),
       cargoDesc: 'Круг 14 А500С', weightT: 19.4, volumeM3: 38, kmPlan: 128,
@@ -172,7 +172,7 @@ export async function seedDemo() {
   })
   const leg12 = await db.leg.create({
     data: {
-      tripId: trip1.id, seq: 2, type: 'main', cargoSource: '1c',
+      tripId: trip1.id, seq: 2, type: 'main', cargoSource: 'manual',
       loadPoint: 'Тихорецк, ул. Красная, 60', unloadPoint: 'Усть-Лабинск, ул. Крестьянская, 118',
       loadDatePlan: daysAgo(0), unloadDatePlan: daysAgo(-1),
       cargoDesc: 'Полоса 40×4 (догруз по точке)', weightT: 4.6, kmPlan: 96,
@@ -203,12 +203,6 @@ export async function seedDemo() {
       { tripId: trip1.id, type: 'ack', at: minutesAgo(220), payload: JSON.stringify({ by: 'driver' }) },
     ],
   })
-  await db.outbox1c.createMany({
-    data: [
-      { eventType: 'trip.assigned', payload: JSON.stringify({ tripId: trip1.id, driverId: drivers[0].id }), firstSeenAt: minutesAgo(222), state: 'acked', ackedAt: minutesAgo(220), attempts: 1, lastAttemptAt: minutesAgo(221) },
-      { eventType: 'leg.status_changed', payload: JSON.stringify({ legId: leg11.id, status: 'en_route' }), firstSeenAt: minutesAgo(36), attempts: 1, lastAttemptAt: minutesAgo(34) },
-    ],
-  })
   await audit({ actorRole: 'logist', actorName: 'Соколов Д.А.', object: 'trip', objectId: trip1.id, field: 'assigned', became: drivers[0].fullName, comment: 'Назначение состава из собственного парка АЭМЗ' })
 
   // --- Рейс 2 (активный, ack pending 41 мин — SLA 30 мин, алерт): Лапин ---
@@ -220,7 +214,7 @@ export async function seedDemo() {
   })
   const leg21 = await db.leg.create({
     data: {
-      tripId: trip2.id, seq: 1, type: 'main', cargoSource: '1c',
+      tripId: trip2.id, seq: 1, type: 'main', cargoSource: 'manual',
       loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Геленджик, ул. Островского, 15',
       loadDatePlan: daysAgo(0), unloadDatePlan: daysAgo(-1),
       cargoDesc: 'Труба профильная 80×80×5', weightT: 20.1, kmPlan: 176,
@@ -230,9 +224,6 @@ export async function seedDemo() {
   })
   await db.statusEvent.create({ data: { legId: leg21.id, status: 'assigned', actorRole: 'system', serverTs: minutesAgo(41), result: 'applied' } })
   await db.tripEvent.create({ data: { tripId: trip2.id, type: 'assigned', at: minutesAgo(41) } })
-  await db.outbox1c.create({
-    data: { eventType: 'trip.assigned', payload: JSON.stringify({ tripId: trip2.id, driverId: drivers[1].id }), firstSeenAt: minutesAgo(41) },
-  })
   await audit({ actorRole: 'logist', actorName: 'Соколов Д.А.', object: 'trip', objectId: trip2.id, field: 'assigned', became: drivers[1].fullName, comment: 'Назначение состава из собственного парка АЭМЗ' })
 
   // --- Рейс 3 (завершён): Черных; обратное плечо ATI.SU с недоставленным документом (алерт) ---
@@ -244,7 +235,7 @@ export async function seedDemo() {
   })
   const leg31 = await db.leg.create({
     data: {
-      tripId: trip3.id, seq: 1, type: 'main', cargoSource: '1c',
+      tripId: trip3.id, seq: 1, type: 'main', cargoSource: 'manual',
       loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Лабинск, ул. Победы, 67',
       loadDatePlan: daysAgo(5), unloadDatePlan: daysAgo(4), loadDateFact: daysAgo(5), unloadDateFact: daysAgo(4),
       cargoDesc: 'Лист г/к 3 мм', weightT: 21, kmPlan: 210, kmFact: 214,
@@ -273,13 +264,6 @@ export async function seedDemo() {
   await db.fileRec.create({
     data: { ownerType: 'leg', ownerId: leg32.id, kind: 'tttn', clientId: 'seed-tttn-3-2', state: 'uploaded', sizeBytes: 1020000, createdAt: daysAgo(3.2) },
   })
-  await db.outbox1c.createMany({
-    data: [
-      { eventType: 'leg.status_changed', payload: JSON.stringify({ legId: leg31.id, status: 'completed' }), firstSeenAt: daysAgo(4), state: 'acked', ackedAt: daysAgo(4), attempts: 2 },
-      // старое неотправленное событие: 1С не забирало больше суток — станет stale (алерт очереди)
-      { eventType: 'leg.status_changed', payload: JSON.stringify({ legId: leg32.id, status: 'completed' }), firstSeenAt: daysAgo(1.2), attempts: 3, lastAttemptAt: daysAgo(1) },
-    ],
-  })
   await audit({ actorRole: 'logist', actorName: 'Морозова А.С.', object: 'trip', objectId: trip3.id, field: 'assigned', became: drivers[2].fullName, comment: 'Назначение состава из собственного парка АЭМЗ' })
 
   // --- Рейс 4 (завершён чисто): Бабенко ---
@@ -291,7 +275,7 @@ export async function seedDemo() {
   })
   const leg41 = await db.leg.create({
     data: {
-      tripId: trip4.id, seq: 1, type: 'main', cargoSource: '1c',
+      tripId: trip4.id, seq: 1, type: 'main', cargoSource: 'manual',
       loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Кореновск, ул. Линейная, 33',
       loadDatePlan: daysAgo(7), unloadDatePlan: daysAgo(6), loadDateFact: daysAgo(7), unloadDateFact: daysAgo(6),
       cargoDesc: 'Балка 20Б1', weightT: 22, kmPlan: 96, kmFact: 98,
@@ -300,9 +284,6 @@ export async function seedDemo() {
     },
   })
   await db.statusEvent.create({ data: { legId: leg41.id, status: 'completed', actorRole: 'driver', actorId: drivers[3].id, serverTs: daysAgo(6), result: 'applied' } })
-  await db.outbox1c.create({
-    data: { eventType: 'leg.status_changed', payload: JSON.stringify({ legId: leg41.id, status: 'completed' }), firstSeenAt: daysAgo(6), state: 'acked', ackedAt: daysAgo(6), attempts: 1 },
-  })
   await audit({ actorRole: 'logist', actorName: 'Морозова А.С.', object: 'trip', objectId: trip4.id, field: 'assigned', became: drivers[3].fullName, comment: 'Назначение состава из собственного парка АЭМЗ' })
 
   // --- Закрепления состава (водитель ↔ тягач ↔ прицеп) ---

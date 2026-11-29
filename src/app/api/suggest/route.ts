@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { isStaff, requireUser } from '@/lib/auth'
 import { dadataAddress, dadataApiKey } from '@/lib/dadata'
-import { onecAuthorized } from '@/lib/onec'
 import {
   formatAddress, formatPlace, issuerTemplates, placeAt, placeRank, regionFromText,
   type PhotonFeature, type SuggestKind, type Suggestion,
@@ -62,14 +61,13 @@ const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0
  * { kind: 'issuer', q, region?, county?, address? } — «Кем выдан»: формулировки по региону адреса
  * и уже введённые в базе значения. Текст запроса — в теле, а не в адресной строке.
  *
- * Доступ: сессия платформы — для страниц платформы; заголовок X-API-Key (ONEC_API_KEY) —
- * для HTML-симулятора 1С, он тоже набирает адрес погрузки с подсказками.
+ * Доступ: только сессия платформы.
  * Источник подсказок адреса: DaData (ФИАС/ГАР, точнее на российских адресах) если задан
  * DADATA_API_KEY; без ключа — геокодер OSM Photon. Формат ответа одинаковый.
  */
 export async function POST(req: NextRequest) {
   const auth = await requireUser()
-  if (auth instanceof NextResponse && !onecAuthorized(req)) return auth
+  if (auth instanceof NextResponse) return auth
 
   const body = await req.json().catch(() => null)
   const kind = body?.kind as SuggestKind

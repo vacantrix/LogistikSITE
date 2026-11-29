@@ -6,7 +6,7 @@
 
 - **привлечённый транспорт** — площадка заявок, торги, кабинет перевозчика,
   документы, нейропроверка, сверка логистом, реестр рейсов, отчёты, ЭДО;
-- **собственный парк** — заявки 1С/ATI.SU, планирование, занятость, рейсы,
+- **собственный парк** — заказы из Excel-шаблонов и ATI.SU, планирование, занятость, рейсы,
   назначение водителя и ТС, GPS-мониторинг, маршруты.
 
 Оба контура работают в одной платформе, одной базе и одном интерфейсе.
@@ -21,7 +21,6 @@
 водитель ───────┘                              ├── /kontur
                                                ├── /api/*
                                                └── SQLite combat.db
-1С:ERP ─────────── REST /api/integration/1c/* ─┘
 ATI.SU ─────────── API /kontur/api/atisu/* ────┘
 Диадок ─────────── ЭТрН /api/edo/* ────────────┘
 ```
@@ -45,7 +44,7 @@ ATI.SU ─────────── API /kontur/api/atisu/* ────┘
                       │             │
           /driver/*,  │             │  остальное
           /api/driver,│             │
-          /api/1c/*   │             │
+          /api/orders │             │
                       ▼             ▼
              ┌────────────────┐  ┌──────────────────────────┐
              │ driver :3102   │  │ platform :3000           │
@@ -88,7 +87,7 @@ ATI.SU ─────────── API /kontur/api/atisu/* ────┘
 перевозчик → POST /api/requests/[id]/action (bid/take)
 логист → award → Request (AWARDED)
 перевозчик → assign (водитель/ТС) → documents → verify
-логист → confirm → реестр/1С → CLOSED
+логист → confirm → реестр → CLOSED
 ```
 
 Все действия пишут `Event`, часть — `Notification` и `PlatformLog`. После
@@ -111,7 +110,7 @@ ATI.SU ─────────── API /kontur/api/atisu/* ────┘
 ### 5.3. Рейс и маршрут
 
 ```
-1С/ATI.SU → DispatchOrder → «Провести» → DispatchTrip + DispatchLeg
+Excel-шаблоны и ATI.SU → DispatchOrder → «Провести» → DispatchTrip + DispatchLeg
 логист → назначает водителя/ТС → TRIP в журнале водителя
 логист → вставляет ссылку Яндекс.Карт → /kontur/api/trip/[id]/route-link
        → yandex-route.ts: rtext → geometry
@@ -156,7 +155,6 @@ PWA/APK ← sync/wait (long-poll 25 с) ← просыпается при зап
 - Платформа — единственный источник бизнес-правил и прав.
 - Модуль водителя не содержит админки и не показывает чужие заявки.
 - OCR только читает документ; вердикт выносит `src/lib/verify.ts`.
-- 1С — внешняя система; обмен идемпотентен по `external_id`.
 - APK — клиент; офлайн-очередь и курсор живут на устройстве.
 
 ## 8. Связанные документы
@@ -164,6 +162,5 @@ PWA/APK ← sync/wait (long-poll 25 с) ← просыпается при зап
 - [data-model.md](data-model.md)
 - [../modules/platform.md](../modules/platform.md)
 - [../modules/driver.md](../modules/driver.md)
-- [../modules/kontur-1c.md](../modules/kontur-1c.md)
 - [../modules/ocr.md](../modules/ocr.md)
 - [../operations/deployment.md](../operations/deployment.md)

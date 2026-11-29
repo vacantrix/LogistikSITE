@@ -10,7 +10,7 @@ SQLite (`db/custom.db`) через Prisma ORM. Схема — `schema.prisma`, �
 | Люди и компании | `Carrier`, `User`, `Profile` | перевозчики, учётки (роли, sessionVersion), профили |
 | Доступ | `AccessTemplate`, `TemplatePerm`, `PermException`, `RolePerm` (устар.) | должности и гранулярные права |
 | Техника | `Driver`, `Truck`, `Trailer`, `DirectoryPhoto` | допущенные карточки водителей/тягачей/прицепов с фото |
-| Торги и рейсы | `CargoType`, `Request`, `Bid`, `Event` | заявки (статусы, `onecRef`), ставки, журнал действий |
+| Торги и рейсы | `CargoType`, `Request`, `Bid`, `Event` | заявки (статусы), ставки, журнал действий |
 | Документы | `RequestFile`, `Document` | сканы (dataUri), статусы, поля и уверенности нейросети, вердикты |
 | ЭДО | `EdoDocument`, `DiadocState` | ЭТрН и статусы Диадока |
 | Служебное | `Notification`, `PlatformLog`, `Ticket`, `TicketMessage`, `TicketAttachment`, `Setting` | уведомления, техжурнал, поддержка, настройки (пороги + **нейросеть: `nnParallel`, `nnTimeoutSec`, `nnCacheMin`, `nnMaxSide`**) |

@@ -3,7 +3,7 @@
 /**
  * «Реестр рейсов и заказов» — сводный реестр собственного транспорта (зеркало
  * реестров привлечённого транспорта): два вида внутри раздела — «Рейсы» (все
- * рейсы парка; клик по строке — карточка рейса) и «Заказы» (все заказы 1С;
+ * рейсы парка; клик по строке — карточка рейса) и «Заказы» (все загруженные заказы;
  * клик — рабочий раздел «Заказы» с поиском по номеру). Один поиск, статусы
  * с счётчиками, без рабочих действий: реестр отвечает на вопрос «что было и
  * что есть», работа — в «Заказах» и «Планировании».
@@ -46,14 +46,14 @@ type OrderFilter = 'all' | OrderDisplayStatus
 const TRIP_FILTERS: { value: TripFilter; label: string; hint: string }[] = [
   { value: 'all', label: 'Все рейсы', hint: 'Все рейсы собственного парка' },
   { value: 'active', label: 'Активен', hint: 'Рейсы в работе — состав назначен и выполняет план' },
-  { value: 'completed', label: 'Завершён', hint: 'Рейсы закрыты — документы закрываются в 1С' },
+  { value: 'completed', label: 'Завершён', hint: 'Рейсы закрыты — документы закрываются в бухгалтерии (вне платформы)' },
   { value: 'cancelled', label: 'Отменён', hint: 'Отменённые рейсы' },
   { value: 'draft', label: 'Черновик', hint: 'Рейсы, ещё не отправленные водителю' },
 ]
 
 const ORDER_FILTERS: { value: OrderFilter; label: string; hint: string }[] = [
   { value: 'all', label: 'Все заказы', hint: 'Все заказы собственного транспорта' },
-  { value: 'new', label: ORDER_STATUS_META.new.label, hint: 'Пришли из 1С и ждут проверки логиста' },
+  { value: 'new', label: ORDER_STATUS_META.new.label, hint: 'Загружены файлом и ждут проверки логиста' },
   { value: 'ready_to_plan', label: ORDER_STATUS_META.ready_to_plan.label, hint: 'Проверены — можно назначать состав' },
   { value: 'planned', label: ORDER_STATUS_META.planned.label, hint: 'Состав назначен — ожидает подтверждения водителя и выезда' },
   { value: 'in_trip', label: ORDER_STATUS_META.in_trip.label, hint: 'Рейсы выполняются — детали на карточках рейсов' },
@@ -362,7 +362,7 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
         </>
       )}
 
-      {/* ——— Вид «Заказы»: один ряд = один заказ 1С ——— */}
+      {/* ——— Вид «Заказы»: один ряд = один заказ ——— */}
       {view === 'orders' && (
         <>
           <Tabs value={orderFilter} onValueChange={(v) => setOrderFilter(v as OrderFilter)}>

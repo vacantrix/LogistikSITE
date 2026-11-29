@@ -92,7 +92,7 @@ function bool(v: IoValue | undefined): boolean {
   return raw === 'да' || raw === 'yes' || raw === 'true' || raw === '1' || raw === '+'
 }
 
-/** дата: ДД.ММ.ГГГГ (как в 1С) или ГГГГ-ММ-ДД (ISO); без сдвига поясов */
+/** дата: ДД.ММ.ГГГГ или ГГГГ-ММ-ДД (ISO); без сдвига поясов */
 function date(v: IoValue | undefined): Date | null {
   const raw = cell(v)
   if (!raw) return null
@@ -283,7 +283,7 @@ function driversDataset(withCompany: boolean): IoDataset {
       'Если водитель с таким ФИО уже есть у компании — запись обновится, новая не создастся.',
       'Пустая ячейка не затирает: чтобы изменить поле, заполните его; чтобы оставить как есть — оставьте пустым.',
       'Состояние: работает / отпуск / болеет / другое. Принадлежность: собственный / наёмный / аренда.',
-      'Даты — в формате ДД.ММ.ГГГГ (как в 1С).',
+      'Даты — в формате ДД.ММ.ГГГГ.',
     ],
     loadRows: async () => {
       const drivers = await db.driver.findMany({
@@ -558,7 +558,7 @@ function orderStatusText(status: string, link?: { tripStatus: string; legStatus:
   if (link) return 'Запланирован'
   return status
 }
-const ORDER_SOURCE_LABEL: Record<string, string> = { '1c': '1С', manual: 'вручную', csv: 'загрузка файла' }
+const ORDER_SOURCE_LABEL: Record<string, string> = { manual: 'вручную', csv: 'загрузка файла' }
 
 /** связь заказ → рейс (плечо с orderId) для отображаемого статуса */
 async function orderLinks(): Promise<Map<string, { tripStatus: string; legStatus: string }>> {
@@ -689,9 +689,8 @@ const requestsRegistryDataset: IoDataset = {
     { key: 'bidsCount', header: 'Ставок', width: 9, example: '3' },
     { key: 'winnerName', header: 'Перевозчик', width: 24, example: 'ООО «Транс-Лайн»' },
     { key: 'savings', header: 'Экономия, ₽', width: 13, example: '4500' },
-    { key: 'onecRef', header: 'Документ 1С', width: 22, example: 'ЗП-0012 от 28.10.2026' },
   ],
-  instruction: ['Выгрузка реестра заявок: колонки раздела «Реестр заявок» вживую. Загрузки обратно нет — заявки создаёт логист или 1С.'],
+  instruction: ['Выгрузка реестра заявок: колонки раздела «Реестр заявок» вживую. Загрузки обратно нет — заявки создаёт логист вручную или загрузкой файла.'],
   loadRows: async () => {
     const requests = await db.request.findMany({
       orderBy: { createdAt: 'desc' },
@@ -718,7 +717,6 @@ const requestsRegistryDataset: IoDataset = {
         bidsCount: live.length,
         winnerName: r.winner?.name ?? '—',
         savings: savings ?? '—',
-        onecRef: r.onecRef ?? '',
       }
     })
   },
@@ -1035,7 +1033,7 @@ const techLogDataset: IoDataset = {
   sheet: 'Логи',
   file: 'logi-platformy',
   importable: false,
-  permView: 'section:logs',
+  permView: 'section:journal',
   columns: [
     { key: 'ts', header: 'Дата и время', width: 18, example: '28.11.2026 14:03:11' },
     { key: 'kind', header: 'Вид', width: 13, example: 'Вызов API' },

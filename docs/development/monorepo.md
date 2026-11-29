@@ -21,7 +21,6 @@ LogistikSITE/
 │   ├── src/, public/        PWA и API
 │   ├── prisma/              схема модуля
 │   ├── download/            Android-исходники и канонический APK
-│   └── kontur-1c/           автономный «Контур» (legacy)
 ├── tools/
 │   ├── android-build/       сборка/публикация APK
 │   └── ocr-probe/           ручные OCR-пробы

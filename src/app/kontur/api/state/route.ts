@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/kontur/db'
 import { seedDemo } from '@/lib/kontur/seed'
 import { CONSTANTS } from '@/lib/kontur/constants'
-import { outboxTick } from '@/lib/kontur/engine'
 import type { Alert } from '@/lib/kontur/client-types'
 import { getSessionUser } from '@/lib/kontur/auth'
 import { konturAllowedAny, OWN_SECTION_KEYS } from '@/lib/kontur/access'
@@ -22,11 +21,11 @@ export async function GET() {
     )
   }
 
-  await outboxTick() // аналог фоновой задачи outbox_watch (B6.3, 60 сек)
-  let tripCount = await db.trip.count()
-  if (tripCount === 0) {
+  // Автосев демо контура — только с явным флагом KONTUR_AUTOSEED=1 (по умолчанию
+  // выключен: намеренно очищенная база не наполняется демо «сама»). Наполнить
+  // контур вручную — кнопка «Пересоздать демо-данные» или загрузка файла.
+  if ((await db.trip.count()) === 0 && process.env.KONTUR_AUTOSEED === '1') {
     await seedDemo()
-    tripCount = await db.trip.count()
   }
 
   const [drivers, vehicles, trailers] = await Promise.all([
@@ -55,7 +54,6 @@ export async function GET() {
   const reviewLegs = await db.leg.findMany({ where: { id: { in: [...legIds] } } })
   const reviewLegMap = new Map(reviewLegs.map((l) => [l.id, l]))
 
-  const outbox = await db.outbox1c.findMany({ orderBy: { id: 'asc' } })
   const devices = await db.device.findMany({ orderBy: { id: 'asc' } })
   const orders = await db.order.findMany({ orderBy: { createdAt: 'asc' } })
 
@@ -124,21 +122,6 @@ export async function GET() {
       })
     }
   }
-  // B7.1.3: stale / failed_delivery
-  const staleCount = outbox.filter((o) => o.state === 'stale').length
-  const failedCount = outbox.filter((o) => o.state === 'failed_delivery').length
-  if (staleCount)
-    alerts.push({
-      level: 'amber',
-      kind: 'outbox_stale',
-      text: `1С не забирает события: ${staleCount} в очереди ${CONSTANTS.OUTBOX_STALE_HOURS}+ ч`,
-    })
-  if (failedCount)
-    alerts.push({
-      level: 'red',
-      kind: 'outbox_failed',
-      text: `Outbox: ${failedCount} событие не дошло до 1С (${CONSTANTS.OUTBOX_FAILED_HOURS}+ ч)`,
-    })
   // B7.2.13: systematic_skew
   for (const d of devices) {
     if (d.systematicSkew)
@@ -180,13 +163,6 @@ export async function GET() {
       ...e,
       leg: reviewLegMap.get(e.legId) || null,
     })),
-    outbox: outbox.slice(-60),
-    outboxStats: {
-      pending: outbox.filter((o) => o.state === 'pending').length,
-      stale: staleCount,
-      failed: failedCount,
-      acked: outbox.filter((o) => o.state === 'acked').length,
-    },
     alerts,
   })
 }

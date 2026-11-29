@@ -174,7 +174,7 @@ async function main() {
         if (passPackage) events.push([dt(createdDay + 3, 14), 'PASS_SENT', 'Пропуск на площадку оформлен'])
       }
       if (etrnStatus !== 'NONE') events.push([dt(createdDay + 4, 10), 'ETRN_SENT', 'Транспортная накладная подготовлена — отправка в Диадок в разделе «Подписать ЭДО»'])
-      if (etrnStatus === 'SIGNED') events.push([dt(createdDay + 5, 12), 'CONFIRMED_1C', 'Документы сверены и подтверждены — рейс выполняется'])
+      if (etrnStatus === 'SIGNED') events.push([dt(createdDay + 5, 12), 'confirmed', 'Документы сверены и подтверждены — рейс выполняется'])
     }
     if (status === 'CLOSED') events.push([dt(createdDay + 6, 16), 'REQUEST_CLOSED', 'Заявка закрыта: рейс выполнен'])
     for (const [at, type, message] of events) await db.event.create({ data: { requestId: req.id, type, message, createdAt: at } })

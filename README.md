@@ -2,9 +2,8 @@
 
 Монорепозиторий всей системы автоматизации логистики Абинского
 металлургического завода: платформа заявок и торгов, кабинет перевозчика,
-собственный парк и диспетчерская «Контур 1С», нейропроверка документов,
-ЭДО/ЭТрН, интеграция с 1С, модуль водителя (PWA + Android) и публичный
-демо-стенд.
+собственный парк и диспетчерская «Собственный транспорт», нейропроверка документов,
+ЭДО/ЭТрН, модуль водителя (PWA + Android) и публичный демо-стенд.
 
 **Главный репозиторий и единственный источник истины:**
 `https://github.com/vacantrix/LogistikSITE`.
@@ -16,7 +15,7 @@
 | Блок | Каталог | Что это |
 |---|---|---|
 | Платформа «АЭМЗ Поток» | `src/`, `prisma/`, `public/` | Next.js 16: заявки, торги, кабинет перевозчика, сверка документов, реестр рейсов, отчёты, ЭДО, администрирование |
-| Диспетчерская «Контур 1С» | `src/app/kontur/`, `src/lib/kontur/` | Собственный парк: заявки 1С/ATI.SU, планирование, рейсы, GPS-мониторинг, маршруты |
+| Диспетчерская «Собственный транспорт» | `src/app/kontur/`, `src/lib/kontur/` | Собственный парк: заказы из Excel-шаблонов/ATI.SU, планирование, рейсы, GPS-мониторинг, маршруты |
 | Модуль водителя | `driver/` | PWA `/driver`, API `/api/driver/v1/*`, Android-каркас, локальный стенд «Контура» |
 | Android-приложение | `driver/download/azmz-karkas/android/` | Kotlin/Compose/Room/WorkManager/MapLibre, 9 Gradle-модулей |
 | OCR | `mini-services/paddle-ocr/`, `mini-services/ocr-service/` | Локальный PaddleOCR на серверах АЭМЗ + шлюз очереди |
@@ -38,7 +37,7 @@
 
 ```
 ПОЛЬЗОВАТЕЛИ
-  логист / админ · перевозчик · водитель · 1С:ERP · ATI.SU
+  логист / админ · перевозчик · водитель · ATI.SU
         │
         ▼
   HTTPS 443 (Caddy, Let's Encrypt TLS-ALPN-01)
@@ -48,7 +47,7 @@
               │
               ▼
         gateway 127.0.0.1:8080
-              ├── /driver/*, /api/driver/*, /api/1c/*,
+              ├── /driver/*, /api/driver/*, /api/orders,
               │   /api/2gis/*, /api/mapstyle, /api/maptiles/*,
               │   /api/demo/*, /api/stand/*  → модуль водителя :3102
               └── остальное                  → платформа :3000
@@ -76,27 +75,29 @@
 | Caddy | 443 / 81 | `publish/Caddyfile.publish` | TLS, маршрутизация, статика |
 
 Автономный стенд модуля (исторический режим `driver/scripts/start-stack.sh`)
-поднимает «Контур 1С» на `:3001`, приложение водителя на `:3002` и роутер на
-`:3000`. В production он не используется: диспетчерская встроена в платформу,
+поднимает платформу «АЭМЗ Поток» на `:3001`, приложение водителя на `:3002`
+и роутер на `:3000`. В production он не используется: диспетчерская встроена в платформу,
 а модуль водителя работает под `basePath: /driver` на `:3102`.
 
 ### Основные сценарии
 
-1. **Заявка и торги.** Логист публикует заявку (FIXED/AUCTION/CLOSED),
+1. **Заявка и торги.** Логист создаёт черновики вручную или загрузкой
+   файлов по шаблону Excel, публикует заявку (FIXED/AUCTION/CLOSED),
    перевозчик делает ставку или забирает фикс, логист назначает победителя.
 2. **Документы.** Перевозчик загружает паспорт, регистрацию, ВУ, СТС, М-2.
    Платформа сжимает фото, отправляет в OCR-шлюз, PaddleOCR читает поля,
    `src/lib/verify.ts` сверяет их с заявкой и выносит вердикт.
-3. **Собственный парк.** «Контур 1С» принимает заявки из 1С/ATI.SU, проводит
-   их, назначает водителя и ТС, строит рейс и маршрут, ведёт GPS-мониторинг.
+3. **Собственный парк.** Диспетчерская принимает заказы из Excel-шаблонов и
+   ATI.SU, проводит их, назначает водителя и ТС, строит рейс и маршрут, ведёт
+   GPS-мониторинг.
 4. **Маршрут офиса.** Логист вставляет ссылку Яндекс.Карт; платформа сохраняет
    точную геометрию `rtext`, километраж и время и автоматически доставляет
    маршрут водителю в PWA и APK.
 5. **Рейс водителя.** Водитель видит только свой модуль: заявку, маршрут,
    отметки, топливо, чат, GPS. Входящие приходят long-poll, исходящие — сразу;
    при обрыве работает персистентная офлайн-очередь.
-6. **ЭДО и 1С.** Реестр рейсов и ЭТрН уходят в 1С; Диадок подписывает титул Т1;
-   статусы и уведомления возвращаются в платформу.
+6. **ЭДО.** Диадок подписывает титул Т1 ЭТрН; статусы и уведомления
+   возвращаются в платформу.
 
 ---
 
@@ -115,7 +116,7 @@ cd LogistikSITE
 bun install
 
 # 2. Секреты: скопировать .env.example -> .env.local и заполнить
-#    DATABASE_URL, AUTH_SECRET, ONEC_API_KEY, OCR_*, DIADOC_* (см. .env.example)
+#    DATABASE_URL, AUTH_SECRET, OCR_*, DIADOC_* (см. .env.example)
 
 # 3. База платформы (db/combat.db) и учётные записи
 npm run db:push
@@ -167,11 +168,11 @@ PaddleOCR: `cd mini-services/paddle-ocr && .venv\Scripts\python server.py`
 | PWA | `https://logistiksite.vacantrix.ru/driver` |
 | APK | `https://logistiksite.vacantrix.ru/dl/Drivemobile.apk` |
 | API | `https://logistiksite.vacantrix.ru/api/driver/v1/*` |
-| Заявки | `/api/1c/orders` с заголовком `X-Driver-Id` |
+| Заказы | `/api/orders` с заголовком `X-Driver-Id` |
 
 **Изоляция.** Водитель видит только свой модуль. Внутри Next.js модуль живёт
 под `basePath: /driver`; gateway проксирует `/driver/*`, `/api/driver/*`,
-`/api/1c/*`, `/api/2gis/*`, `/api/mapstyle`, `/api/maptiles/*`, `/api/demo/*`,
+`/api/orders`, `/api/2gis/*`, `/api/mapstyle`, `/api/maptiles/*`, `/api/demo/*`,
 `/api/stand/*` на `127.0.0.1:3102`. Платформа остаётся единственной точкой
 входа, отдельного домена и отдельного входа у водителя нет.
 
@@ -206,18 +207,18 @@ targetSdk 34. Актуальный файл — `driver/download/azmz-driver.apk
 
 ---
 
-## 4. «Контур 1С» и собственный парк
+## 4. Собственный транспорт (диспетчерская)
 
-В production диспетчерская — это маршрут `/kontur` внутри платформы:
-заявки из 1С и ATI.SU, планирование, занятость, рейсы, мониторинг GPS,
-справочники, журнал, отчёты. Таблицы лежат в `db/combat.db` с префиксом
-`Dispatch*` (схема `prisma/kontur.prisma`).
+В production диспетчерская — это вкладка «Собственный транспорт» внутри
+платформы: заказы из Excel-шаблонов и ATI.SU, планирование, занятость,
+рейсы, мониторинг GPS, справочники, журнал, отчёты. Таблицы лежат в
+`db/combat.db` с префиксом `Dispatch*` (схема `prisma/kontur.prisma`).
 
-В `driver/kontur-1c/` остаётся автономная версия «Контура» для локального
-стенда и истории. Она не является production-путём, но полностью собирается
-и позволяет поднять стек `:3001` + `:3002` + роутер `:3000` без платформы.
+Наполнение заказов — загрузка файла по шаблону Excel в разделе «Заказы»
+(или ручной ввод); подключение автоматического обмена по API планируется
+отдельным этапом, по факту.
 
-Подробно: [docs/modules/kontur-1c.md](docs/modules/kontur-1c.md).
+Подробно: [docs/modules/platform.md](docs/modules/platform.md).
 
 ---
 
@@ -241,16 +242,10 @@ targetSdk 34. Актуальный файл — `driver/download/azmz-driver.apk
 
 ---
 
-## 6. 1С и ЭДО
+## 6. ЭДО
 
-- REST-шина 1С: `/api/integration/1c/*`, ключ `ONEC_API_KEY` (сравнение за
-  постоянное время), CORS только для разрешённых origin.
-- Модули формы и симулятор — `docs/1c/`.
 - ЭТрН: Диадок, титул Т1, статусы `SENT`/`SIGNED`; на стенде —
   `mini-services/diadoc-mock`.
-- Реестр рейсов, статусы и уведомления возвращаются в 1С.
-
-Подробно: [docs/integrations/1c.md](docs/integrations/1c.md).
 
 ---
 
@@ -288,7 +283,6 @@ LogistikSITE/
 │   ├── public/                   manifest, sw.js v10, worker MapLibre
 │   ├── download/azmz-karkas/     Android-исходники + APK
 │   ├── download/azmz-driver.apk  актуальный APK 0.3.2-pilot
-│   ├── kontur-1c/                автономный «Контур 1С» (legacy local)
 │   └── db/                       demo SQLite модуля
 ├── tools/
 │   ├── android-build/            build-apk.ps1, publish-apk.ps1, CI
@@ -310,9 +304,7 @@ LogistikSITE/
 | [docs/architecture/data-model.md](docs/architecture/data-model.md) | БД платформы, Dispatch, водителя |
 | [docs/modules/platform.md](docs/modules/platform.md) | платформа, роли, API |
 | [docs/modules/driver.md](docs/modules/driver.md) | PWA/APK, синхронизация, маршруты |
-| [docs/modules/kontur-1c.md](docs/modules/kontur-1c.md) | диспетчерская и рейсы |
 | [docs/modules/ocr.md](docs/modules/ocr.md) | OCR-конвейер и очередь |
-| [docs/integrations/1c.md](docs/integrations/1c.md) | обмен с 1С |
 | [docs/integrations/yandex-routes.md](docs/integrations/yandex-routes.md) | точная геометрия Яндекс.Карт |
 | [docs/operations/deployment.md](docs/operations/deployment.md) | развёртывание, порты, TLS, автозапуск |
 | [docs/operations/troubleshooting.md](docs/operations/troubleshooting.md) | симптомы и решения |

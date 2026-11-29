@@ -293,9 +293,6 @@ export async function POST(req: Request) {
       await db.tripEvent.create({
         data: { tripId: trip.id, type: 'leg_appended', actorId: actor, payload: JSON.stringify({ dealId: deal.id, legId: leg.id, source: 'ati' }) },
       })
-      await db.outbox1c.create({
-        data: { eventType: 'trip.leg_appended', payload: JSON.stringify({ tripId: trip.id, legId: leg.id, dealId: deal.id, source: 'ati' }) },
-      })
       await audit({
           actorRole: 'logist', actorName: actor, object: 'ati_deal', objectId: deal.id,
           field: 'planned', became: `плечо ${leg.seq} к рейсу ${trip.id.slice(0, 8)} · ${driver.fullName}`,
@@ -329,9 +326,6 @@ export async function POST(req: Request) {
     await db.statusEvent.create({ data: { legId: leg.id, status: 'assigned', actorRole: 'system', result: 'applied' } })
     await db.tripEvent.create({
       data: { tripId: trip.id, type: 'assigned', actorId: actor, payload: JSON.stringify({ dealId: deal.id, source: 'ati' }) },
-    })
-    await db.outbox1c.create({
-      data: { eventType: 'trip.assigned', payload: JSON.stringify({ tripId: trip.id, driverId: driver.id, vehicleId: vehicle.id, dealId: deal.id, source: 'ati' }) },
     })
     await audit({
         actorRole: 'logist', actorName: actor, object: 'ati_deal', objectId: deal.id,

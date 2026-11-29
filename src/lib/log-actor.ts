@@ -14,7 +14,7 @@
  *                 ставки, документы, клики в интерфейсе;
  *  — driver      «Водители»: водители собственного парка (приложение водителя);
  *  — ai          «Нейросеть»: ИИ-помощник и распознавание документов;
- *  — integration «Интеграции»: внешние системы — 1С, Диадок, ATI.SU;
+ *  — integration «Интеграции»: внешние системы — Диадок, ATI.SU;
  *  — system      «Система»: сама платформа — автоматика, планировщик, сбои.
  *
  * Модуль чистый (без обращений к базе и серверу) — используется и в API,
@@ -91,7 +91,7 @@ export const ACTOR_KIND_META: Record<ActorKind, ActorKindMeta> = {
   integration: {
     label: 'Интеграции',
     one: 'Интеграция',
-    hint: 'Внешние системы: 1С, Диадок, ATI.SU — заявки, накладные, статусы',
+    hint: 'Внешние системы: Диадок, ATI.SU — накладные, статусы',
     avatar: 'bg-amber-100 text-amber-700',
     dot: 'bg-amber-500',
     chip: 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100',
@@ -114,12 +114,10 @@ const isAiEvent = (type: string, source: string): boolean =>
   || source.startsWith('api/ai/')
   || source.startsWith('api/admin/nn')
 
-/** Событие внешней системы без человека-актёра: 1С, Диадок, интеграционные входы */
+/** Событие внешней системы без человека-актёра: Диадок, интеграционные входы */
 const isIntegrationSource = (source: string): boolean =>
-  source.startsWith('1c/')
-  || source.startsWith('diadoc/')
+  source.startsWith('diadoc/')
   || source.startsWith('integration/')
-  || source.startsWith('kontur/1c')
 
 /** Вид участника записи журнала */
 export function actorKindOf(e: ActorLike): ActorKind {

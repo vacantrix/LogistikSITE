@@ -20,7 +20,7 @@ export interface PlatformLogEntry {
   level?: PlatformLogLevel
   /** Тип события: LOGIN, REQUEST_CREATED, BID_PLACED, EDO_SIGNED, SERVER_ERROR… */
   type: string
-  /** Источник: auth/login, api/requests/action, 1c/etrn, browser… */
+  /** Источник: auth/login, api/requests/action, kontur/api/orders, browser… */
   source?: string
   actor?: { login?: string; name?: string; role?: string } | null
   requestId?: string | null

@@ -9,7 +9,6 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUser } from '@/lib/auth'
-import { onecApiKey } from '@/lib/onec'
 import { nnQueueStats } from '@/lib/ocr-service'
 import { nnSettings } from '@/lib/nn'
 
@@ -47,7 +46,7 @@ export async function GET() {
     return NextResponse.json({ ok: false, error: 'Раздел доступен только администратору' }, { status: 403 })
   }
 
-  const [web, dbSt, ws, gw, neural, onec] = await Promise.all([
+  const [web, dbSt, ws, gw, neural] = await Promise.all([
     // веб-платформа: сам факт ответа этого маршрута и есть проверка
     probe('web', async () => ({ ok: true, detail: 'этот запрос обслужен платформой' })),
 
@@ -118,16 +117,9 @@ export async function GET() {
         detail: `движок ${j.engine ?? 'PaddleOCR'}${j.version ? ` v${j.version}` : ''} · фото: ${queue.active}/${nn.parallel} в обработке, ${queue.waiting} в очереди · ответ ${j.ms ?? '?'} мс`,
       }
     }),
-
-    // шина 1С: ключ задан → интеграция включена (эндпоинты в процессе платформы)
-    probe('onec', async () => {
-      const key = onecApiKey()
-      if (!key) return { ok: false, detail: 'ONEC_API_KEY не задан — интеграция выключена' }
-      return { ok: true, detail: `ключ принят (${key.slice(0, 4)}…${key.slice(-4)}) · v1.1.0` }
-    }),
   ])
 
-  const items: ServiceStatusItem[] = [web, dbSt, ws, gw, neural, onec]
+  const items: ServiceStatusItem[] = [web, dbSt, ws, gw, neural]
   return NextResponse.json(
     { ok: true, items, checkedAt: new Date().toISOString() },
     { headers: { 'Cache-Control': 'no-store' } },

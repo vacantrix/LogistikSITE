@@ -6,7 +6,7 @@ import { denyUnless } from '@/lib/kontur/access'
 
 export const dynamic = 'force-dynamic'
 
-// Заказы: ручной ввод (до подключения 1С), перевод new -> ready_to_plan (P1)
+// Заказы: загрузка из Excel или ручной ввод; перевод new -> ready_to_plan (P1)
 // и планирование — назначение состава ИЗ СОБСТВЕННОГО ПАРКА АЭМЗ.
 export async function POST(req: Request) {
   const body = await req.json()
@@ -96,7 +96,7 @@ export async function POST(req: Request) {
         tripId: trip.id,
         seq: 1,
         type: 'main',
-        cargoSource: '1c',
+        cargoSource: 'manual',
         loadPoint: order.loadPoint,
         unloadPoint: order.unloadPoint,
         loadDatePlan: order.loadDatePlan,
@@ -112,12 +112,6 @@ export async function POST(req: Request) {
       data: { legId: leg.id, status: 'assigned', actorRole: 'system', result: 'applied' },
     })
     await db.tripEvent.create({ data: { tripId: trip.id, type: 'assigned' } })
-    await db.outbox1c.create({
-      data: {
-        eventType: 'trip.assigned',
-        payload: JSON.stringify({ tripId: trip.id, driverId: driver.id, vehicleId: vehicle.id, orderId: order.id }),
-      },
-    })
     await db.order.update({ where: { id: order.id }, data: { status: 'planned' } })
     await audit({
         actorRole: user.role === 'admin' ? 'admin' : 'logist',
@@ -147,14 +141,14 @@ export async function POST(req: Request) {
     if (trip.driverId !== body.driverId) {
       return NextResponse.json({ error: { code: 'VALIDATION', message: 'Состав рейса изменился — обновите подбор' } }, { status: 409 })
     }
-    // Плечо встаёт следующим по порядку; тип — основное (груз 1С в адрес заказчика)
+    // Плечо встаёт следующим по порядку; тип — основное (груз заказа в адрес заказчика)
     const maxSeq = await db.leg.findFirst({ where: { tripId: trip.id }, orderBy: { seq: 'desc' } })
     const leg = await db.leg.create({
       data: {
         tripId: trip.id,
         seq: (maxSeq?.seq ?? 0) + 1,
         type: 'main',
-        cargoSource: '1c',
+        cargoSource: 'manual',
         loadPoint: order.loadPoint,
         unloadPoint: order.unloadPoint,
         loadDatePlan: order.loadDatePlan,
@@ -171,12 +165,6 @@ export async function POST(req: Request) {
     })
     await db.tripEvent.create({
       data: { tripId: trip.id, type: 'leg_appended', actorId: shortName(user.fullName), payload: JSON.stringify({ orderId: order.id, legId: leg.id }) },
-    })
-    await db.outbox1c.create({
-      data: {
-        eventType: 'trip.leg_appended',
-        payload: JSON.stringify({ tripId: trip.id, legId: leg.id, orderId: order.id, driverId: trip.driverId }),
-      },
     })
     await db.order.update({ where: { id: order.id }, data: { status: 'planned' } })
     const driver = await db.driver.findUnique({ where: { id: trip.driverId } })

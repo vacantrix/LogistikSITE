@@ -12,7 +12,6 @@
 | Секрет | Где | Правило |
 |---|---|---|
 | `AUTH_SECRET` | `.env.local` | ≥32 символа, уникальный, не в git |
-| `ONEC_API_KEY` | `.env.local` + 1С | ≥24 символа, сравнение за постоянное время |
 | `OCR_SERVICE_TOKEN` | платформа/шлюз/движок | общий, только localhost |
 | `DIADOC_CLIENT_SECRET`, `DIADOC_REFRESH_TOKEN` | `.env.local` + БД | ротация, не логировать |
 | `WS_NOTIFY_TOKEN` | платформа/WS | подпись служебных событий |
@@ -35,7 +34,7 @@
   `PermException`; проверка на сервере в каждом маршруте.
 - Админ может открыть профили и доступы; не-админ получает отказ — это
   проверяет `verify-stack.ps1`.
-- Basic Auth Caddy — дополнительный периметр для `/kontur` и `/api/1c/*`,
+- Basic Auth Caddy — дополнительный периметр для `/kontur`,
   не замена учётной записи платформы.
 
 ## 4. Файлы и персональные данные
@@ -54,7 +53,7 @@
 - Caddy — единственный процесс, смотрящий в интернет.
 - Порты 3000, 3003, 3020, 3031, 3040, 3102, 8080, 8090 — только loopback.
 - `/api/driver/*` публичный (APK), но защищён `X-Driver-Id` и токеном
-  ingest; `/api/1c/*` — Basic Auth + `X-API-Key`.
+  ingest; `/kontur/api/driver/orders` (лента заказов водителя) — Basic Auth + `X-Driver-Id`.
 - HSTS, `X-Content-Type-Options`, `Referrer-Policy` включены в Caddy.
 - Лимит тела запроса — 50 MB.
 
@@ -81,7 +80,7 @@
 
 - не используйте их в боевом контуре;
 - перед production смените пароли, `DRIVER_APP_INGEST_TOKEN`, Basic Auth;
-- ограничьте доступ к `/kontur` и `/api/1c/*`;
+- ограничьте доступ к `/kontur`;
 - не публикуйте `.env` и `credentials.local.txt`.
 
 ## 9. Зависимости и обновления

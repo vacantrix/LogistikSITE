@@ -208,7 +208,7 @@ export function IoButtons({ dataset, label, importable = false, params, onDone, 
                   {file ? file.name : 'Выберите файл: шаблон xlsx или csv'}
                 </span>
                 <span className="text-xs text-slate-500">
-                  {file ? `${(file.size / 1024).toFixed(0)} КБ — нажмите «Загрузить»` : 'до 5 МБ; Excel и csv из 1С'}
+                  {file ? `${(file.size / 1024).toFixed(0)} КБ — нажмите «Загрузить»` : 'до 5 МБ; Excel и CSV'}
                 </span>
               </button>
               <button

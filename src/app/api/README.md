@@ -32,7 +32,6 @@ Bearer-токен или подписанная кука. Права прове�
 | `platform-log · /client` | GET/POST | GET — логист+; POST `/client` — все | техжурнал платформы; клиентские ошибки |
 | `support/tickets[/id]` | GET/POST/PATCH | все | обращения и чаты: перевозчик — в поддержку, логист/админ пишут перевозчику первыми (`targetCarrierId`) |
 | `support/carriers` | GET | логист, админ | адресаты чатов персонала (компании-перевозчики) |
-| `integration/1c/*` | GET/POST | **X-API-Key** (info — по сессии платформы) | шина 1С: ping, dictionaries, requests, etrn, info |
 | `architecture/status` | GET | **админ** | живые статусы всех контуров |
 
 ## Правила
@@ -41,5 +40,4 @@ Bearer-токен или подписанная кука. Права прове�
   401 → клиент показывает экран входа.
 - Каждый маршрут — `export const dynamic = 'force-dynamic'` (SQLite, без кэша).
 - Тяжёлая логика — в `src/lib/*`; маршрут остаётся тонким.
-- Внешние системы авторизуются заголовками: 1С — `X-API-Key` (`ONEC_API_KEY`),
-  OCR-шлюз — `X-OCR-Token` (`OCR_SERVICE_TOKEN`).
+- Внешние системы авторизуются заголовками: OCR-шлюз — `X-OCR-Token` (`OCR_SERVICE_TOKEN`).

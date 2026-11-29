@@ -9,7 +9,7 @@
 //
 // Факторы скоринга: дата/время (успевает ли на окно погрузки), география
 // (км от точки освобождения до пункта погрузки), грузоподъёмность (вес из
-// строк 1С против ёмкости тягача), документы (ВУ водителя, ТО тягача/прицепа
+// строк заказа против ёмкости тягача), документы (ВУ водителя, ТО тягача/прицепа
 // на весь период рейса), онлайн-статус водителя из мониторинга и закрепление
 // состава (водитель ↔ тягач ↔ прицеп: «родная» машина получает приоритет
 // при раздаче свободной техники и бонус к баллу).
@@ -170,7 +170,7 @@ function docsState(validUntil: Date | null, needUntil: Date): { ok: boolean; day
   return { ok: days >= 0, days }
 }
 
-// ——— вес заявки из строк 1С (extra.lines[].qty, тонны) ———
+// ——— вес заказа из строк файла (extra.lines[].qty, тонны) ———
 
 function orderWeightT(order: { extra: string | null; product: string }): { weight: number; source: 'lines' | 'estimate' } {
   try {
@@ -203,7 +203,7 @@ export async function buildMatchForOrder(orderId: string): Promise<MatchResult |
   const now = new Date()
   const notes: string[] = []
 
-  // Окно погрузки: план заявки; если 1С не передал — считаем «сегодня до конца дня»
+  // Окно погрузки: план заказа; если не передан — считаем «сегодня до конца дня»
   let loadAt = order.loadDatePlan ? new Date(order.loadDatePlan) : null
   if (!loadAt || Number.isNaN(loadAt.getTime())) {
     loadAt = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 18, 0)
@@ -213,7 +213,7 @@ export async function buildMatchForOrder(orderId: string): Promise<MatchResult |
   const latestDocNeed = unloadAt > loadAt ? unloadAt : loadAt
 
   const { weight, source } = orderWeightT(order)
-  if (source === 'estimate') notes.push(`Вес оценочно ${weight} т — строки 1С не переданы`)
+  if (source === 'estimate') notes.push(`Вес оценочно ${weight} т — строки веса не переданы`)
 
   // Индексы
   const driverById = new Map(drivers.map((d) => [d.id, d]))

@@ -3,7 +3,7 @@
  *
  * Шаблон загрузки: лист с заголовками и строкой-примером + лист «Инструкция».
  * Выгрузка: те же заголовки + живые строки. Формат — Excel (xlsx), для чтения
- * принимаются и xlsx, и csv (Excel сохраняет «лист как CSV», 1С выгружает так же).
+ * принимаются и xlsx, и csv (Excel сохраняет «лист как CSV»).
  */
 import * as XLSX from 'xlsx'
 import type { IoColumn, IoDataset, IoRow, IoValue } from './registry'

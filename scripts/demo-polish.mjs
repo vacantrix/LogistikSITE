@@ -40,7 +40,7 @@ for (const r of trips) {
 console.log('Экипажи назначены:', assigned)
 
 const published = await p.request.findMany({
-  where: { status: 'PUBLISHED', onecRef: { startsWith: 'demo-vol-' } },
+  where: { status: 'PUBLISHED', number: { startsWith: 'VOL-' } },
   select: { id: true, number: true },
 })
 for (const r of published) {

@@ -9,7 +9,7 @@
  *   порожняк → ПОГРУЗКА → ход → ВЫГРУЗКА → … → возврат на базу АЭМЗ.
  * Времена берутся из планов плеч (факт — если уже есть), недостающее
  * досчитывается: км между городами / 55 км/ч + норматив на погрузку/выгрузку.
- * Источник плеча (заявка 1С или груз ATI.SU) виден цветом и меткой — так
+ * Источник плеча (груз ATI.SU или заказ платформы) виден цветом и меткой — так
  * «Заявки», «Занятость» и «ATI.SU» сходятся в один график.
  */
 import { cityGeo, cityLabel, haversineKm } from '@/lib/kontur/geo'
@@ -220,7 +220,7 @@ function buildTripChain(trip: Trip, dealIds: Set<string>, now: number): TripChai
 
   for (const leg of open) {
     const src = legSource(leg, dealIds)
-    const srcTitle = src === 'ati' ? ' · груз ATI.SU' : ' · заявка 1С'
+    const srcTitle = src === 'ati' ? ' · груз ATI.SU' : ''
 
     // порожняк к погрузке, если предыдущий пункт — другой город
     const dhKm = kmBetween(prevPoint, leg.loadPoint)

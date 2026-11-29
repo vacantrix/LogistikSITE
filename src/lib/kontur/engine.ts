@@ -1,5 +1,5 @@
 // Движок правил B5 (ТЗ v5.0): лестница, артефакты, seq/часы, барьер корректировки,
-// отмена корректировки, замена состава, пакетный разбор, outbox, аудит —
+// отмена корректировки, замена состава, пакетный разбор —
 // аудит в единый журнал платформы (PlatformLog, контур dispatcher).
 import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
@@ -36,13 +36,6 @@ function isTransitionValid(from: string, to: string): boolean {
 
 function minutesBetween(a: Date, b: Date): number {
   return Math.abs(a.getTime() - b.getTime()) / 60000
-}
-
-// Атомарная запись в outbox (B7.1): событие + пересчёт статуса + outbox + аудит — вместе
-async function outboxInsert(eventType: string, payload: Record<string, unknown>) {
-  await db.outbox1c.create({
-    data: { eventType, payload: JSON.stringify(payload) },
-  })
 }
 
 // Аудит движка — единый журнал платформы: импорт audit из '@/lib/kontur/audit';
@@ -93,7 +86,6 @@ async function recomputeTrip(tripId: string) {
       where: { id: tripId },
       data: { status: 'completed', endedAt: new Date(), version: { increment: 1 } },
     })
-    await outboxInsert('trip.completed', { tripId, at: new Date().toISOString() })
     await audit({
       actorRole: 'system',
       object: 'trip',
@@ -454,14 +446,6 @@ async function applyEvent(
     }
     await recomputeDocs(leg.id)
   }
-  // Атомарно с событием: outbox + аудит (B5.9)
-  await outboxInsert('leg.status_changed', {
-    legId: leg.id,
-    tripId: leg.tripId,
-    status: input.status,
-    source: 'driver',
-    at: now.toISOString(),
-  })
   await audit({
     actorRole: 'driver',
     actorName: input.driverId,
@@ -525,13 +509,6 @@ export async function applyCorrection(legId: string, status: string, comment: st
       result: 'applied',
     },
   })
-  await outboxInsert('leg.status_changed', {
-    legId,
-    tripId: leg.tripId,
-    status,
-    source: 'logist',
-    at: now.toISOString(),
-  })
   await audit({
     actorRole: 'logist',
     actorName,
@@ -577,13 +554,6 @@ export async function cancelLastCorrection(legId: string, actorName = 'logist') 
       comment,
       result: 'applied',
     },
-  })
-  await outboxInsert('leg.status_changed', {
-    legId,
-    status: restoreStatus,
-    source: 'logist',
-    correctionCancelled: lastCorrection.id,
-    at: now.toISOString(),
   })
   await audit({
     actorRole: 'logist',
@@ -692,13 +662,6 @@ export async function reviewBatch(eventIds: string[], mode: 'apply' | 'reject', 
         where: { id: ev.id },
         data: { appliedByReview: true, reviewState: 'applied', result: 'applied', needsReview: false },
       })
-      await outboxInsert('leg.status_changed', {
-        legId: leg.id,
-        status: ev.status,
-        source: 'driver',
-        appliedByReview: true,
-        at: new Date().toISOString(),
-      })
       await audit({
         actorRole: 'logist',
         actorName: approver,
@@ -722,16 +685,3 @@ export async function reviewBatch(eventIds: string[], mode: 'apply' | 'reject', 
   return results
 }
 
-// B7.1.3: жизненный цикл outbox — stale/failed_delivery по времени выдачи
-export async function outboxTick(now = new Date()) {
-  const staleBefore = new Date(now.getTime() - CONSTANTS.OUTBOX_STALE_HOURS * 3600 * 1000)
-  const failedBefore = new Date(now.getTime() - CONSTANTS.OUTBOX_FAILED_HOURS * 3600 * 1000)
-  await db.outbox1c.updateMany({
-    where: { state: 'pending', firstSeenAt: { lt: staleBefore } },
-    data: { state: 'stale' },
-  })
-  await db.outbox1c.updateMany({
-    where: { state: 'stale', firstSeenAt: { lt: failedBefore } },
-    data: { state: 'failed_delivery' },
-  })
-}

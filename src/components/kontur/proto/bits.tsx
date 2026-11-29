@@ -36,7 +36,7 @@ export function StatusChip({ status }: { status: string }) {
   )
 }
 
-// Состояние outbox-события (B7.1)
+// Состояние доставки события (B7.1)
 const STATE_META: Record<string, { dot: string; label: string; tone?: 'warning' | 'danger' }> = {
   pending: { dot: 'bg-slate-400', label: 'в очереди' },
   stale: { dot: 'bg-amber-500', label: 'stale', tone: 'warning' },
