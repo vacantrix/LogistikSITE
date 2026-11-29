@@ -31,6 +31,7 @@ import {
   SectionHeader,
   type TabProps,
 } from '@/components/platform/common'
+import { IoButtons } from '@/components/platform/io-buttons'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -590,10 +591,14 @@ export default function ContactsMemoryTab({ liveTick }: TabProps) {
         title="Память контактов"
         desc="С кем работали и какие сделки заключались: перевозчики, грузовладельцы, водители и менеджеры биржи — включая тех, с кем не сложилось, чтобы не звонить повторно в пустоту"
       >
-        <Button variant="outline" size="sm" className="h-9" onClick={() => void load()} disabled={refreshing}>
-          <RefreshCw aria-hidden className={`mr-1 h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          Обновить
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* загрузка и выгрузка рабочей тетради: свой шаблон (Task: загрузка/выгрузка) */}
+          <IoButtons dataset="contacts" importable onDone={() => void load()} />
+          <Button variant="outline" size="sm" className="h-9" onClick={() => void load()} disabled={refreshing}>
+            <RefreshCw aria-hidden className={`mr-1 h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            Обновить
+          </Button>
+        </div>
       </SectionHeader>
 
       {loading ? (

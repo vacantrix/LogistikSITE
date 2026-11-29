@@ -27,6 +27,7 @@ import {
 import {
   EmptyState, ErrorBlock, LoadingBlock, SectionHeader, type TabProps,
 } from '@/components/platform/common'
+import { IoButtons } from '@/components/platform/io-buttons'
 import { TECH_KIND_META, fmtLogClock } from '@/components/platform/log-meta'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
@@ -129,7 +130,7 @@ export default function LogsTab({ liveTick }: TabProps) {
         title="Логи платформы"
         desc="Полный технический журнал работы платформы: каждый вызов точно — кем открыт (человек из вкладки, платформа, нейросеть, 1С или приложение водителя), метод, путь, параметры запроса, код ответа и длительность. Кликните строку — раскроются полные параметры. Кто и что делал по-человечески — в «Журнале событий»."
       >
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500" role="status">
             <Radio className={`h-3.5 w-3.5 ${live ? 'animate-pulse text-emerald-500' : 'text-slate-300'}`} aria-hidden />
             {live ? 'Онлайн · обновление каждые 5 с' : 'Обновление выключено'}
@@ -137,6 +138,8 @@ export default function LogsTab({ liveTick }: TabProps) {
           <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
             Строк: {filtered.length}{filtered.length !== entries.length ? ` из ${entries.length}` : ''}
           </Badge>
+          {/* выгрузка логов: с текущими фильтрами вида и поиска (Task: загрузка/выгрузка) */}
+          <IoButtons dataset="tech-log" label="Выгрузить логи" params={{ kind, q }} />
         </div>
       </SectionHeader>
 

@@ -37,6 +37,7 @@ import {
 import {
   EmptyState, ErrorBlock, LoadingBlock, SectionHeader, StatusDot, type TabProps,
 } from '@/components/platform/common'
+import { IoButtons } from '@/components/platform/io-buttons'
 import {
   LEVEL_META, actorInitials, actorLabel, contourLabel, fmtLogTime, typeLabelOf,
 } from '@/components/platform/log-meta'
@@ -167,9 +168,21 @@ export default function JournalTab({ liveTick }: TabProps) {
         title="Журнал событий"
         desc="Все события платформы в одном месте: кем сделано, что сделано и когда — заявки, рейсы, документы, справочники, ИИ, входы и попытки входа, действия диспетчерской, клики и переходы в интерфейсе (простыми словами), предупреждения и ошибки. Фильтруйте по участникам: сотрудник, перевозчик, водитель, нейросеть, интеграция или система — и по конкретному профилю, чтобы оценить работу логиста или подсказать перевозчику, что он нажимает не так. Техническая сторона — код, вызовы и задержки — в разделе «Логи платформы». Лента обновляется сама."
       >
-        <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
-          Записей: {filtered.length}{filtered.length !== entries.length ? ` из ${entries.length}` : ''}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
+            Записей: {filtered.length}{filtered.length !== entries.length ? ` из ${entries.length}` : ''}
+          </Badge>
+          {/* выгрузка журнала: с текущими фильтрами «кто действует» и уровня (Task: загрузка/выгрузка) */}
+          <IoButtons
+            dataset="journal"
+            label="Выгрузить журнал"
+            params={{
+              level: level === 'ALL' ? '' : level,
+              actorLogin: selectedProfile?.login ?? '',
+              actorName: selectedProfile?.name ?? '',
+            }}
+          />
+        </div>
       </SectionHeader>
 
       {data === null && !error && <LoadingBlock label="Загружаем журнал событий…" />}

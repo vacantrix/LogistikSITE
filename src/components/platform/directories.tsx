@@ -43,6 +43,7 @@ import {
   ErrorBlock, ExpiryBadge, InfoTip, LoadingBlock, SectionHeader, StatusDot, type TabProps,
 } from '@/components/platform/common'
 import { DocumentPreviewModal, ZoomableThumb } from '@/components/platform/document-preview'
+import { IoButtons } from '@/components/platform/io-buttons'
 import { useCan } from '@/components/platform/perms'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -899,6 +900,14 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                       <ArrowRight className="h-3.5 w-3.5" aria-hidden />
                     </Button>
                   )}
+                  {/* загрузка и выгрузка этого справочника: свой шаблон на каждую
+                      сущность (водители/тягачи/прицепы). Загрузка — по праву
+                      directory:addManual, выгрузка — по праву раздела */}
+                  <IoButtons
+                    dataset={open === 'drivers' ? 'directory-drivers' : open === 'trucks' ? 'directory-trucks' : 'directory-trailers'}
+                    importable={can('directory:addManual')}
+                    onDone={() => void load()}
+                  />
                   {/* «Добавить вручную» — по праву directory:addManual; перевозчик пополняет
                       базу через «Подать документы» (Task 110/111) */}
                   {can('directory:addManual') && (

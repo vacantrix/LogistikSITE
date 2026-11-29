@@ -19,6 +19,7 @@ import {
 import {
   EmptyState, ErrorBlock, InfoTip, LoadingBlock, SectionHeader, StatusDot, WithTip, type TabProps,
 } from '@/components/platform/common'
+import { IoButtons } from '@/components/platform/io-buttons'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -328,9 +329,13 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
   return (
     <div>
       <SectionHeader eyebrow="Привлечённый транспорт" tone="blue" title="Реестр рейсов">
-        <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
-          Рейсов: {filtered.length}{filtered.length !== base.length ? ` из ${base.length}` : ''}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
+            Рейсов: {filtered.length}{filtered.length !== base.length ? ` из ${base.length}` : ''}
+          </Badge>
+          {/* выгрузка реестра: состав экипажа и ставки вживую (Task: загрузка/выгрузка) */}
+          <IoButtons dataset="trips-registry" />
+        </div>
       </SectionHeader>
 
       {requests === null && !error && <LoadingBlock label="Загрузка реестра рейсов…" />}

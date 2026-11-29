@@ -28,6 +28,7 @@ import {
 import {
   EmptyState, ErrorBlock, InfoTip, LoadingBlock, SectionHeader, StatusDot, WithTip, type TabProps,
 } from '@/components/platform/common'
+import { IoButtons } from '@/components/platform/io-buttons'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -345,9 +346,13 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
   return (
     <div>
       <SectionHeader eyebrow="Привлечённый транспорт" tone="blue" title="Реестр заявок">
-        <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
-          Заявок: {filtered.length}{filtered.length !== (requests?.length ?? 0) ? ` из ${requests?.length ?? 0}` : ''}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
+            Заявок: {filtered.length}{filtered.length !== (requests?.length ?? 0) ? ` из ${requests?.length ?? 0}` : ''}
+          </Badge>
+          {/* выгрузка реестра: колонки раздела вживую, без загрузки обратно (Task: загрузка/выгрузка) */}
+          <IoButtons dataset="requests-registry" />
+        </div>
       </SectionHeader>
 
       {requests === null && !error && <LoadingBlock label="Загрузка реестра заявок…" />}
