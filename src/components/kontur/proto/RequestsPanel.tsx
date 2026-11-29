@@ -4,15 +4,14 @@
  * «Заказы» — единый контур работы логиста с заказами 1С (v1.12, система статусов):
  * клик по строке реестра открывает модальную карточку (маршрут + карта, плитки
  * полей документа 1С, строки рейса, блок рейса и действия по статусу). Статусы —
- * жизненный цикл: Новый → К планированию → Запланирован → В рейсе → Выполнен,
- * отдельная красная ветка — Карантин (ошибка приёма из 1С).
+ * жизненный цикл: Новый → К планированию → Запланирован → В рейсе → Выполнен.
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { authFetch } from '@/lib/kontur/session-token'
 import { withBasePath } from '@/lib/kontur/base-path'
 import {
   CalendarDays, Check, CircleCheck, ClipboardList, ExternalLink, Eye, MapPin, Pin, Route,
-  ShieldAlert, ShieldCheck, Smartphone, Sparkles, TriangleAlert, Truck, UserX, Warehouse,
+  Smartphone, Sparkles, TriangleAlert, Truck, UserX, Warehouse,
 } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
 import { Card, CardContent } from '@/components/kontur/ui/card'
@@ -50,7 +49,6 @@ const STATUS_HINTS: Record<DisplayStatus, string> = {
   planned: 'Состав назначен — ожидает подтверждения водителя и выезда',
   in_trip: 'Рейсы выполняются — детали на карточках рейсов',
   done: 'Рейсы завершены — документы закрываются',
-  quarantine: 'Пришли с ошибкой — требуют исправления в 1С',
 }
 
 type StatusFilter = 'all' | DisplayStatus
@@ -230,12 +228,15 @@ function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disab
   )
 }
 
-export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocusTripConsumed }: {
+export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocusTripConsumed, focusOrder, onFocusOrderConsumed }: {
   state: StateResponse
   onChanged: () => void
   query?: string
   focusTrip?: { id: string; ts: number } | null
   onFocusTripConsumed?: () => void
+  /** цель чипа «Требует внимания»: прокрутить реестр к строке заказа и подсветить её */
+  focusOrder?: { id: string; ts: number } | null
+  onFocusOrderConsumed?: () => void
 }) {
   const { toast } = useToast()
 
@@ -249,9 +250,37 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
     onFocusTripConsumed?.()
   }, [focusTrip, onFocusTripConsumed])
 
+  // ——— чип «Требует внимания» → к самой строке-проблеме ———
+  const [hlOrderId, setHlOrderId] = useState<string | null>(null)
+  const orderRowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map())
+
   // ——— фильтры реестра ———
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [dateFilter, setDateFilter] = useState<DateFilter>('all')
+
+  // корректировка при смене входа (паттерн «adjust state during render», как в
+  // page.tsx): чип пришёл — снимаем фильтры реестра, чтобы строка была видна,
+  // и включаем подсветку. Прокрутка — эффектом ниже; подсветка гаснет сама.
+  const [focusSnap, setFocusSnap] = useState<{ id: string; ts: number } | null>(null)
+  if (focusSnap !== (focusOrder ?? null)) {
+    setFocusSnap(focusOrder ?? null)
+    if (focusOrder) {
+      setStatusFilter('all')
+      setDateFilter('all')
+      setHlOrderId(focusOrder.id)
+    }
+  }
+  useEffect(() => {
+    if (!focusOrder) return
+    const t1 = window.setTimeout(() => {
+      orderRowRefs.current.get(focusOrder.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 80)
+    const t2 = window.setTimeout(() => {
+      setHlOrderId(null)
+      onFocusOrderConsumed?.()
+    }, 3300)
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2) }
+  }, [focusOrder, onFocusOrderConsumed])
 
   // ——— открытая карточка заявки (модальное окно поверх реестра) ———
   const [openCardId, setOpenCardId] = useState<string | null>(null)
@@ -580,24 +609,24 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   const link = tripByOrder.get(o.id)
                   const d = orderDisplayStatus(o, link)
                   const meta = ORDER_STATUS[d]
+                  const hl = hlOrderId === o.id
                   return (
                     <TableRow
                       key={o.id}
                       data-order={o.number}
                       tabIndex={0}
                       aria-label={`Открыть карточку заказа ${o.number}`}
-                      className="cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none"
+                      ref={(el) => {
+                        if (el) orderRowRefs.current.set(o.id, el)
+                        else orderRowRefs.current.delete(o.id)
+                      }}
+                      className={`cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none ${hl ? 'attention-flash' : ''}`}
                       onClick={() => setOpenCardId(o.id)}
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenCardId(o.id) } }}
                     >
                       <TableCell>
                         <div className="font-mono text-xs font-semibold text-slate-900">{o.number}</div>
                         <div className="truncate font-mono text-[10px] text-slate-400" title={o.externalId}>{o.externalId}</div>
-                        {o.status === 'quarantine' && o.quarantineReason && (
-                          <div className="mt-0.5 max-w-[120px] text-[10px] leading-tight text-orange-600" title={o.quarantineReason}>
-                            {o.quarantineReason}
-                          </div>
-                        )}
                       </TableCell>
                       <TableCell className="text-slate-800">{o.customer}</TableCell>
                       <TableCell className="max-w-[240px]">
@@ -683,17 +712,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                               <Eye className="h-4 w-4" aria-hidden />
                             </Button>
                           )}
-                          {d === 'quarantine' && (
-                            <Button
-                              size="icon" variant="ghost"
-                              className="h-8 w-8 text-orange-600 hover:bg-emerald-50 hover:text-emerald-700"
-                              onClick={() => markReady(o.id)}
-                              aria-label={`Снять карантин с заказа ${o.number}`}
-                              title="Снять карантин и вернуть в работу"
-                            >
-                              <ShieldCheck className="h-4 w-4" aria-hidden />
-                            </Button>
-                          )}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -773,14 +791,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                     </Button>
                   )}
                 </div>
-
-                {/* Карантин: причина и порядок действий */}
-                {o.status === 'quarantine' && o.quarantineReason && (
-                  <div className="flex items-start gap-2 rounded-lg border border-orange-200 bg-orange-50 p-2.5 text-xs text-orange-700">
-                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-                    <span><b>Карантин:</b> {o.quarantineReason}. Исправьте документ в 1С и отправьте повторно — заказ обновится.</span>
-                  </div>
-                )}
 
                 {/* Поля заказа (документ 1С) */}
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -981,9 +991,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                     <Button size="sm" onClick={() => { setOpenCardId(null); setTripViewId(link.trip.id) }}>
                       <ClipboardList className="h-3.5 w-3.5" />Карточка рейса
                     </Button>
-                  )}
-                  {d === 'quarantine' && (
-                    <Button size="sm" variant="outline" onClick={() => markReady(o.id)}>Снять карантин</Button>
                   )}
                 </DialogFooter>
               </>

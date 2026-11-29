@@ -186,12 +186,13 @@ export const MONITOR_KPIS: {
 ]
 
 // —— Статусы заказа 1С (раздел «Заказы»): единый словарь контура ——
-// В БД хранится стадия new/ready_to_plan/planned/quarantine; «planned» уточняется
+// В БД хранится стадия new/ready_to_plan/planned; «planned» уточняется
 // по состоянию рейса (in_trip/done) — так реестр показывает честный жизненный цикл.
+// Бракованные документы 1С отклоняются при приёме (не сохраняются), поэтому
+// отдельной ветки ошибочных заказов в контуре нет.
 // Цвета согласованы со словарём привлечённого транспорта (src/lib/status.ts):
-// sky — новое, violet — в работе, blue — у логиста, emerald — в рейсе/успех,
-// orange — карантин (не ошибка: красный в платформе — только отказ/удаление).
-export type OrderDisplayStatus = 'new' | 'ready_to_plan' | 'planned' | 'in_trip' | 'done' | 'quarantine'
+// sky — новое, violet — в работе, blue — у логиста, emerald — в рейсе/успех.
+export type OrderDisplayStatus = 'new' | 'ready_to_plan' | 'planned' | 'in_trip' | 'done'
 
 export const ORDER_STATUS_META: Record<OrderDisplayStatus, { dot: string; label: string }> = {
   new: { dot: 'bg-sky-500', label: 'Новый' },
@@ -199,7 +200,6 @@ export const ORDER_STATUS_META: Record<OrderDisplayStatus, { dot: string; label:
   planned: { dot: 'bg-blue-600', label: 'Запланирован' },
   in_trip: { dot: 'bg-emerald-500', label: 'В рейсе' },
   done: { dot: 'bg-emerald-600', label: 'Выполнен' },
-  quarantine: { dot: 'bg-orange-500', label: 'Карантин' },
 }
 
 export const OUTCOME_LABELS: Record<string, string> = {

@@ -276,7 +276,7 @@ export default function VerificationTab(props: TabProps) {
   )
 }
 
-function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, liveTick }: TabProps) {
+function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, liveTick, navFilters }: TabProps) {
   const { toast } = useToast()
   const [requests, setRequests] = useState<RequestDTO[] | null>(null)
   const [carriersLoaded, setCarriersLoaded] = useState(false)
@@ -290,6 +290,30 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
   const [docTab, setDocTab] = useState<DocType | null>(null)
   const [stateFilter, setStateFilter] = useState<'ALL' | QueueState>('ALL')
   const [q, setQ] = useState('')
+  // цель чипа «На сверке»/«На исправлении» с площадки: открыть заявку сразу,
+  // снять фильтры и подсветить её в списке очереди. Корректировка при смене
+  // входа — паттерн «adjust state during render» (как в page.tsx): работает
+  // и при переходе из другого раздела (вкладка монтируется уже с фокусом)
+  const focusId = navFilters?.tab === 'verify' ? navFilters.filters.focus ?? null : null
+  const [flashId, setFlashId] = useState<string | null>(null)
+  const [focusSnap, setFocusSnap] = useState<string | null>(null)
+  if (focusSnap !== focusId) {
+    setFocusSnap(focusId)
+    setFlashId(focusId)
+    if (focusId) {
+      setStateFilter('ALL')
+      setQ('')
+      setSelectedId(focusId)
+    }
+  }
+  useEffect(() => {
+    if (!flashId) return
+    const t1 = window.setTimeout(() => {
+      document.getElementById(`verify-row-${flashId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 120)
+    const t2 = window.setTimeout(() => setFlashId(null), 3300)
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2) }
+  }, [flashId])
 
   const [comment, setComment] = useState('')
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -626,6 +650,7 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
                   return (
                     <button
                       key={r.id}
+                      id={`verify-row-${r.id}`}
                       type="button"
                       onClick={() => setSelectedId(r.id)}
                       aria-pressed={active}
@@ -634,7 +659,7 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
                         active
                           ? 'border-slate-300 bg-slate-100 shadow-[inset_3px_0_0_#0f172a]'
                           : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                      }`}
+                      } ${flashId === r.id ? 'attention-flash' : ''}`}
                     >
                       <span className="font-mono text-sm font-semibold text-slate-900">№{r.number}</span>
                       <span className="mt-1 flex items-center gap-1 text-xs text-slate-700">

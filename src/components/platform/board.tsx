@@ -814,6 +814,21 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
   }
 
   // ——— полоса «Требует внимания»: только реальная работа (вместо удалённой «Сводки») ———
+  // каждый чип — ссылка «прям к проблеме»: внутри раздела строка подсвечивается,
+  // переход в другой раздел открывает нужную заявку/черновик сразу с подсветкой
+  const [flashId, setFlashId] = useState<string | null>(null)
+  useEffect(() => {
+    if (!flashId) return
+    const t1 = window.setTimeout(() => {
+      document.getElementById(`board-row-${flashId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 80)
+    const t2 = window.setTimeout(() => setFlashId(null), 3300)
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2) }
+  }, [flashId])
+  const attendTo = (id: string) => {
+    setExpandedId(id)
+    setFlashId(id)
+  }
   const attention = useMemo(() => {
     if (!isStaff || !requests) return []
     const items: { key: string; icon: LucideIcon; label: string; count?: number; onClick: () => void }[] = []
@@ -827,7 +842,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
       items.push({
         key: 'closing', icon: Clock,
         label: 'Закрываются в ближайший час', count: closingSoon.length,
-        onClick: () => setExpandedId(closingSoon[0].id),
+        onClick: () => attendTo(closingSoon[0].id),
       })
     }
     const noBids = published.filter((r) => r.bids.every((b) => b.withdrawn))
@@ -835,20 +850,29 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
       items.push({
         key: 'nobids', icon: TrendingUp,
         label: 'Без ставок, стоит поднять цену', count: noBids.length,
-        onClick: () => setExpandedId(noBids[0].id),
+        onClick: () => attendTo(noBids[0].id),
       })
     }
-    const drafts = requests.filter((r) => r.status === 'DRAFT').length
-    if (drafts > 0) {
-      items.push({ key: 'drafts', icon: FilePen, label: 'В черновиках', count: drafts, onClick: () => onNavigate('drafts') })
+    const draftList = requests.filter((r) => r.status === 'DRAFT')
+    if (draftList.length > 0) {
+      items.push({
+        key: 'drafts', icon: FilePen, label: 'В черновиках', count: draftList.length,
+        onClick: () => onNavigate('drafts', { filters: { focus: draftList[0].id } }),
+      })
     }
-    const atLogist = requests.filter((r) => r.status === 'AT_LOGIST').length
-    if (atLogist > 0) {
-      items.push({ key: 'verify', icon: ScanSearch, label: 'На сверке', count: atLogist, onClick: () => onNavigate('verify') })
+    const atLogist = requests.filter((r) => r.status === 'AT_LOGIST')
+    if (atLogist.length > 0) {
+      items.push({
+        key: 'verify', icon: ScanSearch, label: 'На сверке', count: atLogist.length,
+        onClick: () => onNavigate('verify', { filters: { focus: atLogist[0].id } }),
+      })
     }
-    const needFix = requests.filter((r) => r.status === 'DOCS_REVIEW').length
-    if (needFix > 0) {
-      items.push({ key: 'fix', icon: Undo2, label: 'У агента на исправлении', count: needFix, onClick: () => onNavigate('verify') })
+    const needFix = requests.filter((r) => r.status === 'DOCS_REVIEW')
+    if (needFix.length > 0) {
+      items.push({
+        key: 'fix', icon: Undo2, label: 'У агента на исправлении', count: needFix.length,
+        onClick: () => onNavigate('verify', { filters: { focus: needFix[0].id } }),
+      })
     }
     return items
   }, [requests, isStaff, now, onNavigate])
@@ -987,8 +1011,9 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                         return (
                           <Fragment key={r.id}>
                           <tr
+                            id={`board-row-${r.id}`}
                             onClick={() => onRowClick(r)}
-                            className={`cursor-pointer align-middle transition-colors hover:bg-slate-50 ${my ? 'bg-slate-50/70' : ''}`}
+                            className={`cursor-pointer align-middle transition-colors hover:bg-slate-50 ${my ? 'bg-slate-50/70' : ''} ${flashId === r.id ? 'attention-flash' : ''}`}
                           >
                             <td className="border-b border-slate-100 py-3 pr-3">
                               <div className="flex flex-col items-start gap-1">

@@ -553,7 +553,6 @@ const ORDER_MOVING_LEG = new Set(['en_route_to_loading', 'at_loading', 'loaded',
 function orderStatusText(status: string, link?: { tripStatus: string; legStatus: string }): string {
   if (status === 'new') return 'Новый'
   if (status === 'ready_to_plan') return 'К планированию'
-  if (status === 'quarantine') return 'Карантин'
   if (link?.tripStatus === 'completed') return 'Выполнен'
   if (link && ORDER_MOVING_LEG.has(link.legStatus)) return 'В рейсе'
   if (link) return 'Запланирован'
