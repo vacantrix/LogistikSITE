@@ -77,16 +77,6 @@ vacantrix.ru {
 		reverse_proxy 127.0.0.1:3102
 	}
 
-	# Обмен с 1С (эмулятор) — только по паролю: публичная запись заявок опасна.
-	# После слияния /api/1c/* живёт в том же Next.js, что и /kontur.
-	handle /api/1c/* {
-		basic_auth {
-			admin $2a$14$oHjn91durC7nX3s1BD8ggOer8YaOThTiDPxdWmyhdjrbZoV3mzWyO
-		}
-		rewrite * /kontur{uri}
-		reverse_proxy 127.0.0.1:3000
-	}
-
 	# Локальный сервис входа портала (Node, SQLite) на 127.0.0.1:8090.
 	# Без него работают только старые Supabase-фолбэки, а вход невозможен.
 	handle /api/portal/* {

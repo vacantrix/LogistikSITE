@@ -81,6 +81,30 @@ function Wait-HttpOk {
     return $false
 }
 
+# Ждёт конкретные HTTP-коды, включая 401/403: для API без сессии это признак
+# того, что маршрут существует и сервер отвечает (404 означал бы старую сборку).
+function Wait-HttpStatus {
+    param(
+        [string]$Url,
+        [int[]]$Accept = @(200),
+        [int]$TimeoutSec = 60
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $r = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 10
+            if ($Accept -contains [int]$r.StatusCode) { return $true }
+        } catch {
+            $resp = $_.Exception.Response
+            if ($resp -and $resp.StatusCode) {
+                if ($Accept -contains [int]$resp.StatusCode) { return $true }
+            }
+        }
+        Start-Sleep -Seconds 2
+    }
+    return $false
+}
+
 function Import-DotEnv {
     param([string]$Path)
     $map = @{}

@@ -29,7 +29,6 @@ $BuildManifestPath = Join-Path $PSScriptRoot 'build-manifest.json'
 # и не должно ломать проверку целостности при запуске.
 $BuildManifestConfigFiles = @(
     'package.json',
-    'bun.lock',
     'next.config.ts',
     'tsconfig.json',
     'postcss.config.mjs',

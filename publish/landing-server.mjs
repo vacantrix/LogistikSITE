@@ -25,7 +25,7 @@ const DEMO_PREFIX = '/demo'
 const DRIVER_PORT = Number(process.env.DRIVER_API_PORT || 3102)
 const DRIVER_WEB_PREFIX = '/driver'
 const DRIVER_API_PREFIXES = [
-  '/api/driver', '/api/1c',
+  '/api/driver',
   // карта и служебные каналы PWA: платформа таких маршрутов не имеет,
   // поэтому отдаём их модулю водителя, а не в Next платформы
   '/api/2gis', '/api/mapstyle', '/api/maptiles', '/api/demo', '/api/stand',
@@ -262,7 +262,7 @@ server.listen(PORT, HOST, () => {
   console.log(`  /         -> ${LANDING_FILE}`)
   console.log(`  /demo/*   -> http://${PLATFORM_HOST}:${PLATFORM_PORT}/*`)
   console.log(`  /driver/* -> http://127.0.0.1:${DRIVER_PORT}${DRIVER_WEB_PREFIX}/*`)
-  console.log(`  /api/driver/*, /api/1c/* -> http://127.0.0.1:${DRIVER_PORT}`)
+  console.log(`  /api/driver/* -> http://127.0.0.1:${DRIVER_PORT}`)
   console.log(`  /dl/*     -> ${DL_DIR}`)
 })
 

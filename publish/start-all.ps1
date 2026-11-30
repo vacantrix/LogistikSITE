@@ -38,30 +38,35 @@ if ($missingPortal.Count -gt 0) {
 }
 Write-Output "portal files: OK (catalog, previews, 6 installers, Drivemobile APK)"
 
-# 0.2. ИИ-помощник: таблицы в общей базе платформы. Существующие таблицы и
-# данные не трогаем; если каких-то таблиц нет — безопасно добавляем только их
-# DDL (prisma db push на рабочей базе запрещён: он удалит Dispatch*).
+# 0.2. Схема платформы в общей базе. После обновления сборки появляются новые
+# таблицы и колонки (архив, приёмка, проверка водителей, ATI, сессии ИИ).
+# Рабочую базу не пересоздаём: проверяем недостающее и добавляем только его
+# (prisma db push на рабочей базе запрещён — он удалит таблицы другого контура).
 $python = Get-Command python -ErrorAction SilentlyContinue
-$aiTablesOk = $false
-if ($python) {
-    & $python.Source (Join-Path $PublishDir 'check-ai-tables.py') $DbPath
-    switch ($LASTEXITCODE) {
-        0 { $aiTablesOk = $true }
-        2 {
-            Write-Output "AI tables missing; adding safely (no drop)..."
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PublishDir 'ensure-ai-tables.ps1')
-            if ($LASTEXITCODE -ne 0) {
-                Write-Output "ERROR: failed to add AI tables."
-                exit 1
-            }
-            $aiTablesOk = $true
+if (-not $python) {
+    Write-Output "ERROR: python not found; cannot verify the platform database schema."
+    exit 1
+}
+& $python.Source (Join-Path $PublishDir 'check-platform-schema.py') $DbPath
+switch ($LASTEXITCODE) {
+    0 { }
+    2 {
+        Write-Output "Platform schema is missing tables/columns; applying a safe additive migration..."
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PublishDir 'ensure-platform-schema.ps1')
+        if ($LASTEXITCODE -ne 0) {
+            Write-Output "ERROR: failed to update the platform database schema."
+            exit 1
         }
-        default {
-            Write-Output "WARNING: AI tables check failed; platform starts without AI schema guarantee."
+        & $python.Source (Join-Path $PublishDir 'check-platform-schema.py') $DbPath
+        if ($LASTEXITCODE -ne 0) {
+            Write-Output "ERROR: platform schema is still incomplete after the migration."
+            exit 1
         }
     }
-} else {
-    Write-Output "WARNING: python not found; AI tables not checked."
+    default {
+        Write-Output "ERROR: platform schema check failed."
+        exit 1
+    }
 }
 
 # GigaChat: ключи читает сервер из .env.local. Без них чат честно отвечает
@@ -123,15 +128,31 @@ if ((Get-PortOwner $PlatformPort) -eq 0) {
     exit 1
 }
 
-# 2.0. Новые маршруты ИИ должны быть смонтированы в текущей сборке.
-# Без сессии /api/ai/favorites отвечает 401 — это и есть подтверждение,
-# что маршрут существует (404 означал бы старую сборку без ИИ).
-$aiCode = curl.exe -sS -o NUL -w "%{http_code}" --max-time 10 "http://127.0.0.1:$PlatformPort/api/ai/favorites" 2>$null
-if ($aiCode -eq '401' -or $aiCode -eq '200') {
-    Write-Output "AI API: OK (HTTP $aiCode on /api/ai/favorites)"
-} else {
-    Write-Output "WARNING: AI API probe returned HTTP $aiCode"
+# 2.0. Маршруты текущей сборки. 404 означает старый бандл: новые разделы
+# (приёмка, архив, выгрузка/загрузка, проверка водителей, журнал) не смонтированы.
+$probes = @(
+    @{ Name = 'AI'; Path = '/api/ai/favorites'; Accept = @('200', '401') },
+    @{ Name = 'Intake'; Path = '/api/intake'; Accept = @('200', '401', '403') },
+    @{ Name = 'Archive'; Path = '/api/archive'; Accept = @('200', '401', '403') },
+    @{ Name = 'IO template'; Path = '/api/io/template'; Accept = @('405') },
+    @{ Name = 'Driver verify'; Path = '/api/drivers/verify'; Accept = @('200', '401', '403') },
+    @{ Name = 'Platform log'; Path = '/api/platform-log'; Accept = @('200', '401', '403') }
+)
+$probeErrors = @()
+foreach ($probe in $probes) {
+    $code = curl.exe -sS -o NUL -w "%{http_code}" --max-time 10 "http://127.0.0.1:$PlatformPort$($probe.Path)" 2>$null
+    if ($probe.Accept -notcontains $code) {
+        $probeErrors += "$($probe.Name) $($probe.Path) -> HTTP $code (expected $($probe.Accept -join '/'))"
+    }
 }
+if ($probeErrors.Count -gt 0) {
+    Write-Output "ERROR: the running build does not match the current source."
+    $probeErrors | ForEach-Object { Write-Output "  - $_" }
+    Write-Output "Rebuild: powershell -NoProfile -ExecutionPolicy Bypass -File `"$PublishDir\build-public.ps1`""
+    exit 1
+}
+Write-Output "AI API: OK (probe /api/ai/favorites)"
+Write-Output "Build API: OK (intake, archive, io, verify, platform-log)"
 
 # 2.1 Real-time bus (socket.io, localhost:3003) — Caddy forwards ?XTransformPort=3003
 $wsOwner = Get-PortOwner 3003

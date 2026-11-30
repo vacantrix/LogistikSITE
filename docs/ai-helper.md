@@ -75,19 +75,23 @@
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\publish\install-ai.ps1            # зависимости + Prisma-клиенты
-powershell -ExecutionPolicy Bypass -File .\publish\install-ai.ps1 -PushDb    # + безопасно добавить таблицы ИИ
+powershell -ExecutionPolicy Bypass -File .\publish\install-ai.ps1 -PushDb    # + безопасно обновить схему
 ```
 
 Скрипт ставит зависимости, генерирует Prisma-клиенты обеих схем (лечит ошибку сборки
 `Module not found: '@/generated/kontur-client'` после чистого клона) и по `-PushDb`
-вызывает `publish/ensure-ai-tables.ps1`. Тот создаёт временную пустую схему, берёт из
-неё DDL только недостающих таблиц ИИ и добавляет их в рабочую базу — **без удаления**
-существующих таблиц и данных.
+вызывает `publish/ensure-platform-schema.ps1`. Тот создаёт две временные пустые схемы,
+берёт из них DDL только недостающих таблиц, колонок и индексов (включая ИИ) и добавляет
+их в рабочую базу — **без удаления** существующих таблиц и данных.
 
-При каждом запуске `publish/start-all.ps1` проверяет таблицы ИИ через
-`publish/check-ai-tables.py`; если чего-то не хватает, безопасно вызывает
-`ensure-ai-tables.ps1`. Затем проверяется, что маршрут `/api/ai/favorites`
-смонтирован (401 без сессии — норма), и печатается состояние GigaChat:
+При каждом запуске `publish/start-all.ps1` проверяет схему общей базы через
+`publish/check-platform-schema.py` (таблицы и колонки обеих Prisma-схем, включая
+ИИ). Если чего-то не хватает, безопасно вызывается
+`publish/ensure-platform-schema.ps1`: он делает бэкап `db/combat.backup-*-before-schema.db`,
+создаёт две временные схемы и добавляет только недостающие таблицы, колонки и
+индексы — без удаления существующих данных. Затем проверяются маршруты текущей
+сборки (`/api/ai/favorites`, `/api/intake`, `/api/archive`, `/api/io/template`,
+`/api/drivers/verify`, `/api/platform-log`) и печатается состояние GigaChat:
 `configured` или `not configured`. Данные при этой проверке не меняются.
 
 ### Важно про базы
@@ -97,7 +101,7 @@ powershell -ExecutionPolicy Bypass -File .\publish\install-ai.ps1 -PushDb    # +
 `KONTUR_DATABASE_URL` указывает на ту же базу (его выставляет `publish/config.ps1`
 при запуске). Обычный `prisma db push` на рабочей базе **запрещён**: он синхронизирует
 базу под одну схему и удаляет таблицы другой. Для существующей базы используйте только
-`ensure-ai-tables.ps1`.
+`ensure-platform-schema.ps1` (аддитивно, с бэкапом).
 
 На чистой базе порядок такой:
 

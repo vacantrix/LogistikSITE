@@ -54,32 +54,43 @@ try {
     $env:NODE_ENV = 'production'
     $env:NEXT_TELEMETRY_DISABLED = '1'
 
-    # Второй Prisma-клиент — для базы диспетчерской. Генерируем перед сборкой,
-    # чтобы схема kontur.prisma и клиент не расходились.
-    Write-Output "Generating dispatcher Prisma client ..."
-    $prismaCode = 1
+    # Оба Prisma-клиента генерируем перед сборкой: платформенный
+    # (prisma/schema.prisma) и диспетчерский (prisma/kontur.prisma). Иначе
+    # после обновления схемы Next.js собирается со старым клиентом и падает
+    # на новых моделях/полях.
     $prevPrismaEap = $ErrorActionPreference
     # Локальный Prisma, а не npx: из чужого cwd npx скачивает Prisma 8,
     # где команды generate уже нет. Скрипт может запускаться из любого каталога.
     $prismaBin = Join-Path $RepoRoot 'node_modules\.bin\prisma.cmd'
+    if (-not (Test-Path $prismaBin)) {
+        Write-Output "ERROR: local Prisma CLI not found: $prismaBin"
+        exit 1
+    }
     try {
         # Prisma пишет служебные строки в stderr; при ErrorActionPreference=Stop
         # PowerShell 5.1 считает это ошибкой, хотя генерация успешна.
         $ErrorActionPreference = 'Continue'
         Push-Location $RepoRoot
         try {
+            Write-Output "Generating platform Prisma client ..."
+            & $prismaBin generate --schema prisma/schema.prisma *> (Join-Path $LogDir 'build-platform-prisma.log')
+            if ($LASTEXITCODE -ne 0) {
+                Write-Output "ERROR: prisma generate (platform) failed. Log tail:"
+                Get-LogTail (Join-Path $LogDir 'build-platform-prisma.log') 30
+                exit 1
+            }
+            Write-Output "Generating dispatcher Prisma client ..."
             & $prismaBin generate --schema prisma/kontur.prisma *> (Join-Path $LogDir 'build-kontur-prisma.log')
-            $prismaCode = $LASTEXITCODE
+            if ($LASTEXITCODE -ne 0) {
+                Write-Output "ERROR: prisma generate (kontur) failed. Log tail:"
+                Get-LogTail (Join-Path $LogDir 'build-kontur-prisma.log') 30
+                exit 1
+            }
         } finally {
             Pop-Location
         }
     } finally {
         $ErrorActionPreference = $prevPrismaEap
-    }
-    if ($prismaCode -ne 0) {
-        Write-Output "ERROR: prisma generate (kontur) failed. Log tail:"
-        Get-LogTail (Join-Path $LogDir 'build-kontur-prisma.log') 30
-        exit 1
     }
 
     Push-Location $RepoRoot
