@@ -390,8 +390,28 @@ model AtiOrderSync {
   lastUpdated   Int       @default(0)
   totalImported Int       @default(0)
   lastError     String?
+  // Зарегистрированный в ATI.SU вебхук темы «orders» (мгновенный канал):
+  // id подписки из POST /webhooks/v1/create, ключ подписи запросов (hook.key
+  // из GET /webhooks/v1/status/{id}) и состояние проверки. Ключ — секрет:
+  // в UI показывается замаскированным, в ответы API не попадает целиком.
+  webhookId           String?
+  webhookKey         String?
+  webhookCallback    String?
+  webhookStatus      String?  // created | active | verification | failed…
+  webhookError       String?
+  webhookRegisteredAt DateTime?
+  webhookLastActionAt DateTime? // action_date последнего сообщения (порядок событий)
   updatedAt     DateTime  @updatedAt
   @@map("DispatchAtiOrderSync")
+}
+
+// Кэш словаря городов ATI.SU: заказы биржи приходят с city_id, а не с названием —
+// имена подтягиваются из POST /gw/gis-dict/v1/cities/by-ids и кэшируются здесь
+// (вебхук работает и без ключа API — названия остаются доступными из кэша).
+model AtiCity {
+  id   Int    @id // код города ATI.SU
+  name String
+  @@map("DispatchAtiCity")
 }
 
 // Ручной план логиста — запись календаря «Планирования» на любую дату.
