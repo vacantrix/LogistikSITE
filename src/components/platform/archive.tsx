@@ -15,6 +15,10 @@
  *
  * Вход из «Проверки документов»: кнопка «Архив проверок» открывает архив
  * с фильтром «Проверки документов» (водители, документы, фото, файлы).
+ *
+ * Карточка записи открывается В ПОЛНЫЙ ЭКРАН: шапка с названием и метой
+ * закреплена сверху, снимок прокручивается в комфортной колонке по центру —
+ * на широком экране карточки не растягиваются до края, читаемость сохраняется.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -386,34 +390,51 @@ function EntryDialog({ entryId, manage, onClose, onAccessChanged }: {
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 pr-6">
-            <Archive className="h-5 w-5 text-amber-500" aria-hidden />
-            {data?.entry.title ?? 'Запись архива'}
-          </DialogTitle>
-          <DialogDescription>
-            {data
-              ? `${KIND_LABEL[data.entry.entityType]} · удалена ${fmtDateTime(data.entry.deletedAt)} · ${data.entry.deletedBy.name}${data.entry.reason ? ` — ${data.entry.reason}` : ''}`
-              : 'Содержимое — по выданному доступу'}
-          </DialogDescription>
-        </DialogHeader>
-        {loading ? (
-          <div className="flex items-center justify-center py-10" role="status">
-            <Loader2 className="h-5 w-5 animate-spin text-slate-400" aria-hidden />
-            <span className="sr-only">Загружаем снимок…</span>
+      <DialogContent
+        className="flex! h-dvh w-screen! max-w-none! translate-x-0! translate-y-0! top-0! left-0! flex-col! gap-0! overflow-hidden rounded-none! border-0! p-0! duration-300! sm:max-w-none!"
+        aria-label="Карточка записи архива — полный экран"
+      >
+        {/* закреплённая шапка: что за запись, кто и когда удалил — всегда видна */}
+        <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6">
+          <div className="mx-auto flex max-w-5xl items-start gap-3 pr-10">
+            <Archive className="mt-1 h-5 w-5 shrink-0 text-amber-500" aria-hidden />
+            <DialogHeader className="flex-1 text-left">
+              <DialogTitle className="text-base leading-tight sm:text-lg">
+                {data?.entry.title ?? 'Запись архива'}
+              </DialogTitle>
+              <DialogDescription className="text-xs sm:text-sm">
+                {data
+                  ? `${KIND_LABEL[data.entry.entityType]} · удалена ${fmtDateTime(data.entry.deletedAt)} · ${data.entry.deletedBy.name}${data.entry.reason ? ` — ${data.entry.reason}` : ''}`
+                  : 'Содержимое — по выданному доступу'}
+              </DialogDescription>
+            </DialogHeader>
           </div>
-        ) : error ? (
-          <div className="flex flex-col items-center gap-2 py-8 text-center">
-            <Lock className="h-8 w-8 text-slate-300" aria-hidden />
-            <p className="text-sm text-slate-600">{error}</p>
+        </div>
+        {/* тело: прокручивается; содержимое — в комфортной центральной колонке */}
+        <div
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6"
+          style={{ scrollbarWidth: 'thin' }}
+          aria-label="Снимок записи архива"
+        >
+          <div className="mx-auto max-w-5xl">
+            {loading ? (
+              <div className="flex items-center justify-center py-16" role="status">
+                <Loader2 className="h-5 w-5 animate-spin text-slate-400" aria-hidden />
+                <span className="sr-only">Загружаем снимок…</span>
+              </div>
+            ) : error ? (
+              <div className="flex flex-col items-center gap-2 py-12 text-center">
+                <Lock className="h-8 w-8 text-slate-300" aria-hidden />
+                <p className="text-sm text-slate-600">{error}</p>
+              </div>
+            ) : data ? (
+              <div className="space-y-4">
+                <SnapshotView data={data} />
+                {manage && <AccessPanel data={data} onChanged={() => { void load(); onAccessChanged() }} />}
+              </div>
+            ) : null}
           </div>
-        ) : data ? (
-          <div className="space-y-4">
-            <SnapshotView data={data} />
-            {manage && <AccessPanel data={data} onChanged={() => { void load(); onAccessChanged() }} />}
-          </div>
-        ) : null}
+        </div>
       </DialogContent>
     </Dialog>
   )

@@ -27,6 +27,13 @@
  *    тикает живой секундомер;
  *  — ответ печатается медленно и постепенно: сервер стримит чанки, а клиент
  *    «печатает» их с плавным темпом (rAF-тайперайтер) + мигающая каретка;
+ *  — СТАРТОВЫЙ ЭКРАН: пустой чат открывается приветствием по центру экрана —
+ *    по времени суток и по имени человека («Доброе утро, Игорь! Чем я могу
+ *    вам помочь?»); слова проявляются по очереди (стаггер + размытие в фокус);
+ *    как только человек начинает печатать или прикрепляет файл — приветствие
+ *    мягко растворяется (прозрачность + сдвиг + блюр), убрать текст — вернётся;
+ *  — анимации везде: сообщения всплывают снизу с мягким зумом, harness-шаги
+ *    и виджеты проявляются по очереди, панели и карточки — без резких скачков;
  *  — экран чата открывается с анимацией: карточка всплывает и проявляется,
  *    панель, лента и композер появляются по очереди — не мгновенно;
  *  — новые сообщения, строки хода работы и виджеты появляются с мягкими
@@ -135,6 +142,24 @@ function pluralRu(n: number, one: string, few: string, many: string): string {
   return many
 }
 
+/** приветствие по времени суток (локальные часы человека) */
+function greetingFor(d: Date): string {
+  const h = d.getHours()
+  if (h >= 5 && h < 12) return 'Доброе утро'
+  if (h >= 12 && h < 17) return 'Добрый день'
+  if (h >= 17 && h < 23) return 'Добрый вечер'
+  return 'Доброй ночи'
+}
+
+/** имя для приветствия: из ФИО «Ковалёв Игорь Петрович» — «Игорь»;
+ *  из одного слова — как есть; из двух — первое */
+function firstNameOf(fio?: string): string {
+  if (!fio) return ''
+  const parts = fio.trim().split(/\s+/)
+  if (parts.length >= 3) return parts[1]
+  return parts[0]
+}
+
 /** полное время работы над ответом: от «вопрос принят» до последнего шага */
 function stepsWorkMs(steps: ChatStep[]): number {
   if (steps.length < 2) return 0
@@ -203,7 +228,7 @@ function HarnessLive({ steps, now }: { steps: ChatStep[]; now: number }) {
     <div
       role="log"
       aria-label="Ход работы нейросети"
-      className="space-y-0.5 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-[12px] leading-relaxed"
+      className="animate-in fade-in slide-in-from-left-1 fill-mode-both duration-300 ease-out space-y-0.5 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-[12px] leading-relaxed"
     >
       {steps.map((s, i) => {
         const active = i === steps.length - 1
@@ -252,8 +277,67 @@ function HarnessLog({ steps, open, onToggle }: { steps: ChatStep[]; open: boolea
   )
 }
 
+/** СТАРТОВЫЙ ЭКРАН пустого чата: приветствие по центру всего экрана —
+ *  по времени суток и по имени человека. Слова проявляются по очереди
+ *  (стаггер: всплытие + размытие в фокус); как только человек начинает
+ *  печатать или прикрепляет файл — весь блок мягко растворяется
+ *  (прозрачность + сдвиг вниз + блюр); убрать текст — вернётся тем же путём.
+ *  CSS-переходы вместо резкого скрытия: ни одного скачка. */
+function GreetingScreen({ userName, modelLabel, hidden }: { userName?: string; modelLabel: string; hidden: boolean }) {
+  const hello = greetingFor(new Date())
+  const first = firstNameOf(userName)
+  const words = (first ? `${hello}, ${first}!` : `${hello}!`).split(' ')
+  return (
+    <div
+      aria-hidden={hidden}
+      className={`pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-5 px-6 text-center transition-[opacity,transform,filter] duration-500 ease-out ${
+        hidden
+          ? 'translate-y-4 scale-[0.96] opacity-0 blur-md'
+          : 'translate-y-0 scale-100 opacity-100 blur-0'
+      }`}
+    >
+      {/* маячок: нейросеть на линии — тёплая изумрудная точка со свечением */}
+      <span
+        style={{ animationDelay: '0.05s' }}
+        className="animate-in fade-in zoom-in fill-mode-both duration-700 ease-out"
+      >
+        <span
+          className="animate-pulse inline-block h-2.5 w-2.5 rounded-full bg-emerald-300 shadow-[0_0_14px_rgba(110,231,183,0.95)]"
+          aria-hidden
+        />
+      </span>
+      {/* приветствие: слова всплывают и проявляются из размытия — по очереди */}
+      <h2 className="flex max-w-3xl flex-wrap items-baseline justify-center gap-x-[0.34em] gap-y-2 text-balance text-2xl font-medium tracking-tight text-zinc-100 sm:text-4xl">
+        {words.map((w, i) => (
+          <span
+            key={i}
+            style={{ animationDelay: `${0.12 + i * 0.14}s` }}
+            className="animate-in fade-in slide-in-from-bottom-6 blur-in fill-mode-both duration-700 ease-out"
+          >
+            {w}
+          </span>
+        ))}
+      </h2>
+      {/* вопрос: появляется следом, мягким всплытием */}
+      <p
+        style={{ animationDelay: '0.72s' }}
+        className="animate-in fade-in slide-in-from-bottom-4 blur-in fill-mode-both duration-700 ease-out text-base text-zinc-500 sm:text-xl"
+      >
+        Чем я могу вам помочь?
+      </p>
+      {/* служебная строка: модель и подсказки — в терминальном духе */}
+      <p
+        style={{ animationDelay: '0.95s' }}
+        className="animate-in fade-in fill-mode-both duration-1000 ease-out font-mono text-[11px] uppercase tracking-wide text-zinc-600"
+      >
+        нейросеть на линии · {modelLabel} · Enter — отправить
+      </p>
+    </div>
+  )
+}
+
 /** Чат с нейросетью: история, модель, файлы, живой ход работы и медленно печатающийся ответ */
-export default function AiAssistantTab({ onNavigate, liveTick }: TabProps) {
+export default function AiAssistantTab({ onNavigate, liveTick, userName }: TabProps) {
   const { toast } = useToast()
   // рендер ссылок в тексте ответа: #nav:tab — быстрая адресация на раздел платформы
   const mdComponents = useMemo(() => ({ a: markdownLink(onNavigate) }), [onNavigate])
@@ -304,6 +388,11 @@ export default function AiAssistantTab({ onNavigate, liveTick }: TabProps) {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [messages, liveSteps, liveAnswer])
+
+  // СТАРТОВЫЙ ЭКРАН: приветствие в пустом чате — по центру экрана; как только
+  // человек начинает печатать (или прикрепляет файл/отправляет вопрос) — оно
+  // мягко растворяется; убрать текст — вернётся (CSS-переход, не скрытие)
+  const greetingHidden = input.trim().length > 0 || attached.length > 0 || sending
 
   // ——— тайперайтер: ответ печатается медленно и постепенно ———
   // стрим приносит чанки сразу пачками; клиент «печатает» их с ровным темпом,
@@ -752,22 +841,8 @@ export default function AiAssistantTab({ onNavigate, liveTick }: TabProps) {
             >
               {messages === null && !historyError && <LoadingBlock label="Загружаем историю чата…" />}
               {historyError && <ErrorBlock message={historyError} onRetry={() => void loadHistory()} />}
-              {messages != null && messages.length === 0 && (
-                <div className="animate-in fade-in slide-in-from-bottom-2 fill-mode-both delay-300 duration-700 rounded-xl border border-zinc-800 bg-zinc-950/60 px-4 py-3.5 font-mono text-[12.5px] leading-relaxed">
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-zinc-100" aria-hidden>⏺</span>
-                    <span className="text-zinc-200">нейросеть платформы на линии</span>
-                  </div>
-                  <div className="pl-[22px] text-zinc-500">
-                    спросите про перевозчиков, ставки, заявки, доходы или риски — данные берутся из платформы
-                  </div>
-                  <div className="mt-1 pl-[22px] text-zinc-600">
-                    {`модель: ${gigaModelLabel(modelKey)} · Enter — отправить · Shift+Enter — новая строка`}
-                  </div>
-                </div>
-              )}
               {messages?.map((m, idx) => (
-                <div key={m.id} className="animate-in fade-in slide-in-from-bottom-2 duration-500 space-y-2">
+                <div key={m.id} className="animate-in fade-in slide-in-from-bottom-3 zoom-in-95 fill-mode-both duration-500 ease-out space-y-2">
                   {/* ход работы — свёрнутый harness-журнал, раскрывается кликом */}
                   {m.role === 'assistant' && m.steps && m.steps.length > 0 && (
                     <HarnessLog steps={m.steps} open={openStepsIds.has(m.id)} onToggle={() => toggleSteps(m.id)} />
@@ -874,7 +949,7 @@ export default function AiAssistantTab({ onNavigate, liveTick }: TabProps) {
 
               {/* живой ответ: harness-журнал с таймингом + медленно печатающийся текст */}
               {sending && (
-                <div className="animate-in fade-in slide-in-from-bottom-2 duration-500 space-y-2">
+                <div className="animate-in fade-in slide-in-from-bottom-3 zoom-in-95 fill-mode-both duration-500 ease-out space-y-2">
                   <HarnessLive steps={liveSteps} now={sentAtRef.current + liveMs} />
                   <div className="flex justify-start">
                     <div className="max-w-[min(46rem,92%)] rounded-2xl border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-sm text-zinc-100">
@@ -897,6 +972,13 @@ export default function AiAssistantTab({ onNavigate, liveTick }: TabProps) {
               )}
               <div ref={chatEndRef} />
             </div>
+
+            {/* ——— стартовый экран: приветствие по центру всего экрана (пока
+                чат пуст и человек ещё не начал печатать); растворяется при
+                печати — и возвращается, если текст убрать ——— */}
+            {messages != null && messages.length === 0 && !historyError && (
+              <GreetingScreen userName={userName} modelLabel={gigaModelLabel(modelKey)} hidden={greetingHidden} />
+            )}
 
             {chatError && (
               <div className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-200">
@@ -1004,7 +1086,7 @@ export default function AiAssistantTab({ onNavigate, liveTick }: TabProps) {
               удаление, начать новый; открывается поверх чата с анимацией ——— */}
           {sessionsOpen && (
             <div
-              className="absolute inset-0 z-30 flex flex-col bg-black/95 backdrop-blur-sm animate-in fade-in duration-300"
+              className="absolute inset-0 z-30 flex flex-col bg-black/95 backdrop-blur-sm animate-in fade-in zoom-in-95 duration-300 ease-out"
               role="dialog"
               aria-label="Прошлые чаты"
               aria-modal="true"
