@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Button } from '@/components/kontur/ui/button'
+import { Switch } from '@/components/kontur/ui/switch'
 import { InfoTip, Pill } from './bits'
-import type { StateResponse, Trip } from '@/lib/kontur/client-types'
+import { fmtDateTime, type StateResponse, type Trip } from '@/lib/kontur/client-types'
 import { AtiSuMarketPanel, type MarketMode } from './AtiSuMarketPanel'
 import { AtiAiSearchDialog } from './AtiAiSearchDialog'
+import { useToast } from '@/hooks/use-toast'
 import {
-  BadgeCheck, Calculator, FileCheck2, History, Loader2, MapPin, RefreshCw, Repeat2, Route,
-  Save, Search, Star, Truck,
+  BadgeCheck, Calculator, FileCheck2, History, Inbox, Loader2, MapPin, RefreshCw, Repeat2, Route,
+  Save, Search, Star, Truck, Zap,
 } from 'lucide-react'
 import { apiFetch as fetch } from '@/lib/kontur/base-path'
 
@@ -136,6 +138,9 @@ export function AtiSuPanel({ state, initialSub = 'search', onChanged, onOpenTrip
         </CardContent>
       </Card>
 
+      {/* Автоприём заявок: заказы, по которым заключились как перевозчик, приходят сами */}
+      <AutoReceiveCard onChanged={onChanged} onDealsOpen={() => setSub('deals')} />
+
       {/* Плоская навигация: три основных раздела + служебные списки */}
       <div className="space-y-1.5">
         <div className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1 text-sm">
@@ -190,6 +195,205 @@ export function AtiSuPanel({ state, initialSub = 'search', onChanged, onOpenTrip
         <AtiSuMarketPanel state={state} mode={sub} onModeChange={setSub} onDealsCount={setDealsCount} onChanged={onChanged} onOpenTrip={onOpenTrip} appliedFilters={marketFilters} />
       )}
     </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Автоприём заявок ATI.SU: заказы биржи, по которым АЭМЗ заключился как
+// перевозчик, попадают в «Мои заявки» без ручного внесения — по расписанию
+// из ATI.SU API (фоновый таймер) или мгновенно вебхуком биржи. Здесь —
+// управление каналом: вкл/выкл, интервал, съём сейчас, демо-приём и
+// последние заведённые заявки.
+// ---------------------------------------------------------------------------
+
+type AutoState = {
+  configured: boolean
+  state: {
+    enabled: boolean
+    intervalMin: number
+    lastSyncAt: string | null
+    lastOk: boolean
+    lastTrigger: string
+    lastCreated: number
+    lastUpdated: number
+    totalImported: number
+    lastError: string | null
+  }
+  recent: { id: string; from: string; to: string; cargo: string; rate: number | null; source: string; createdAt: string; stage: string }[]
+}
+
+const AUTO_SOURCE_LABEL: Record<string, string> = {
+  auto: 'авто',
+  webhook: 'вебхук',
+  demo: 'демо',
+}
+
+function AutoReceiveCard({ onChanged, onDealsOpen }: { onChanged?: () => void; onDealsOpen: () => void }) {
+  const { toast } = useToast()
+  const [data, setData] = useState<AutoState | null>(null)
+  const [busy, setBusy] = useState('')
+
+  const load = useCallback(async (silent = false) => {
+    try {
+      const res = await fetch('/api/atisu/orders-auto')
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      setData(await res.json())
+    } catch {
+      // карточка состояния не критична для остальной панели — тихо остаёмся без статуса
+      if (!silent) setData(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const action = useCallback(
+    async (body: Record<string, unknown>): Promise<boolean> => {
+      const what = String(body.action ?? '')
+      setBusy(what)
+      try {
+        const res = await fetch('/api/atisu/orders-auto', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+        toast({ title: 'Автоприём заявок', description: json.message })
+        if (what === 'demo') {
+          onDealsOpen() // заявка уже в «Моих заявках» — показываем её сразу
+          onChanged?.()
+        } else if (what === 'run') {
+          onChanged?.()
+        }
+        await load(true)
+        return json.ok !== false
+      } catch (e) {
+        toast({ title: 'Автоприём: не получилось', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+        return false
+      } finally {
+        setBusy('')
+      }
+    },
+    [load, onChanged, onDealsOpen, toast],
+  )
+
+  const st = data?.state
+  const configured = data?.configured ?? false
+
+  return (
+    <Card className="rounded-xl border-slate-200 shadow-sm">
+      <CardContent className="space-y-3 p-3.5">
+        <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
+          <Zap className="h-4 w-4 text-slate-400" aria-hidden />
+          Автоприём заявок
+          {st && (
+            <Pill className={st.enabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}>
+              <span className={`h-2 w-2 rounded-full ${st.enabled ? 'bg-emerald-500' : 'bg-slate-400'}`} aria-hidden />
+              {st.enabled ? 'работает' : 'выключен'}
+            </Pill>
+          )}
+          <InfoTip>
+            Заказы, по которым вы заключились на ATI.SU как перевозчик, платформа забирает сама
+            из ATI.SU API по расписанию и вебхуком биржи — мгновенно. Руками вносить ничего не нужно.
+          </InfoTip>
+          <div className="ml-auto flex items-center gap-2">
+            <span className="text-xs text-slate-500">{st?.enabled ? 'вкл.' : 'выкл.'}</span>
+            <Switch
+              checked={st?.enabled ?? false}
+              disabled={!st}
+              onCheckedChange={(v) => void action({ action: 'toggle', enabled: v === true })}
+              aria-label="Автоприём заявок ATI.SU"
+            />
+          </div>
+        </div>
+
+        <p className="text-xs leading-relaxed text-slate-600">
+          Заказы, по которым вы заключились на ATI.SU как перевозчик, попадают в «Мои заявки» сами —
+          без ручного внесения. Дальше как обычно: документы → в план на состав.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="ati-auto-interval" className="text-xs text-slate-500">съём каждые</label>
+          <select
+            id="ati-auto-interval"
+            value={st?.intervalMin ?? 10}
+            disabled={!st || busy === 'interval'}
+            onChange={(e) => void action({ action: 'interval', minutes: Number(e.target.value) })}
+            className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
+          >
+            {[5, 10, 15, 30, 60, 120].map((m) => (
+              <option key={m} value={m}>{m} мин</option>
+            ))}
+          </select>
+          <Button size="sm" variant="outline" className="h-8" onClick={() => void action({ action: 'run' })} disabled={!st || busy === 'run'}>
+            {busy === 'run' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
+            Съём сейчас
+          </Button>
+          <Button size="sm" variant="outline" className="h-8" onClick={() => void action({ action: 'demo' })} disabled={busy === 'demo'}>
+            {busy === 'demo' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Inbox className="mr-1 h-3.5 w-3.5" />}
+            Демо: пришла заявка
+          </Button>
+        </div>
+
+        {st && (
+          <div className="text-xs text-slate-600">
+            {st.lastSyncAt ? (
+              <>
+                Последний приём: {fmtDateTime(st.lastSyncAt)}
+                {st.lastOk ? ` · новых ${st.lastCreated}, обновлено ${st.lastUpdated}` : ` · сбой: ${st.lastError}`}
+              </>
+            ) : (
+              'Съём ещё не выполнялся'
+            )}
+            <span className="text-slate-400"> · всего принято {st.totalImported}</span>
+          </div>
+        )}
+
+        {!configured && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+            Ключ ATI.SU не подключён (ATISU_TOKEN в .env): реальный съём заказов заработает после
+            подключения биржи. «Демо: пришла заявка» показывает канал целиком — заявка появляется в
+            «Моих заявках» сама.
+          </div>
+        )}
+
+        {data?.recent && data.recent.length > 0 && (
+          <div className="space-y-1">
+            <div className="text-xs font-semibold text-slate-700">Последние авто-заявки</div>
+            <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+              {data.recent.map((r) => (
+                <div key={r.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1.5 text-xs">
+                  <span className="font-medium text-slate-800">{r.from} → {r.to}</span>
+                  <span className="max-w-48 truncate text-slate-500">{r.cargo}</span>
+                  {r.rate != null && <span className="font-semibold text-slate-700">{r.rate.toLocaleString('ru-RU')} ₽</span>}
+                  <span
+                    className={`ml-auto rounded-full px-1.5 py-px text-[10px] font-bold ${
+                      r.source === 'demo' ? 'bg-amber-100 text-amber-700' : 'bg-sky-100 text-sky-700'
+                    }`}
+                    title={r.source === 'webhook' ? 'Прислана вебхуком биржи — мгновенно' : r.source === 'demo' ? 'Демо-приём канала' : 'Снята из ATI.SU API по расписанию'}
+                  >
+                    {AUTO_SOURCE_LABEL[r.source] ?? 'авто'}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={onDealsOpen}
+              className="text-xs font-medium text-sky-700 hover:underline"
+            >
+              Все — в «Моих заявках» →
+            </button>
+          </div>
+        )}
+
+        <p className="text-[11px] leading-relaxed text-slate-400">
+          Мгновенный канал — вебхук ATI.SU: POST /kontur/api/atisu/orders-webhook (заказ становится заявкой сразу).
+        </p>
+      </CardContent>
+    </Card>
   )
 }
 

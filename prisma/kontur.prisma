@@ -361,6 +361,10 @@ model AtiDeal {
   contactPhone  String?
   stage         String    @default("preliminary") // preliminary / full
   status        String    @default("active") // active / cancelled
+  // откуда заявка попала на платформу: manual — логист согласовал руками в витрине;
+  // auto — автоприём по расписанию из ATI.SU API; webhook — вебхук биржи (мгновенно);
+  // demo — демо-приём (проверка канала без ключа биржи)
+  source        String    @default("manual")
   comment       String? // условия договорённости (ставка, время, нюансы)
   cancelReason  String?
   agreedAt      DateTime  @default(now()) // момент предварительного согласования
@@ -370,6 +374,24 @@ model AtiDeal {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   @@map("DispatchAtiDeal")
+}
+
+// Автоприём заявок ATI.SU — состояние и настройки канала, которым заказы биржи
+// (АЭМЗ — перевозчик) попадают в «Мои заявки» без ручного внесения: опрос API
+// по расписанию (orders.ts + таймер instrumentation) и вебхук биржи. Одна строка.
+model AtiOrderSync {
+  id            String    @id @default("main")
+  enabled       Boolean   @default(true)
+  intervalMin   Int       @default(10)
+  lastSyncAt    DateTime?
+  lastOk        Boolean   @default(false)
+  lastTrigger   String    @default("manual") // manual | auto | webhook | demo
+  lastCreated   Int       @default(0)
+  lastUpdated   Int       @default(0)
+  totalImported Int       @default(0)
+  lastError     String?
+  updatedAt     DateTime  @updatedAt
+  @@map("DispatchAtiOrderSync")
 }
 
 // Ручной план логиста — запись календаря «Планирования» на любую дату.

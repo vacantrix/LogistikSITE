@@ -5,12 +5,15 @@
  * Доступ устроен как «контур → должность → исключения»:
  *  — контур — роль учётки: определяет, какие права для человека вообще существуют;
  *  — должность — набор прав внутри контура (вкладка «Должности»);
- *  — исключения — редкая личная правка одного права, с причиной и сроком (панель «Доступ»).
+ *  — исключения — личная правка одного права, с причиной и сроком.
+ * Флоу доступа — колесом: карточка создаётся как сейчас, дальше кнопка
+ * «Доступы и права» (после создания и при редактировании в строке) выкидывает
+ * круговую схему спецификаций — выдача и снятие прав прямо на колесе.
  * Вкладки: Пользователи · Должности · Кто имеет право · Журнал изменений.
  */
 import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
 import { Loader2, Pencil, Search, ShieldCheck, Trash2, UserPlus } from 'lucide-react'
-import { AccessSheet } from '@/components/platform/access-sheet'
+import { AccessWheelDialog } from '@/components/platform/access-wheel-dialog'
 import { AccessTemplates } from '@/components/platform/access-templates'
 import { CONTOUR_META, CONTOUR_ORDER, ExceptionChip, TemplateChip } from '@/components/platform/access-ui'
 import { AccessJournal, AccessWho } from '@/components/platform/access-views'
@@ -26,7 +29,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
-  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -87,7 +90,8 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
   const [saving, setSaving] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<AdminUserDTO | null>(null)
   const [deleting, setDeleting] = useState(false)
-  const [accessUserId, setAccessUserId] = useState<string | null>(null) // открытая панель «Доступ»
+  const [accessUserId, setAccessUserId] = useState<string | null>(null) // открытое колесо «Доступы и права»
+  const [justCreated, setJustCreated] = useState<AdminUserDTO | null>(null) // профиль создан — предложение задать доступы
 
   const load = useCallback(async () => {
     try {
@@ -140,14 +144,17 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
       const carrierId = draft.role === 'carrier' ? draft.carrierId : null
       const transportScope = draft.role === 'logist' ? draft.transportScope : 'all'
       if (draft.id === null) {
-        await api.adminUserCreate({
+        const { user } = await api.adminUserCreate({
           login: draft.login, name: draft.name, password: draft.password, role: draft.role, carrierId,
           templateId: draft.templateId || null, transportScope, profile,
         })
         toast({
           title: 'Профиль создан',
-          description: `${draft.name}: должность «${templatesOf(draft.role).find((t) => t.id === draft.templateId)?.name ?? 'по умолчанию'}»${draft.role === 'logist' ? `, транспорт: ${transportScopeLabel(transportScope)}` : ''}`,
+          description: `${draft.name} · логин ${draft.login}. Теперь задайте доступы — колесо откроется кнопкой «Доступы и права»`,
         })
+        setDraft(null)
+        await reload()
+        setJustCreated(user)
       } else {
         await api.adminUserUpdate({
           id: draft.id, name: draft.name, role: draft.role, carrierId, transportScope,
@@ -183,6 +190,12 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
     }
   }
 
+  /** Открыть карточку профиля (ФИО, пароль, компания) — из колеса доступа */
+  const openCardEdit = (userId: string) => {
+    const u = users?.find((x) => x.id === userId)
+    if (u) setDraft(toDraft(u))
+  }
+
   if ((users === null || access === null) && !error) return <LoadingBlock label="Загрузка учётных записей…" />
   if (error && (!users || !access)) return <ErrorBlock message={error} onRetry={() => { setError(null); void load() }} />
   if (!users || !access) return null
@@ -205,7 +218,7 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
         title="Профили и доступы"
         eyebrow="Функции платформы"
         tone="amber"
-        desc="Роль определяет, какие права у человека вообще могут быть. Должность задаёт набор прав, а личные исключения — редкие правки одного права с причиной и сроком. В панели «Доступ» права раскладываются по кругу спецификаций — привлечённый транспорт, собственный, функции: видно, что и откуда выдаётся. Изменения доходят до пользователя сразу, без перезагрузки."
+        desc="Карточка человека заводится как сейчас — логин, роль, компания. Дальше права выдаёт колесо: после создания нажимается «Доступы и права», а при изменении — кнопка редактирования в строке, и снова вылезает круг спецификаций (привлечённый транспорт, собственный, функции). Должность задаёт набор прав, переключатели на колесе — личные исключения с причиной и сроком. Изменения доходят до пользователя сразу, без перезагрузки."
       >
         <Button onClick={() => setDraft({ ...emptyDraft(), templateId: defaultTemplate('carrier') })} className="min-h-10">
           <UserPlus className="h-4 w-4" aria-hidden />
@@ -277,7 +290,7 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
                           </TableCell>
                           <TableCell><StatusDot dot={CONTOUR_META[u.role].dot}>{CONTOUR_META[u.role].label}</StatusDot></TableCell>
                           <TableCell>
-                            <button type="button" className="rounded-full focus-visible:outline-2 focus-visible:outline-violet-500" onClick={() => setAccessUserId(u.id)} aria-label={`Доступ: ${u.name}`}>
+                            <button type="button" className="rounded-full focus-visible:outline-2 focus-visible:outline-violet-500" onClick={() => setAccessUserId(u.id)} aria-label={`Доступы и права: ${u.name}`} title="Должность — кнопка открывает колесо прав">
                               <TemplateChip name={a?.templateName ?? '—'} />
                             </button>
                           </TableCell>
@@ -293,11 +306,12 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
                           </TableCell>
                           <TableCell>
                             <div className="flex items-center justify-end gap-1">
-                              <Button variant="outline" size="sm" className="h-9 gap-1.5 border-violet-200 text-violet-800 hover:bg-violet-50" onClick={() => setAccessUserId(u.id)}>
-                                <ShieldCheck className="h-4 w-4" aria-hidden />
-                                Доступ
-                              </Button>
-                              <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`Редактировать профиль ${u.name}`} onClick={() => setDraft(toDraft(u))}>
+                              <Button
+                                variant="ghost" size="icon" className="h-9 w-9"
+                                aria-label={`Редактировать права: ${u.name}`}
+                                title="Редактирование — вылезает колесо прав"
+                                onClick={() => setAccessUserId(u.id)}
+                              >
                                 <Pencil className="h-4 w-4" aria-hidden />
                               </Button>
                               <Button
@@ -333,13 +347,49 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
       </Tabs>
 
       {accessUser && (
-        <AccessSheet
+        <AccessWheelDialog
           key={accessUser.id}
           user={accessUser}
           templates={access.templates}
+          onEditCard={() => { setAccessUserId(null); openCardEdit(accessUser.id) }}
           onClose={() => setAccessUserId(null)}
           onSaved={(d) => { setAccess(d); void api.adminUsers().then((u) => setUsers(u.users)).catch(() => {}) }}
         />
+      )}
+
+      {/* ——— Профиль создан: кнопка «Доступы и права» выкидывает колесо ——— */}
+      {justCreated && (
+        <Dialog open onOpenChange={(o) => { if (!o) setJustCreated(null) }}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-violet-600" aria-hidden />
+                Профиль создан
+              </DialogTitle>
+              <DialogDescription>
+                {justCreated.profile?.fullName || justCreated.name} · логин {justCreated.login} · {CONTOUR_META[justCreated.role].label}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3 text-sm leading-relaxed text-slate-600">
+              <p>
+                Доступы выдаёт колесо — сектора спецификаций: привлечённый транспорт, собственный,
+                функции. Нажмите «Доступы и права» — колесо вылезет сейчас; позже оно открывается
+                кнопкой редактирования в строке пользователя.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                <TemplateChip name={access.templates.find((t) => t.id === justCreated.templateId)?.name ?? access.templates.find((t) => t.contour === justCreated.role && t.isDefault)?.name ?? '—'} />
+                <span>должность сработает сразу — колесо уточняет права поверх неё</span>
+              </div>
+            </div>
+            <DialogFooter className="gap-2 sm:justify-between">
+              <Button variant="outline" onClick={() => setJustCreated(null)}>Позже</Button>
+              <Button onClick={() => { const id = justCreated.id; setJustCreated(null); setAccessUserId(id) }}>
+                <ShieldCheck className="h-4 w-4" aria-hidden />
+                Доступы и права
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* ——— Окно создания / редактирования профиля ——— */}
