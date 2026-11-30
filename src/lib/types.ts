@@ -1047,3 +1047,82 @@ export interface DriverIntakeSaved {
   existed?: boolean
   request?: RequestDTO
 }
+
+// ==================== Архив платформы (снимки удалённого) ====================
+
+/** Тип записи архива */
+export type ArchiveKind = 'request' | 'driver' | 'truck' | 'trailer' | 'carrier' | 'cargo' | 'document' | 'photo' | 'file'
+
+/** Строка списка архива — метаданные без содержимого снимка */
+export interface ArchiveEntryDTO {
+  id: string
+  entityType: ArchiveKind
+  title: string
+  subtitle: string
+  reason: string | null
+  deletedBy: { login: string; name: string; role: string }
+  /** когда создана исходная запись */
+  createdAt: string
+  deletedAt: string
+  accessCount: number
+  /** мой доступ к записи (если выдан) */
+  myAccess: { grantedByName: string; reason: string; expiresAt: string | null } | null
+}
+
+/** Выданный доступ к записи архива */
+export interface ArchiveAccessDTO {
+  id: string
+  user: { id: string; login: string; name: string; role: string }
+  grantedByName: string
+  reason: string
+  expiresAt: string | null
+  createdAt: string
+}
+
+/** Снимок нейропроверки из архива (водитель) */
+export interface ArchiveVerificationDTO {
+  status: string
+  fileName: string
+  engine: string | null
+  quality: number | null
+  message: string | null
+  source: string
+  checkedBy: string
+  checkedAt: string
+  rows?: { label: string; expected: string | null; actual: string; kind: string; match: boolean | null }[]
+  issues?: string[]
+}
+
+/** Снимок фото/документа из архива */
+export interface ArchivePhotoDTO {
+  label?: string
+  fileName: string
+  dataUri: string
+  status?: string
+  createdAt?: string
+}
+
+/** Ответ GET /api/archive/[id] — содержимое по выданному доступу */
+export interface ArchiveEntryDetailDTO {
+  entry: Omit<ArchiveEntryDTO, 'accessCount' | 'myAccess'>
+  snapshot: {
+    record?: Record<string, unknown>
+    carrierName?: string | null
+    isOwn?: boolean
+    crew?: { winnerName: string | null; driverName: string | null; truckLabel: string | null; trailerLabel: string | null }
+    verifications?: ArchiveVerificationDTO[]
+    photos?: ArchivePhotoDTO[]
+    documents?: ArchivePhotoDTO[]
+    bids?: { carrierName: string; amount: number; withdrawn: boolean; isWinner: boolean; createdAt: string }[]
+    events?: { type: string; message: string; createdAt: string }[]
+    requestNumber?: string
+    refTitle?: string
+    usage?: { number: string; status: string }[]
+    usageCount?: number
+    counts?: Record<string, number>
+    users?: { login: string; name: string; role: string }[]
+    [key: string]: unknown
+  } | null
+  manage: boolean
+  access: ArchiveAccessDTO[]
+}

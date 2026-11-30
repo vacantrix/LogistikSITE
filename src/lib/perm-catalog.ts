@@ -40,6 +40,7 @@ export type PermKey =
   // — Справочники —
   | 'directory:addManual'
   | 'directory:edit'
+  | 'directory:delete'
   | 'notify:agent'
   // — Собственный транспорт (диспетчерский контур) —
   | 'own:process'
@@ -63,6 +64,7 @@ export type PermKey =
   | 'section:directory'
   | 'section:reports'
   | 'section:journal'
+  | 'section:archive'
   | 'section:support'
   | 'section:contacts'
   | 'section:ai'
@@ -84,6 +86,7 @@ export type PermKey =
   // — Управление платформой (администрация) —
   | 'admin:users'
   | 'admin:db'
+  | 'archive:manage'
 
 /** Контур — роль учётной записи */
 export type Contour = 'admin' | 'logist' | 'carrier'
@@ -148,6 +151,7 @@ export const PERMS: PermItem[] = [
   { key: 'edo:sign', group: 'Документы рейса', contours: ['logist', 'carrier', 'admin'], risk: 'critical', label: 'Подпись документов КЭП', hint: '«Подписать» в разделе документов', labelBy: { logist: 'Подпись КЭП от АЭМЗ', admin: 'Подпись КЭП от АЭМЗ', carrier: 'Подпись КЭП от компании' } },
   { key: 'directory:addManual', group: 'Справочники', contours: ['logist', 'carrier', 'admin'], risk: 'normal', label: 'Добавление вручную', hint: '«Добавить вручную» в справочниках', labelBy: { carrier: 'Добавление водителей и техники вручную' } },
   { key: 'directory:edit', group: 'Справочники', contours: ['logist', 'carrier', 'admin'], risk: 'normal', label: 'Правка справочников', hint: 'Редактирование карточек в справочниках', labelBy: { carrier: 'Правка карточек своей компании' } },
+  { key: 'directory:delete', group: 'Справочники', contours: ['logist', 'carrier', 'admin'], risk: 'important', label: 'Удаление записей справочников', hint: 'Удаление записи справочника: снимок попадает в «Архив», просмотр — по выданному доступу' },
   { key: 'notify:agent', group: 'Справочники', contours: L, risk: 'normal', label: 'Уведомить агента', hint: 'Рассылка перевозчикам об истекающих документах' },
 
   // ——— собственный транспорт (диспетчерский контур) ———
@@ -165,6 +169,7 @@ export const PERMS: PermItem[] = [
   { key: 'section:registry', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Реестр рейсов', hint: 'Вкладка «Реестр рейсов»' },
   { key: 'section:reports', group: 'Разделы: функции', contours: L, risk: 'normal', label: 'Отчёты', hint: 'Вкладка «Отчёты»: сводные отчёты по заявкам и рейсам с выгрузкой' },
   { key: 'section:journal', group: 'Разделы: функции', contours: L, risk: 'normal', label: 'Журнал платформы', hint: 'Вкладка «Журнал платформы»: два вида — «События» (кто что делал: действия, заявки, рейсы, документы) и «Тех-консоль» (каждый вызов точно: метод, путь, код ответа, длительность)' },
+  { key: 'section:archive', group: 'Разделы: функции', contours: ['logist', 'carrier', 'admin'], risk: 'normal', label: 'Архив', hint: 'Вкладка «Архив»: снимки всего удалённого с платформы — заявки, записи справочников, документы и фото; содержимое — только по выданному доступу' },
   { key: 'section:my', group: 'Разделы: кабинет перевозчика', contours: C, risk: 'normal', label: 'Мои заявки', hint: 'Вкладка «Мои заявки» в кабинете перевозчика' },
   { key: 'section:apply', group: 'Разделы: кабинет перевозчика', contours: C, risk: 'normal', label: 'Подать документы', hint: 'Вкладка «Подать документы»' },
   { key: 'section:crew', group: 'Разделы: кабинет перевозчика', contours: C, risk: 'normal', label: 'Назначение экипажей', hint: 'Вкладка «Назначение экипажей»' },
@@ -190,6 +195,7 @@ export const PERMS: PermItem[] = [
   { key: 'section:llm', group: 'Разделы: управление', contours: A, risk: 'important', label: 'Облачная LLM', hint: 'Вкладка «Облачная LLM»: права нейросети ИИ-помощника и состояние облачного движка GigaChat' },
 
   { key: 'admin:users', group: 'Управление', contours: A, risk: 'critical', label: 'Профили и доступы', hint: 'Учётные записи, должности и исключения' },
+  { key: 'archive:manage', group: 'Управление', contours: A, risk: 'important', label: 'Управление архивом', hint: 'Раздел «Архив»: все записи и содержимое, выдача и отзыв доступа к конкретным записям' },
   { key: 'admin:db', group: 'Управление', contours: A, risk: 'critical', label: 'Редактор базы данных', hint: 'Раздел «База данных»: прямая правка записей' },
   { key: 'reports:view', group: 'Разделы и профиль', contours: ['logist', 'admin'], risk: 'normal', label: 'Отчёты', hint: 'Раздел «Отчёты» и выгрузка' },
   { key: 'profile:edit', group: 'Разделы и профиль', contours: ['logist', 'carrier', 'admin'], risk: 'normal', label: 'Правка своего профиля', hint: '«Изменить» в меню аккаунта: ФИО, должность, телефон, почта' },
@@ -256,7 +262,7 @@ const allOf = (contour: Contour, except: PermKey[] = []): PermKey[] =>
  */
 export const LOGIST_VIEW_SECTIONS: PermKey[] = [
   'section:board', 'section:drafts', 'section:verify', 'section:requests', 'section:registry',
-  'section:reports', 'section:journal', 'section:edo', 'section:directory', 'section:support', 'section:contacts',
+  'section:reports', 'section:journal', 'section:archive', 'section:edo', 'section:directory', 'section:support', 'section:contacts',
 ]
 export const OWN_VIEW_SECTIONS: PermKey[] = [
   'section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy',
@@ -268,7 +274,7 @@ export const ADMIN_VIEW_SECTIONS: PermKey[] = [
 ]
 export const CARRIER_VIEW_SECTIONS: PermKey[] = [
   'section:board', 'section:my', 'section:apply', 'section:crew',
-  'section:edo', 'section:directory', 'section:support',
+  'section:edo', 'section:directory', 'section:support', 'section:archive',
 ]
 
 export const TEMPLATE_SEEDS: TemplateSeed[] = [
@@ -285,10 +291,10 @@ export const TEMPLATE_SEEDS: TemplateSeed[] = [
   { contour: 'carrier', name: 'Руководитель компании', description: 'Торги, экипажи, документы и подпись от компании.', isDefault: true,
     perms: ['bid:submit', 'crew:assign', 'docs:request', 'edo:sign', 'directory:edit', ...CARRIER_VIEW_SECTIONS] },
   { contour: 'carrier', name: 'Диспетчер', description: 'Ставки, экипажи и документы. Без права подписи.', perms: ['bid:submit', 'crew:assign', 'docs:request', 'directory:edit', ...CARRIER_VIEW_SECTIONS] },
-  { contour: 'carrier', name: 'Подписант', description: 'Подпись накладных и актов КЭП, на которого она оформлена, и документы по заявкам.', perms: ['edo:sign', 'docs:request', 'section:my', 'section:apply', 'section:edo', 'section:directory', 'section:support'] },
+  { contour: 'carrier', name: 'Подписант', description: 'Подпись накладных и актов КЭП, на которого она оформлена, и документы по заявкам.', perms: ['edo:sign', 'docs:request', 'section:my', 'section:apply', 'section:edo', 'section:directory', 'section:support', 'section:archive'] },
   { contour: 'admin', name: 'Администратор', description: 'Максимум прав: весь операционный контур логиста и собственного парка, учётные записи и доступы, база данных.', isDefault: true,
     perms: allOf('admin') },
-  { contour: 'admin', name: 'Администратор доступа', description: 'Учётные записи, доступы и база данных — без операций с заявками.',
-    perms: ['admin:users', 'admin:db', 'reports:view', 'profile:edit', 'section:adminUsers', 'section:adminDb', 'section:reports', 'section:support'] },
-  { contour: 'admin', name: 'Аудитор', description: 'Видит разделы, журналы и отчёты, ничего не меняет.', perms: ['reports:view', ...LOGIST_VIEW_SECTIONS, ...OWN_VIEW_SECTIONS] },
+  { contour: 'admin', name: 'Администратор доступа', description: 'Учётные записи, доступы, база данных и архив — без операций с заявками.',
+    perms: ['admin:users', 'admin:db', 'archive:manage', 'reports:view', 'profile:edit', 'section:adminUsers', 'section:adminDb', 'section:archive', 'section:reports', 'section:support'] },
+  { contour: 'admin', name: 'Аудитор', description: 'Видит разделы, журналы, архив (метаданные — по доступам) и отчёты, ничего не меняет.', perms: ['reports:view', ...LOGIST_VIEW_SECTIONS, ...OWN_VIEW_SECTIONS] },
 ]

@@ -20,6 +20,7 @@
  */
 import { db } from '@/lib/db'
 import { plog } from '@/lib/platform-log'
+import { snapshotReplacedPhotos } from '@/lib/archive'
 import { loadVerifySettings } from '@/lib/settings'
 import { analyzeIntakeDoc } from '@/lib/verify'
 
@@ -226,6 +227,12 @@ export async function verifyDriverRecord(
   }
 
   await saveCheck(driverId, fileName, status, verdict, rows, message, source, actor.name)
+
+  // архив платформы: прежний скан паспорта из слота «Паспорт: стр. с фото» уходит
+  // снимком — история проверок не теряет ни одного фото (просмотр — по выданному доступу)
+  try {
+    await snapshotReplacedPhotos('driver', driverId, { login: actor.login, name: actor.name, role: actor.role }, 'Заменён при нейропроверке паспорта', 'Паспорт: стр. с фото')
+  } catch (e) { console.error('archive snapshot (passport photo) failed', e) }
 
   // фото — в слот «Паспорт: стр. с фото» (замена, не накопление): проверенный
   // скан сразу виден в «Справочниках» → «Фото документов»

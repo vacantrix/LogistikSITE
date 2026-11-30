@@ -35,6 +35,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Trash2,
   Truck,
   User,
   Users,
@@ -411,6 +412,12 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
   // (сервер проверяет то же самое)
   const can = useCan()
   const canEditRows = can('directory:edit')
+  // удаление записи справочника (снимок — в архив платформы, просмотр по доступу)
+  const canDeleteRows = can('directory:delete')
+  // ——— удаление записи: подтверждение с причиной — снимок уходит в архив ———
+  const [del, setDel] = useState<{ kind: Kind; id: string; title: string } | null>(null)
+  const [delReason, setDelReason] = useState('')
+  const [deleting, setDeleting] = useState(false)
   // ——— фильтры справочника: текстовый поиск + срок документов + перевозчик (логисту) ———
   const [dirQuery, setDirQuery] = useState('')
   const [dirExpiry, setDirExpiry] = useState<'all' | 'soon' | 'expired'>('all')
@@ -456,6 +463,26 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
       .finally(() => { if (!cancelled) setPhotoLoading(false) })
     return () => { cancelled = true }
   }, [photoView])
+
+  // удаление записи справочника: снимок в архив, запись убирается из списков
+  const confirmDelete = async () => {
+    if (!del) return
+    setDeleting(true)
+    try {
+      await api.deleteDirectory(del.kind, del.id, delReason.trim() || undefined)
+      toast({
+        title: 'Запись удалена',
+        description: 'Снимок сохранён в архиве платформы — содержимое доступно по выданному доступу',
+      })
+      setDel(null)
+      setDelReason('')
+      await load()
+    } catch (e) {
+      toast({ title: 'Не удалось удалить запись', description: e instanceof Error ? e.message : 'Повторите', variant: 'destructive' })
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   // перевозчику доступен только его собственный парк — данные конкурентов скрыты
   const visibleCarriers = useMemo(
@@ -1036,16 +1063,18 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                             <TableHead>Добавлен</TableHead>
                             <TableHead className="w-10"><span className="sr-only">Фото документов</span></TableHead>
                             {canEditRows && <TableHead className="w-10"><span className="sr-only">Изменить</span></TableHead>}
+                            {canDeleteRows && <TableHead className="w-10"><span className="sr-only">Удалить</span></TableHead>}
                           </TableRow>
                         </TableHeader>
                         <TableBody>
                           {driversFlat.map(({ d, carrierName }) => (
-                            <DriverRow key={d.id} d={d} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} flash={flashRow?.id === d.id} onEdit={() => openEdit('driver', d.id, {
+                            <DriverRow key={d.id} d={d} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} showDelete={canDeleteRows} flash={flashRow?.id === d.id} onEdit={() => openEdit('driver', d.id, {
                               fullName: d.fullName, birthDate: d.birthDate, passport: d.passport,
                               ownershipType: d.ownershipType,
                               ownerName: d.ownerName === '—' ? '' : d.ownerName,
                               leaseContract: d.leaseContract === '—' ? '' : d.leaseContract,
                             })} onPhotos={() => setPhotoView({ kind: 'driver', id: d.id, title: d.fullName })}
+                              onDelete={canDeleteRows ? () => setDel({ kind: 'driver', id: d.id, title: d.fullName }) : undefined}
                               selected={verifySel.has(d.id)}
                               onToggleSelect={(on) => setVerifySel((prev) => {
                                 const next = new Set(prev)
@@ -1056,7 +1085,7 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                             />
                           ))}
                           {driversFlat.length === 0 && (
-                            <TableRow><TableCell colSpan={isStaff ? 10 : 9} className="text-center text-slate-400">Записей нет</TableCell></TableRow>
+                            <TableRow><TableCell colSpan={8 + (isStaff ? 1 : 0) + (canEditRows ? 1 : 0) + (canDeleteRows ? 1 : 0)} className="text-center text-slate-400">Записей нет</TableCell></TableRow>
                           )}
                         </TableBody>
                       </>
@@ -1075,19 +1104,21 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                             <TableHead>Добавлен</TableHead>
                             <TableHead className="w-10"><span className="sr-only">Фото документов</span></TableHead>
                             {canEditRows && <TableHead className="w-10"><span className="sr-only">Изменить</span></TableHead>}
+                            {canDeleteRows && <TableHead className="w-10"><span className="sr-only">Удалить</span></TableHead>}
                           </TableRow>
                         </TableHeader>
                         <TableBody>
                           {trucksFlat.map(({ t, carrierName }) => (
-                            <TruckRow key={t.id} t={t} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} flash={flashRow?.id === t.id} onEdit={() => openEdit('truck', t.id, {
+                            <TruckRow key={t.id} t={t} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} showDelete={canDeleteRows} flash={flashRow?.id === t.id} onEdit={() => openEdit('truck', t.id, {
                               brand: t.brand, plate: t.plate, vin: t.vin, sts: t.sts,
                               techTill: t.techTill === '—' ? '' : t.techTill, owner: t.owner,
                               ownershipType: t.ownershipType,
                               leaseContract: t.leaseContract === '—' ? '' : t.leaseContract,
-                            })} onPhotos={() => setPhotoView({ kind: 'truck', id: t.id, title: `${t.brand} · ${t.plate}`, expiry: { techTill: t.techTill } })} />
+                            })} onPhotos={() => setPhotoView({ kind: 'truck', id: t.id, title: `${t.brand} · ${t.plate}`, expiry: { techTill: t.techTill } })}
+                              onDelete={canDeleteRows ? () => setDel({ kind: 'truck', id: t.id, title: `${t.brand} ${t.plate}` }) : undefined} />
                           ))}
                           {trucksFlat.length === 0 && (
-                            <TableRow><TableCell colSpan={isStaff ? 9 : 10} className="text-center text-slate-400">Записей нет</TableCell></TableRow>
+                            <TableRow><TableCell colSpan={8 + (isStaff ? 1 : 0) + (canEditRows ? 1 : 0) + (canDeleteRows ? 1 : 0)} className="text-center text-slate-400">Записей нет</TableCell></TableRow>
                           )}
                         </TableBody>
                       </>
@@ -1106,19 +1137,21 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                             <TableHead>Добавлен</TableHead>
                             <TableHead className="w-10"><span className="sr-only">Фото документов</span></TableHead>
                             {canEditRows && <TableHead className="w-10"><span className="sr-only">Изменить</span></TableHead>}
+                            {canDeleteRows && <TableHead className="w-10"><span className="sr-only">Удалить</span></TableHead>}
                           </TableRow>
                         </TableHeader>
                         <TableBody>
                           {trailersFlat.map(({ z, carrierName }) => (
-                            <TrailerRow key={z.id} z={z} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} flash={flashRow?.id === z.id} onEdit={() => openEdit('trailer', z.id, {
+                            <TrailerRow key={z.id} z={z} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} showDelete={canDeleteRows} flash={flashRow?.id === z.id} onEdit={() => openEdit('trailer', z.id, {
                               plate: z.plate, type: z.type, sts: z.sts, techTill: z.techTill === '—' ? '' : z.techTill,
                               owner: z.owner === '—' ? '' : z.owner,
                               ownershipType: z.ownershipType,
                               leaseContract: z.leaseContract === '—' ? '' : z.leaseContract,
-                            })} onPhotos={() => setPhotoView({ kind: 'trailer', id: z.id, title: `${z.type} · ${z.plate}`, expiry: { techTill: z.techTill } })} />
+                            })} onPhotos={() => setPhotoView({ kind: 'trailer', id: z.id, title: `${z.type} · ${z.plate}`, expiry: { techTill: z.techTill } })}
+                              onDelete={canDeleteRows ? () => setDel({ kind: 'trailer', id: z.id, title: `${z.type} ${z.plate}` }) : undefined} />
                           ))}
                           {trailersFlat.length === 0 && (
-                            <TableRow><TableCell colSpan={isStaff ? 9 : 10} className="text-center text-slate-400">Записей нет</TableCell></TableRow>
+                            <TableRow><TableCell colSpan={8 + (isStaff ? 1 : 0) + (canEditRows ? 1 : 0) + (canDeleteRows ? 1 : 0)} className="text-center text-slate-400">Записей нет</TableCell></TableRow>
                           )}
                         </TableBody>
                       </>
@@ -1222,6 +1255,38 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
             <Button variant="outline" onClick={closeDialog}>Отмена</Button>
             <Button disabled={saving} onClick={() => void (addKind ? submitAdd() : submitEdit())}>
               {saving ? 'Сохранение…' : addKind ? 'Добавить' : 'Сохранить'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ——— удаление записи справочника: снимок уходит в архив платформы ——— */}
+      <Dialog open={!!del} onOpenChange={(o) => { if (!o) { setDel(null); setDelReason('') } }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Trash2 className="h-4 w-4 text-red-500" aria-hidden />
+              Удалить «{del?.title ?? ''}»?
+            </DialogTitle>
+            <DialogDescription>
+              Запись уйдёт из списков, но не потеряется: в «Архиве платформы» останется снимок —
+              карточка, фото документов{del?.kind === 'driver' ? ', вся история нейропроверок' : ''}.
+              Содержимое снимка увидят только те, кому администрация выдаст доступ.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="del-reason">Причина удаления (необязательно — попадёт в архив)</Label>
+            <Input
+              id="del-reason"
+              value={delReason}
+              onChange={(e) => setDelReason(e.target.value)}
+              placeholder="Уволен, продана техника, ошибка ввода…"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setDel(null); setDelReason('') }}>Отмена</Button>
+            <Button variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>
+              {deleting ? 'Удаление…' : 'Удалить — в архив'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1339,15 +1404,19 @@ function PhotosButton({ title, onOpen }: { title: string; onOpen: () => void }) 
   )
 }
 
-function DriverRow({ d, carrierName, showCarrier, showEdit, flash, onEdit, onPhotos, selected, onToggleSelect }: {
+function DriverRow({ d, carrierName, showCarrier, showEdit, showDelete, flash, onEdit, onPhotos, onDelete, selected, onToggleSelect }: {
   d: DriverDTO
   carrierName: string
   showCarrier: boolean
   showEdit: boolean
+  /** кнопка удаления — по праву directory:delete (снимок в архив) */
+  showDelete: boolean
   /** подсветка attention-flash — переход из «Сроков документов» */
   flash: boolean
   onEdit: () => void
   onPhotos: () => void
+  /** удаление записи — снимок уходит в архив платформы */
+  onDelete?: () => void
   /** отмечен для нейропроверки паспорта (кнопка «На проверку») */
   selected: boolean
   onToggleSelect: (on: boolean) => void
@@ -1379,11 +1448,19 @@ function DriverRow({ d, carrierName, showCarrier, showEdit, flash, onEdit, onPho
           </Button>
         </TableCell>
       )}
+      {/* удаление записи — по праву directory:delete: снимок уходит в архив платформы */}
+      {showDelete && onDelete && (
+        <TableCell>
+          <Button size="icon" variant="ghost" className="h-8 w-8 text-slate-400 hover:text-red-600" aria-label={`Удалить ${d.fullName} (в архив)`} onClick={onDelete}>
+            <Trash2 className="h-3.5 w-3.5" aria-hidden />
+          </Button>
+        </TableCell>
+      )}
     </TableRow>
   )
 }
 
-function TruckRow({ t, carrierName, showCarrier, showEdit, flash, onEdit, onPhotos }: { t: TruckDTO; carrierName: string; showCarrier: boolean; showEdit: boolean; flash: boolean; onEdit: () => void; onPhotos: () => void }) {
+function TruckRow({ t, carrierName, showCarrier, showEdit, showDelete, flash, onEdit, onPhotos, onDelete }: { t: TruckDTO; carrierName: string; showCarrier: boolean; showEdit: boolean; showDelete: boolean; flash: boolean; onEdit: () => void; onPhotos: () => void; onDelete?: () => void }) {
   const tech = expiryInfo(t.techTill)
   return (
     <TableRow id={`dir-row-${t.id}`} className={flash ? `attention-flash ${rowTint([tech.state])}` : rowTint([tech.state])}>
@@ -1406,11 +1483,19 @@ function TruckRow({ t, carrierName, showCarrier, showEdit, flash, onEdit, onPhot
           </Button>
         </TableCell>
       )}
+      {/* удаление записи — по праву directory:delete: снимок уходит в архив платформы */}
+      {showDelete && onDelete && (
+        <TableCell>
+          <Button size="icon" variant="ghost" className="h-8 w-8 text-slate-400 hover:text-red-600" aria-label={`Удалить ${t.plate} (в архив)`} onClick={onDelete}>
+            <Trash2 className="h-3.5 w-3.5" aria-hidden />
+          </Button>
+        </TableCell>
+      )}
     </TableRow>
   )
 }
 
-function TrailerRow({ z, carrierName, showCarrier, showEdit, flash, onEdit, onPhotos }: { z: TrailerDTO; carrierName: string; showCarrier: boolean; showEdit: boolean; flash: boolean; onEdit: () => void; onPhotos: () => void }) {
+function TrailerRow({ z, carrierName, showCarrier, showEdit, showDelete, flash, onEdit, onPhotos, onDelete }: { z: TrailerDTO; carrierName: string; showCarrier: boolean; showEdit: boolean; showDelete: boolean; flash: boolean; onEdit: () => void; onPhotos: () => void; onDelete?: () => void }) {
   const tech = expiryInfo(z.techTill)
   return (
     <TableRow id={`dir-row-${z.id}`} className={flash ? `attention-flash ${rowTint([tech.state])}` : rowTint([tech.state])}>
@@ -1430,6 +1515,14 @@ function TrailerRow({ z, carrierName, showCarrier, showEdit, flash, onEdit, onPh
         <TableCell>
           <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={`Изменить ${z.plate}`} onClick={onEdit}>
             <Pencil className="h-3.5 w-3.5" aria-hidden />
+          </Button>
+        </TableCell>
+      )}
+      {/* удаление записи — по праву directory:delete: снимок уходит в архив платформы */}
+      {showDelete && onDelete && (
+        <TableCell>
+          <Button size="icon" variant="ghost" className="h-8 w-8 text-slate-400 hover:text-red-600" aria-label={`Удалить ${z.plate} (в архив)`} onClick={onDelete}>
+            <Trash2 className="h-3.5 w-3.5" aria-hidden />
           </Button>
         </TableCell>
       )}

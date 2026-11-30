@@ -72,6 +72,8 @@ model User {
   profile        Profile?
   tickets        Ticket[]
   ticketMessages TicketMessage[]
+  /** доступы к записям архива, выданные пользователю (ArchiveAccess) */
+  archiveAccess  ArchiveAccess[]
 }
 
 /**
@@ -859,4 +861,69 @@ model AiRight {
   updatedAt DateTime @updatedAt
 
   @@index([mode])
+}
+
+// ============ Archive: архив платформы (снимки удалённого) ============
+
+/**
+ * Архив платформы — снимок любой записи, покидающей платформу (удаление заявки,
+ * удаление записи справочника, замена документа или фото). Снимок хранит запись
+ * целиком со связями: у водителя — история нейропроверок и комплект фото,
+ * у заявки — ставки, документы и события.
+ *
+ * Просмотр содержимого (снимка) — только по выданному доступу (ArchiveAccess):
+ * персонально, с причиной и сроком. Управление доступом — право archive:manage
+ * (администрация): видит все записи, содержимое и выдаёт/отзывает доступы.
+ */
+model ArchiveEntry {
+  id            String   @id @default(cuid())
+  /** тип исходной записи: request | driver | truck | trailer | carrier | cargo | document | photo | file */
+  entityType    String
+  /** id исходной записи (для поиска/дедупликации) */
+  entityId      String
+  /** человекочитаемое название: «Заявка №А-123», ФИО водителя, госномер… */
+  title         String
+  /** пояснение: маршрут, перевозчик, тип документа… */
+  subtitle      String   @default("")
+  /** JSON-снимок: запись + связи (фото, проверки, ставки, документы, события) */
+  snapshot      String
+  /** причина удаления (если указана) */
+  reason        String?
+  /** кто удалил */
+  deletedBy     String
+  deletedByName String
+  deletedByRole String
+  /** когда создана исходная запись (для сортировки «что существовало») */
+  createdAt     DateTime @default(now())
+  deletedAt     DateTime @default(now())
+  access        ArchiveAccess[]
+
+  @@unique([entityType, entityId])
+  @@index([entityType, deletedAt])
+  @@index([deletedAt])
+  @@index([entityType])
+}
+
+/**
+ * Персональный доступ к записи архива: администрация (archive:manage) выдаёт
+ * конкретному пользователю право смотреть конкретную запись — с причиной и,
+ * при необходимости, сроком. Пользователь без доступа видит только наличие
+ * записи в списке (метаданные), но не её содержимое.
+ */
+model ArchiveAccess {
+  id            String       @id @default(cuid())
+  entryId       String
+  entry         ArchiveEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /** кто выдал доступ */
+  grantedBy     String
+  grantedByName String
+  reason        String       @default("")
+  /** срок действия доступа; null — бессрочно */
+  expiresAt     DateTime?
+  createdAt     DateTime     @default(now())
+
+  @@unique([entryId, userId])
+  @@index([userId])
 }
