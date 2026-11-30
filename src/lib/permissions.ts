@@ -350,6 +350,23 @@ async function backfillAtiBackhaulPerms(): Promise<void> {
   if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
 }
 
+/**
+ * Новый раздел «АЭМЗ поток» (логист + администрация): входящие заявки до
+ * распределения между контурами. Существующие должности уже хранят свои
+ * section:*, поэтому новое право выдаём адресно: кто видел «Черновики заявок»
+ * (или любой раздел привлечённого транспорта), тот видит и поток. Идемпотентно.
+ */
+async function backfillIntakePerm(): Promise<void> {
+  const templates = await db.accessTemplate.findMany({
+    where: { contour: { in: ['logist', 'admin'] } },
+    select: { id: true, perms: { where: { key: { in: ['section:drafts', 'section:intake'] } }, select: { key: true } } },
+  })
+  const rows = templates
+    .filter((t) => t.perms.some((p) => p.key === 'section:drafts') && !t.perms.some((p) => p.key === 'section:intake'))
+    .map((t) => ({ templateId: t.id, key: 'section:intake' }))
+  if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
+}
+
 let ensured = false
 let ensuring: Promise<void> | null = null
 
@@ -367,6 +384,7 @@ export async function ensureAccess(): Promise<void> {
     await backfillLlmPerm()
     await backfillArchivePerms()
     await backfillAtiBackhaulPerms()
+    await backfillIntakePerm()
     // пользователи без должности с прежними правами (после обновления) получают ближайшую должность;
     // новые учётки создаются сразу с должностью, поэтому повторно это почти ничего не делает
     const pending = await db.user.count({ where: { templateId: null, OR: [{ permOverrides: { not: null } }, { profileEditOwn: { not: null } }] } })

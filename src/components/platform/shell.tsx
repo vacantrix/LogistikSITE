@@ -24,7 +24,7 @@
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
   Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
-  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogOut, Mail, MessagesSquare, MoreHorizontal, Phone, Radar, Repeat2, Save, ScanSearch, ScrollText, ShieldCheck, Smartphone, Star, Terminal, Truck,
+  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MessagesSquare, MoreHorizontal, Phone, Radar, Repeat2, Save, ScanSearch, ScrollText, ShieldCheck, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users,
 } from 'lucide-react'
 import {
@@ -64,6 +64,7 @@ type NavGroup = 'attracted' | 'own' | 'funcs'
 
 const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup; muted?: boolean }[] = [
   { key: 'board', label: 'Площадка заявок', roles: ['logist', 'carrier', 'admin'], group: 'attracted' },
+  { key: 'intake', label: 'АЭМЗ поток', roles: ['logist', 'admin'], group: 'attracted' },
   { key: 'drafts', label: 'Черновики заявок', roles: ['logist', 'admin'], group: 'attracted' },
   { key: 'my', label: 'Мои заявки', roles: ['carrier'], group: 'attracted' },
   { key: 'apply', label: 'Подать документы', roles: ['carrier'], group: 'attracted' },
@@ -107,6 +108,7 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
 /** Иконка и короткая подпись раздела для нижнего Tab Bar (мобильные) */
 const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; short: string }> = {
   board: { Icon: LayoutGrid, short: 'Площадка' },
+  intake: { Icon: LogIn, short: 'Поток' },
   drafts: { Icon: FilePen, short: 'Черновики' },
   my: { Icon: ClipboardList, short: 'Заявки' },
   apply: { Icon: FileUp, short: 'Документы' },
@@ -127,7 +129,7 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   contacts: { Icon: BookUser, short: 'Контакты' },
   ai: { Icon: Bot, short: 'ИИ' },
   favorites: { Icon: Star, short: 'Избранное' },
-  'own-requests': { Icon: Inbox, short: 'Заказы' },
+  'own-requests': { Icon: ClipboardList, short: 'Заказы' },
   'own-atisu': { Icon: Gavel, short: 'ATI.SU' },
   'own-backhaul': { Icon: Repeat2, short: 'Обратные' },
   'own-planning': { Icon: CalendarDays, short: 'Планирование' },
@@ -149,6 +151,7 @@ export function navFor(role: RoleKind): { key: TabKey; label: string; group: Nav
  *  и заголовке раздела. */
 const ROW_SHORT: Partial<Record<TabKey, string>> = {
   board: 'Площадка', // Площадка заявок
+  intake: 'Поток', // АЭМЗ поток
   drafts: 'Черновики', // Черновики заявок
   verify: 'Проверка', // Проверка документов
   requests: 'Заявки', // Реестр заявок
@@ -298,6 +301,7 @@ function HeaderMenu({ group, items, tab, onNavigate }: {
  *  «Занятость»), «Справочники» — привлечённый транспорт или собственный парк АЭМЗ. */
 const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   board: 'section:board',
+  intake: 'section:intake',
   drafts: 'section:drafts',
   my: 'section:my',
   apply: 'section:apply',
