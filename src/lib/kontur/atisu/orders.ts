@@ -1,25 +1,38 @@
-// Автоприём заявок ATI.SU: заказы биржи, по которым АЭМЗ заключился как перевозчик,
+// Автоприём заявок ATI.SU: заказы биржи, по которым АЭМЗ заключилась как перевозчик,
 // попадают на платформу без ручного внесения.
 //
-// Два канала (по требованию «чтобы руками не вносить»):
+// Два канала (по требованию «чтобы руками не вносить»), оба — официальные
+// методы публичного API ATI.SU (документация: ati.su/developers):
+//
 //   1) опрос по расписанию — runOrdersSync() тянет заказы из ATI.SU API
-//      (GET /v1.0/orders), фоновый таймер instrumentation-nodejs вызывает autoTick()
-//      каждые ATI_ORDERS_SYNC_SEC секунд (по умолчанию 60 с), сам съём — не чаще
-//      intervalMin из настроек;
-//   2) вебхук биржи — POST /kontur/api/atisu/orders-webhook: ATI.SU присылает
-//      заказ сразу, заявка появляется мгновенно (applyWebhookOrder).
+//      POST /v1.2/orders/search {role: 1} («Перевозчик»: все свои заказы),
+//      фоновый таймер instrumentation вызывает autoTick() каждые
+//      ATI_ORDERS_SYNC_SEC секунд, сам съём — не чаще intervalMin из настроек;
 //
-// Каждая пришедшая заявка становится записью AtiDeal (те же «Мои заявки»
-// раздела ATI.SU: предварительное согласование → документы → в плане) с
-// source = 'auto' | 'webhook' | 'demo'. Демо-приём (demoIncomingOrder) имитирует
-// входящий заказ на стенде без ключа биржи — канал видно целиком, руками вносить
-// ничего не нужно.
+//   2) вебхук биржи — ATI.SU присылает сообщение сразу, как по заказу
+//      произошло событие (принято встречное предложение, сменён статус,
+//      обменяны документы): POST /kontur/api/atisu/orders-webhook с телом
+//      {topic: 'orders', entities: [{entity_id, action_date, entity}], is_retry}
+//      (см. applyWebhookMessage). Подпись проверяется HMAC-SHA-256 ключом
+//      hook.key, получаемым при регистрации подписки POST /webhooks/v1/create
+//      (registerOrdersWebhook). Регистрацию выполняет платформа — по кнопке
+//      «Зарегистрировать» в карточке автоприёма.
 //
-// Настройки и журнал последних съёмов — DispatchAtiOrderSync (строка 'main'):
-// вкл/выкл, интервал, время и итог последнего съёма, всего принято заявок.
+// Сущность заказа в API — {load_copy: {…груз…}, deal: {…сделка…}}: маршрут
+// приходит кодами городов ATI (city_id), названия подтягиваются словарём
+// POST /gw/gis-dict/v1/cities/by-ids и кэшируются (AtiCity). Каждая заявка
+// становится записью AtiDeal («Мои заявки» раздела ATI.SU: предварительное
+// согласование → документы → в плане) с source = 'auto' | 'webhook' | 'demo'.
+// Демо-приём (demoIncomingOrder / testWebhookMessage) имитирует входящий
+// заказ на стенде без ключа биржи — канал видно целиком.
+//
+// Настройки и журнал последних съёмов — AtiOrderSync (строка 'main'):
+// вкл/выкл, интервал, время и итог последнего съёма, всего принято заявок,
+// состояние зарегистрированного вебхука.
+import { createHmac } from 'node:crypto'
 import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
-import { atiGet, atisuConfigured } from './client'
+import { atiGet, atiPost, atiPostWithHeaders, atisuConfigured } from './client'
 
 // ---------- нормализованное состояние канала ----------
 
@@ -97,6 +110,61 @@ async function saveState(patch: StatePatch): Promise<void> {
   })
 }
 
+// ---------- словарь городов ATI.SU (city_id → название) ----------
+
+// кэш процесса: город → название (между съёмами не дёргаем ни БД, ни API)
+const cityMemory = new Map<number, string>()
+
+/**
+ * Названия городов по кодам ATI. Порядок: память → кэш БД (AtiCity) → словарь
+ * API POST /gw/gis-dict/v1/cities/by-ids (пачками до 1000; cities[].city_id —
+ * код ATI, поле подтверждено OpenAPI-схемой словаря) → кэш обновляется.
+ * Без ключа биржи (вебхук без API) неизвестных городов не будет — вернётся
+ * «Город N», а при первом съёме с ключом названия подтянутся.
+ */
+export async function resolveCityNames(ids: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>()
+  const missing = new Set<number>()
+  for (const id of ids) {
+    const mem = cityMemory.get(id)
+    if (mem) { out.set(id, mem); continue }
+    missing.add(id)
+  }
+  if (missing.size > 0) {
+    const rows = await db.atiCity.findMany({ where: { id: { in: [...missing] } } })
+    for (const r of rows) {
+      out.set(r.id, r.name)
+      cityMemory.set(r.id, r.name)
+      missing.delete(r.id)
+    }
+  }
+  if (missing.size > 0 && atisuConfigured()) {
+    const chunk = [...missing].slice(0, 1000)
+    try {
+      const res = await atiPost<{ cities?: { city_id?: number; name?: string }[] }>('/gw/gis-dict/v1/cities/by-ids', { ids: chunk })
+      const found: { id: number; name: string }[] = []
+      for (const c of res?.cities ?? []) {
+        if (typeof c?.city_id === 'number' && c?.name) found.push({ id: c.city_id, name: c.name })
+      }
+      if (found.length > 0) {
+        for (const f of found) {
+          out.set(f.id, f.name)
+          cityMemory.set(f.id, f.name)
+          missing.delete(f.id)
+        }
+        // ids уникальны (Map) и отсутствовали в БД (фильтр missing) — createMany
+        // без skipDuplicates (SQLite в этом Prisma его не поддерживает)
+        const unique = [...new Map(found.map((f) => [f.id, f])).values()]
+        await db.atiCity.createMany({ data: unique }).catch(() => { /* гонка с параллельным съёмом — кэш в памяти уже обновлён */ })
+      }
+    } catch {
+      // словарь недоступен — названия останутся «Город N», приём не останавливаем
+    }
+  }
+  for (const id of ids) if (!out.has(id)) out.set(id, `Город ${id}`)
+  return out
+}
+
 // ---------- снимок заказа биржи ----------
 
 /** Нормализованный заказ ATI.SU, из которого заводится заявка */
@@ -123,7 +191,7 @@ export type AtiOrderSnapshot = {
   comment: string | null
 }
 
-/** Толерантное чтение полей заказа: ATI.SU API может менять форму выдачи. */
+/** Толерантное чтение полей: ATI.SU может менять форму выдачи. */
 function pick(o: Record<string, unknown>, path: string[]): unknown {
   let cur: unknown = o
   for (const key of path) {
@@ -148,49 +216,127 @@ const asNum = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null
 }
 
+/** «2024-06-16T00:00:00Z» → «16.06» (окно погрузки в карточке заявки) */
+function fmtDay(iso: unknown): string | null {
+  const s = asText(iso)
+  if (!s || !/^\d{4}-\d{2}-\d{2}/.test(s)) return null
+  const d = new Date(s)
+  if (Number.isNaN(d.getTime())) return null
+  return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
 /**
- * Заказ ATI.SU → снимок заявки. Поля читаются толерантно из нескольких возможных
- * мест выдачи (load/route/payment/counterparty): при живом подключении достаточно
+ * Сделки ATI.SU (deal.status) → стадия заявки. 0–2 — зарезервирован/заявка
+ * не просмотрена/просмотрена (предварительное согласование); 3+ — документ-
+ * заявка отправлена, 4 — в исполнении, 5/10 — завершена (полное согласование).
+ */
+function stageByStatus(status: number | null): 'preliminary' | 'full' {
+  if (status == null) return 'preliminary'
+  return status >= 3 ? 'full' : 'preliminary'
+}
+
+/**
+ * Заказ ATI.SU ({load_copy, deal} из API или вебхука) → снимок заявки.
+ * Чтение полей ведётся по официальной документации (orders/deals.md, вебхук
+ * темы «orders») с толерантным запасом путей: при живом подключении достаточно
  * сверить один фактический ответ и оставить рабочие пути. Минимум для заявки —
  * направление и груз; без них заказ пропускается.
  */
-export function mapOrderToSnapshot(order: unknown): AtiOrderSnapshot | null {
+export async function mapOrderToSnapshot(order: unknown): Promise<AtiOrderSnapshot | null> {
   if (!order || typeof order !== 'object') return null
   const o = order as Record<string, unknown>
-  const id = firstOf(o, [['id'], ['order_id'], ['order_number'], ['number'], ['load_id']])
-  const loadId = asText(id)
-  const from = asText(firstOf(o, [['from'], ['loading', 'city'], ['route', 'loading', 'city'], ['load', 'from'], ['load', 'loading', 'city']]))
-  const to = asText(firstOf(o, [['to'], ['unloading', 'city'], ['route', 'unloading', 'city'], ['load', 'to'], ['load', 'unloading', 'city']]))
-  const cargo = asText(firstOf(o, [['cargo'], ['load', 'cargo'], ['load', 'cargo_name'], ['cargo_name']]))
-  if (!loadId || !from || !to || !cargo) return null
+  const load = (typeof o.load_copy === 'object' && o.load_copy ? o.load_copy : o) as Record<string, unknown>
+  const deal = (typeof o.deal === 'object' && o.deal ? o.deal : (typeof o.order === 'object' && o.order ? o.order : o)) as Record<string, unknown>
 
-  const statusText = String(firstOf(o, [['status'], ['state'], ['order_status']]) ?? '').toLowerCase()
-  const docsExchanged = firstOf(o, [['documents_exchanged'], ['docs_exchanged'], ['is_docs_exchanged'], ['documents', 'exchanged']])
-  const stage: 'preliminary' | 'full' =
-    docsExchanged === true || /документ|document/.test(statusText) ? 'full' : 'preliminary'
-  const cancelled = statusText.includes('cancel') || statusText.includes('отмен')
+  // идентификатор груза: deal.load_id (оригинал) → load_copy.parent_id → load_copy.id → load_number
+  const loadId = asText(firstOf(deal, [['load_id']]))
+    ?? asText(firstOf(load, [['parent_id'], ['id'], ['load_id'], ['order_number'], ['number']]))
+  if (!loadId) return null
+
+  // города маршрута: deal.points (point_type 1 — загрузка, 2 — разгрузка) →
+  // load_copy.loading/unloading.city_id → толерантные текстовые пути
+  type Pt = { point_type?: unknown; city_id?: unknown }
+  const pts = Array.isArray(deal.points) ? (deal.points as Pt[]).filter((p) => p && typeof p === 'object') : []
+  const loadCityId = asNum(pts.find((p) => p.point_type === 1)?.city_id ?? firstOf(load, [['loading', 'city_id']]))
+  const unloadPts = pts.filter((p) => p.point_type === 2)
+  const unloadCityId = asNum(unloadPts.length > 0 ? unloadPts[unloadPts.length - 1].city_id : firstOf(load, [['unloading', 'city_id']]))
+
+  // грузы на точке загрузки: названия/вес/объём
+  type Cargo = { name?: unknown; weight?: unknown; volume?: unknown }
+  const cargos = (Array.isArray(pick(load, ['loading', 'loading_cargos'])) ? pick(load, ['loading', 'loading_cargos']) : []) as Cargo[]
+  const cargoNames = [...new Set(cargos.map((c) => asText(c?.name)).filter((n): n is string => !!n))]
+  const weightT = cargos.length > 0 ? cargos.reduce((s, c) => s + (asNum(c?.weight) ?? 0), 0) || null : null
+  const volumeM3 = cargos.length > 0 ? cargos.reduce((s, c) => s + (asNum(c?.volume) ?? 0), 0) || null : null
+
+  // названия городов (словарь/кэш) — не блокируют приём: подстановка «Город N»
+  let from = asText(firstOf(o, [['from'], ['from_city'], ['route', 'loading', 'city'], ['loading', 'city']]))
+  let to = asText(firstOf(o, [['to'], ['to_city'], ['route', 'unloading', 'city'], ['unloading', 'city']]))
+  const cityIds: number[] = []
+  if (loadCityId != null) cityIds.push(loadCityId)
+  if (unloadCityId != null) cityIds.push(unloadCityId)
+  if (cityIds.length > 0) {
+    const names = await resolveCityNames(cityIds)
+    // текстовое название из ответа приоритетно; иначе — словарь по коду
+    if (loadCityId != null && (!from || /^Город \d+$/.test(from))) from = names.get(loadCityId) ?? from
+    if (unloadCityId != null && (!to || /^Город \d+$/.test(to))) to = names.get(unloadCityId) ?? to
+  }
+  if (!from || !to) return null
+
+  // статус сделки и ставка из платежей
+  const statusNum = asNum(firstOf(deal, [['status'], ['state'], ['order_status']]))
+  const rates = (Array.isArray(pick(deal, ['payment', 'rates'])) ? pick(deal, ['payment', 'rates']) : []) as { rate?: unknown; active?: unknown; vat_percent?: unknown }[]
+  const activeRate = rates.find((r) => r?.active === true) ?? rates[0]
+  const rate = asNum(activeRate?.rate) ?? asNum(firstOf(load, [['true_price'], ['rate']]))
+
+  const customer = (typeof deal.customer === 'object' && deal.customer ? deal.customer : {}) as Record<string, unknown>
+  const contact = (typeof customer.contact === 'object' && customer.contact ? customer.contact : {}) as Record<string, unknown>
+  const contactName =
+    asText(firstOf(contact, [['name']])) && asText(firstOf(contact, [['surname']]))
+      ? `${asText(firstOf(contact, [['surname']]))} ${asText(firstOf(contact, [['name']]))}`
+      : asText(firstOf(contact, [['name']]))
+  const contactPhone = asText(firstOf(contact, [['phone'], ['number_phone'], ['selected_number', 'value']]))
+    ?? asText(firstOf(customer, [['phone']]))
+
+  // deal_kind 32 — сделка из встречного предложения (наш основной сценарий)
+  const dealKind = asNum(firstOf(deal, [['deal_kind']]))
+  const kindNote = dealKind === 32 ? ' · из встречного предложения' : ''
+
+  const denial = asText(firstOf(deal, [['denial_reason']]))
+  const note = asText(firstOf(load, [['note'], ['comment']])) ?? asText(firstOf(o, [['note'], ['comment'], ['description']]))
+
+  const statusText = String(statusNum ?? firstOf(o, [['status'], ['state'], ['order_status']]) ?? '').toLowerCase()
+  const cancelled = statusNum != null ? statusNum < 0 : statusText.includes('cancel') || statusText.includes('отмен')
 
   return {
     loadId,
-    atiId: asNum(firstOf(o, [['ati_id'], ['load_id'], ['cargo_number']])),
+    atiId: (() => {
+      const num = asText(firstOf(load, [['load_number']]))
+      if (num) {
+        const digits = Number(num.replace(/\D/g, ''))
+        if (Number.isFinite(digits) && digits > 0) return digits
+      }
+      return asNum(firstOf(o, [['ati_id'], ['cargo_number']]))
+    })(),
     from,
-    fromRegion: asText(firstOf(o, [['from_region'], ['route', 'loading', 'region'], ['load', 'from_region']])),
+    fromRegion: asText(firstOf(o, [['from_region'], ['route', 'loading', 'region']])),
     to,
-    toRegion: asText(firstOf(o, [['to_region'], ['route', 'unloading', 'region'], ['load', 'to_region']])),
-    km: asNum(firstOf(o, [['km'], ['distance'], ['route', 'distance'], ['load', 'km']])),
-    cargo,
-    weightT: asNum(firstOf(o, [['weight_t'], ['weight'], ['load', 'weight'], ['cargo', 'weight']])),
-    volumeM3: asNum(firstOf(o, [['volume_m3'], ['volume'], ['load', 'volume']])),
-    loadDateFrom: asText(firstOf(o, [['first_date'], ['date_from'], ['load', 'first_date'], ['loading', 'date']])),
-    loadDateTo: asText(firstOf(o, [['last_date'], ['date_to'], ['load', 'last_date']])),
-    rate: asNum(firstOf(o, [['rate'], ['rate_sum'], ['payment', 'rate_sum'], ['load', 'rate']])),
-    payment: asText(firstOf(o, [['payment', 'id'], ['payment_id'], ['load', 'payment']])),
-    carrierFirm: asText(firstOf(o, [['firm'], ['counterparty', 'firm'], ['client', 'firm'], ['load', 'firm']])) ?? 'Грузовладелец ATI.SU',
-    contactName: asText(firstOf(o, [['contact_name'], ['contact', 'name'], ['counterparty', 'contact']])),
-    contactPhone: asText(firstOf(o, [['contact_phone'], ['contact', 'phone'], ['phone']])),
-    stage,
+    toRegion: asText(firstOf(o, [['to_region'], ['route', 'unloading', 'region']])),
+    km: asNum(firstOf(load, [['distance'], ['km']]) ?? firstOf(o, [['km']])),
+    cargo: cargoNames.length > 0 ? cargoNames.slice(0, 2).join(', ') : (asText(firstOf(o, [['cargo'], ['cargo_name']])) ?? 'Груз с биржи'),
+    weightT,
+    volumeM3,
+    loadDateFrom: fmtDay(firstOf(load, [['first_date']]) ?? firstOf(o, [['first_date'], ['date_from'], ['loading', 'date']])),
+    loadDateTo: fmtDay(firstOf(load, [['last_date']]) ?? firstOf(o, [['last_date'], ['date_to']])),
+    rate,
+    payment: asNum(activeRate?.vat_percent) != null && (asNum(activeRate?.vat_percent) ?? 0) > 0 ? 'cashless_vat' : 'cashless',
+    carrierFirm: asText(firstOf(customer, [['name']])) ?? asText(firstOf(o, [['firm'], ['counterparty', 'firm'], ['client', 'firm']])) ?? 'Грузовладелец ATI.SU',
+    contactName,
+    contactPhone,
+    stage: stageByStatus(statusNum),
     cancelled,
-    comment: asText(firstOf(o, [['note'], ['comment'], ['description']])) ?? null,
+    comment: [note ? `${note}${kindNote}` : null, cancelled && denial ? `Отклонено: ${denial}` : null]
+      .filter((x): x is string => !!x)
+      .join(' · ') || null,
   }
 }
 
@@ -214,7 +360,7 @@ export async function upsertAutoDeal(snap: AtiOrderSnapshot, trigger: 'auto' | '
     }
     const changed =
       existing.stage !== snap.stage ||
-      existing.status === 'active' && snap.cancelled ||
+      (existing.status === 'active' && snap.cancelled) ||
       existing.rate !== snap.rate
     await db.atiDeal.update({
       where: { id: existing.id },
@@ -227,7 +373,7 @@ export async function upsertAutoDeal(snap: AtiOrderSnapshot, trigger: 'auto' | '
         loadDateFrom: snap.loadDateFrom,
         loadDateTo: snap.loadDateTo,
         rate: snap.rate,
-        ...(snap.cancelled ? { status: 'cancelled', cancelReason: 'Отменён на бирже (автоприём)' } : {}),
+        ...(snap.cancelled ? { status: 'cancelled', cancelReason: `Отменён на бирже: ${snap.comment ?? 'без причины'}` } : {}),
         ...(snap.stage === 'full' && existing.stage !== 'full' ? { docsAt: new Date() } : {}),
       },
     })
@@ -268,7 +414,7 @@ export async function upsertAutoDeal(snap: AtiOrderSnapshot, trigger: 'auto' | '
       stage: snap.stage,
       status: snap.cancelled ? 'cancelled' : 'active',
       source: trigger,
-      comment: snap.comment ?? `Заказ с биржи ATI.SU, по которому АЭМЗ заключился как перевозчик, — принят автоматически (${stamp})`,
+      comment: snap.comment ?? `Заказ с биржи ATI.SU, по которому АЭМЗ заключилась как перевозчик, — принят автоматически (${stamp})`,
       agreedAt: new Date(),
       ...(snap.stage === 'full' ? { docsAt: new Date() } : {}),
       createdByName: stamp,
@@ -288,7 +434,7 @@ export async function upsertAutoDeal(snap: AtiOrderSnapshot, trigger: 'auto' | '
 
 // ---------- съём заказов из ATI.SU API ----------
 
-/** Список заказов из ATI.SU (订单 выдачи может быть массивом или объектом-обёрткой) */
+/** Список заказов из ATI.SU (выдача может быть массивом или объектом-обёрткой) */
 function normalizeOrders(res: unknown): Record<string, unknown>[] {
   if (Array.isArray(res)) return res.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
   if (res && typeof res === 'object') {
@@ -300,10 +446,20 @@ function normalizeOrders(res: unknown): Record<string, unknown>[] {
   return []
 }
 
+/**
+ * Заказы, где фирма — исполнитель (перевозчик): POST /v1.2/orders/search c
+ * role=1. Статусы — «заявки» по смыслу раздела биржи: 0–4 (резерв → в
+ * исполнении) и 5/10 (завершён). Приглашения (7) и торги (8/11) не берём —
+ * это ещё не заключённые сделки; отклонённые приходят вебхуком.
+ */
 async function fetchAtiOrders(): Promise<Record<string, unknown>[]> {
-  // Заказы, где фирма АЭМЗ — исполнитель (перевозчик). Форма выдачи нормализуется
-  // в normalizeOrders; при живом подключении endpoint сверяется с api.ati.su (orders).
-  return normalizeOrders(await atiGet<unknown>('/v1.0/orders'))
+  return normalizeOrders(
+    await atiPost<unknown>('/v1.2/orders/search', {
+      role: 1,
+      statuses: [0, 1, 2, 3, 4, 5, 10],
+      load_ids: [],
+    }),
+  )
 }
 
 export type OrdersSyncResult = {
@@ -329,7 +485,7 @@ export async function runOrdersSync(trigger: 'manual' | 'auto'): Promise<OrdersS
     let updated = 0
     const fresh: { id: string; from: string; to: string; cargo: string }[] = []
     for (const o of orders) {
-      const snap = mapOrderToSnapshot(o)
+      const snap = await mapOrderToSnapshot(o)
       if (!snap) continue
       const r = await upsertAutoDeal(snap, 'auto')
       if (r.isNew) { created += 1; fresh.push(r.deal) } else if (r.changed) updated += 1
@@ -352,23 +508,229 @@ export async function autoTick(): Promise<void> {
   await runOrdersSync('auto')
 }
 
-// ---------- вебхук биржи ----------
+// ---------- вебхук биржи (тема «orders») ----------
 
-/** Вебхук ATI.SU: заказ из тела запроса сразу становится заявкой (мгновенный канал) */
-export async function applyWebhookOrder(order: unknown): Promise<UpsertResult> {
-  const snap = mapOrderToSnapshot(order)
-  if (!snap) throw new Error('Не удалось разобрать заказ в теле вебхука: нужны id, направление (from/to) и груз')
-  const r = await upsertAutoDeal(snap, 'webhook')
+/** Структура POST-сообщения вебхука ATI.SU */
+export type AtiWebhookMessage = {
+  topic?: string
+  is_retry?: boolean
+  entities?: { entity_id?: string; action_date?: string; entity: unknown }[]
+}
+
+/**
+ * Проверка подписи HMAC-SHA-256 из заголовка Authorization (аутентификация
+ * вебхуков ATI.SU): строка подписания = метод + путь с параметрами + значения
+ * подписанных заголовков (Date;Digest;Host) через «;», HMAC ключом hook.key,
+ * результат в base64 сверяется с параметром Signature.
+ */
+export function verifyWebhookAuth(req: Request, key: string): boolean {
+  const auth = req.headers.get('authorization') ?? ''
+  // Authorization: HMAC-SHA-256 Credential=…&SignedHeaders=Date;Digest;Host&Signature=…
+  const m = /^HMAC-SHA-256\s+(.+)$/.exec(auth)
+  if (!m) return false
+  const params = m[1]
+  const signedHeaders = /SignedHeaders=([^&]+)/.exec(params)?.[1]
+  const signature = /Signature=([^&\s]+)/.exec(params)?.[1]
+  if (!signedHeaders || !signature) return false
+  const u = new URL(req.url)
+  const values = signedHeaders.split(';').map((h) => req.headers.get(h.trim().toLowerCase()) ?? '')
+  const signingString = [req.method, u.pathname + u.search, values.join(';')].join('\n')
+  const digest = createHmac('sha256', key).update(signingString).digest('base64')
+  return digest === signature
+}
+
+/** Текущий ключ вебхука (зарегистрированная подписка) — для проверки подписи */
+export async function getWebhookKey(): Promise<string | null> {
+  const row = await db.atiOrderSync.findUnique({ where: { id: 'main' } })
+  return row?.webhookKey ?? null
+}
+
+/**
+ * Вебхук ATI.SU — сообщение темы «orders»: {topic, entities: [...], is_retry}
+ * (или, для совместимости, одиночный заказ объектом). Сущности обрабатываются
+ * по возрастанию action_date (порядок событий не гарантируется — свежие
+ * состояния не должны затираться старыми), каждая сущность {load_copy, deal}
+ * становится/обновляет заявку. Сообщение считается принятым ответом 2xx.
+ */
+export async function applyWebhookMessage(payload: unknown): Promise<{ created: number; updated: number; skipped: number; deals: UpsertResult[] }> {
+  const body = (payload && typeof payload === 'object' ? payload : {}) as AtiWebhookMessage & Record<string, unknown>
+  const entities = Array.isArray(body.entities) ? body.entities : null
+
+  const results: UpsertResult[] = []
+  let skipped = 0
+  if (entities) {
+    const sync = await db.atiOrderSync.findUnique({ where: { id: 'main' } })
+    const lastActionAt = sync?.webhookLastActionAt ? sync.webhookLastActionAt.getTime() : null
+    // по возрастанию action_date: старые события применяются раньше свежих
+    const rows = entities
+      .filter((e) => e && typeof e === 'object')
+      .map((e) => ({ e, at: e.action_date ? Date.parse(e.action_date) : Number.NaN }))
+      .sort((a, b) => (Number.isNaN(a.at) ? 0 : a.at) - (Number.isNaN(b.at) ? 0 : b.at))
+    let maxAt = lastActionAt
+    for (const { e, at } of rows) {
+      if (lastActionAt != null && Number.isFinite(at) && at < lastActionAt) {
+        skipped += 1 // сообщение старше уже применённого состояния — порядок сохранён
+        continue
+      }
+      const snap = await mapOrderToSnapshot(e.entity)
+      if (!snap) { skipped += 1; continue }
+      results.push(await upsertAutoDeal(snap, 'webhook'))
+      if (Number.isFinite(at) && (maxAt == null || at > maxAt)) maxAt = at
+    }
+    if (maxAt != null && maxAt !== lastActionAt) {
+      await db.atiOrderSync.upsert({
+        where: { id: 'main' },
+        create: { id: 'main', webhookLastActionAt: new Date(maxAt) },
+        update: { webhookLastActionAt: new Date(maxAt) },
+      })
+    }
+  } else {
+    // одиночный заказ (совместимость со старым форматом и демо-отправкой)
+    const single = (body.order ?? body) as unknown
+    const snap = await mapOrderToSnapshot(single)
+    if (!snap) throw new Error('Не удалось разобрать заказ в теле вебхука: нужны id груза, направление (from/to) и груз')
+    results.push(await upsertAutoDeal(snap, 'webhook'))
+  }
+
+  const created = results.filter((r) => r.isNew).length
+  const updated = results.filter((r) => !r.isNew && r.changed).length
   await saveState({
     lastSyncAt: new Date(),
     lastOk: true,
     lastTrigger: 'webhook',
-    lastCreated: r.isNew ? 1 : 0,
-    lastUpdated: r.isNew ? 0 : 1,
-    totalImportedIncrement: r.isNew ? 1 : 0,
+    lastCreated: created,
+    lastUpdated: updated,
+    totalImportedIncrement: created,
     lastError: null,
   })
-  return r
+  return { created, updated, skipped, deals: results }
+}
+
+/** Одиночный заказ из вебхука → заявка (применяется к сущности или телу) */
+export async function applyWebhookOrder(order: unknown): Promise<UpsertResult> {
+  const r = await applyWebhookMessage(order && typeof order === 'object' && 'entities' in (order as Record<string, unknown>)
+    ? order
+    : { entities: [{ entity: order }] })
+  const first = r.deals[0]
+  return first ?? { deal: { id: '', from: '', to: '', cargo: '' }, isNew: false, changed: false }
+}
+
+// ---------- регистрация вебхука в ATI.SU ----------
+
+export type WebhookState = {
+  registered: boolean
+  id: string | null
+  callback: string | null
+  status: string | null // created | active | verification | verification-failed | failed…
+  error: string | null
+  registeredAt: Date | null
+  keyMasked: string | null
+}
+
+/** Состояние вебхука для UI (ключ замаскирован, сам секрет наружу не отдаётся) */
+export async function getWebhookInfo(): Promise<WebhookState> {
+  const row = await db.atiOrderSync.findUnique({ where: { id: 'main' } })
+  const key = row?.webhookKey ?? null
+  return {
+    registered: !!row?.webhookId,
+    id: row?.webhookId ?? null,
+    callback: row?.webhookCallback ?? null,
+    status: row?.webhookStatus ?? null,
+    error: row?.webhookError ?? null,
+    registeredAt: row?.webhookRegisteredAt ?? null,
+    keyMasked: key ? key.slice(0, 4) + '…' + key.slice(-4) : null,
+  }
+}
+
+type HookStatusResponse = {
+  status?: string
+  verification?: { status?: string }
+  hook?: { id?: string; callback?: string; topic?: string; key?: string }
+}
+
+async function saveWebhook(patch: Record<string, unknown>): Promise<void> {
+  await db.atiOrderSync.upsert({ where: { id: 'main' }, create: { id: 'main', ...patch }, update: patch })
+}
+
+/** id вебхука из заголовка Location ответа создания (…/webhooks/v1/status/<id>) */
+function hookIdFromLocation(location: string | null): string | null {
+  if (!location) return null
+  const m = /([0-9a-f]{16,})\/?$/.exec(location)
+  return m?.[1] ?? null
+}
+
+/**
+ * Зарегистрировать вебхук темы «orders» в ATI.SU: POST /webhooks/v1/create
+ * {subscription_type: 'normal', topic: 'orders', callback}. Биржа тут же
+ * проверяет адрес GET-запросом с challenge — маршрут отвечает эхом challenge
+ * (orders-webhook GET). Затем ключ подписи берётся из GET /webhooks/v1/status
+ * (hook.key) и сохраняется: дальше сообщения проверяются HMAC-SHA-256.
+ */
+export async function registerOrdersWebhook(callbackUrl: string): Promise<WebhookState> {
+  const url = (() => {
+    try { return new URL(callbackUrl) } catch { return null }
+  })()
+  if (!url || url.protocol !== 'https:') {
+    throw new Error('Адрес вебхука должен быть https:// и публично доступным (требование ATI.SU: HTTPS и публичный IPv4)')
+  }
+  if (/^(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(url.hostname)) {
+    throw new Error('Адрес вебхука не может быть localhost — биржа доставляет сообщения на публичный HTTPS-адрес')
+  }
+  const { location } = await atiPostWithHeaders<unknown>('/webhooks/v1/create', {
+    subscription_type: 'normal',
+    topic: 'orders',
+    callback: callbackUrl,
+  })
+  const id = hookIdFromLocation(location)
+  if (!id) {
+    await saveWebhook({ webhookError: 'ATI.SU не вернул идентификатор подписки (Location)' })
+    return getWebhookInfo()
+  }
+  // состояние + ключ подписи сообщений
+  const st = await atiGet<HookStatusResponse>(`/webhooks/v1/status/${id}`)
+  await saveWebhook({
+    webhookId: id,
+    webhookCallback: callbackUrl,
+    webhookKey: st?.hook?.key ?? null,
+    webhookStatus: st?.status ?? (st?.verification?.status === 'progress' ? 'verification' : 'created'),
+    webhookError: st?.verification?.status === 'failed' ? 'Верификация вебхука не прошла (проверьте доступность адреса)' : null,
+    webhookRegisteredAt: new Date(),
+    webhookLastActionAt: null,
+  })
+  return getWebhookInfo()
+}
+
+/**
+ * Обновить состояние вебхука из ATI.SU: без локального id — ищем среди
+ * подписок контакта тему «orders» (вебхук мог быть создан в кабинете биржи
+ * руками) и забираем его ключ. Удобно и после ручной регистрации.
+ */
+export async function refreshWebhookStatus(): Promise<WebhookState> {
+  const row = await db.atiOrderSync.findUnique({ where: { id: 'main' } })
+  if (row?.webhookId) {
+    const st = await atiGet<HookStatusResponse>(`/webhooks/v1/status/${row.webhookId}`)
+    await saveWebhook({
+      webhookStatus: st?.status ?? row.webhookStatus,
+      webhookKey: st?.hook?.key ?? row.webhookKey,
+      webhookError: st?.verification?.status === 'failed' ? 'Верификация вебхука не прошла' : null,
+    })
+    return getWebhookInfo()
+  }
+  const list = await atiGet<HookStatusResponse[]>('/webhooks/v1/status')
+  const own = Array.isArray(list) ? list.find((w) => w?.hook?.topic === 'orders') : null
+  if (own?.hook?.id) {
+    await saveWebhook({
+      webhookId: own.hook.id,
+      webhookCallback: own.hook.callback ?? null,
+      webhookKey: own.hook.key ?? null,
+      webhookStatus: own.status ?? null,
+      webhookError: own.verification?.status === 'failed' ? 'Верификация вебхука не прошла' : null,
+      webhookRegisteredAt: new Date(),
+    })
+    return getWebhookInfo()
+  }
+  await saveWebhook({ webhookError: 'Подписка «orders» в ATI.SU не найдена — зарегистрируйте вебхук' })
+  return getWebhookInfo()
 }
 
 // ---------- демо-приём (стенд без ключа биржи) ----------
@@ -424,6 +786,64 @@ export async function demoIncomingOrder(): Promise<UpsertResult> {
   const r = await upsertAutoDeal(snap, 'demo')
   await saveState({ lastSyncAt: new Date(), lastOk: true, lastTrigger: 'demo', lastCreated: 1, lastUpdated: 0, totalImportedIncrement: r.isNew ? 1 : 0, lastError: null })
   return r
+}
+
+/**
+ * Тест вебхука: сообщение ТЕХ ЖЕ формы, что присылает биржа
+ * ({topic: 'orders', entities: [{entity: {load_copy, deal}}]}), прогоняется
+ * через applyWebhookMessage — проверяется весь путь продакшн-канала
+ * (разбор сущности, маппинг, заведение заявки) без ключа биржи.
+ */
+export async function testWebhookMessage(): Promise<{ created: number; updated: number; skipped: number; deal: UpsertResult['deal'] }> {
+  const d = DEMO_DIRECTIONS[Math.floor(Math.random() * DEMO_DIRECTIONS.length)]
+  const km = 280 + Math.floor(Math.random() * 1200)
+  const rate = Math.round((km * (44 + Math.random() * 16)) / 100) * 100
+  const tomorrow = new Date(Date.now() + 86400000)
+  const iso = (dt: Date) => dt.toISOString().slice(0, 10) + 'T00:00:00Z'
+  const id = `webhook-test-${Date.now()}`
+  const entity = {
+    load_copy: {
+      id,
+      load_number: `ATI000${50000 + Math.floor(Math.random() * 9999)}`,
+      distance: km,
+      true_price: rate,
+      first_date: iso(tomorrow),
+      last_date: iso(new Date(tomorrow.getTime() + 86400000)),
+      note: 'Тент, задняя загрузка',
+      loading: {
+        city_id: 1,
+        loading_cargos: [{ name: DEMO_CARGO[Math.floor(Math.random() * DEMO_CARGO.length)], weight: 18, volume: 60 }],
+      },
+      unloading: { city_id: 2 },
+    },
+    deal: {
+      deal_id: id,
+      load_id: id,
+      status: 0,
+      deal_kind: 32, // встречное предложение приняли — заказ ушёл в «Заявки» биржи
+      payment: { rates: [{ rate, rate_type: 0, currency: 1, active: true, vat_percent: 22 }] },
+      customer: {
+        name: DEMO_FIRMS[Math.floor(Math.random() * DEMO_FIRMS.length)],
+        contact: { name: 'Пётр', surname: 'Смирнов', phone: '+7 900 000-00-00' },
+      },
+      points: [
+        { point_type: 1, city_id: 1, address: 'ул. Заводская, 1', participant_name: d[0] },
+        { point_type: 2, city_id: 2, address: 'ул. Складская, 2', participant_name: d[2] },
+      ],
+    },
+  }
+  // названия городов для демо-точек не идут в словарь (нет ключа) — подставим их
+  // в кэш, чтобы тест показывал человеческие направления
+  cityMemory.set(1, d[0])
+  cityMemory.set(2, d[2])
+  const msg: AtiWebhookMessage = {
+    topic: 'orders',
+    is_retry: false,
+    entities: [{ entity_id: id, action_date: new Date().toISOString(), entity }],
+  }
+  const r = await applyWebhookMessage(msg)
+  const deal = r.deals[0]?.deal ?? { id: '', from: d[0], to: d[2], cargo: String(entity.load_copy.loading.loading_cargos[0].name ?? '') }
+  return { created: r.created, updated: r.updated, skipped: r.skipped, deal }
 }
 
 // ---------- последние авто-заявки (для карточки автоприёма) ----------

@@ -3,16 +3,18 @@ import { getSessionUser } from '@/lib/kontur/auth'
 import { denyUnless, konturAllowedAny } from '@/lib/kontur/access'
 import { atisuConfigured } from '@/lib/kontur/atisu/client'
 import {
-  demoIncomingOrder, getSyncState, recentAutoDeals, runOrdersSync, setSyncSettings,
+  demoIncomingOrder, getSyncState, getWebhookInfo, recentAutoDeals, registerOrdersWebhook,
+  refreshWebhookStatus, runOrdersSync, setSyncSettings, testWebhookMessage,
 } from '@/lib/kontur/atisu/orders'
 
 export const dynamic = 'force-dynamic'
 
-// Автоприём заявок ATI.SU — заказы биржи, по которым АЭМЗ заключился как
+// Автоприём заявок ATI.SU — заказы биржи, по которым АЭМЗ заключилась как
 // перевозчик, попадают на платформу без ручного внесения.
 //
 //   GET  /api/atisu/orders-auto                → состояние канала: настройки,
-//                                                 последний съём, последние авто-заявки
+//                                                 последний съём, вебхук,
+//                                                 последние авто-заявки
 //   POST /api/atisu/orders-auto { action:'toggle', enabled }
 //                                             → включить/выключить автоприём
 //   POST /api/atisu/orders-auto { action:'interval', minutes }
@@ -22,6 +24,17 @@ export const dynamic = 'force-dynamic'
 //   POST /api/atisu/orders-auto { action:'demo' }
 //                                             → демо-приём: имитация входящего
 //                                               заказа (стенд без ключа биржи)
+//   POST /api/atisu/orders-auto { action:'webhook-register', callbackUrl }
+//                                             → зарегистрировать вебхук «orders»
+//                                               в ATI.SU (POST /webhooks/v1/create):
+//                                               биржа начнёт присылать события
+//                                               мгновенно, ключ сохраняется
+//   POST /api/atisu/orders-auto { action:'webhook-refresh' }
+//                                             → обновить состояние вебхука
+//   POST /api/atisu/orders-auto { action:'webhook-test' }
+//                                             → тест: сообщение той же формы,
+//                                               что присылает биржа, — по всему
+//                                               пути приёма (без ключа биржи)
 
 export async function GET() {
   const user = await getSessionUser()
@@ -34,8 +47,8 @@ export async function GET() {
       { status: 403 },
     )
   }
-  const [state, recent] = await Promise.all([getSyncState(), recentAutoDeals(5)])
-  return NextResponse.json({ configured: atisuConfigured(), state, recent })
+  const [state, recent, webhook] = await Promise.all([getSyncState(), recentAutoDeals(5), getWebhookInfo()])
+  return NextResponse.json({ configured: atisuConfigured(), state, recent, webhook })
 }
 
 export async function POST(req: Request) {
@@ -93,6 +106,57 @@ export async function POST(req: Request) {
       state: await getSyncState(),
       deal: r.deal,
       message: `Демо-заявка принята автоматически: ${r.deal.from} → ${r.deal.to} (${r.deal.cargo}) — руками ничего не вносилось, заявка уже в «Моих заявках»`,
+    })
+  }
+
+  if (body.action === 'webhook-register') {
+    const callbackUrl = typeof body.callbackUrl === 'string' ? body.callbackUrl.trim() : ''
+    if (!/^https:\/\//i.test(callbackUrl)) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION', message: 'Укажите публичный HTTPS-адрес вебхука (требование ATI.SU)' } },
+        { status: 400 },
+      )
+    }
+    try {
+      const webhook = await registerOrdersWebhook(callbackUrl)
+      return NextResponse.json({
+        ok: true,
+        webhook,
+        message: `Вебхук зарегистрирован в ATI.SU (${callbackUrl}). Биржа проверит адрес GET-запросом с challenge — платформа отвечает сама; после проверки заказы будут приходить мгновенно`,
+      })
+    } catch (e) {
+      return NextResponse.json(
+        { error: { code: 'ATI', message: e instanceof Error ? e.message : 'Не удалось зарегистрировать вебхук' } },
+        { status: 502 },
+      )
+    }
+  }
+
+  if (body.action === 'webhook-refresh') {
+    try {
+      const webhook = await refreshWebhookStatus()
+      return NextResponse.json({
+        ok: true,
+        webhook,
+        message: webhook.registered
+          ? `Состояние вебхука обновлено: ${webhook.status ?? 'без статуса'}`
+          : 'Подписка «orders» в ATI.SU не найдена — зарегистрируйте вебхук',
+      })
+    } catch (e) {
+      return NextResponse.json(
+        { error: { code: 'ATI', message: e instanceof Error ? e.message : 'Не удалось обновить состояние вебхука' } },
+        { status: 502 },
+      )
+    }
+  }
+
+  if (body.action === 'webhook-test') {
+    const r = await testWebhookMessage()
+    return NextResponse.json({
+      ok: true,
+      state: await getSyncState(),
+      deal: r.deal,
+      message: `Тест вебхука пройден: сообщение формы биржи обработано, заявка ${r.deal.from} → ${r.deal.to} принята автоматически`,
     })
   }
 

@@ -58,7 +58,7 @@ function headers(): Record<string, string> {
   }
 }
 
-async function rawCall(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: unknown; text: string }> {
+async function rawCall(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: unknown; text: string; location: string | null }> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
   try {
@@ -76,7 +76,7 @@ async function rawCall(method: 'GET' | 'POST', path: string, body?: unknown): Pr
     } catch {
       json = undefined
     }
-    return { status: res.status, json, text }
+    return { status: res.status, json, text, location: res.headers.get('location') }
   } finally {
     clearTimeout(timer)
   }
@@ -92,13 +92,63 @@ export async function atiPost<T>(path: string, body: unknown): Promise<T> {
   return atiCall('POST', path, body)
 }
 
+/**
+ * POST, возвращающий и заголовки ответа: создание вебхука ATI.SU отвечает
+ * пустым телом с Location — адресом GET-метода проверки состояния вебхука
+ * (из него берётся id созданной подписки). Аутентификация и повторы — те же.
+ */
+export async function atiPostWithHeaders<T>(path: string, body: unknown): Promise<{ json: T; location: string | null }> {
+  const r = await atiCallRaw('POST', path, body)
+  return { json: r.json as T, location: r.location }
+}
+
+/** GET с заголовками ответа — для читающих методов, где важны метаданные */
+export async function atiGetWithHeaders<T>(path: string): Promise<{ json: T; location: string | null }> {
+  const r = await atiCallRaw('GET', path)
+  return { json: r.json as T, location: r.location }
+}
+
+async function atiCallRaw(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ json: unknown; location: string | null }> {
+  if (!atisuConfigured()) throw new AtiError(0, 'ATISU_TOKEN не задан в .env')
+  let backoff = 100
+  let lastError: unknown = null
+
+  for (let attempt = 0; attempt <= MAX_NET_RETRIES; attempt++) {
+    let res: { status: number; json: unknown; text: string; location: string | null }
+    try {
+      res = await schedule(() => rawCall(method, path, body))
+    } catch (e) {
+      // обрыв сокета / таймаут — ретрай (правила ATI.SU)
+      lastError = e
+      await new Promise((r) => setTimeout(r, backoff))
+      backoff *= 2
+      continue
+    }
+    if (res.status === 429) {
+      if (attempt >= MAX_429_RETRIES) break
+      await new Promise((r) => setTimeout(r, backoff))
+      backoff *= 2
+      continue
+    }
+    if (res.status >= 200 && res.status < 300) {
+      return { json: res.json ?? res.text, location: res.location }
+    }
+    const reason =
+      (res.json && typeof res.json === 'object' && 'reason' in (res.json as Record<string, unknown>)
+        ? String((res.json as Record<string, unknown>).reason)
+        : res.text.slice(0, 200)) || `HTTP ${res.status}`
+    throw new AtiError(res.status, reason, res.json)
+  }
+  throw new AtiError(0, lastError instanceof Error ? lastError.message : 'Сеть недоступна', lastError)
+}
+
 async function atiCall<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
   if (!atisuConfigured()) throw new AtiError(0, 'ATISU_TOKEN не задан в .env')
   let backoff = 100
   let lastError: unknown = null
 
   for (let attempt = 0; attempt <= MAX_NET_RETRIES; attempt++) {
-    let res: { status: number; json: unknown; text: string }
+    let res: { status: number; json: unknown; text: string; location: string | null }
     try {
       res = await schedule(() => rawCall(method, path, body))
     } catch (e) {

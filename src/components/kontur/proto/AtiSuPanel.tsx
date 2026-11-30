@@ -11,7 +11,7 @@ import { AtiAiSearchDialog } from './AtiAiSearchDialog'
 import { useToast } from '@/hooks/use-toast'
 import {
   BadgeCheck, Calculator, FileCheck2, History, Inbox, Loader2, MapPin, RefreshCw, Repeat2, Route,
-  Save, Search, Star, Truck, Zap,
+  Save, Search, Star, Truck, Webhook, Zap,
 } from 'lucide-react'
 import { apiFetch as fetch } from '@/lib/kontur/base-path'
 
@@ -206,6 +206,16 @@ export function AtiSuPanel({ state, initialSub = 'search', onChanged, onOpenTrip
 // последние заведённые заявки.
 // ---------------------------------------------------------------------------
 
+type AutoWebhook = {
+  registered: boolean
+  id: string | null
+  callback: string | null
+  status: string | null
+  error: string | null
+  registeredAt: string | null
+  keyMasked: string | null
+}
+
 type AutoState = {
   configured: boolean
   state: {
@@ -220,6 +230,7 @@ type AutoState = {
     lastError: string | null
   }
   recent: { id: string; from: string; to: string; cargo: string; rate: number | null; source: string; createdAt: string; stage: string }[]
+  webhook: AutoWebhook | null
 }
 
 const AUTO_SOURCE_LABEL: Record<string, string> = {
@@ -232,6 +243,7 @@ function AutoReceiveCard({ onChanged, onDealsOpen }: { onChanged?: () => void; o
   const { toast } = useToast()
   const [data, setData] = useState<AutoState | null>(null)
   const [busy, setBusy] = useState('')
+  const [callbackUrl, setCallbackUrl] = useState('')
 
   const load = useCallback(async (silent = false) => {
     try {
@@ -261,7 +273,7 @@ function AutoReceiveCard({ onChanged, onDealsOpen }: { onChanged?: () => void; o
         const json = await res.json()
         if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
         toast({ title: 'Автоприём заявок', description: json.message })
-        if (what === 'demo') {
+        if (what === 'demo' || what === 'webhook-test') {
           onDealsOpen() // заявка уже в «Моих заявках» — показываем её сразу
           onChanged?.()
         } else if (what === 'run') {
@@ -389,8 +401,71 @@ function AutoReceiveCard({ onChanged, onDealsOpen }: { onChanged?: () => void; o
           </div>
         )}
 
+        {data?.webhook && (
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700">
+              <Webhook className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+              Вебхук биржи — мгновенный канал
+              {(() => {
+                const w = data.webhook
+                const label = !w.registered ? 'не зарегистрирован' : w.error ? 'ошибка' : w.status === 'active' ? 'активен' : w.status === 'verification' || w.status === 'created' ? 'проверяется' : w.status ?? '—'
+                const tone = !w.registered ? 'bg-slate-200 text-slate-600' : w.error || (w.status ?? '').includes('fail') ? 'bg-red-100 text-red-700' : w.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                return (
+                  <span className={`rounded-full px-2 py-px text-[10px] font-bold ${tone}`} title={w.error ?? undefined}>
+                    {label}
+                  </span>
+                )
+              })()}
+              {data.webhook.registered && data.webhook.callback && (
+                <span className="max-w-72 truncate font-normal text-slate-500" title={data.webhook.callback}>{data.webhook.callback}</span>
+              )}
+            </div>
+            {data.webhook.registered && (
+              <p className="text-[11px] leading-relaxed text-slate-500">
+                {data.webhook.error
+                  ? data.webhook.error
+                  : `Подписка «orders» в ATI.SU${data.webhook.keyMasked ? ` · ключ ${data.webhook.keyMasked}` : ''}: заказы, по которым грузовладелец принял ваше встречное предложение, приходят сразу — без ожидания съёма.`}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="url"
+                value={callbackUrl}
+                onChange={(e) => setCallbackUrl(e.target.value)}
+                placeholder="https://<домен платформы>/kontur/api/atisu/orders-webhook"
+                className="h-8 min-w-64 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
+                aria-label="Публичный HTTPS-адрес вебхука ATI.SU"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8"
+                disabled={!configured || busy === 'webhook-register' || !callbackUrl.trim().startsWith('https://')}
+                onClick={() => void action({ action: 'webhook-register', callbackUrl: callbackUrl.trim() })}
+                title="Зарегистрировать подписку «orders» в ATI.SU (POST /webhooks/v1/create)"
+              >
+                {busy === 'webhook-register' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Webhook className="mr-1 h-3.5 w-3.5" />}
+                Зарегистрировать
+              </Button>
+              <Button size="sm" variant="outline" className="h-8" disabled={!configured || busy === 'webhook-refresh'} onClick={() => void action({ action: 'webhook-refresh' })}>
+                {busy === 'webhook-refresh' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
+                Статус
+              </Button>
+              <Button size="sm" variant="outline" className="h-8" disabled={busy === 'webhook-test'} onClick={() => void action({ action: 'webhook-test' })} title="Прогон сообщения той же формы, что присылает биржа">
+                {busy === 'webhook-test' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Inbox className="mr-1 h-3.5 w-3.5" />}
+                Тест: пришла заявка
+              </Button>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-400">
+              Требования ATI.SU к адресу: HTTPS и публичный IPv4 (не localhost), уникальный URL.
+              При регистрации биржа проверит адрес GET-запросом с challenge — платформа отвечает сама.
+            </p>
+          </div>
+        )}
+
         <p className="text-[11px] leading-relaxed text-slate-400">
-          Мгновенный канал — вебхук ATI.SU: POST /kontur/api/atisu/orders-webhook (заказ становится заявкой сразу).
+          Каналы приёма: съём из ATI.SU API (POST /v1.2/orders/search, роль «Перевозчик») и вебхук биржи
+          POST /kontur/api/atisu/orders-webhook — заказ становится заявкой сразу.
         </p>
       </CardContent>
     </Card>
