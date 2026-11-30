@@ -177,6 +177,32 @@ export interface CargoTypeDTO {
   createdAt: string
 }
 
+/** Входящая заявка «АЭМЗ потока»: ждёт распределения между привлечённым и собственным транспортом */
+export interface IntakeDTO {
+  id: string
+  number: string
+  customer: string
+  cargo: string
+  tonnage: number
+  truckType: string
+  fromPoint: string
+  toPoint: string
+  loadDate: string
+  loadWindow: string
+  comment: string
+  rate: number | null
+  /** pending — ждёт распределения; attracted — черновик привлечённого; own — заказ собственного парка */
+  status: string
+  routedBy: string | null
+  routedAt: string | null
+  targetId: string | null
+  /** номер целевого объекта (черновик Z-… или заказ) — только в списке GET /api/intake */
+  targetNumber?: string | null
+  source: string
+  createdAt: string
+  updatedAt: string
+}
+
 export interface BidDTO {
   id: string
   carrierId: string

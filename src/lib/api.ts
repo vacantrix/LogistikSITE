@@ -1,6 +1,6 @@
 /** Клиентский слой запросов к API платформы */
 import type {
-  AccessDataDTO, AccessUserInput, AdminDbTableDTO, AdminDbTableData, AdminUserDTO, ArchiveEntryDTO, ArchiveEntryDetailDTO, ArchiveKind, CargoTypeDTO, CarrierDTO, DiadocInfoDTO, DirectoryPhotoDTO, DriverDTO, DriverIntakeSaved, DriverVerifyItemDTO, DriverVerifyResultItemDTO, EdoPackageDTO, EventFeedItem, FileNodeDTO, FileReadDTO, IntakeDocVerdict, IntakeResult, NnLimitsDTO, NnStatusDTO, NnSettingsDTO, NnTestResultDTO, NnUpstreamDTO, OcrFieldDTO, OcrTemplateDTO, NotificationDTO, PlatformLogDTO, ProfileDTO, RequestDTO, ReportSummary, SessionUserDTO, SettingsDTO, TechLogDTO, TicketDTO, TicketThreadDTO, TrailerDTO, TruckDTO, VehicleIntakeResult,
+  AccessDataDTO, AccessUserInput, AdminDbTableDTO, AdminDbTableData, AdminUserDTO, ArchiveEntryDTO, ArchiveEntryDetailDTO, ArchiveKind, CargoTypeDTO, CarrierDTO, DiadocInfoDTO, DirectoryPhotoDTO, DriverDTO, DriverIntakeSaved, DriverVerifyItemDTO, DriverVerifyResultItemDTO, EdoPackageDTO, EventFeedItem, FileNodeDTO, FileReadDTO, IntakeDTO, IntakeDocVerdict, IntakeResult, NnLimitsDTO, NnStatusDTO, NnSettingsDTO, NnTestResultDTO, NnUpstreamDTO, OcrFieldDTO, OcrTemplateDTO, NotificationDTO, PlatformLogDTO, ProfileDTO, RequestDTO, ReportSummary, SessionUserDTO, SettingsDTO, TechLogDTO, TicketDTO, TicketThreadDTO, TrailerDTO, TruckDTO, VehicleIntakeResult,
 } from '@/lib/types'
 import type { ReportId, ReportPreview, ReportSettings } from '@/lib/reports/catalog'
 import type { EtrnT1Input } from '@/lib/diadoc/waybill'
@@ -169,6 +169,12 @@ export const api = {
     return fetch(`/api/requests${qs.toString() ? `?${qs}` : ''}`, withAuth({ cache: 'no-store' })).then(json<{ requests: RequestDTO[] }>)
   },
   getRequest: (id: string) => fetch(`/api/requests/${id}`, withAuth({ cache: 'no-store' })).then(json<{ request: RequestDTO }>),
+  // ——— АЭМЗ поток: входящие заявки до распределения между контурами ———
+  listIntake: () => fetch('/api/intake', withAuth({ cache: 'no-store' })).then(json<{ intake: IntakeDTO[] }>),
+  createIntake: (body: Record<string, unknown>) =>
+    fetch('/api/intake', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ intake: IntakeDTO }>),
+  routeIntake: (id: string, body: { target: 'attracted' | 'own' } & Record<string, unknown>) =>
+    fetch(`/api/intake/${id}`, withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ intake: IntakeDTO; request?: { id: string; number: string }; order?: { id: string; number: string }; tripId?: string | null }>),
   /** Расстояние по автомобильным дорогам (OSRM) для пар точек — батчем, с кэшем на сервере */
   routeDistance: (pairs: { from: string; to: string }[]) =>
     fetch('/api/route-distance', withAuth({

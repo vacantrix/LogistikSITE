@@ -23,6 +23,7 @@ export type TabKey = 'board' | 'drafts' | 'apply' | 'my' | 'crew' | 'verify' | '
   | 'favorites'
   | 'driver-app'
   | 'ati-token'
+  | 'intake'
 
 /** Роль пользователя: администрация, сотрудник АЭМЗ (логист) или перевозчик/экспедитор */
 export type RoleKind = 'admin' | 'logist' | 'carrier'

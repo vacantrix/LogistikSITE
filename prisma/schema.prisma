@@ -927,3 +927,45 @@ model ArchiveAccess {
   @@unique([entryId, userId])
   @@index([userId])
 }
+
+// ============ АЭМЗ поток: входящие заявки ============
+
+/**
+ * Входящая заявка «АЭМЗ поток». В будущем её присылает 1С (кнопка
+ * «Передать заявку на АЭМЗ поток» — интеграция отложена), пока заявки
+ * заводятся вручную и демо-приёмом. Логист распределяет заявку между
+ * контурами: черновик привлечённого транспорта (Request со статусом DRAFT)
+ * или заказ собственного парка (DispatchOrder). Подсказки планирования
+ * («кто скоро вернётся на АЭМЗ») платформа считает по рейсам собственного
+ * парка тем же движком, что и «Планирование».
+ */
+model IntakeRequest {
+  id          String    @id @default(cuid())
+  /** сквозной номер заявки потока (P-1, P-2…), уникален */
+  number      String    @unique
+  customer    String
+  cargo       String
+  tonnage     Float     @default(0)
+  truckType   String    @default("Тент")
+  fromPoint   String
+  toPoint     String
+  /** дата погрузки ДД.ММ.ГГГГ (пусто — не задана) */
+  loadDate    String    @default("")
+  loadWindow  String    @default("")
+  comment     String    @default("")
+  /** стартовая ставка, ₽/т (для черновика привлечённого транспорта; null — не задана) */
+  rate        Float?
+  // pending — ждёт распределения; attracted — ушла в черновики привлечённого
+  // транспорта (targetId = Request.id); own — заказ собственного парка (targetId = DispatchOrder.id)
+  status      String    @default("pending")
+  routedBy    String?
+  routedAt    DateTime?
+  /** созданный объект: Request (привлечённый) или DispatchOrder (собственный) */
+  targetId    String?
+  /** откуда пришла заявка: manual — введена логистом, demo — демо-приём «из 1С», api — внешний вызов */
+  source      String    @default("manual")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status])
+}

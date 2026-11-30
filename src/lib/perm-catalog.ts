@@ -83,6 +83,7 @@ export type PermKey =
   | 'section:ownAudit'
   | 'section:driverApp'
   | 'section:atiToken'
+  | 'section:intake'
   // — Управление платформой (администрация) —
   | 'admin:users'
   | 'admin:db'
@@ -164,6 +165,7 @@ export const PERMS: PermItem[] = [
   // ——— видимость разделов: двухуровневая навигация ———
   { key: 'section:board', group: 'Разделы: привлечённый транспорт', contours: ['logist', 'carrier', 'admin'], risk: 'normal', label: 'Площадка заявок', hint: 'Вкладка «Площадка заявок»: торги и предложения перевозчиков' },
   { key: 'section:drafts', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Черновики заявок', hint: 'Вкладка «Черновики заявок»' },
+  { key: 'section:intake', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'АЭМЗ поток', hint: 'Вкладка «АЭМЗ поток»: входящие заявки (в будущем — из 1С по кнопке «Передать заявку на АЭМЗ поток») ждут распределения логистом между привлечённым и собственным транспортом; платформа подсказывает, кто скоро вернётся на АЭМЗ' },
   { key: 'section:verify', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Проверка документов', hint: 'Вкладка «Проверка документов»' },
   { key: 'section:requests', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Реестр заявок', hint: 'Вкладка «Реестр заявок»' },
   { key: 'section:registry', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Реестр рейсов', hint: 'Вкладка «Реестр рейсов»' },
@@ -261,7 +263,7 @@ const allOf = (contour: Contour, except: PermKey[] = []): PermKey[] =>
  * только тот объём привлечённого и собственного транспорта, который ему выдан должностью.
  */
 export const LOGIST_VIEW_SECTIONS: PermKey[] = [
-  'section:board', 'section:drafts', 'section:verify', 'section:requests', 'section:registry',
+  'section:board', 'section:drafts', 'section:intake', 'section:verify', 'section:requests', 'section:registry',
   'section:reports', 'section:journal', 'section:archive', 'section:edo', 'section:directory', 'section:support', 'section:contacts',
 ]
 export const OWN_VIEW_SECTIONS: PermKey[] = [
