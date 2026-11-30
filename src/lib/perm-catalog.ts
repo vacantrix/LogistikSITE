@@ -68,10 +68,8 @@ export type PermKey =
   | 'section:support'
   | 'section:contacts'
   | 'section:ai'
-  | 'section:settings'
   | 'section:adminUsers'
   | 'section:adminDb'
-  | 'section:arch'
   | 'section:neural'
   | 'section:llm'
   | 'section:ownRequests'
@@ -186,13 +184,11 @@ export const PERMS: PermItem[] = [
   { key: 'section:ownRegistry', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Реестр рейсов и заказов', hint: 'Вкладка «Реестр рейсов и заказов»: все рейсы и заказы собственного транспорта — поиск и статусы, без рабочих действий' },
   { key: 'section:ownDirectory', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Справочники парка', hint: 'Контур «Собственный парк» в единых «Справочниках»: водители, тягачи и прицепы АЭМЗ' },
   { key: 'section:ownAudit', group: 'Разделы: собственный транспорт', contours: A, risk: 'important', label: 'Аудит контура', hint: 'Сквозной журнал действий платформы и диспетчерской' },
-  { key: 'section:driverApp', group: 'Разделы: управление', contours: A, risk: 'normal', label: 'Приложение водителя', hint: 'Вкладка «Приложение водителя»: веб-версия, APK, состояние сервиса и GPS' },
-  { key: 'section:settings', group: 'Разделы: управление', contours: A, risk: 'normal', label: 'Настройки платформы', hint: 'Вкладка «Настройки»' },
-  { key: 'section:adminUsers', group: 'Разделы: управление', contours: A, risk: 'critical', label: 'Профили и доступы', hint: 'Вкладка «Профили и доступы»: учётные записи, должности и исключения' },
-  { key: 'section:adminDb', group: 'Разделы: управление', contours: A, risk: 'critical', label: 'База данных', hint: 'Вкладка «База данных»' },
-  { key: 'section:arch', group: 'Разделы: управление', contours: A, risk: 'normal', label: 'Архитектура', hint: 'Вкладка «Архитектура»' },
-  { key: 'section:neural', group: 'Разделы: управление', contours: A, risk: 'normal', label: 'PaddleOCR', hint: 'Вкладка «PaddleOCR»: настройки пропуска документов — движок распознавания на серверах АЭМЗ' },
-  { key: 'section:llm', group: 'Разделы: управление', contours: A, risk: 'important', label: 'Облачная LLM', hint: 'Вкладка «Облачная LLM»: права нейросети ИИ-помощника и состояние облачного движка GigaChat' },
+  { key: 'section:driverApp', group: 'Разделы: функции', contours: A, risk: 'normal', label: 'Приложение водителя', hint: 'Вкладка «Приложение водителя»: веб-версия, APK, состояние сервиса и GPS' },
+  { key: 'section:adminUsers', group: 'Разделы: функции', contours: A, risk: 'critical', label: 'Профили и доступы', hint: 'Раздел «Профили и доступы» в «Функциях»: учётные записи, круговая схема прав, должности и исключения' },
+  { key: 'section:adminDb', group: 'Разделы: функции', contours: A, risk: 'critical', label: 'База данных', hint: 'Раздел «База данных» в «Функциях»: прямая правка записей' },
+  { key: 'section:neural', group: 'Разделы: функции', contours: A, risk: 'normal', label: 'PaddleOCR', hint: 'Раздел «PaddleOCR» в «Функциях»: единый конструктор распознавания — движок, пороги приёмки, шаблоны полей и пропуск документов' },
+  { key: 'section:llm', group: 'Разделы: функции', contours: A, risk: 'important', label: 'Облачная LLM', hint: 'Раздел «Облачная LLM» в «Функциях»: права нейросети ИИ-помощника и состояние облачного движка GigaChat' },
 
   { key: 'admin:users', group: 'Управление', contours: A, risk: 'critical', label: 'Профили и доступы', hint: 'Учётные записи, должности и исключения' },
   { key: 'archive:manage', group: 'Управление', contours: A, risk: 'important', label: 'Управление архивом', hint: 'Раздел «Архив»: все записи и содержимое, выдача и отзыв доступа к конкретным записям' },
@@ -269,7 +265,7 @@ export const OWN_VIEW_SECTIONS: PermKey[] = [
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory', 'section:ai',
 ]
 export const ADMIN_VIEW_SECTIONS: PermKey[] = [
-  'section:settings', 'section:adminUsers', 'section:adminDb', 'section:arch', 'section:neural', 'section:llm',
+  'section:adminUsers', 'section:adminDb', 'section:neural', 'section:llm',
   'section:ownAudit', 'section:driverApp',
 ]
 export const CARRIER_VIEW_SECTIONS: PermKey[] = [

@@ -139,7 +139,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'upstream') {
-    // тот же запрос делает /api/architecture/status — здесь он нужен по кнопке, без общего опроса
+    // проверка шлюза по кнопке в разделе «PaddleOCR»: быстрый точечный запрос без полного опроса сервисов
     const BASE = process.env.OCR_SERVICE_URL ?? 'http://127.0.0.1:3020'
     const TOKEN = process.env.OCR_SERVICE_TOKEN
     if (BASE === '') return NextResponse.json({ ok: false, error: 'OCR-интеграция отключена (OCR_SERVICE_URL=)' })

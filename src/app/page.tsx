@@ -34,10 +34,8 @@ import EdoTab from '@/components/platform/edo'
 import SupportTab from '@/components/platform/support'
 import AdminUsersTab from '@/components/platform/admin-users'
 import AdminDbTab from '@/components/platform/admin-db'
-import ArchitectureTab from '@/components/platform/architecture'
 import NeuralTab from '@/components/platform/neural'
 import CloudLlmTab from '@/components/platform/cloud-llm'
-import SettingsTab from '@/components/platform/settings'
 import { PermProvider, useCan, usePerms } from '@/components/platform/perms'
 import ContactsMemoryTab from '@/components/platform/contacts-memory'
 import AiAssistantTab from '@/components/platform/ai-assistant'
@@ -363,10 +361,8 @@ function PlatformView(props: {
           {tab === 'favorites' && <FavoritesTab {...tabProps} />}
           {tab === 'nn' && <NeuralTab {...tabProps} />}
           {tab === 'llm' && <CloudLlmTab {...tabProps} />}
-          {tab === 'settings' && <SettingsTab {...tabProps} />}
           {tab === 'admin-users' && <AdminUsersTab {...tabProps} />}
           {tab === 'admin-db' && <AdminDbTab {...tabProps} />}
-          {tab === 'arch' && <ArchitectureTab {...tabProps} />}
           {tab === 'driver-app' && <DriverAppTab liveTick={liveTick} />}
         </>
       )}

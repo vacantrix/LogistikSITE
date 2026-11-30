@@ -2,11 +2,14 @@
 
 /**
  * Панель «Доступ» пользователя: должность, личные исключения (с причиной и сроком),
- * итоговые права с источником и «что увидит пользователь». Изменения сохраняются
+ * круговая схема итоговых прав по спецификациям (привлечённый транспорт, собственный,
+ * функции — как в игре: сектора «загораются» и подписи растут при наведении, клик
+ * фильтрует список прав) и «что увидит пользователь». Изменения сохраняются
  * кнопкой через окно со списком «было → стало»; сервер повторяет все проверки.
  */
 import { useMemo, useState } from 'react'
 import { ChevronDown, Loader2, Plus, ShieldCheck } from 'lucide-react'
+import { AccessWheel, specOfGroup, type WheelSpecId } from '@/components/platform/access-wheel'
 import {
   CONTOUR_META, DiffList, ExceptionChip, RiskBadge, effectiveOf, exActive, plural, ruDate, ruShort, todayIso,
   type DiffLine, type ExceptionDraft,
@@ -46,6 +49,8 @@ export function AccessSheet({ user, templates, onClose, onSaved }: {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [showSees, setShowSees] = useState(false)
+  // выбранная спецификация на колесе прав (null — показываем все группы)
+  const [wheelSel, setWheelSel] = useState<WheelSpecId | null>(null)
 
   const tpl = own.find((t) => t.id === templateId)
   const tplPerms = useMemo(() => new Set(tpl?.perms ?? []), [tpl])
@@ -234,37 +239,56 @@ export function AccessSheet({ user, templates, onClose, onSaved }: {
             )}
           </section>
 
-          {/* ——— итог ——— */}
+          {/* ——— итоговые права: колесо по спецификациям + список выбранной ——— */}
           <section className="border-b border-slate-200 py-4">
-            <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Итоговые права · {effOn.length} из {catalog.length}
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Права по спецификациям · {effOn.length} из {catalog.length}
             </div>
-            {groups.map((g) => (
-              <div key={g.title} className="mt-3">
-                <div className="mb-1 text-[11px] font-semibold text-slate-400">{g.title}</div>
-                {g.items.map((p) => {
-                  const r = effectiveOf(tplPerms, exceptions, p.key, today)
-                  return (
-                    <div key={p.key} className="grid grid-cols-[20px_minmax(0,1fr)_auto] items-start gap-2 py-1">
-                      <span
-                        className={`mt-0.5 grid h-[18px] w-[18px] place-items-center rounded-full text-[11px] font-bold ${r.on ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}
-                        aria-hidden
-                      >
-                        {r.on ? '✓' : '–'}
-                      </span>
-                      <span className={`flex flex-wrap items-center gap-1.5 text-sm ${r.on ? 'text-slate-900' : 'text-slate-400'}`}>
-                        <span className="sr-only">{r.on ? 'Есть: ' : 'Нет: '}</span>
-                        {permLabel(p.key, contour)}
-                        {r.on && <RiskBadge perm={p.key} />}
-                      </span>
-                      <span className={`whitespace-nowrap text-right text-xs ${r.source === 'exception' ? 'font-semibold text-violet-700' : 'text-slate-400'}`}>
-                        {r.source === 'exception' ? `исключение${r.ex?.expiresAt ? ` до ${ruShort(r.ex.expiresAt)}` : ''}` : r.on ? 'из должности' : ''}
-                      </span>
-                    </div>
-                  )
-                })}
-              </div>
-            ))}
+            <AccessWheel
+              groups={groups}
+              stateOf={(key) => {
+                const r = effectiveOf(tplPerms, exceptions, key, today)
+                return { on: r.on, source: r.source }
+              }}
+              selected={wheelSel}
+              onSelect={setWheelSel}
+              contourLabel={CONTOUR_META[contour].label}
+            />
+            <p className="mt-2 text-xs text-slate-500">
+              Наведите на сектор — он подсветится и покажет сводку; клик оставляет в списке
+              ниже только права выбранной спецификации. Права внутри спецификации задаются
+              должностью и личными исключениями.
+            </p>
+            <div className="mt-3">
+              {groups
+                .filter((g) => wheelSel === null || specOfGroup(g.title) === wheelSel)
+                .map((g) => (
+                <div key={g.title} className="mt-3">
+                  <div className="mb-1 text-[11px] font-semibold text-slate-400">{g.title}</div>
+                  {g.items.map((p) => {
+                    const r = effectiveOf(tplPerms, exceptions, p.key, today)
+                    return (
+                      <div key={p.key} className="grid grid-cols-[20px_minmax(0,1fr)_auto] items-start gap-2 py-1">
+                        <span
+                          className={`mt-0.5 grid h-[18px] w-[18px] place-items-center rounded-full text-[11px] font-bold transition-colors duration-200 ${r.on ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}
+                          aria-hidden
+                        >
+                          {r.on ? '✓' : '–'}
+                        </span>
+                        <span className={`flex flex-wrap items-center gap-1.5 text-sm ${r.on ? 'text-slate-900' : 'text-slate-400'}`}>
+                          <span className="sr-only">{r.on ? 'Есть: ' : 'Нет: '}</span>
+                          {permLabel(p.key, contour)}
+                          {r.on && <RiskBadge perm={p.key} />}
+                        </span>
+                        <span className={`whitespace-nowrap text-right text-xs ${r.source === 'exception' ? 'font-semibold text-violet-700' : 'text-slate-400'}`}>
+                          {r.source === 'exception' ? `исключение${r.ex?.expiresAt ? ` до ${ruShort(r.ex.expiresAt)}` : ''}` : r.on ? 'из должности' : ''}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              ))}
+            </div>
           </section>
 
           {/* ——— что увидит пользователь ——— */}

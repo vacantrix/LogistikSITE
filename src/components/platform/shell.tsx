@@ -24,7 +24,7 @@
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
   Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
-  Files, Gavel, History, Inbox, LayoutGrid, ListChecks, Loader2, LogOut, Mail, MessagesSquare, MoreHorizontal, Network, Phone, Radar, Save, ScanSearch, ScrollText, ShieldCheck, SlidersHorizontal, Smartphone, Star, Terminal, Truck,
+  Files, Gavel, History, Inbox, LayoutGrid, ListChecks, Loader2, LogOut, Mail, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ScrollText, ShieldCheck, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users,
 } from 'lucide-react'
 import {
@@ -56,10 +56,11 @@ import { activateAccount, api, getSessionToken, listAccounts } from '@/lib/api'
  *  group = attracted — «Привлечённый» (площадка, торги, сверка, реестры),
  *  own — «Собственный» (заказы, реестр, ATI.SU, планирование, мониторинг),
  *  funcs — «Функции» (справочники, отчёты, ИИ-помощник, избранное, журнал
- *  событий и логи платформы — всё нетранспортное), admin — служебное меню «Управление».
- *  Колонки открываются наведением (плавно), внутри — все разделы группы.
+ *  событий, а также служебные разделы администрации: PaddleOCR, Облачная LLM,
+ *  профили и доступы, база данных). Колонки открываются наведением (плавно),
+ *  внутри — все разделы группы.
  *  Видимость каждого раздела дополнительно закрыта правом section:* (SECTION_PERM). */
-type NavGroup = 'attracted' | 'own' | 'funcs' | 'admin'
+type NavGroup = 'attracted' | 'own' | 'funcs'
 
 const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup; muted?: boolean }[] = [
   { key: 'board', label: 'Площадка заявок', roles: ['logist', 'carrier', 'admin'], group: 'attracted' },
@@ -92,12 +93,13 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   { key: 'favorites', label: 'Избранное', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'journal', label: 'Журнал платформы', roles: ['logist', 'admin'], group: 'funcs' },
 
-  { key: 'nn', label: 'PaddleOCR', roles: ['admin'], group: 'admin' },
-  { key: 'llm', label: 'Облачная LLM', roles: ['admin'], group: 'admin' },
-  { key: 'settings', label: 'Настройки', roles: ['admin'], group: 'admin' },
-  { key: 'admin-users', label: 'Профили и доступы', roles: ['admin'], group: 'admin' },
-  { key: 'admin-db', label: 'База данных', roles: ['admin'], group: 'admin' },
-  { key: 'arch', label: 'Архитектура', roles: ['admin'], group: 'admin' },
+  // — служебные разделы администрации — в колонке «Функции» рядом с остальными
+  // нетранспортными разделами: распознавание, облачная нейросеть, доступы, база —
+  // вся «функциональная» часть платформы в одном меню
+  { key: 'nn', label: 'PaddleOCR', roles: ['admin'], group: 'funcs' },
+  { key: 'llm', label: 'Облачная LLM', roles: ['admin'], group: 'funcs' },
+  { key: 'admin-users', label: 'Профили и доступы', roles: ['admin'], group: 'funcs' },
+  { key: 'admin-db', label: 'База данных', roles: ['admin'], group: 'funcs' },
 ]
 
 /** Иконка и короткая подпись раздела для нижнего Tab Bar (мобильные) */
@@ -117,10 +119,8 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   journal: { Icon: History, short: 'Журнал' },
   nn: { Icon: Brain, short: 'PaddleOCR' },
   llm: { Icon: CloudCog, short: 'LLM' },
-  settings: { Icon: SlidersHorizontal, short: 'Настройки' },
   'admin-users': { Icon: UserCog, short: 'Профили' },
   'admin-db': { Icon: Database, short: 'База' },
-  arch: { Icon: Network, short: 'Архитектура' },
   support: { Icon: MessagesSquare, short: 'Обращения' },
   contacts: { Icon: BookUser, short: 'Контакты' },
   ai: { Icon: Bot, short: 'ИИ' },
@@ -164,7 +164,6 @@ const GROUP_LABEL: Record<NavGroup, { long: string; short: string }> = {
   attracted: { long: 'Привлечённый транспорт', short: 'Привлечённый' },
   own: { long: 'Собственный транспорт', short: 'Собственный' },
   funcs: { long: 'Функции платформы', short: 'Функции' },
-  admin: { long: 'Управление', short: 'Управление' },
 }
 
 /** Цветовые акценты колонок шапки: точка-индикатор, текст триггера и активная подложка.
@@ -237,7 +236,7 @@ function HeaderMenu({ group, items, tab, onNavigate }: {
         }`}
       >
         <span className={`h-1.5 w-1.5 rounded-full ${tone.dot} ${activeItem ? '' : 'opacity-60'}`} aria-hidden />
-        <span className="hidden xl:inline">{label.short === 'Управление' ? label.long : label.short}</span>
+        <span className="hidden xl:inline">{label.short}</span>
         <span className="xl:hidden">{label.short}</span>
         {activeItem && (
           <span className="hidden items-center gap-1 text-white/70 lg:inline-flex">
@@ -311,10 +310,8 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   favorites: 'section:ai',
   nn: 'section:neural',
   llm: 'section:llm',
-  settings: 'section:settings',
   'admin-users': 'section:adminUsers',
   'admin-db': 'section:adminDb',
-  arch: 'section:arch',
   'own-requests': 'section:ownRequests',
   'own-atisu': 'section:ownAtisu',
   'own-planning': ['section:ownPlanning', 'section:ownOccupancy'],
@@ -773,62 +770,6 @@ function AccountMenu({ user, profile, compact, canEditProfile, onLogout, onAddAc
     </DropdownMenu>
   )
 }
-
-/** Служебное меню администрации: профили, база, настройки, архитектура, PaddleOCR, Облачная LLM.
- *  Не занимает строку транспортных вкладок — управление вынесено в отдельное меню. */
-function AdminMenu({ nav, tab, onNavigate, compact }: {
-  nav: { key: TabKey; label: string; muted?: boolean }[]
-  tab: TabKey
-  onNavigate: (t: TabKey) => void
-  compact?: boolean
-}) {
-  if (nav.length === 0) return null
-  const active = nav.some((n) => n.key === tab)
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        {compact ? (
-          <button
-            type="button"
-            aria-label="Управление платформой"
-            title="Управление платформой"
-            className={`rounded-lg p-2 transition-colors hover:bg-white/10 ${active ? 'bg-white/15 text-white' : 'text-blue-100'}`}
-          >
-            <SlidersHorizontal className="h-4 w-4" aria-hidden />
-          </button>
-        ) : (
-          <button
-            type="button"
-            aria-current={active ? 'page' : undefined}
-            title="Управление платформой"
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition-colors ${
-              active ? 'bg-white font-semibold text-[#0E1B2C]' : 'text-blue-100 hover:bg-white/10 hover:text-white'
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
-            Управление
-            <ChevronDown className="h-3.5 w-3.5 opacity-80" aria-hidden />
-          </button>
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
-        {nav.map((n) => (
-          <DropdownMenuItem key={n.key} onSelect={() => onNavigate(n.key)} className="gap-2.5">
-            {n.key === 'admin-users' ? <UserCog className="h-4 w-4" aria-hidden />
-              : n.key === 'admin-db' ? <Database className="h-4 w-4" aria-hidden />
-                : n.key === 'arch' ? <Network className="h-4 w-4" aria-hidden />
-                  : n.key === 'nn' ? <Brain className="h-4 w-4" aria-hidden />
-                    : n.key === 'llm' ? <CloudCog className="h-4 w-4" aria-hidden />
-                      : <SlidersHorizontal className="h-4 w-4" aria-hidden />}
-            <span className="flex-1">{n.label}</span>
-            {tab === n.key && <span className="h-2 w-2 rounded-full bg-blue-700" aria-hidden />}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
 /** Боковое меню, открывающееся справа по клику на закладку у правого края:
  *  все разделы платформы по группам + блок ИИ-помощника с последним разбором. */
 function SideMenuSheet({ nav, tab, onNavigate }: {
@@ -862,7 +803,6 @@ function SideMenuSheet({ nav, tab, onNavigate }: {
     { title: 'Привлечённый транспорт', items: nav.filter((n) => n.group === 'attracted') },
     { title: 'Собственный транспорт', items: nav.filter((n) => n.group === 'own') },
     { title: 'Функции платформы', items: nav.filter((n) => n.group === 'funcs' && n.key !== 'ai') },
-    { title: 'Управление', items: nav.filter((n) => n.group === 'admin') },
   ].filter((g) => g.items.length > 0)
   return (
     <>
@@ -974,7 +914,6 @@ export function Shell({ tab, onNavigate, role, user, onLogout, onAddAccount, liv
   // Справочник парка есть и у перевозчика — колонка «Функции» ему тоже положена
   const funcsNav = nav.filter((n) => n.group === 'funcs')
   const ownTransportNav = ownNav
-  const adminNav = nav.filter((n) => n.group === 'admin')
   const internal = role.kind !== 'carrier'
   // у внутреннего контура верхняя строка — привлечённый транспорт, нижняя панель —
   // собственный транспорт и функции; у перевозчика собственного транспорта нет,
@@ -1031,7 +970,6 @@ export function Shell({ tab, onNavigate, role, user, onLogout, onAddAccount, liv
           <LogoMark variant="inverse" className="h-7 w-7" />
           <div className="truncate text-sm font-bold leading-none">АЭМЗ Поток</div>
           <div className="ml-auto flex min-w-0 items-center gap-1.5">
-            {isAdmin && <AdminMenu nav={adminNav} tab={tab} onNavigate={onNavigate} compact />}
             <NotificationBell role={role.kind} onNavigate={onNavigate} liveTick={liveTick} tabs={nav.map((n) => n.key)} />
             {/* меню аккаунта: смена/добавление/выход (Task 74) */}
             <AccountMenu
@@ -1110,7 +1048,6 @@ export function Shell({ tab, onNavigate, role, user, onLogout, onAddAccount, liv
             {funcsNav.length > 0 && (
               <HeaderMenu group="funcs" items={funcsNav} tab={tab} onNavigate={onNavigate} />
             )}
-            {isAdmin && <div className="ml-auto"><AdminMenu nav={adminNav} tab={tab} onNavigate={onNavigate} /></div>}
           </div>
         </nav>
       </header>
