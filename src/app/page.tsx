@@ -305,7 +305,7 @@ function PlatformView(props: {
     }
     setTab(t)
   }
-  const tabProps = { activeCarrierId, role: role.kind, onNavigate: go, liveTick, navFilters }
+  const tabProps = { activeCarrierId, role: role.kind, onNavigate: go, liveTick, navFilters, userName: user.name }
   // права загрузились, а текущий раздел закрыт — уводим на первый доступный:
   // так после смены должности логист не остаётся на «пустом» экране
   useEffect(() => {
@@ -336,6 +336,8 @@ function PlatformView(props: {
 
   return (
     <Shell tab={tab} onNavigate={go} role={role} user={user} onLogout={onLogout} onAddAccount={onAddAccount} liveTick={liveTick}>
+      {/* каждая смена раздела — мягкое появление контента (key=tab перезапускает анимацию) */}
+      <div key={tab} className="animate-in fade-in slide-in-from-bottom-2 fill-mode-both duration-300 ease-out">
       {!allowed ? (
         <RoleNotice role={role.kind} />
       ) : isOwnTab(tab) ? (
@@ -368,6 +370,7 @@ function PlatformView(props: {
           {tab === 'driver-app' && <DriverAppTab liveTick={liveTick} />}
         </>
       )}
+      </div>
 
       {/* потеря соединения (Task 52 + аудит №3): первые 8 секунд — оверлей (обычный
           рестарт шины укладывается в 1–3 с), при долгом простое — неблокирующий баннер */}
