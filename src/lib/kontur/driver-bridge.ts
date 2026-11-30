@@ -96,6 +96,48 @@ export type DriverBridgeResult =
   | { sent: false; skipped?: boolean; reason?: string; error?: string }
 
 /**
+ * Системная заметка водителю в его приложение (журнал синхронизации SYSTEM_NOTE):
+ * уведомление о появлении обратного маршрута, назначении рейса и другие короткие
+ * сообщения. Best-effort: недоступность моста — не ошибка офисной операции.
+ */
+export async function pushNoteToDriverApp(
+  officeDriverId: string,
+  body: string,
+  kind: 'return' | 'info' | 'route' = 'info',
+): Promise<DriverBridgeResult> {
+  const driverId = appDriverId(officeDriverId)
+  if (!driverId) {
+    return { sent: false, skipped: true, reason: 'Рейс назначен не на демо-водителя приложения' }
+  }
+  const now = Date.now()
+  const url = env('DRIVER_APP_INGEST_URL', DEFAULT_INGEST)
+  const token = env('DRIVER_APP_INGEST_TOKEN', env('DRIVER_INGEST_TOKEN', 'azmz-stand-bridge-2026'))
+  const entries = [
+    {
+      entity: 'SYSTEM_NOTE',
+      op: 'UPSERT',
+      payload: { id: `note-${driverId}-${kind}-${now}`, driverId, kind, body, createdAt: now },
+    },
+  ]
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-ingest-token': token },
+      body: JSON.stringify({ driverId, entries }),
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined,
+      cache: 'no-store',
+    })
+    const data = (await res.json().catch(() => null)) as { ok?: boolean; written?: number; skipped?: number; error?: string } | null
+    if (!res.ok || !data?.ok) {
+      return { sent: false, error: data?.error ?? `HTTP ${res.status}` }
+    }
+    return { sent: true, written: data.written ?? 0, skipped: data.skipped ?? 0, driverId, tripId: '' }
+  } catch (e) {
+    return { sent: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/**
  * Отправляет маршрут в журнал сервиса водителя. Best-effort: офис уже
  * сохранил маршрут в своей БД, поэтому недоступность моста не ошибка.
  */

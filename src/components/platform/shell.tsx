@@ -24,7 +24,7 @@
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
   Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
-  Files, Gavel, History, Inbox, LayoutGrid, ListChecks, Loader2, LogOut, Mail, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ScrollText, ShieldCheck, Smartphone, Star, Terminal, Truck,
+  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogOut, Mail, MessagesSquare, MoreHorizontal, Phone, Radar, Repeat2, Save, ScanSearch, ScrollText, ShieldCheck, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users,
 } from 'lucide-react'
 import {
@@ -77,6 +77,7 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
 
   { key: 'own-requests', label: 'Заказы', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-atisu', label: 'ATI.SU', roles: ['logist', 'admin'], group: 'own' },
+  { key: 'own-backhaul', label: 'Обратные рейсы', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-planning', label: 'Планирование', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-monitor', label: 'Мониторинг', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-registry', label: 'Реестр рейсов и заказов', roles: ['logist', 'admin'], group: 'own' },
@@ -98,6 +99,7 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // вся «функциональная» часть платформы в одном меню
   { key: 'nn', label: 'PaddleOCR', roles: ['admin'], group: 'funcs' },
   { key: 'llm', label: 'Облачная LLM', roles: ['admin'], group: 'funcs' },
+  { key: 'ati-token', label: 'Токен ATI.SU', roles: ['admin'], group: 'funcs' },
   { key: 'admin-users', label: 'Профили и доступы', roles: ['admin'], group: 'funcs' },
   { key: 'admin-db', label: 'База данных', roles: ['admin'], group: 'funcs' },
 ]
@@ -127,11 +129,13 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   favorites: { Icon: Star, short: 'Избранное' },
   'own-requests': { Icon: Inbox, short: 'Заказы' },
   'own-atisu': { Icon: Gavel, short: 'ATI.SU' },
+  'own-backhaul': { Icon: Repeat2, short: 'Обратные' },
   'own-planning': { Icon: CalendarDays, short: 'Планирование' },
   'own-monitor': { Icon: Radar, short: 'Мониторинг' },
   'own-registry': { Icon: Files, short: 'Реестр' },
   'own-audit': { Icon: ScrollText, short: 'Аудит' },
   'driver-app': { Icon: Smartphone, short: 'Водитель' },
+  'ati-token': { Icon: KeyRound, short: 'Токен' },
 }
 
 /** Разделы, доступные выбранной роли. muted — раздел приглушён в навигации
@@ -152,6 +156,8 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   edo: 'ЭДО', // Подписать ЭДО
   journal: 'Журнал', // Журнал событий
   contacts: 'Контакты', // Память контактов
+  'own-backhaul': 'Обратные', // Обратные рейсы
+  'ati-token': 'Токен ATI.SU', // Токен ATI.SU
 }
 
 /** подпись кнопки в ряду шапки: короткая, если есть, иначе полная */
@@ -314,11 +320,13 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   'admin-db': 'section:adminDb',
   'own-requests': 'section:ownRequests',
   'own-atisu': 'section:ownAtisu',
+  'own-backhaul': 'section:ownBackhaul',
   'own-planning': ['section:ownPlanning', 'section:ownOccupancy'],
   'own-monitor': 'section:ownMonitor',
   'own-registry': 'section:ownRegistry',
   'own-audit': 'section:ownAudit',
   'driver-app': 'section:driverApp',
+  'ati-token': 'section:atiToken',
 }
 
 export function sectionAllowed(tab: TabKey, can: (key: PermKey) => boolean): boolean {

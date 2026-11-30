@@ -1,27 +1,94 @@
+import { db } from '@/lib/kontur/db'
 import { tracedFetch } from '@/lib/tech-outgoing'
-// HTTP-клиент ATI.SU (api.ati.su): Bearer-токен из .env, обязательные заголовки,
-// троттлинг 10 rps, retry на 429 с удвоением паузы и на обрывы сокета.
-// Требования «Требования и ограничения» ATI.SU (с 01.07.2022): https, gzip/deflate/br,
-// User-Agent ati_integrator_<код>, редиректы, retry. Токен никогда не попадает в логи и ответы.
+// HTTP-клиент ATI.SU (api.ati.su): Bearer-токен из .env (ATISU_TOKEN) или из
+// раздела «Функции» → «Токен ATI.SU» (таблица DispatchAtiOrderSync.apiToken —
+// переменная окружения имеет приоритет), обязательные заголовки, троттлинг 10 rps,
+// retry на 429 с удвоением паузы и на обрывы сокета. Токен никогда не попадает
+// в логи и ответы.
 
 const BASE = process.env.ATISU_API_BASE ?? 'https://api.ati.su'
-const TOKEN = process.env.ATISU_TOKEN ?? ''
+const ENV_TOKEN = process.env.ATISU_TOKEN ?? ''
 const USER_AGENT = process.env.ATISU_USER_AGENT ?? 'ati_integrator_api-panda-portal'
 const TIMEOUT_MS = Number(process.env.ATISU_TIMEOUT_MS ?? 12000)
 const MIN_INTERVAL_MS = 110 // троттлинг ≤10 rps на контакт (правила ATI.SU)
 const MAX_429_RETRIES = 5 // 100→200→400→800→1600 мс (правила ATI.SU)
 const MAX_NET_RETRIES = 3 // retry на ECONNRESET/ENOTCONN (правила ATI.SU)
 
-export function atisuConfigured(): boolean {
-  return TOKEN.length > 0
+// ---- токен: ENV → БД (кэш процесса, перечитывается раз в 5 с и при сохранении) ----
+
+type DbToken = { token: string; expiresAt: Date | null }
+
+let dbTokenCache: DbToken | null = null
+let dbTokenAt = 0
+
+async function loadDbToken(force = false): Promise<DbToken | null> {
+  if (!force && dbTokenCache && Date.now() - dbTokenAt < 5000) return dbTokenCache
+  try {
+    const row = await db.atiOrderSync.findUnique({
+      where: { id: 'main' },
+      select: { apiToken: true, apiTokenExpiresAt: true },
+    })
+    dbTokenCache = row?.apiToken ? { token: row.apiToken, expiresAt: row.apiTokenExpiresAt } : null
+  } catch {
+    dbTokenCache = null
+  }
+  dbTokenAt = Date.now()
+  return dbTokenCache
 }
 
-/** Метаданные токена для UI (без самого токена) */
-export function atisuTokenMeta(): { expiresAt: string | null; daysLeft: number | null; clientId: string | null } {
-  const expiresAt = process.env.ATISU_TOKEN_EXPIRES ?? null
+/** токен из БД поменялся (сохранён/убран) — перечитать при следующем вызове */
+export function forgetDbToken(): void {
+  dbTokenCache = null
+  dbTokenAt = 0
+}
+
+export type ActiveToken = { token: string; source: 'env' | 'db' | null; expiresAt: Date | null }
+
+/** Действующий токен: ENV-ATISU_TOKEN, иначе сохранённый в «Функциях» → «Токен ATI.SU» */
+export async function atiActiveToken(): Promise<ActiveToken> {
+  if (ENV_TOKEN) return { token: ENV_TOKEN, source: 'env', expiresAt: null }
+  const t = await loadDbToken()
+  if (t) return { token: t.token, source: 'db', expiresAt: t.expiresAt }
+  return { token: '', source: null, expiresAt: null }
+}
+
+/** Быстрая проверка без БД: задан ли токен в окружении (для частых тиков) */
+export function atisuConfigured(): boolean {
+  return ENV_TOKEN.length > 0
+}
+
+/** Полная проверка: токен есть в окружении или сохранён в разделе «Токен ATI.SU» */
+export async function atisuConfiguredAsync(): Promise<boolean> {
+  return (await atiActiveToken()).token.length > 0
+}
+
+export type AtiTokenInfo = {
+  configured: boolean
+  /** откуда действует токен: окружение, раздел платформы или не задан */
+  source: 'env' | 'db' | null
+  /** маска вида «eyJh…9x2Q» — сам секрет наружу не отдаётся */
+  masked: string | null
+  expiresAt: string | null
+  daysLeft: number | null
+  clientId: string | null
+}
+
+/** Метаданные токена для UI (маска + срок), без самого токена */
+export async function atisuTokenInfo(): Promise<AtiTokenInfo> {
+  const active = await atiActiveToken()
+  const envExpires = process.env.ATISU_TOKEN_EXPIRES ?? null
+  const expiresAt =
+    active.source === 'env' ? envExpires : active.expiresAt ? active.expiresAt.toISOString() : null
   const days = expiresAt ? Math.ceil((new Date(expiresAt + 'T23:59:59+03:00').getTime() - Date.now()) / 86400000) : null
   const clientId = process.env.ATISU_CLIENT_ID ?? null
-  return { expiresAt, daysLeft: days, clientId: clientId ? clientId.slice(0, 8) + '…' : null }
+  return {
+    configured: active.token.length > 0,
+    source: active.source,
+    masked: active.token ? active.token.slice(0, 6) + '…' + active.token.slice(-4) : null,
+    expiresAt,
+    daysLeft: days,
+    clientId: clientId ? clientId.slice(0, 8) + '…' : null,
+  }
 }
 
 // ---- троттлинг: одна очередь, минимум MIN_INTERVAL_MS между отправками ----
@@ -48,9 +115,9 @@ export class AtiError extends Error {
   }
 }
 
-function headers(): Record<string, string> {
+function headers(token: string): Record<string, string> {
   return {
-    Authorization: `Bearer ${TOKEN}`,
+    Authorization: `Bearer ${token}`,
     Accept: 'application/json',
     'Accept-Encoding': 'gzip, deflate, br',
     'Content-Type': 'application/json',
@@ -58,13 +125,18 @@ function headers(): Record<string, string> {
   }
 }
 
-async function rawCall(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: unknown; text: string; location: string | null }> {
+async function rawCall(
+  token: string,
+  method: 'GET' | 'POST',
+  path: string,
+  body?: unknown,
+): Promise<{ status: number; json: unknown; text: string; location: string | null }> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
   try {
     const res = await tracedFetch('Платформа → ATI.SU', BASE + path, {
       method,
-      headers: headers(),
+      headers: headers(token),
       body: body !== undefined ? JSON.stringify(body) : undefined,
       redirect: 'follow',
       signal: ctrl.signal,
@@ -109,14 +181,15 @@ export async function atiGetWithHeaders<T>(path: string): Promise<{ json: T; loc
 }
 
 async function atiCallRaw(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ json: unknown; location: string | null }> {
-  if (!atisuConfigured()) throw new AtiError(0, 'ATISU_TOKEN не задан в .env')
+  const { token } = await atiActiveToken()
+  if (!token) throw new AtiError(0, 'Токен ATI.SU не задан: ATISU_TOKEN в .env или раздел «Функции» → «Токен ATI.SU»')
   let backoff = 100
   let lastError: unknown = null
 
   for (let attempt = 0; attempt <= MAX_NET_RETRIES; attempt++) {
     let res: { status: number; json: unknown; text: string; location: string | null }
     try {
-      res = await schedule(() => rawCall(method, path, body))
+      res = await schedule(() => rawCall(token, method, path, body))
     } catch (e) {
       // обрыв сокета / таймаут — ретрай (правила ATI.SU)
       lastError = e
@@ -143,36 +216,6 @@ async function atiCallRaw(method: 'GET' | 'POST', path: string, body?: unknown):
 }
 
 async function atiCall<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
-  if (!atisuConfigured()) throw new AtiError(0, 'ATISU_TOKEN не задан в .env')
-  let backoff = 100
-  let lastError: unknown = null
-
-  for (let attempt = 0; attempt <= MAX_NET_RETRIES; attempt++) {
-    let res: { status: number; json: unknown; text: string; location: string | null }
-    try {
-      res = await schedule(() => rawCall(method, path, body))
-    } catch (e) {
-      // обрыв сокета / таймаут — ретрай (правила ATI.SU)
-      lastError = e
-      await new Promise((r) => setTimeout(r, backoff))
-      backoff *= 2
-      continue
-    }
-    if (res.status === 429) {
-      // Too Many Requests: пауза с удвоением (правила ATI.SU)
-      if (attempt >= MAX_429_RETRIES) break
-      await new Promise((r) => setTimeout(r, backoff))
-      backoff *= 2
-      continue
-    }
-    if (res.status >= 200 && res.status < 300) {
-      return (res.json ?? res.text) as T
-    }
-    const reason =
-      (res.json && typeof res.json === 'object' && 'reason' in (res.json as Record<string, unknown>)
-        ? String((res.json as Record<string, unknown>).reason)
-        : res.text.slice(0, 200)) || `HTTP ${res.status}`
-    throw new AtiError(res.status, reason, res.json)
-  }
-  throw new AtiError(0, lastError instanceof Error ? lastError.message : 'Сеть недоступна', lastError)
+  const r = await atiCallRaw(method, path, body)
+  return (r.json ?? '') as T
 }

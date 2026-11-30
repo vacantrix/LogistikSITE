@@ -19,9 +19,10 @@ import { expiryInfo } from '@/lib/expiry'
 import type { DocStatus, RequestMode, RequestStatus } from '@/lib/types'
 
 export type TabKey = 'board' | 'drafts' | 'apply' | 'my' | 'crew' | 'verify' | 'registry' | 'requests' | 'directory' | 'reports' | 'journal' | 'archive' | 'edo' | 'support' | 'contacts' | 'nn' | 'llm' | 'admin-users' | 'admin-db'
-  | 'own-requests' | 'own-atisu' | 'own-planning' | 'own-monitor' | 'own-registry' | 'own-audit' | 'ai'
+  | 'own-requests' | 'own-atisu' | 'own-backhaul' | 'own-planning' | 'own-monitor' | 'own-registry' | 'own-audit' | 'ai'
   | 'favorites'
   | 'driver-app'
+  | 'ati-token'
 
 /** Роль пользователя: администрация, сотрудник АЭМЗ (логист) или перевозчик/экспедитор */
 export type RoleKind = 'admin' | 'logist' | 'carrier'

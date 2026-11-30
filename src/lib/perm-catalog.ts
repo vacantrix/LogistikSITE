@@ -74,6 +74,7 @@ export type PermKey =
   | 'section:llm'
   | 'section:ownRequests'
   | 'section:ownAtisu'
+  | 'section:ownBackhaul'
   | 'section:ownOccupancy'
   | 'section:ownPlanning'
   | 'section:ownMonitor'
@@ -81,6 +82,7 @@ export type PermKey =
   | 'section:ownDirectory'
   | 'section:ownAudit'
   | 'section:driverApp'
+  | 'section:atiToken'
   // — Управление платформой (администрация) —
   | 'admin:users'
   | 'admin:db'
@@ -176,7 +178,8 @@ export const PERMS: PermItem[] = [
   { key: 'section:support', group: 'Разделы: общие', contours: ['logist', 'carrier', 'admin'], risk: 'normal', label: 'Обращения', hint: 'Вкладка «Обращения»' },
   { key: 'section:contacts', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Память контактов', hint: 'Вкладка «Память контактов»: с кем работали и какие сделки заключались' },
   { key: 'section:ownRequests', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Заказы', hint: 'Вкладка «Заказы» собственного транспорта: заказы из Excel и карточка рейса' },
-  { key: 'section:ownAtisu', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'ATI.SU', hint: 'Вкладка «ATI.SU»: биржа и согласованные грузы' },
+  { key: 'section:ownAtisu', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'ATI.SU', hint: 'Вкладка «ATI.SU»: реестр заказов биржи — заказы, по которым грузовладелец принял встречное предложение, приходят вебхуком и API, дальше логист назначает водителя' },
+  { key: 'section:ownBackhaul', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Обратные рейсы', hint: 'Вкладка «Обратные рейсы»: рейсы, ждущие обратный маршрут ATI.SU, и назначенные обратные плечи — синхронизация работы логиста и водителя' },
   { key: 'section:ai', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'ИИ-помощник', hint: 'Вкладка «ИИ-помощник»: нейросеть-консультант по грузам и машинам ATI.SU; права жёстко ограничены (запись — только свой список и журнал)' },
   { key: 'section:ownOccupancy', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Занятость — вид «Сейчас»', hint: 'Вид «Сейчас» раздела «Планирование»: кто чем занят в моменте' },
   { key: 'section:ownPlanning', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Планирование — вид «График»', hint: 'Вид «График» раздела «Планирование»: доска Ганта погрузок, выгрузок и возвратов' },
@@ -185,6 +188,7 @@ export const PERMS: PermItem[] = [
   { key: 'section:ownDirectory', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Справочники парка', hint: 'Контур «Собственный парк» в единых «Справочниках»: водители, тягачи и прицепы АЭМЗ' },
   { key: 'section:ownAudit', group: 'Разделы: собственный транспорт', contours: A, risk: 'important', label: 'Аудит контура', hint: 'Сквозной журнал действий платформы и диспетчерской' },
   { key: 'section:driverApp', group: 'Разделы: функции', contours: A, risk: 'normal', label: 'Приложение водителя', hint: 'Вкладка «Приложение водителя»: веб-версия, APK, состояние сервиса и GPS' },
+  { key: 'section:atiToken', group: 'Разделы: функции', contours: A, risk: 'important', label: 'Токен ATI.SU', hint: 'Вкладка «Токен ATI.SU» в «Функциях»: ключ доступа к API биржи (ENV имеет приоритет) и канал автоприёма заказов — интервал съёма и вебхук' },
   { key: 'section:adminUsers', group: 'Разделы: функции', contours: A, risk: 'critical', label: 'Профили и доступы', hint: 'Раздел «Профили и доступы» в «Функциях»: учётные записи, круговая схема прав, должности и исключения' },
   { key: 'section:adminDb', group: 'Разделы: функции', contours: A, risk: 'critical', label: 'База данных', hint: 'Раздел «База данных» в «Функциях»: прямая правка записей' },
   { key: 'section:neural', group: 'Разделы: функции', contours: A, risk: 'normal', label: 'PaddleOCR', hint: 'Раздел «PaddleOCR» в «Функциях»: единый конструктор распознавания — движок, пороги приёмки, шаблоны полей и пропуск документов' },
@@ -261,12 +265,12 @@ export const LOGIST_VIEW_SECTIONS: PermKey[] = [
   'section:reports', 'section:journal', 'section:archive', 'section:edo', 'section:directory', 'section:support', 'section:contacts',
 ]
 export const OWN_VIEW_SECTIONS: PermKey[] = [
-  'section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy',
+  'section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory', 'section:ai',
 ]
 export const ADMIN_VIEW_SECTIONS: PermKey[] = [
   'section:adminUsers', 'section:adminDb', 'section:neural', 'section:llm',
-  'section:ownAudit', 'section:driverApp',
+  'section:ownAudit', 'section:driverApp', 'section:atiToken',
 ]
 export const CARRIER_VIEW_SECTIONS: PermKey[] = [
   'section:board', 'section:my', 'section:apply', 'section:crew',

@@ -322,6 +322,34 @@ async function backfillArchivePerms(): Promise<void> {
   if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
 }
 
+/**
+ * Новые разделы «Обратные рейсы» (логист + администрация) и «Токен ATI.SU»
+ * (администрация). Существующие должности уже хранят свои section:*, поэтому
+ * новые права выдаём адресно: кто видел «ATI.SU» — тому «Обратные рейсы»;
+ * кто из администрации управлял разделами «Функций» — тому «Токен ATI.SU».
+ * Идемпотентно.
+ */
+async function backfillAtiBackhaulPerms(): Promise<void> {
+  const templates = await db.accessTemplate.findMany({
+    where: { contour: { in: ['logist', 'admin'] } },
+    select: { id: true, contour: true, perms: { where: { key: { in: ['section:ownAtisu', 'section:ownBackhaul', 'section:atiToken', 'section:llm', 'section:adminUsers', 'section:adminDb'] } }, select: { key: true } } },
+  })
+  const rows: { templateId: string; key: PermKey }[] = []
+  for (const t of templates) {
+    const has = new Set(t.perms.map((p) => p.key))
+    if (has.has('section:ownAtisu') && !has.has('section:ownBackhaul')) {
+      rows.push({ templateId: t.id, key: 'section:ownBackhaul' })
+    }
+    if (
+      t.contour === 'admin' && !has.has('section:atiToken') &&
+      (has.has('section:llm') || has.has('section:adminUsers') || has.has('section:adminDb'))
+    ) {
+      rows.push({ templateId: t.id, key: 'section:atiToken' })
+    }
+  }
+  if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
+}
+
 let ensured = false
 let ensuring: Promise<void> | null = null
 
@@ -338,6 +366,7 @@ export async function ensureAccess(): Promise<void> {
     await backfillAiPerms()
     await backfillLlmPerm()
     await backfillArchivePerms()
+    await backfillAtiBackhaulPerms()
     // пользователи без должности с прежними правами (после обновления) получают ближайшую должность;
     // новые учётки создаются сразу с должностью, поэтому повторно это почти ничего не делает
     const pending = await db.user.count({ where: { templateId: null, OR: [{ permOverrides: { not: null } }, { profileEditOwn: { not: null } }] } })

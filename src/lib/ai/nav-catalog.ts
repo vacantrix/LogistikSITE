@@ -28,24 +28,14 @@ export interface AiNavFilterSpec {
  * выставляет фильтры/поиск. Ключи и значения — белые списки: всё лишнее
  * сервер отбрасывает, интерфейс клампит ещё раз.
  *
- * own-atisu — фильтры витрины грузов (AtiSuMarketPanel: from/to/weight/
- * volume/bodies/payments/minRate); board/requests/own-requests — поисковый
- * запрос q (строка поиска раздела).
+ * board/requests/own-requests/own-registry — поисковый запрос q (строка поиска
+ * раздела). Раздел ATI.SU фильтров не имеет — это реестр входящих заказов биржи.
  */
 export const AI_NAV_FILTERS: Partial<Record<string, Record<string, AiNavFilterSpec>>> = {
   board: { q: { kind: 'text', max: 80 } },
   requests: { q: { kind: 'text', max: 80 } },
   'own-requests': { q: { kind: 'text', max: 80 } },
   'own-registry': { q: { kind: 'text', max: 80 } },
-  'own-atisu': {
-    from: { kind: 'text', max: 60 },
-    to: { kind: 'text', max: 60 },
-    weight: { kind: 'number', max: 100 },
-    volume: { kind: 'number', max: 300 },
-    bodies: { kind: 'list', max: 6, values: ['тент', 'изотерм', 'реф', 'бортовая', 'цельнометалл.', 'контейнер'] },
-    payments: { kind: 'list', max: 4, values: ['cashless_vat', 'cashless', 'cash', 'card'] },
-    minRate: { kind: 'text', max: 12 },
-  },
 }
 
 /** Проверенные фильтры для перехода: только белые ключи/значения, всё клампится */
@@ -96,7 +86,8 @@ export const AI_NAV_CATALOG: AiNavLinkMeta[] = [
   { tab: 'support', label: 'Обращения', hint: 'поддержка платформы' },
   { tab: 'contacts', label: 'Память контактов', hint: 'с кем работали: контакты, сделки, рейтинг' },
   { tab: 'own-requests', label: 'Заказы', hint: 'заказы собственного транспорта: обработка и назначение состава' },
-  { tab: 'own-atisu', label: 'ATI.SU', hint: 'витрина биржи и машины фирмы' },
+  { tab: 'own-atisu', label: 'ATI.SU', hint: 'реестр заказов биржи: заказы, по которым грузовладелец принял встречное предложение, приходят сами (вебхук/съём API каждые 5 с); логист назначает водителя' },
+  { tab: 'own-backhaul', label: 'Обратные рейсы', hint: 'обратные маршруты: рейсы, ждущие обратку с ATI.SU, заказы к назначению водителя и обратные плечи в работе' },
   { tab: 'ai', label: 'ИИ-помощник', hint: 'этот раздел: чат с нейросетью-консультантом; права нейросети настраиваются в разделе Облачная LLM' },
   { tab: 'favorites', label: 'Избранное', hint: 'варианты из списков ИИ и переговоры по ним' },
   { tab: 'own-planning', label: 'Планирование', hint: 'работа парка в двух видах: кто чем занят сейчас и график рейсов' },
@@ -106,6 +97,7 @@ export const AI_NAV_CATALOG: AiNavLinkMeta[] = [
   { tab: 'driver-app', label: 'Приложение водителя', hint: 'PWA и APK водителя' },
   { tab: 'nn', label: 'PaddleOCR', hint: 'единый конструктор распознавания документов на серверах АЭМЗ: движок, приёмка и правила, шаблоны полей, пропуск' },
   { tab: 'llm', label: 'Облачная LLM', hint: 'права нейросети ИИ-помощника и облачный движок GigaChat' },
+  { tab: 'ati-token', label: 'Токен ATI.SU', hint: 'ключ доступа к API биржи и канал автоприёма заказов (интервал съёма и вебхук) — для администрации' },
   { tab: 'admin-users', label: 'Профили и доступы', hint: 'пользователи и права' },
   { tab: 'admin-db', label: 'База данных', hint: 'администрирование базы' },
 ]

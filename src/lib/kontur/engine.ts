@@ -78,7 +78,7 @@ export async function recomputeDocs(legId: string) {
 // B5.10: агрегация рейса — все плечи completed/cancelled => trip completed
 async function recomputeTrip(tripId: string) {
   const trip = await db.trip.findUnique({ where: { id: tripId } })
-  if (!trip || trip.status !== 'active') return
+  if (!trip || (trip.status !== 'active' && trip.status !== 'draft')) return
   const legs = await db.leg.findMany({ where: { tripId } })
   const allDone = legs.length > 0 && legs.every((l) => l.status === 'completed' || l.status === 'cancelled')
   if (allDone) {

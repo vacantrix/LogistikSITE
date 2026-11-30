@@ -143,6 +143,34 @@ export async function GET() {
   const newOrders = orders.filter((o) => o.status === 'new').length
   if (newOrders) alerts.push({ level: 'info', kind: 'new_orders', text: `Новые заказы: ${newOrders}` })
 
+  // Обратный маршрут (бизнес-процесс собственного транспорта): рейс близок к
+  // завершению или прямо ждёт обратку, а открытого обратного плеча ATI.SU нет —
+  // платформа напоминает логисту искать обратный маршрут на бирже. Кнопка-ссылка
+  // ведёт в раздел «Обратные рейсы».
+  for (const trip of trips) {
+    if (trip.status !== 'active') continue
+    const tripLegs = legsByTrip.get(trip.id) || []
+    if (tripLegs.length === 0) continue
+    const hasOpenReturn = tripLegs.some(
+      (l) => l.type === 'return' && l.status !== 'completed' && l.status !== 'cancelled',
+    )
+    if (hasOpenReturn) continue
+    const mainLegs = tripLegs.filter((l) => l.type !== 'return')
+    const openMain = mainLegs.find((l) => l.status !== 'completed' && l.status !== 'cancelled')
+    const nearEnd =
+      trip.waitingReturn ||
+      (openMain && (openMain.status === 'at_unloading' || openMain.status === 'unloaded')) ||
+      mainLegs.every((l) => l.status === 'completed' || l.status === 'cancelled')
+    if (nearEnd) {
+      alerts.push({
+        level: 'amber',
+        kind: 'return_needed',
+        tripId: trip.id,
+        text: `${driverMap.get(trip.driverId)?.fullName ?? 'Рейс'} · нужен обратный маршрут`,
+      })
+    }
+  }
+
   return NextResponse.json({
     trips: trips.map((t) => ({
       ...t,

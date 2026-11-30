@@ -40,6 +40,7 @@ import { PermProvider, useCan, usePerms } from '@/components/platform/perms'
 import ContactsMemoryTab from '@/components/platform/contacts-memory'
 import AiAssistantTab from '@/components/platform/ai-assistant'
 import FavoritesTab from '@/components/platform/favorites'
+import { AtiTokenTab } from '@/components/platform/ati-token'
 import { KonturWorkspace } from '@/components/platform/kontur-workspace'
 
 /** Роль интерфейса из пользователя сессии */
@@ -363,6 +364,7 @@ function PlatformView(props: {
           {tab === 'llm' && <CloudLlmTab {...tabProps} />}
           {tab === 'admin-users' && <AdminUsersTab {...tabProps} />}
           {tab === 'admin-db' && <AdminDbTab {...tabProps} />}
+          {tab === 'ati-token' && <AtiTokenTab liveTick={liveTick} />}
           {tab === 'driver-app' && <DriverAppTab liveTick={liveTick} />}
         </>
       )}
