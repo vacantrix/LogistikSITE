@@ -1,6 +1,5 @@
 ﻿param(
-    [switch]$SkipInstall,
-    [switch]$WithKontur
+    [switch]$SkipInstall
 )
 
 . "$PSScriptRoot\config.ps1"
@@ -35,12 +34,19 @@ New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 Write-Output '=== Build driver module (Next.js) ==='
 Push-Location $driverRoot
+$prevEap = $ErrorActionPreference
 try {
+    # Next.js пишет предупреждения Turbopack в stderr; при
+    # ErrorActionPreference=Stop PowerShell 5.1 превращает их в
+    # terminating error, хотя сборка успешна.
+    $ErrorActionPreference = 'Continue'
     & npx.cmd next build 2>&1 | Tee-Object -FilePath $log
-    if ($LASTEXITCODE -ne 0) { throw "driver next build failed: $LASTEXITCODE (see $log)" }
+    $buildCode = $LASTEXITCODE
 } finally {
+    $ErrorActionPreference = $prevEap
     Pop-Location
 }
+if ($buildCode -ne 0) { throw "driver next build failed: $buildCode (see $log)" }
 
 function Sync-StandaloneAssets {
     param([string]$AppDir, [string]$StandaloneDir, [string]$Name)
@@ -61,33 +67,6 @@ function Sync-StandaloneAssets {
 }
 
 Sync-StandaloneAssets -AppDir $driverRoot -StandaloneDir $DriverStandalone -Name 'driver'
-
-if ($WithKontur) {
-    $konturRoot = Join-Path $driverRoot 'kontur-1c'
-    if (-not (Test-Path (Join-Path $konturRoot 'package.json'))) {
-        throw "Standalone Kontur not found: $konturRoot"
-    }
-    if (-not (Test-Path (Join-Path $konturRoot 'node_modules'))) {
-        if ($SkipInstall) { throw "driver/kontur-1c/node_modules not found; run npm install there" }
-        Write-Output 'Installing standalone Kontur dependencies (npm install)...'
-        Push-Location $konturRoot
-        try {
-            & npm.cmd install --no-audit --no-fund
-            if ($LASTEXITCODE -ne 0) { throw "npm install (kontur-1c) failed: $LASTEXITCODE" }
-        } finally {
-            Pop-Location
-        }
-    }
-    Write-Output '=== Build standalone Kontur 1C (legacy local stack) ==='
-    $konturLog = Join-Path $LogDir 'build-kontur-1c.log'
-    Push-Location $konturRoot
-    try {
-        & npx.cmd next build 2>&1 | Tee-Object -FilePath $konturLog
-        if ($LASTEXITCODE -ne 0) { throw "kontur-1c next build failed: $LASTEXITCODE (see $konturLog)" }
-    } finally {
-        Pop-Location
-    }
-}
 
 Write-Output "BUILD_DRIVER_OK: $driverRoot"
 Write-Output "standalone: $DriverStandalone"

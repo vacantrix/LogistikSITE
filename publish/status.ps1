@@ -72,11 +72,19 @@ try {
 }
 
 # Диспетчерская «Контур» — теперь часть монолита на :3000.
+# /kontur/api/auth/accounts удалён вместе с 1С-контуром; живой API без сессии
+# отвечает 401/403, а 404 означал бы старую сборку.
 try {
-    $accounts = Invoke-RestMethod -Uri "http://127.0.0.1:$PlatformPort/kontur/api/auth/accounts" -TimeoutSec 15
-    Write-Output "platform API         : accounts=$(@($accounts).Count)"
+    $state = Invoke-WebRequest -Uri "http://127.0.0.1:$PlatformPort/kontur/api/state" -UseBasicParsing -TimeoutSec 15
+    $stateCode = [int]$state.StatusCode
 } catch {
-    Write-Output "platform API         : FAIL ($($_.Exception.Message))"
+    $resp = $_.Exception.Response
+    $stateCode = if ($resp -and $resp.StatusCode) { [int]$resp.StatusCode } else { 0 }
+}
+if ($stateCode -in @(200, 401, 403)) {
+    Write-Output "platform API         : OK (HTTP $stateCode on /kontur/api/state)"
+} else {
+    Write-Output "platform API         : FAIL (HTTP $stateCode on /kontur/api/state)"
     $healthy = $false
 }
 

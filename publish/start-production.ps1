@@ -156,7 +156,7 @@ $startText -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { Write-
 Add-LauncherLog $startText
 
 $startExit = $proc.ExitCode
-$startLooksOk = ($startText -match 'Portal: https://') -and ($startText -match 'Catalog: https://') -and ($startText -match 'Dispatcher \(monolith\):') -and ($startText -match 'Driver API:') -and ($startText -match 'AI API: OK') -and ($startText -notmatch 'ERROR:')
+$startLooksOk = ($startText -match 'Portal: https://') -and ($startText -match 'Catalog: https://') -and ($startText -match 'Dispatcher \(monolith\):') -and ($startText -match 'Driver API:') -and ($startText -match 'SCHEMA=OK') -and ($startText -match 'AI API: OK') -and ($startText -match 'Build API: OK') -and ($startText -notmatch 'ERROR:')
 # Start-Process -PassThru иногда оставляет ExitCode пустым даже после
 # WaitForExit(); при подтверждённом выводе считаем запуск успешным.
 if ($null -eq $startExit -and $startLooksOk) { $startExit = 0 }
@@ -178,7 +178,9 @@ Write-Step "Проверяю платформу и Drivemobile..."
 
 $konturPid = Get-PortOwner $PlatformPort
 $driverPid = Get-PortOwner $DriverApiPort
-$konturApiOk = ($konturPid -gt 0) -and (Wait-HttpOk -Url "http://127.0.0.1:$PlatformPort/kontur/api/auth/accounts" -TimeoutSec 20)
+# /kontur/api/auth/accounts удалён вместе с 1С-контуром. Проверяем живой API
+# диспетчерской: без сессии он отвечает 401/403, а не 404.
+$konturApiOk = ($konturPid -gt 0) -and (Wait-HttpStatus -Url "http://127.0.0.1:$PlatformPort/kontur/api/state" -Accept @(200, 401, 403) -TimeoutSec 20)
 $driverApiOk = ($driverPid -gt 0) -and (Wait-HttpOk -Url "http://127.0.0.1:$DriverApiPort/driver/api/driver/v1/sync/pull?cursor=0" -TimeoutSec 20)
 if ($konturApiOk -and $driverApiOk) {
     Write-Ok "Платформа: pid=$konturPid, Drivemobile API: pid=$driverPid"
@@ -223,7 +225,12 @@ $statusText -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object {
 }
 Add-LauncherLog $statusText
 
-$ipMismatch = $statusText -match 'IP MISMATCH'
+# Публичная проверка идёт с этой же машины и может не пройти из-за NAT/VPN,
+# хотя локальный Caddy и сертификат в порядке. Это предупреждение, не отказ:
+# красным считаем только случай, когда не работает и локальный HTTPS.
+$ipMismatch = ($statusText -match 'IP NOTE') -and
+    ($statusText -match 'HTTPS local\s*:\s*200') -and
+    ($statusText -match 'public HTTPS\s*:\s*FAIL')
 $allOk = $statusText -match 'RESULT: OK'
 
 # --- 4. Итог ----------------------------------------------------------------
@@ -242,6 +249,7 @@ if ($allOk) {
     Write-Host "  Платформа локально: http://127.0.0.1:$PlatformPort/" -ForegroundColor DarkGray
     Write-Host "  OCR:      локально, 127.0.0.1:$OcrPort" -ForegroundColor DarkGray
     Write-Host "  ИИ-помощник: $aiState" -ForegroundColor White
+    Write-Host "  Новые разделы: Приёмка, Архив, Проверка водителей, ATI.SU" -ForegroundColor DarkGray
     Write-Host "  Избранное: раздел «Избранное» в платформе" -ForegroundColor DarkGray
     Write-Host ""
     if (-not $NoOpen) {
@@ -252,18 +260,18 @@ if ($allOk) {
 } elseif ($ipMismatch) {
     Write-Host ""
     Write-Host "  ==============================================" -ForegroundColor Yellow
-    Write-Host "     Стек запущен, но IP изменился" -ForegroundColor Yellow
+    Write-Host "     Стек запущен, публичная проверка не прошла" -ForegroundColor Yellow
     Write-Host "  ==============================================" -ForegroundColor Yellow
     Write-Host ""
     Write-Host "  Локально всё работает: http://127.0.0.1:$GatewayPort/" -ForegroundColor White
     Write-Host "  Платформа локально: http://127.0.0.1:$PlatformPort/" -ForegroundColor White
     Write-Host "  Drivemobile локально: http://127.0.0.1:$DriverApiPort/api/driver/v1/" -ForegroundColor White
-    Write-Host "  Но домен $PublicHost указывает на старый IP." -ForegroundColor Yellow
-    Write-Host ""
-    Write-Host "  Обновите A-записи в reg.ru:" -ForegroundColor White
+    Write-Host "  Локальный HTTPS и сертификат в порядке." -ForegroundColor Green
+    Write-Host "  Публичный адрес не отвечает с этой машины: вероятно, NAT/VPN или DNS." -ForegroundColor Yellow
+    Write-Host "  Если сайт не открывается снаружи, проверьте A-записи в reg.ru:" -ForegroundColor Gray
     Write-Host "    Домен → DNS-серверы и управление зоной → A logistiksite и A @ (vacantrix.ru)" -ForegroundColor Gray
     Write-Host ""
-    Add-LauncherLog "result: IP MISMATCH"
+    Add-LauncherLog "result: PUBLIC CHECK WARNING"
     if (-not $NoOpen) {
         try { Start-Process 'https://www.reg.ru/user/account/card/120565341/nss/' } catch { }
         try { Start-Process "http://127.0.0.1:$GatewayPort/" } catch { }

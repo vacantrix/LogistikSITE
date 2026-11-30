@@ -88,8 +88,9 @@ $driverEnv = @{
     HOSTNAME               = '127.0.0.1'
     DATABASE_URL           = 'file:' + ($DriverDb -replace '\\', '/')
     DRIVER_INGEST_TOKEN    = $DriverIngestToken
-    # Диспетчерская теперь внутри платформы: 1С-контракты живут на :3000/kontur.
-    KONTUR_1C_URL          = "http://127.0.0.1:$PlatformPort/kontur"
+    # Диспетчерская внутри платформы: приложение водителя проксирует заказы
+    # на :3000/kontur. Новый код читает KONTUR_URL (не KONTUR_1C_URL).
+    KONTUR_URL             = "http://127.0.0.1:$PlatformPort/kontur"
     POSITIONS_FILE         = ($DriverPositionsFile -replace '\\', '/')
     CONTOUR_AUDIT_FILE     = (Join-Path $LogDir 'contour-audit.jsonl')
     NEXT_TELEMETRY_DISABLED = '1'

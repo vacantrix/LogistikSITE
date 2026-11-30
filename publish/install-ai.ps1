@@ -10,10 +10,10 @@
 #      (prisma/kontur.prisma → src/generated/kontur-client — без этого шага
 #      после чистого клона сайт падает с ошибкой
 #      "Module not found: Can't resolve '@/generated/kontur-client'");
-#   4) (необязательно, -PushDb) БЕЗОПАСНО добавляет недостающие таблицы ИИ:
-#      MemoryContact/MemoryDeal (память контактов), AiListItem/AiFavorite/
-#      AiFavoriteMessage/AiLog/AiChatMessage/AiRight (ИИ-помощник). Обычный
-#      `prisma db push` на общей базе запрещён — он удаляет таблицы Dispatch*;
+#   4) (необязательно, -PushDb) БЕЗОПАСНО добавляет недостающие таблицы,
+#      колонки и индексы всей платформы: ИИ, архив, приёмка, проверка
+#      водителей, ATI.SU. Обычный `prisma db push` на общей базе запрещён —
+#      он удаляет таблицы Dispatch*;
 #   5) проверяет .env: DATABASE_URL и ключи GigaChat
 #      (GIGACHAT_CLIENT_ID / GIGACHAT_CLIENT_SECRET — в .env.local).
 #
@@ -66,16 +66,17 @@ if ($useBun) { bunx prisma generate --schema prisma/kontur.prisma } else { npx p
 # ВАЖНО: платформа и диспетчерская используют ОДНУ базу (db/combat.db);
 # диспетчерские таблицы имеют префикс Dispatch. Обычный `prisma db push`
 # синхронизирует базу под одну схему и удаляет таблицы другой, поэтому здесь
-# он запрещён. ensure-ai-tables.ps1 создаёт временную схему и переносит в
-# рабочую базу только DDL недостающих таблиц ИИ, не трогая данные.
+# он запрещён. ensure-platform-schema.ps1 создаёт две временные схемы и
+# переносит в рабочую базу только недостающие таблицы, колонки и индексы,
+# не трогая существующие данные.
 if ($PushDb) {
-    Write-Host '>> Безопасное добавление таблиц ИИ (без удаления Dispatch*)' -ForegroundColor Yellow
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'ensure-ai-tables.ps1') -ProjectDir $ProjectDir
+    Write-Host '>> Безопасное обновление схемы платформы (без удаления Dispatch*)' -ForegroundColor Yellow
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'ensure-platform-schema.ps1') -ProjectDir $ProjectDir
     if ($LASTEXITCODE -ne 0) {
-        Write-Error 'Не удалось добавить таблицы ИИ. База не изменена.'
+        Write-Error 'Не удалось обновить схему платформы. База не изменена.'
     }
 } else {
-    Write-Host '>> Базу не трогаем. Для добавления таблиц ИИ запустите с -PushDb (безопасно, без drop).' -ForegroundColor DarkYellow
+    Write-Host '>> Базу не трогаем. Для обновления схемы запустите с -PushDb (безопасно, без drop).' -ForegroundColor DarkYellow
 }
 
 # --- 5. .env: подсказки по переменным ---
@@ -97,4 +98,4 @@ Write-Host 'Запуск дев-версии:  bun run dev   (порт 3000)'
 Write-Host 'Раздел «ИИ-помощник» — в меню платформы (Собственный транспорт) и в боковом меню справа.'
 Write-Host 'Кнопка «Найти с ИИ» — в разделе ATI.SU: окно поиска грузы/машины, разбор сохраняется в список нейросети.'
 Write-Host 'Ключи GigaChat: GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local (см. docs/ai-helper.md).'
-if (-not $PushDb) { Write-Host 'Таблицы ИИ на существующей базе уже добавлены; -PushDb безопасно добавит недостающие.' -ForegroundColor DarkYellow }
+if (-not $PushDb) { Write-Host 'Схема на существующей базе не менялась; -PushDb безопасно добавит недостающие таблицы и колонки.' -ForegroundColor DarkYellow }

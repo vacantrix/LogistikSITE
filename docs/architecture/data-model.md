@@ -74,7 +74,7 @@ refresh-токен и служебное состояние интеграции
 
 Телефоны и почта контактов модели не передаются: сервер собирает контекст
 только из разрешённых полей. Таблицы ИИ входят в схему платформы и живут в
-`db/combat.db`; добавляются безопасно через `publish/ensure-ai-tables.ps1`
+`db/combat.db`; добавляются безопасно через `publish/ensure-platform-schema.ps1`
 (см. [../ai-helper.md](../ai-helper.md)).
 
 ## 2. Диспетчерская (`prisma/kontur.prisma`, префикс `Dispatch`)
@@ -132,6 +132,19 @@ refresh-токен и служебное состояние интеграции
 - Удаление заявки — мягкое (`DELETED`), история и документы сохраняются.
 
 ## 5. Миграции и резервные копии
+
+Для существующей `db/combat.db` схема обновляется только аддитивно:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\publish\ensure-platform-schema.ps1
+```
+
+Скрипт делает бэкап `db/combat.backup-*-before-schema.db`, создаёт временные базы по
+обеим Prisma-схемам и добавляет недостающие таблицы, колонки и индексы. Ничего
+не удаляется; `prisma db push` по рабочей базе не применяется. Проверка без
+изменений — `python publish/check-platform-schema.py db/combat.db`.
+
+На чистой базе:
 
 ```powershell
 npm run db:push        # применить схему платформы (Prisma db push)
