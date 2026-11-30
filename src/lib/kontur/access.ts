@@ -15,7 +15,7 @@ import { getSessionUser, type SessionUser } from '@/lib/kontur/auth'
 
 /** Разделы собственного транспорта: достаточно любого, чтобы читать /api/state */
 export const OWN_SECTION_KEYS: PermKey[] = [
-  'section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy',
+  'section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownDirectory', 'section:ownAudit',
 ]
 

@@ -32,13 +32,15 @@
 import { createHmac } from 'node:crypto'
 import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
-import { atiGet, atiPost, atiPostWithHeaders, atisuConfigured } from './client'
+import { notifyLive } from '@/lib/notify'
+import { atiGet, atiPost, atiPostWithHeaders, atisuConfiguredAsync, forgetDbToken } from './client'
 
 // ---------- нормализованное состояние канала ----------
 
 export type SyncState = {
   enabled: boolean
-  intervalMin: number
+  /** интервал съёма заказов из ATI.SU API — секунды (минимум 5) */
+  intervalSec: number
   lastSyncAt: Date | null
   lastOk: boolean
   lastTrigger: string
@@ -53,7 +55,7 @@ export async function getSyncState(): Promise<SyncState> {
   const row = await db.atiOrderSync.findUnique({ where: { id: 'main' } })
   return {
     enabled: row?.enabled ?? true,
-    intervalMin: row?.intervalMin ?? 10,
+    intervalSec: row?.intervalSec ?? 5,
     lastSyncAt: row?.lastSyncAt ?? null,
     lastOk: row?.lastOk ?? false,
     lastTrigger: row?.lastTrigger ?? 'manual',
@@ -64,12 +66,12 @@ export async function getSyncState(): Promise<SyncState> {
   }
 }
 
-/** Изменить настройки автоприёма (вкл/выкл, интервал опроса в минутах) */
-export async function setSyncSettings(patch: { enabled?: boolean; intervalMin?: number }): Promise<SyncState> {
+/** Изменить настройки автоприёма (вкл/выкл, интервал опроса в секундах) */
+export async function setSyncSettings(patch: { enabled?: boolean; intervalSec?: number }): Promise<SyncState> {
   const data: Record<string, unknown> = {}
   if (typeof patch.enabled === 'boolean') data.enabled = patch.enabled
-  if (typeof patch.intervalMin === 'number' && Number.isFinite(patch.intervalMin)) {
-    data.intervalMin = Math.min(720, Math.max(1, Math.round(patch.intervalMin)))
+  if (typeof patch.intervalSec === 'number' && Number.isFinite(patch.intervalSec)) {
+    data.intervalSec = Math.min(3600, Math.max(5, Math.round(patch.intervalSec)))
   }
   await db.atiOrderSync.upsert({
     where: { id: 'main' },
@@ -77,6 +79,35 @@ export async function setSyncSettings(patch: { enabled?: boolean; intervalMin?: 
     update: data,
   })
   return getSyncState()
+}
+
+/**
+ * Токен API ATI.SU из раздела «Функции» → «Токен ATI.SU»: сохранение/очистка.
+ * Переменная окружения ATISU_TOKEN имеет приоритет — сохранённый токен
+ * действует только когда переменная не задана. Кэш клиента сбрасывается.
+ */
+export async function setApiToken(token: string | null, expiresAt: Date | null, setBy: string): Promise<void> {
+  const trimmed = token?.trim() ?? ''
+  if (trimmed && trimmed.length < 16) {
+    throw new Error('Токен ATI.SU выглядит слишком коротким — проверьте значение')
+  }
+  await db.atiOrderSync.upsert({
+    where: { id: 'main' },
+    create: {
+      id: 'main',
+      apiToken: trimmed || null,
+      apiTokenExpiresAt: expiresAt,
+      apiTokenSetAt: trimmed ? new Date() : null,
+      apiTokenSetBy: trimmed ? setBy : null,
+    },
+    update: {
+      apiToken: trimmed || null,
+      apiTokenExpiresAt: expiresAt,
+      apiTokenSetAt: trimmed ? new Date() : null,
+      apiTokenSetBy: trimmed ? setBy : null,
+    },
+  })
+  forgetDbToken()
 }
 
 type StatePatch = {
@@ -138,7 +169,7 @@ export async function resolveCityNames(ids: number[]): Promise<Map<number, strin
       missing.delete(r.id)
     }
   }
-  if (missing.size > 0 && atisuConfigured()) {
+  if (missing.size > 0 && (await atisuConfiguredAsync())) {
     const chunk = [...missing].slice(0, 1000)
     try {
       const res = await atiPost<{ cities?: { city_id?: number; name?: string }[] }>('/gw/gis-dict/v1/cities/by-ids', { ids: chunk })
@@ -474,8 +505,8 @@ export type OrdersSyncResult = {
 
 /** Съём заказов: разово забрать из ATI.SU API и завести/обновить заявки */
 export async function runOrdersSync(trigger: 'manual' | 'auto'): Promise<OrdersSyncResult> {
-  if (!atisuConfigured()) {
-    const msg = 'Ключ ATI.SU не подключён (ATISU_TOKEN в .env) — автоприём ждёт подключения биржи; демо-канал показывает приём заявки целиком'
+  if (!(await atisuConfiguredAsync())) {
+    const msg = 'Токен ATI.SU не задан (ATISU_TOKEN в .env или раздел «Функции» → «Токен ATI.SU») — автоприём ждёт подключения биржи; демо-канал показывает приём заявки целиком'
     await saveState({ lastSyncAt: new Date(), lastOk: false, lastTrigger: trigger, lastError: msg, lastCreated: 0, lastUpdated: 0 })
     return { ok: false, configured: false, trigger, created: 0, updated: 0, error: msg, deals: [] }
   }
@@ -491,6 +522,9 @@ export async function runOrdersSync(trigger: 'manual' | 'auto'): Promise<OrdersS
       if (r.isNew) { created += 1; fresh.push(r.deal) } else if (r.changed) updated += 1
     }
     await saveState({ lastSyncAt: new Date(), lastOk: true, lastTrigger: trigger, lastError: null, lastCreated: created, lastUpdated: updated, totalImportedIncrement: created })
+    // новая заявка с биржи — мгновенно во все открытые окна платформы (WS-шина):
+    // реестр заказов ATI.SU перерисовывается сам, без обновления страницы
+    if (created > 0 || updated > 0) notifyLive({ type: 'ATI_DEAL_NEW' })
     return { ok: true, configured: true, trigger, created, updated, error: null, deals: fresh }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
@@ -502,9 +536,10 @@ export async function runOrdersSync(trigger: 'manual' | 'auto'): Promise<OrdersS
 /** Тик фонового таймера: сам решает, пора ли съём (интервал и выключатель в настройках) */
 export async function autoTick(): Promise<void> {
   const st = await getSyncState()
-  if (!st.enabled || !atisuConfigured()) return
-  const periodMs = Math.max(1, st.intervalMin) * 60_000
-  if (st.lastSyncAt && Date.now() - st.lastSyncAt.getTime() < periodMs - 5_000) return
+  if (!st.enabled) return
+  if (!(await atisuConfiguredAsync())) return
+  const periodMs = Math.max(5, st.intervalSec) * 1000
+  if (st.lastSyncAt && Date.now() - st.lastSyncAt.getTime() < periodMs - 1000) return
   await runOrdersSync('auto')
 }
 
@@ -603,6 +638,9 @@ export async function applyWebhookMessage(payload: unknown): Promise<{ created: 
     totalImportedIncrement: created,
     lastError: null,
   })
+  // вебхук завёл заявку — платформа узнаёт мгновенно: реестр ATI.SU и «Обратные
+  // рейсы» перерисовываются по событию WS-шины, без обновления страницы
+  if (created > 0 || updated > 0) notifyLive({ type: 'ATI_DEAL_NEW' })
   return { created, updated, skipped, deals: results }
 }
 
@@ -785,6 +823,7 @@ export async function demoIncomingOrder(): Promise<UpsertResult> {
   }
   const r = await upsertAutoDeal(snap, 'demo')
   await saveState({ lastSyncAt: new Date(), lastOk: true, lastTrigger: 'demo', lastCreated: 1, lastUpdated: 0, totalImportedIncrement: r.isNew ? 1 : 0, lastError: null })
+  notifyLive({ type: 'ATI_DEAL_NEW' })
   return r
 }
 
@@ -842,6 +881,7 @@ export async function testWebhookMessage(): Promise<{ created: number; updated: 
     entities: [{ entity_id: id, action_date: new Date().toISOString(), entity }],
   }
   const r = await applyWebhookMessage(msg)
+  if (r.created > 0) notifyLive({ type: 'ATI_DEAL_NEW' })
   const deal = r.deals[0]?.deal ?? { id: '', from: d[0], to: d[2], cargo: String(entity.load_copy.loading.loading_cargos[0].name ?? '') }
   return { created: r.created, updated: r.updated, skipped: r.skipped, deal }
 }

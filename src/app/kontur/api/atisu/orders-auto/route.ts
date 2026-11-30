@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSessionUser } from '@/lib/kontur/auth'
 import { denyUnless, konturAllowedAny } from '@/lib/kontur/access'
-import { atisuConfigured } from '@/lib/kontur/atisu/client'
+import { atisuConfiguredAsync } from '@/lib/kontur/atisu/client'
 import {
   demoIncomingOrder, getSyncState, getWebhookInfo, recentAutoDeals, registerOrdersWebhook,
   refreshWebhookStatus, runOrdersSync, setSyncSettings, testWebhookMessage,
@@ -17,8 +17,8 @@ export const dynamic = 'force-dynamic'
 //                                                 последние авто-заявки
 //   POST /api/atisu/orders-auto { action:'toggle', enabled }
 //                                             → включить/выключить автоприём
-//   POST /api/atisu/orders-auto { action:'interval', minutes }
-//                                             → интервал съёма из ATI.SU API
+//   POST /api/atisu/orders-auto { action:'interval', seconds }
+//                                             → интервал съёма из ATI.SU API (от 5 с)
 //   POST /api/atisu/orders-auto { action:'run' }
 //                                             → снять заказы сейчас
 //   POST /api/atisu/orders-auto { action:'demo' }
@@ -48,7 +48,8 @@ export async function GET() {
     )
   }
   const [state, recent, webhook] = await Promise.all([getSyncState(), recentAutoDeals(5), getWebhookInfo()])
-  return NextResponse.json({ configured: atisuConfigured(), state, recent, webhook })
+  const configured = await atisuConfiguredAsync()
+  return NextResponse.json({ configured, state, recent, webhook })
 }
 
 export async function POST(req: Request) {
@@ -69,21 +70,29 @@ export async function POST(req: Request) {
       ok: true,
       state,
       message: body.enabled
-        ? 'Автоприём включён: заказы, по которым вы заключились на бирже как перевозчик, будут приходить в «Мои заявки» сами'
+        ? 'Автоприём включён: заказы, по которым вы заключились на бирже как перевозчик, приходят в реестр заказов ATI.SU сами'
         : 'Автоприём выключен — заявки с биржи придётся вносить руками',
     })
   }
 
   if (body.action === 'interval') {
-    const minutes = Number(body.minutes)
-    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 720) {
-      return NextResponse.json({ error: { code: 'VALIDATION', message: 'Интервал — от 1 до 720 минут' } }, { status: 400 })
+    // интервал съёма — секунды: от 5 (заказы появляются почти сразу после
+    // принятия встречного) до часа; вебхук доставляет быстрее — мгновенно
+    const seconds = Number(body.seconds)
+    if (!Number.isFinite(seconds) || seconds < 5 || seconds > 3600) {
+      return NextResponse.json({ error: { code: 'VALIDATION', message: 'Интервал — от 5 секунд до часа' } }, { status: 400 })
     }
-    const state = await setSyncSettings({ intervalMin: Math.round(minutes) })
+    const state = await setSyncSettings({ intervalSec: Math.round(seconds) })
+    const human =
+      state.intervalSec < 60
+        ? `каждые ${state.intervalSec} с`
+        : state.intervalSec < 3600
+          ? `каждые ${Math.round(state.intervalSec / 60)} мин`
+          : 'раз в час'
     return NextResponse.json({
       ok: true,
       state,
-      message: `Интервал съёма заказов: каждые ${Math.round(minutes)} мин. Платформа сама забирает заказы из ATI.SU API`,
+      message: `Интервал съёма заказов: ${human}. Платформа сама забирает заказы из ATI.SU API; вебхук доставляет их мгновенно`,
     })
   }
 

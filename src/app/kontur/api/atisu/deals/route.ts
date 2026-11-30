@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
+import { notifyLive } from '@/lib/notify'
 import { getSessionUser, shortName } from '@/lib/kontur/auth'
 import { denyUnless, konturAllowedAny } from '@/lib/kontur/access'
 import { parseDealDate } from '@/lib/kontur/planner'
+import { pushNoteToDriverApp } from '@/lib/kontur/driver-bridge'
 
 export const dynamic = 'force-dynamic'
 
@@ -291,14 +293,27 @@ export async function POST(req: Request) {
       })
       await db.statusEvent.create({ data: { legId: leg.id, status: 'assigned', actorRole: 'system', result: 'applied' } })
       await db.tripEvent.create({
-        data: { tripId: trip.id, type: 'leg_appended', actorId: actor, payload: JSON.stringify({ dealId: deal.id, legId: leg.id, source: 'ati' }) },
+        data: { tripId: trip.id, type: 'leg_appended', actorId: actor, payload: JSON.stringify({ dealId: deal.id, legId: leg.id, source: 'ati', return: true }) },
       })
+      // обратка запланирована — рейс больше не «ждёт обратный маршрут»
+      if (trip.waitingReturn) {
+        await db.trip.update({ where: { id: trip.id }, data: { waitingReturn: false } })
+      }
       await audit({
           actorRole: 'logist', actorName: actor, object: 'ati_deal', objectId: deal.id,
           field: 'planned', became: `плечо ${leg.seq} к рейсу ${trip.id.slice(0, 8)} · ${driver.fullName}`,
           comment: `Груз ATI.SU ${deal.from} → ${deal.to} добавлен плечом к рейсу`,
         })
-      return NextResponse.json({ ok: true, tripId: trip.id, legId: leg.id, message: `Груз ${deal.from} → ${deal.to} — плечо к рейсу ${driver.fullName}. Видно в «Занятости» и «Планировании».` })
+      // уведомление водителю: появился обратный маршрут (заметка в приложение,
+      // лента заказов обновится сама при ближайшем опросе)
+      const note = await pushNoteToDriverApp(
+        driver.id,
+        `Появился обратный маршрут: ${deal.from} → ${deal.to} · ${deal.cargo}${deal.rate != null ? ` · ${deal.rate.toLocaleString('ru-RU')} ₽` : ''}`,
+        'return',
+      )
+      // все окна платформы узнают о назначении мгновенно (WS-шина)
+      notifyLive({ type: 'ATI_DEAL_PLANNED' })
+      return NextResponse.json({ ok: true, tripId: trip.id, legId: leg.id, driverNotified: note.sent, message: `Груз ${deal.from} → ${deal.to} — плечо к рейсу ${driver.fullName}. ${note.sent ? 'Водитель получил уведомление о появлении обратного маршрута.' : 'Водитель увидит обратку в ленте заказов приложения.'} Видно в «Обратных рейсах» и «Планировании».` })
     }
 
     // mode=new: новый рейс-черновик под груз (назначен, выезд по плану)
@@ -320,7 +335,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: { code: 'STATE', message: 'Состав уже занят (рейс в работе или назначен) — выберите другого' } }, { status: 409 })
     }
     const trip = await db.trip.create({
-      data: { vehicleId: vehicle.id, trailerId: trailer?.id ?? null, driverId: driver.id, status: 'draft', ackStatus: 'pending' },
+      // активный сразу: заказ назначен водителю (как с заказами 1С) — водитель
+      // подтверждает его в приложении, рейс идёт по лестнице статусов
+      data: { vehicleId: vehicle.id, trailerId: trailer?.id ?? null, driverId: driver.id, status: 'active', ackStatus: 'pending' },
     })
     const leg = await db.leg.create({ data: { ...legData, tripId: trip.id, seq: 1, type: 'main' } })
     await db.statusEvent.create({ data: { legId: leg.id, status: 'assigned', actorRole: 'system', result: 'applied' } })
@@ -332,9 +349,16 @@ export async function POST(req: Request) {
         field: 'planned', became: `новый рейс ${trip.id.slice(0, 8)} · ${driver.fullName} · ${vehicle.brand} (${vehicle.plate})`,
         comment: `Груз ATI.SU ${deal.from} → ${deal.to} назначен свободному составу`,
       })
+    // уведомление водителю: назначен рейс по грузу с биржи (заметка в приложение)
+    const note = await pushNoteToDriverApp(
+      driver.id,
+      `Назначен рейс по грузу ATI.SU: ${deal.from} → ${deal.to} · ${deal.cargo}${deal.rate != null ? ` · ${deal.rate.toLocaleString('ru-RU')} ₽` : ''}`,
+      'return',
+    )
+    notifyLive({ type: 'ATI_DEAL_PLANNED' })
     return NextResponse.json({
-      ok: true, tripId: trip.id, legId: leg.id,
-      message: `Груз ${deal.from} → ${deal.to} в плане: ${driver.fullName} на ${vehicle.plate}. Рейс назначен — выезд по плану.`,
+      ok: true, tripId: trip.id, legId: leg.id, driverNotified: note.sent,
+      message: `Груз ${deal.from} → ${deal.to} в плане: ${driver.fullName} на ${vehicle.plate}. Рейс назначен — водитель получит уведомление и подтвердит его в приложении.`,
     })
   }
 

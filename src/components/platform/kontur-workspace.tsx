@@ -16,7 +16,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  ArrowRight, Camera, CameraOff, CircleAlert, Clock3, Inbox, RefreshCw, RotateCcw, Search, Smartphone, Timer, UserX,
+  ArrowRight, Camera, CameraOff, CircleAlert, Clock3, Inbox, MapPin, RefreshCw, RotateCcw, Search, Smartphone, Timer, UserX,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/hooks/use-toast'
@@ -27,6 +27,7 @@ import type { Alert, StateResponse, Trip } from '@/lib/kontur/client-types'
 import { authFetch } from '@/lib/kontur/session-token'
 import { RequestsPanel } from '@/components/kontur/proto/RequestsPanel'
 import { AtiSuPanel } from '@/components/kontur/proto/AtiSuPanel'
+import { BackhaulPanel } from '@/components/kontur/proto/BackhaulPanel'
 import { MonitoringPanel } from '@/components/kontur/proto/MonitoringPanel'
 import { PlanningPanel } from '@/components/kontur/proto/PlanningPanel'
 import { RegistryPanel } from '@/components/kontur/proto/RegistryPanel'
@@ -51,6 +52,7 @@ type ContourAuditEntry = {
 const TITLES: Partial<Record<TabKey, string>> = {
   'own-requests': 'Заказы',
   'own-atisu': 'ATI.SU',
+  'own-backhaul': 'Обратные рейсы',
   'own-planning': 'Планирование',
   'own-monitor': 'Мониторинг',
   'own-registry': 'Реестр рейсов и заказов',
@@ -60,6 +62,8 @@ const TITLES: Partial<Record<TabKey, string>> = {
 // Описания разделов — под значком «i» заголовка (постоянных надписей в интерфейсе нет)
 const TITLES_DESC: Partial<Record<TabKey, string>> = {
   'own-requests': 'Заказы загружаются файлом по шаблону Excel (или вводятся вручную). Логист ведёт заказ до рейса: проверка → состав из собственного парка → карточка рейса.',
+  'own-atisu': 'Реестр заказов ATI.SU: заказы, по которым грузовладелец принял встречное предложение, приходят сами — вебхуком мгновенно и съёмом из API каждые 5 с. Дальше логист назначает водителя, и заказ уезжает в «Обратные рейсы».',
+  'own-backhaul': 'Синхронизация обратных маршрутов: рейсы, ждущие обратку с ATI.SU, заказы к назначению водителя и обратные плечи в работе — от принятого встречного до возврата машины на АЭМЗ.',
   'own-planning': 'Единая доска работы парка в двух видах: «Сейчас» — кто чем занят в моменте, «График» — план во времени. Один поиск, одни фильтры и одна очередь планирования на оба вида.',
   'own-registry': 'Сводный реестр собственного транспорта: все рейсы и заказы в одном окне — поиск, статусы и карточки. Рабочие действия — в «Заказах» и «Планировании».',
 }
@@ -71,6 +75,7 @@ const ALERT_ICONS: Record<Alert['kind'], ReactNode> = {
   device_skew: <Timer className="h-3.5 w-3.5" />,
   device_legacy: <Smartphone className="h-3.5 w-3.5" />,
   new_orders: <Inbox className="h-3.5 w-3.5" />,
+  return_needed: <MapPin className="h-3.5 w-3.5" />,
 }
 
 function AlertButton({ a, onGo }: { a: Alert; onGo: (a: Alert) => void }) {
@@ -214,18 +219,14 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
   // цель подсветки в реестре заказов: чип «Требует внимания» ведёт не просто
   // в раздел, а к самой строке — заказ подсвечивается и плавно гаснет
   const [focusOrder, setFocusOrder] = useState<{ id: string; ts: number } | null>(null)
-  const [atisuSub, setAtisuSub] = useState<'search' | 'deals'>('search')
   const [error, setError] = useState('')
   // переход от нейросети с фильтрами (ai-links → filters): own-requests — поиск q
-  // в рабочем реестре (общий state), own-registry — поиск передаётся панели реестра,
-  // own-atisu — фильтры витрины грузов (применяет AtiSuMarketPanel по ts)
+  // в рабочем реестре (общий state), own-registry — поиск передаётся панели реестра
   useEffect(() => {
     if (!navFilters || navFilters.tab !== 'own-requests') return
     const nextQ = navFilters.filters.q?.trim()
     if (nextQ && nextQ !== query) setQuery(nextQ)
   }, [navFilters])
-  const atisuFilters =
-    navFilters && navFilters.tab === 'own-atisu' ? { filters: navFilters.filters, ts: navFilters.ts } : null
   const registryQuery =
     navFilters && navFilters.tab === 'own-registry' ? { q: navFilters.filters.q?.trim() ?? '', ts: navFilters.ts } : null
 
@@ -261,11 +262,14 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
       setFocusDevice({ id: a.deviceId, ts: Date.now() })
       return
     }
+    if (a.kind === 'return_needed') {
+      onNavigate('own-backhaul')
+      return
+    }
     if (a.kind === 'new_orders') onNavigate('own-requests')
   }
 
   function openAtiDeals() {
-    setAtisuSub('deals')
     onNavigate('own-atisu')
   }
   function openTripAnywhere(tripId: string) {
@@ -430,7 +434,16 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
             />
           )}
           {tab === 'own-atisu' && (
-            <AtiSuPanel state={state} initialSub={atisuSub} onChanged={onChanged} onOpenTrip={openTripAnywhere} onOpenAi={() => onNavigate('ai')} marketFilters={atisuFilters} />
+            <AtiSuPanel
+              state={state}
+              onChanged={onChanged}
+              onOpenTrip={openTripAnywhere}
+              onOpenBackhaul={() => onNavigate('own-backhaul')}
+              liveTick={liveTick}
+            />
+          )}
+          {tab === 'own-backhaul' && (
+            <BackhaulPanel state={state} onChanged={onChanged} onOpenTrip={openTripAnywhere} />
           )}
           {tab === 'own-planning' && (
             <PlanningPanel state={state} onChanged={onChanged} onOpenTrip={openTripAnywhere} onOpenAtiDeals={openAtiDeals} onFindOrder={findOrder} />

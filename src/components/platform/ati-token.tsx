@@ -1,0 +1,480 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import { Card, CardContent } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import { SectionHeader, useLiveTab } from '@/components/platform/common'
+import { useToast } from '@/hooks/use-toast'
+import { fmtDateTime } from '@/lib/kontur/client-types'
+import { authFetch } from '@/lib/kontur/session-token'
+import {
+  BadgeCheck, CircleCheck, Eye, EyeOff, Inbox, KeyRound, Loader2, RefreshCw, Save, Trash2, Webhook, Zap,
+} from 'lucide-react'
+
+// ---------------------------------------------------------------------------
+// Раздел «Функции» → «Токен ATI.SU»: ключ доступа к официальному API биржи и
+// канал автоприёма заказов. Всё в одном месте, чтобы раздел «ATI.SU» рабочего
+// контура оставался чистым реестром заказов.
+//
+// Токен: приоритет у переменной окружения ATISU_TOKEN; сохранённый здесь токен
+// действует, когда переменная не задана. Сам секрет наружу не отдаётся —
+// только маска и срок действия.
+//
+// Канал автоприёма: съём заказов перевозчика из ATI.SU API (интервал — от 5 с)
+// и вебхук биржи «orders» (мгновенно: как только грузовладелец принял встречное
+// предложение, заказ появляется на платформе сам).
+// ---------------------------------------------------------------------------
+
+type TokenInfo = {
+  configured: boolean
+  source: 'env' | 'db' | null
+  masked: string | null
+  expiresAt: string | null
+  daysLeft: number | null
+  clientId: string | null
+}
+
+type SyncState = {
+  enabled: boolean
+  intervalSec: number
+  lastSyncAt: string | null
+  lastOk: boolean
+  lastTrigger: string
+  lastCreated: number
+  lastUpdated: number
+  totalImported: number
+  lastError: string | null
+}
+
+type AutoWebhook = {
+  registered: boolean
+  id: string | null
+  callback: string | null
+  status: string | null
+  error: string | null
+  registeredAt: string | null
+  keyMasked: string | null
+}
+
+type AutoState = {
+  configured: boolean
+  state: SyncState
+  recent: { id: string; from: string; to: string; cargo: string; rate: number | null; source: string; createdAt: string }[]
+  webhook: AutoWebhook | null
+}
+
+const INTERVALS: { value: number; label: string }[] = [
+  { value: 5, label: '5 секунд' },
+  { value: 10, label: '10 секунд' },
+  { value: 30, label: '30 секунд' },
+  { value: 60, label: '1 минута' },
+  { value: 300, label: '5 минут' },
+  { value: 1800, label: '30 минут' },
+]
+
+const SOURCE_LABEL: Record<string, string> = { auto: 'съём API', webhook: 'вебхук', demo: 'демо' }
+
+function humanInterval(sec: number): string {
+  const found = INTERVALS.find((i) => i.value === sec)
+  if (found) return found.label
+  if (sec < 60) return `${sec} с`
+  if (sec < 3600) return `${Math.round(sec / 60)} мин`
+  return 'раз в час'
+}
+
+export function AtiTokenTab({ liveTick }: { liveTick: number }) {
+  const { toast } = useToast()
+  const [token, setToken] = useState<TokenInfo | null>(null)
+  const [state, setState] = useState<SyncState | null>(null)
+  const [auto, setAuto] = useState<AutoState | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState('')
+  // форма токена
+  const [secret, setSecret] = useState('')
+  const [expiresAt, setExpiresAt] = useState('')
+  const [showSecret, setShowSecret] = useState(false)
+  const [callbackUrl, setCallbackUrl] = useState('')
+
+  const load = useCallback(async () => {
+    try {
+      const [tokenRes, autoRes] = await Promise.all([
+        authFetch('/api/atisu/token'),
+        authFetch('/api/atisu/orders-auto'),
+      ])
+      const tokenJson = await tokenRes.json().catch(() => null)
+      const autoJson = await autoRes.json().catch(() => null)
+      if (tokenRes.ok && tokenJson) {
+        setToken(tokenJson.token as TokenInfo)
+        setState(tokenJson.state as SyncState)
+      }
+      if (autoRes.ok && autoJson) setAuto(autoJson as AutoState)
+    } catch {
+      /* тихо: следующее обновление повторит */
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { void load() }, [load])
+  // живое состояние: изменения канала (демо-приём, вебхук) приходят мгновенно
+  useLiveTab(load, liveTick)
+
+  const saveToken = useCallback(async () => {
+    setBusy('save')
+    try {
+      const res = await authFetch('/api/atisu/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'save', token: secret, expiresAt: expiresAt || undefined }),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+      setToken(json.token as TokenInfo)
+      setState(json.state as SyncState)
+      setSecret('')
+      toast({ title: 'Токен ATI.SU сохранён', description: json.message })
+    } catch (e) {
+      toast({ title: 'Не удалось сохранить токен', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy('')
+    }
+  }, [secret, expiresAt, toast])
+
+  const clearToken = useCallback(async () => {
+    setBusy('clear')
+    try {
+      const res = await authFetch('/api/atisu/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'clear' }),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+      setToken(json.token as TokenInfo)
+      toast({ title: 'Сохранённый токен убран', description: json.message })
+    } catch (e) {
+      toast({ title: 'Не удалось убрать токен', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy('')
+    }
+  }, [toast])
+
+  const channelAction = useCallback(async (body: Record<string, unknown>) => {
+    const what = String(body.action ?? '')
+    setBusy(what)
+    try {
+      const res = await authFetch('/api/atisu/orders-auto', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+      if (json.state) setState(json.state as SyncState)
+      toast({ title: 'Автоприём заявок', description: json.message })
+      return { ok: true }
+    } catch (e) {
+      toast({ title: 'Не получилось', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+      return { ok: false }
+    } finally {
+      setBusy('')
+      // карточку канала перечитываем после каждого действия: съём/демо/вебхук
+      // меняют список последних заявок и состояние вебхука
+      void load()
+    }
+  }, [toast, load])
+
+  const st = state
+  const tokenFromEnv = token?.source === 'env'
+  const tokenSaved = token?.source === 'db'
+
+  return (
+    <div className="space-y-4">
+      <SectionHeader
+        eyebrow="Функции платформы"
+        tone="amber"
+        title="Токен ATI.SU"
+        desc="Ключ доступа к официальному API ATI.SU и канал автоприёма: заказы, по которым грузовладелец принял встречное предложение АЭМЗ, приходят на платформу сами — вебхуком мгновенно, съёмом из API каждые 5 секунд."
+      >
+        <Button variant="outline" size="sm" className="h-9" onClick={() => void load()} disabled={loading}>
+          <RefreshCw className={`mr-1 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Обновить
+        </Button>
+      </SectionHeader>
+
+      {/* ==================== Токен ==================== */}
+      <Card className="rounded-xl border-slate-200 shadow-sm">
+        <CardContent className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
+            <KeyRound className="h-4 w-4 text-amber-500" aria-hidden />
+            Токен доступа к бирже
+            {token?.configured ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2 py-px text-[10px] font-bold text-emerald-700">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />
+                {tokenFromEnv ? 'задан в окружении' : 'подключён'}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2 py-px text-[10px] font-bold text-slate-600">
+                не задан
+              </span>
+            )}
+          </div>
+
+          <p className="text-xs leading-relaxed text-slate-600">
+            Токен выдаётся в кабинете ATI.SU (интеграции API). С ним платформа сама забирает заказы,
+            где АЭМЗ — перевозчик, проверяет баланс и регистрирует вебхук.
+          </p>
+
+          {token?.configured && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+              <span className="font-mono">{token.masked}</span>
+              {token.daysLeft != null && (
+                <span className={token.daysLeft <= 3 ? 'font-semibold text-amber-700' : ''}>
+                  до {(token.expiresAt ?? '').slice(0, 10)} · осталось {token.daysLeft} дн.
+                </span>
+              )}
+              {token.clientId && <span className="text-slate-500">контакт {token.clientId}</span>}
+            </div>
+          )}
+
+          {tokenFromEnv && (
+            <div className="rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-2 text-xs leading-relaxed text-sky-800">
+              Сейчас действует <b>ATISU_TOKEN из настроек сервера</b> (.env) — он имеет приоритет.
+              Сохранённый ниже токен начнёт действовать, когда переменную уберут.
+            </div>
+          )}
+
+          {/* Форма: ввод/замена токена */}
+          <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+            <div className="grid gap-2.5 sm:grid-cols-[1fr_11rem]">
+              <div className="space-y-1.5">
+                <Label htmlFor="ati-token-secret" className="text-xs text-slate-600">
+                  {tokenSaved ? 'Новый токен (замена сохранённого)' : 'Токен ATI.SU'}
+                </Label>
+                <div className="relative">
+                  <Input
+                    id="ati-token-secret"
+                    type={showSecret ? 'text' : 'password'}
+                    value={secret}
+                    onChange={(e) => setSecret(e.target.value)}
+                    placeholder="eyJhbGciOi…"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="h-9 pr-9 font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showSecret ? 'Скрыть токен' : 'Показать токен'}
+                    onClick={() => setShowSecret((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 transition-colors hover:text-slate-700"
+                  >
+                    {showSecret ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ati-token-expires" className="text-xs text-slate-600">Действует до</Label>
+                <Input
+                  id="ati-token-expires"
+                  type="date"
+                  value={expiresAt}
+                  onChange={(e) => setExpiresAt(e.target.value)}
+                  className="h-9 text-xs"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" className="h-9" onClick={() => void saveToken()} disabled={busy === 'save' || secret.trim().length < 16}>
+                {busy === 'save' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1 h-3.5 w-3.5" />}
+                Сохранить токен
+              </Button>
+              {tokenSaved && (
+                <Button size="sm" variant="outline" className="h-9" onClick={() => void clearToken()} disabled={busy === 'clear'}>
+                  {busy === 'clear' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1 h-3.5 w-3.5" />}
+                  Убрать сохранённый
+                </Button>
+              )}
+              <span className="text-[11px] text-slate-400">Токен хранится в базе платформы и не показывается целиком</span>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* ==================== Канал автоприёма ==================== */}
+      <Card className="rounded-xl border-slate-200 shadow-sm">
+        <CardContent className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
+            <Zap className="h-4 w-4 text-slate-400" aria-hidden />
+            Автоприём заказов
+            {st && (
+              <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-px text-[10px] font-bold ${st.enabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                <span className={`h-2 w-2 rounded-full ${st.enabled ? 'bg-emerald-500' : 'bg-slate-400'}`} aria-hidden />
+                {st.enabled ? 'работает' : 'выключен'}
+              </span>
+            )}
+            <div className="ml-auto flex items-center gap-2">
+              <span className="text-xs text-slate-500">{st?.enabled ? 'вкл.' : 'выкл.'}</span>
+              <Switch
+                checked={st?.enabled ?? false}
+                disabled={!st}
+                onCheckedChange={(v) => void channelAction({ action: 'toggle', enabled: v === true })}
+                aria-label="Автоприём заказов ATI.SU"
+              />
+            </div>
+          </div>
+
+          <p className="text-xs leading-relaxed text-slate-600">
+            Заказы биржи, по которым вы заключились как перевозчик, платформа забирает сама и показывает
+            в реестре заказов ATI.SU — руками вносить ничего не нужно.
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="ati-auto-interval" className="text-xs text-slate-500">съём каждые</label>
+            <select
+              id="ati-auto-interval"
+              value={st?.intervalSec ?? 5}
+              disabled={!st || busy === 'interval'}
+              onChange={(e) => void channelAction({ action: 'interval', seconds: Number(e.target.value) })}
+              className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
+            >
+              {INTERVALS.map((i) => (
+                <option key={i.value} value={i.value}>{i.label}</option>
+              ))}
+              {st && !INTERVALS.some((i) => i.value === st.intervalSec) && (
+                <option value={st.intervalSec}>{humanInterval(st.intervalSec)}</option>
+              )}
+            </select>
+            <Button size="sm" variant="outline" className="h-8" onClick={() => void channelAction({ action: 'run' })} disabled={!st || busy === 'run'}>
+              {busy === 'run' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
+              Съём сейчас
+            </Button>
+            <Button size="sm" variant="outline" className="h-8" onClick={() => void channelAction({ action: 'demo' })} disabled={busy === 'demo'} title="Проверка канала: заказ появляется в реестре сам, без ключа биржи">
+              {busy === 'demo' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Inbox className="mr-1 h-3.5 w-3.5" />}
+              Демо: пришла заявка
+            </Button>
+          </div>
+
+          {st && (
+            <div className="text-xs text-slate-600">
+              {st.lastSyncAt ? (
+                <>
+                  Последний приём: {fmtDateTime(st.lastSyncAt)}
+                  {st.lastOk ? ` · новых ${st.lastCreated}, обновлено ${st.lastUpdated}` : ` · сбой: ${st.lastError}`}
+                </>
+              ) : (
+                'Съём ещё не выполнялся'
+              )}
+              <span className="text-slate-400"> · всего принято {st.totalImported}</span>
+            </div>
+          )}
+
+          {auto && !auto.configured && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+              Токен не задан: реальный съём заказов заработает после подключения биржи (карточка выше).
+              «Демо: пришла заявка» показывает канал целиком — заказ появляется в реестре сам.
+            </div>
+          )}
+
+          {/* Вебхук биржи */}
+          {auto?.webhook && (
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700">
+                <Webhook className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+                Вебхук биржи — мгновенный канал
+                {(() => {
+                  const w = auto.webhook
+                  const label = !w.registered ? 'не зарегистрирован' : w.error ? 'ошибка' : w.status === 'active' ? 'активен' : w.status === 'verification' || w.status === 'created' ? 'проверяется' : w.status ?? '—'
+                  const tone = !w.registered ? 'bg-slate-200 text-slate-600' : w.error || (w.status ?? '').includes('fail') ? 'bg-red-100 text-red-700' : w.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                  return (
+                    <span className={`rounded-full px-2 py-px text-[10px] font-bold ${tone}`} title={w.error ?? undefined}>
+                      {label}
+                    </span>
+                  )
+                })()}
+                {auto.webhook.registered && auto.webhook.callback && (
+                  <span className="max-w-72 truncate font-normal text-slate-500" title={auto.webhook.callback}>{auto.webhook.callback}</span>
+                )}
+              </div>
+              {auto.webhook.registered && (
+                <p className="text-[11px] leading-relaxed text-slate-500">
+                  {auto.webhook.error
+                    ? auto.webhook.error
+                    : `Подписка «orders» в ATI.SU${auto.webhook.keyMasked ? ` · ключ ${auto.webhook.keyMasked}` : ''}: заказы, по которым грузовладелец принял ваше встречное предложение, приходят сразу — без ожидания съёма.`}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="url"
+                  value={callbackUrl}
+                  onChange={(e) => setCallbackUrl(e.target.value)}
+                  placeholder="https://<домен платформы>/kontur/api/atisu/orders-webhook"
+                  className="h-8 min-w-64 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
+                  aria-label="Публичный HTTPS-адрес вебхука ATI.SU"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8"
+                  disabled={busy === 'webhook-register' || !callbackUrl.trim().startsWith('https://')}
+                  onClick={() => void channelAction({ action: 'webhook-register', callbackUrl: callbackUrl.trim() })}
+                  title="Зарегистрировать подписку «orders» в ATI.SU (POST /webhooks/v1/create)"
+                >
+                  {busy === 'webhook-register' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Webhook className="mr-1 h-3.5 w-3.5" />}
+                  Зарегистрировать
+                </Button>
+                <Button size="sm" variant="outline" className="h-8" disabled={busy === 'webhook-refresh'} onClick={() => void channelAction({ action: 'webhook-refresh' })}>
+                  {busy === 'webhook-refresh' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
+                  Статус
+                </Button>
+                <Button size="sm" variant="outline" className="h-8" disabled={busy === 'webhook-test'} onClick={() => void channelAction({ action: 'webhook-test' })} title="Прогон сообщения той же формы, что присылает биржа">
+                  {busy === 'webhook-test' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Inbox className="mr-1 h-3.5 w-3.5" />}
+                  Тест: пришла заявка
+                </Button>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-400">
+                Требования ATI.SU к адресу: HTTPS и публичный IPv4 (не localhost), уникальный URL.
+                При регистрации биржа проверит адрес GET-запросом с challenge — платформа отвечает сама.
+              </p>
+            </div>
+          )}
+
+          {/* Последние авто-заявки */}
+          {auto?.recent && auto.recent.length > 0 && (
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <CircleCheck className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+                Последние авто-заявки
+              </div>
+              <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                {auto.recent.map((r) => (
+                  <div key={r.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1.5 text-xs">
+                    <span className="font-medium text-slate-800">{r.from} → {r.to}</span>
+                    <span className="max-w-48 truncate text-slate-500">{r.cargo}</span>
+                    {r.rate != null && <span className="font-semibold text-slate-700">{r.rate.toLocaleString('ru-RU')} ₽</span>}
+                    <span
+                      className={`ml-auto rounded-full px-1.5 py-px text-[10px] font-bold ${
+                        r.source === 'demo' ? 'bg-amber-100 text-amber-700' : 'bg-sky-100 text-sky-700'
+                      }`}
+                      title={r.source === 'webhook' ? 'Прислана вебхуком биржи — мгновенно' : r.source === 'demo' ? 'Демо-приём канала' : 'Снята из ATI.SU API по расписанию'}
+                    >
+                      {SOURCE_LABEL[r.source] ?? r.source}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-400">
+            <BadgeCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-300" aria-hidden />
+            Каналы приёма: съём из ATI.SU API (POST /v1.2/orders/search, роль «Перевозчик») и вебхук биржи
+            POST /kontur/api/atisu/orders-webhook — заказ становится заявкой сразу. Реестр заказов обновляется
+            сам, без обновления страницы.
+          </p>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}

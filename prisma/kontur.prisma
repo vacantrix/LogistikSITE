@@ -382,7 +382,10 @@ model AtiDeal {
 model AtiOrderSync {
   id            String    @id @default("main")
   enabled       Boolean   @default(true)
-  intervalMin   Int       @default(10)
+  // интервал съёма заказов из ATI.SU API — секунды (минимум 5 с: заказы,
+  // по которым приняли встречное, появляются на платформе почти сразу;
+  // вебхук доставляет их мгновенно и не дожидается съёма)
+  intervalSec   Int       @default(5)
   lastSyncAt    DateTime?
   lastOk        Boolean   @default(false)
   lastTrigger   String    @default("manual") // manual | auto | webhook | demo
@@ -390,6 +393,13 @@ model AtiOrderSync {
   lastUpdated   Int       @default(0)
   totalImported Int       @default(0)
   lastError     String?
+  // Токен API ATI.SU, введённый в разделе «Функции» → «Токен ATI.SU» (админи-
+  // страция): используется, когда переменная окружения ATISU_TOKEN не задана.
+  // В ответы API токен не попадает — наружу отдаётся маска и срок действия.
+  apiToken         String?
+  apiTokenExpiresAt DateTime?
+  apiTokenSetAt    DateTime?
+  apiTokenSetBy    String?
   // Зарегистрированный в ATI.SU вебхук темы «orders» (мгновенный канал):
   // id подписки из POST /webhooks/v1/create, ключ подписи запросов (hook.key
   // из GET /webhooks/v1/status/{id}) и состояние проверки. Ключ — секрет:

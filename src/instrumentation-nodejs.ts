@@ -52,8 +52,11 @@ export async function register(): Promise<void> {
     }, sweepSec * 1000)
   }
   // автоприём заявок ATI.SU: тик проверяет настройки сам (вкл/выкл, интервал,
-  // ключ биржи) — ошибочный тик пишется в состояние канала, а не в консоль
-  const atiOrdersSec = Number(process.env.ATI_ORDERS_SYNC_SEC ?? 60)
+  // токен биржи) — ошибочный тик пишется в состояние канала, а не в консоль.
+  // Период таймера — ATI_ORDERS_SYNC_SEC (по умолчанию 5 с: заказы, по которым
+  // грузовладелец принял встречное предложение, появляются почти сразу; сам
+  // интервал съёма не ниже 5 с, мгновенный канал — вебхук биржи)
+  const atiOrdersSec = Number(process.env.ATI_ORDERS_SYNC_SEC ?? 5)
   if (g.__atiOrdersTimer) clearInterval(g.__atiOrdersTimer)
   if (Number.isFinite(atiOrdersSec) && atiOrdersSec > 0) {
     g.__atiOrdersTimer = setInterval(() => {

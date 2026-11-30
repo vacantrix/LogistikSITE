@@ -97,6 +97,7 @@ export type AlertKind =
   | 'device_skew' // устройство: систематический сдвиг часов
   | 'device_legacy' // устройство: legacy-приложение
   | 'new_orders' // новые заявки (инфо)
+  | 'return_needed' // рейс близок к завершению — нужен обратный маршрут (ATI.SU)
 
 export type Alert = {
   level: 'red' | 'amber' | 'info'

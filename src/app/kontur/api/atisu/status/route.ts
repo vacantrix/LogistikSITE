@@ -1,15 +1,16 @@
 import { NextResponse } from 'next/server'
-import { AtiError, atisuConfigured, atisuTokenMeta } from '@/lib/kontur/atisu/client'
+import { AtiError, atisuConfiguredAsync, atisuTokenInfo } from '@/lib/kontur/atisu/client'
 import { getBalance, getTrucksCount } from '@/lib/kontur/atisu/free'
 
 export const dynamic = 'force-dynamic'
 
-// Статус интеграции: конфигурация токена + живая проверка (баланс, счётчик машин).
-// Сам токен в ответ не попадает (только префикс client_id и срок действия).
+// Статус интеграции: конфигурация токена (ENV или раздел «Токен ATI.SU») +
+// живая проверка (баланс, счётчик машин). Сам токен в ответ не попадает —
+// только маска и срок действия.
 export async function GET() {
-  const token = atisuTokenMeta()
-  if (!atisuConfigured()) {
-    return NextResponse.json({ configured: false, token, balance: null, trucksCount: null, live: { ok: false, error: 'ATISU_TOKEN не задан' } })
+  const token = await atisuTokenInfo()
+  if (!(await atisuConfiguredAsync())) {
+    return NextResponse.json({ configured: false, token, balance: null, trucksCount: null, live: { ok: false, error: 'Токен ATI.SU не задан' } })
   }
 
   const [balanceRes, trucksRes] = await Promise.all([
