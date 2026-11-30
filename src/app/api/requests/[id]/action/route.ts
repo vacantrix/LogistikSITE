@@ -10,6 +10,7 @@ import {
   applyCrew, finalizeExpired, inTx, loadRequestFor, losingBidders, lostNotice, minActiveBid, money, parseRuDate, TRUCK_TYPES, validateCrew,
 } from '@/lib/requests'
 import { verifyDriverByRequestDocs } from '@/lib/driver-verify'
+import { snapshotRequest } from '@/lib/archive'
 import { allowedFor, permDenied, type PermKey } from '@/lib/permissions'
 import { scopeAllows } from '@/lib/transport-scope'
 
@@ -656,6 +657,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // журнал событий платформы (Task 76): выполненное действие — с актёром и номером заявки
   const fresh = await loadRequestFor(id, viewer)
+  // архив платформы: удалённая заявка уходит снимком (карточка, ставки, документы, файлы,
+  // события, экипаж именами) — просмотр по выданному доступу; сбой архива не отменяет удаление
+  if (action === 'delete') {
+    try {
+      await snapshotRequest(id, { login: auth.login, name: auth.name, role: auth.role }, typeof body.reason === 'string' ? body.reason.slice(0, 500) : null)
+    } catch (err) {
+      console.error('archive snapshot (request) failed', err)
+      await plogError('api/requests/action', err, {
+        type: 'ARCHIVE_FAILED', source: 'lib/archive',
+        actor: { login: auth.login, name: auth.name, role: auth.role },
+        requestId: id, requestNumber: visible.number,
+        message: `Не удалось заархивировать заявку №${visible.number} перед удалением`,
+      })
+    }
+  }
   await plog({
     type: ACTION_LOG_TYPE[action] ?? action.toUpperCase(), source: 'api/requests/action',
     actor: { login: auth.login, name: auth.name, role: auth.role },

@@ -5,6 +5,7 @@ import { notifyLive } from '@/lib/notify'
 import { notifyCarrier, notifyLogists } from '@/lib/notify-users'
 import { plog } from '@/lib/platform-log'
 import { loadRequestFor } from '@/lib/requests'
+import { snapshotReplacedFiles } from '@/lib/archive'
 import { imageDataUriError, isPdfDataUri } from '@/lib/settings'
 import { toRequestDTO } from '@/lib/serialize'
 import { allowedFor as hasPerm, permDenied, type PermKey } from '@/lib/permissions'
@@ -72,8 +73,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     },
   })
 
-  // повторная загрузка того же вида заменяет прежний файл (кроме документов от логиста — копятся)
+  // повторная загрузка того же вида заменяет прежний файл (кроме документов от логиста — копятся);
+  // заменённый файл уходит снимком в архив платформы (просмотр — по выданному доступу)
   if (kind !== 'FOR_CARRIER') {
+    try {
+      await snapshotReplacedFiles(id, kind, file.id, { login: auth.login, name: auth.name, role: auth.role })
+    } catch (e) { console.error('archive snapshot (files) failed', e) }
     await db.requestFile.deleteMany({
       where: { requestId: id, kind, id: { not: file.id } },
     })

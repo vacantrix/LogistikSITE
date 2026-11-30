@@ -296,6 +296,32 @@ async function backfillAiPerms(): Promise<void> {
  * объединён в один — право одно: section:journal, обе вкладки раздела.
  */
 
+/**
+ * Архив платформы: новые права появляются у существующих должностей (идемпотентно):
+ *  — section:archive (вид раздела) — всем должностям всех контуров;
+ *  — archive:manage (все записи + выдача доступа) — администрации с правом
+ *    на учётные записи или базу данных;
+ *  — directory:delete (удаление записей справочников — снимок уходит в архив) —
+ *    у кого было право правки справочников.
+ */
+async function backfillArchivePerms(): Promise<void> {
+  const templates = await db.accessTemplate.findMany({ include: { perms: { select: { key: true } } } })
+  const rows: { templateId: string; key: PermKey }[] = []
+  for (const t of templates) {
+    if (!isContour(t.contour)) continue
+    const has = new Set(t.perms.map((p) => p.key))
+    if (!has.has('section:archive') && inContour(t.contour, 'section:archive')) rows.push({ templateId: t.id, key: 'section:archive' })
+    if (
+      t.contour === 'admin' && !has.has('archive:manage') &&
+      (has.has('admin:users') || has.has('admin:db'))
+    ) rows.push({ templateId: t.id, key: 'archive:manage' })
+    if (!has.has('directory:delete') && has.has('directory:edit') && inContour(t.contour, 'directory:delete')) {
+      rows.push({ templateId: t.id, key: 'directory:delete' })
+    }
+  }
+  if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
+}
+
 let ensured = false
 let ensuring: Promise<void> | null = null
 
@@ -311,6 +337,7 @@ export async function ensureAccess(): Promise<void> {
     await backfillOwnRegistryPerm()
     await backfillAiPerms()
     await backfillLlmPerm()
+    await backfillArchivePerms()
     // пользователи без должности с прежними правами (после обновления) получают ближайшую должность;
     // новые учётки создаются сразу с должностью, поэтому повторно это почти ничего не делает
     const pending = await db.user.count({ where: { templateId: null, OR: [{ permOverrides: { not: null } }, { profileEditOwn: { not: null } }] } })

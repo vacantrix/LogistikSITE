@@ -1,6 +1,6 @@
 /** Клиентский слой запросов к API платформы */
 import type {
-  AccessDataDTO, AccessUserInput, AdminDbTableDTO, AdminDbTableData, AdminUserDTO, CargoTypeDTO, CarrierDTO, DiadocInfoDTO, DirectoryPhotoDTO, DriverDTO, DriverIntakeSaved, DriverVerifyItemDTO, DriverVerifyResultItemDTO, EdoPackageDTO, EventFeedItem, FileNodeDTO, FileReadDTO, IntakeDocVerdict, IntakeResult, NnLimitsDTO, NnStatusDTO, NnSettingsDTO, NnTestResultDTO, NnUpstreamDTO, OcrFieldDTO, OcrTemplateDTO, NotificationDTO, PlatformLogDTO, ProfileDTO, RequestDTO, ReportSummary, SessionUserDTO, SettingsDTO, TechLogDTO, TicketDTO, TicketThreadDTO, TrailerDTO, TruckDTO, VehicleIntakeResult,
+  AccessDataDTO, AccessUserInput, AdminDbTableDTO, AdminDbTableData, AdminUserDTO, ArchiveEntryDTO, ArchiveEntryDetailDTO, ArchiveKind, CargoTypeDTO, CarrierDTO, DiadocInfoDTO, DirectoryPhotoDTO, DriverDTO, DriverIntakeSaved, DriverVerifyItemDTO, DriverVerifyResultItemDTO, EdoPackageDTO, EventFeedItem, FileNodeDTO, FileReadDTO, IntakeDocVerdict, IntakeResult, NnLimitsDTO, NnStatusDTO, NnSettingsDTO, NnTestResultDTO, NnUpstreamDTO, OcrFieldDTO, OcrTemplateDTO, NotificationDTO, PlatformLogDTO, ProfileDTO, RequestDTO, ReportSummary, SessionUserDTO, SettingsDTO, TechLogDTO, TicketDTO, TicketThreadDTO, TrailerDTO, TruckDTO, VehicleIntakeResult,
 } from '@/lib/types'
 import type { ReportId, ReportPreview, ReportSettings } from '@/lib/reports/catalog'
 import type { EtrnT1Input } from '@/lib/diadoc/waybill'
@@ -234,6 +234,26 @@ export const api = {
   /** Обновить запись базы аккаунта (в т.ч. сроки действия документов и справочник грузов) */
   updateDirectory: (kind: 'carrier' | 'driver' | 'truck' | 'trailer' | 'cargo', id: string, data: Record<string, unknown>) =>
     fetch('/api/directory', withAuth({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, data }) })).then(json<{ ok: boolean; cargoType?: CargoTypeDTO }>),
+
+  /** Удалить запись справочника — снимок уходит в архив платформы */
+  deleteDirectory: (kind: 'carrier' | 'driver' | 'truck' | 'trailer' | 'cargo', id: string, reason?: string) =>
+    fetch('/api/directory', withAuth({ method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, reason }) })).then(json<{ ok: boolean; archived: boolean }>),
+
+  /** Список архива платформы: управлению — все записи, остальным — по выданным доступам */
+  archiveList: (params?: { type?: string; q?: string }) => {
+    const qs = new URLSearchParams(Object.entries(params ?? {}).filter(([, v]) => v) as [string, string][])
+    return fetch(`/api/archive${qs.toString() ? `?${qs}` : ''}`, withAuth({ cache: 'no-store' })).then(json<{ manage: boolean; entries: ArchiveEntryDTO[] }>)
+  },
+  /** Содержимое записи архива — снимок (карточка, проверки, фото, ставки, события) */
+  archiveEntry: (id: string) =>
+    fetch(`/api/archive/${id}`, withAuth({ cache: 'no-store' })).then(json<ArchiveEntryDetailDTO>),
+  /** Выдать доступ к записи архива (archive:manage) */
+  archiveGrant: (entryId: string, userId: string, reason?: string, days?: number) =>
+    fetch(`/api/archive/${entryId}/access`, withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, reason, days }) })).then(json<{ ok: boolean }>),
+  /** Отозвать доступ к записи архива (archive:manage) */
+  archiveRevoke: (entryId: string, userId: string) =>
+    fetch(`/api/archive/${entryId}/access?userId=${encodeURIComponent(userId)}`, withAuth({ method: 'DELETE' })).then(json<{ ok: boolean }>),
+
 
   reports: (params?: { from?: string; to?: string }) => {
     const qs = new URLSearchParams(Object.entries(params ?? {}).filter(([, v]) => v) as [string, string][])

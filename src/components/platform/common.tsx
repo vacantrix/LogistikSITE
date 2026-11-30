@@ -18,7 +18,7 @@ import { AGENT_STATUS_LABEL, DOC_STATUS_META, MODE_META, REQUEST_STATUS_META } f
 import { expiryInfo } from '@/lib/expiry'
 import type { DocStatus, RequestMode, RequestStatus } from '@/lib/types'
 
-export type TabKey = 'board' | 'drafts' | 'apply' | 'my' | 'crew' | 'verify' | 'registry' | 'requests' | 'directory' | 'reports' | 'journal' | 'edo' | 'support' | 'contacts' | 'nn' | 'llm' | 'settings' | 'admin-users' | 'admin-db' | 'arch'
+export type TabKey = 'board' | 'drafts' | 'apply' | 'my' | 'crew' | 'verify' | 'registry' | 'requests' | 'directory' | 'reports' | 'journal' | 'archive' | 'edo' | 'support' | 'contacts' | 'nn' | 'llm' | 'settings' | 'admin-users' | 'admin-db' | 'arch'
   | 'own-requests' | 'own-atisu' | 'own-planning' | 'own-monitor' | 'own-registry' | 'own-audit' | 'ai'
   | 'favorites'
   | 'driver-app'

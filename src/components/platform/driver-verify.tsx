@@ -16,6 +16,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Archive,
   Ban,
   CheckCheck,
   CircleCheck,
@@ -126,9 +127,11 @@ function ResultCard({ r }: { r: DriverVerifyResultItemDTO }) {
   )
 }
 
-export function DriverVerifyPanel({ navFilters, liveTick }: {
+export function DriverVerifyPanel({ navFilters, onNavigate, liveTick }: {
   /** переход с фильтрами: из «Справочников» кнопкой «На проверку» — предвыбор водителей */
   navFilters?: { tab: string; filters: Record<string, string>; ts: number } | null
+  /** переход в другой раздел — кнопка «Архив проверок» открывает «Архив» с фильтром */
+  onNavigate?: (tab: 'archive', opts?: { filters?: Record<string, string> }) => void
   /** живой такт платформы: список сам обновляется */
   liveTick: number
 }) {
@@ -277,7 +280,18 @@ export function DriverVerifyPanel({ navFilters, liveTick }: {
           </div>
         )}
       >
-        <IoButtons dataset="driver-verifications" label="Выгрузить журнал проверок" />
+        <div className="flex flex-wrap items-center gap-2">
+          <IoButtons dataset="driver-verifications" label="Выгрузить журнал проверок" />
+          {onNavigate && (
+            <Button
+              size="sm" variant="outline" className="h-9 gap-1.5"
+              onClick={() => onNavigate('archive', { filters: { type: 'checks' } })}
+            >
+              <Archive className="h-4 w-4" aria-hidden />
+              Архив проверок
+            </Button>
+          )}
+        </div>
       </SectionHeader>
 
       {/* фильтры: статус-чипы с количеством + поиск */}

@@ -23,7 +23,7 @@
  */
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
-  ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
+  Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
   Files, Gavel, History, Inbox, LayoutGrid, ListChecks, Loader2, LogOut, Mail, MessagesSquare, MoreHorizontal, Network, Phone, Radar, Save, ScanSearch, ScrollText, ShieldCheck, SlidersHorizontal, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users,
 } from 'lucide-react'
@@ -87,6 +87,7 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // избранное, журнал платформы (события и тех-консоль)
   { key: 'directory', label: 'Справочники', roles: ['logist', 'carrier', 'admin'], group: 'funcs' },
   { key: 'reports', label: 'Отчёты', roles: ['logist', 'admin'], group: 'funcs' },
+  { key: 'archive', label: 'Архив', roles: ['logist', 'carrier', 'admin'], group: 'funcs' },
   { key: 'ai', label: 'ИИ-помощник', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'favorites', label: 'Избранное', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'journal', label: 'Журнал платформы', roles: ['logist', 'admin'], group: 'funcs' },
@@ -112,6 +113,7 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   edo: { Icon: FileSignature, short: 'ЭДО' },
   directory: { Icon: FolderOpen, short: 'Справочники' },
   reports: { Icon: BarChart3, short: 'Отчёты' },
+  archive: { Icon: Archive, short: 'Архив' },
   journal: { Icon: History, short: 'Журнал' },
   nn: { Icon: Brain, short: 'PaddleOCR' },
   llm: { Icon: CloudCog, short: 'LLM' },
@@ -301,6 +303,7 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   edo: 'section:edo',
   directory: ['section:directory', 'section:ownDirectory'],
   reports: 'section:reports',
+  archive: 'section:archive',
   journal: 'section:journal',
   support: 'section:support',
   contacts: 'section:contacts',

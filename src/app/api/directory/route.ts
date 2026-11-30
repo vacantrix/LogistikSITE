@@ -6,6 +6,8 @@ import { toCargoTypeDTO, toCarrierDTO, toDriverDTO, toTrailerDTO, toTruckDTO } f
 import { notifyLive } from '@/lib/notify'
 import { imageDataUriError } from '@/lib/settings'
 import { allowedFor, permDenied } from '@/lib/permissions'
+import { snapshotDirectoryKind, snapshotReplacedPhotos } from '@/lib/archive'
+import { db as konturDb } from '@/lib/kontur/db'
 import { plog } from '@/lib/platform-log'
 
 export const dynamic = 'force-dynamic'
@@ -106,9 +108,13 @@ export async function POST(req: NextRequest) {
     })
   }
 
-  /** записать фото под видом kind для созданной/обновлённой записи (идемпотентно — замена комплекта) */
+  /** записать фото под видом kind для созданной/обновлённой записи (идемпотентно — замена комплекта):
+   *  прежний комплект уходит снимком в архив платформы (просмотр — по выданному доступу) */
   const savePhotos = async (refId: string) => {
     if (photos.length === 0) return
+    try {
+      await snapshotReplacedPhotos(kind as 'driver' | 'truck' | 'trailer', refId, { login: auth.login, name: auth.name, role: auth.role }, 'Комплект фото заменён при повторном добавлении записи')
+    } catch (e) { console.error('archive snapshot (directory photos) failed', e) }
     await db.$transaction([
       db.directoryPhoto.deleteMany({ where: { kind, refId } }),
       db.directoryPhoto.createMany({ data: photos.map((p) => ({ kind, refId, ...p })) }),
@@ -422,5 +428,150 @@ export async function PUT(req: NextRequest) {
     }
     console.error('directory update error', e)
     return NextResponse.json({ error: 'Не удалось обновить запись — проверьте данные' }, { status: 500 })
+  }
+}
+
+/**
+ * DELETE /api/directory — удалить запись справочника { kind, id, reason? }.
+ *
+ * Удаление — не потеря: запись уходит снимком в «Архив платформы» (карточка,
+ * комплект фото, у водителя — вся история нейропроверок). Просмотр снимка —
+ * только по выданному доступу (выдаёт администрация с правом archive:manage).
+ *
+ * Права (directory:delete): перевозчик удаляет только свои записи, логист — любые;
+ * перевозчиков и грузы удаляет только внутренний контур. Запись, задействованная
+ * в активных заявках или рейсах собственного парка, не удаляется — сначала
+ * закройте их.
+ */
+export async function DELETE(req: NextRequest) {
+  const auth = await requireUser()
+  if (auth instanceof NextResponse) return auth
+  if (!(await allowedFor(auth, 'directory:delete'))) {
+    await plog({
+      level: 'WARN', type: 'DIRECTORY_DELETE_DENIED', source: 'api/directory',
+      actor: { login: auth.login, name: auth.name, role: auth.role },
+      message: 'Попытка удалить запись справочника отклонена: нет права на удаление',
+    })
+    return NextResponse.json({ error: permDenied('directory:delete') }, { status: 403 })
+  }
+
+  const body = await req.json().catch(() => null)
+  const { kind, id, reason } = (body ?? {}) as { kind?: string; id?: string; reason?: string }
+  if (!kind || !['driver', 'truck', 'trailer', 'carrier', 'cargo'].includes(kind) || typeof id !== 'string' || !id) {
+    return NextResponse.json({ error: 'Нужны kind (driver/truck/trailer/carrier/cargo) и id' }, { status: 400 })
+  }
+  const why = typeof reason === 'string' ? reason.trim().slice(0, 500) : ''
+  const actor = { login: auth.login, name: auth.name, role: auth.role }
+
+  // активные заявки, где задействована запись (экипаж ещё работает)
+  const ACTIVE_REQUEST = ['DRAFT', 'PUBLISHED', 'AWARDED', 'DOCS_REVIEW', 'AT_LOGIST', 'QUARANTINE', 'CONFIRMED']
+
+  try {
+    if (kind === 'driver' || kind === 'truck' || kind === 'trailer') {
+      const own = await ownsRecord(auth, kind, id)
+      if (own === null) return NextResponse.json({ error: 'Запись не найдена' }, { status: 404 })
+      if (!own) return forbidden()
+
+      // заявки привлечённого контура с этой записью в экипаже
+      const where = kind === 'driver' ? { driverId: id } : kind === 'truck' ? { truckId: id } : { trailerId: id }
+      const busyRequest = await db.request.findFirst({ where: { ...where, status: { in: ACTIVE_REQUEST } }, select: { number: true } })
+      if (busyRequest) {
+        return NextResponse.json({ error: `Запись задействована в заявке №${busyRequest.number} — сначала закройте её` }, { status: 409 })
+      }
+      // рейсы собственного парка с этой записью в составе
+      const tripWhere = kind === 'driver' ? { driverId: id } : kind === 'truck' ? { vehicleId: id } : { trailerId: id }
+      const busyTrip = await konturDb.trip.findFirst({ where: { ...tripWhere, status: { in: ['draft', 'active'] } }, select: { id: true } })
+      if (busyTrip) {
+        return NextResponse.json({ error: 'Запись задействована в рейсе собственного транспорта — сначала закройте или отмените его' }, { status: 409 })
+      }
+
+      // снимок (карточка + комплект фото, у водителя — история проверок), затем удаление
+      await snapshotDirectoryKind(kind, id, actor, why || null)
+      await db.$transaction([
+        db.directoryPhoto.deleteMany({ where: { kind, refId: id } }),
+        ...(kind === 'driver' ? [db.driverVerification.deleteMany({ where: { driverId: id } })] : []),
+        kind === 'driver'
+          ? db.driver.delete({ where: { id } })
+          : kind === 'truck' ? db.truck.delete({ where: { id } }) : db.trailer.delete({ where: { id } }),
+      ])
+      notifyLive({ type: 'DIRECTORY_UPDATED' })
+      await plog({
+        type: 'DIRECTORY_ENTRY_DELETED', source: 'api/directory',
+        actor, message: `Запись справочника (${kind}) удалена — снимок в архиве платформы${why ? `: ${why}` : ''}`,
+        objectType: kind, objectId: id,
+        meta: { kind, reason: why || null },
+      })
+      return NextResponse.json({ ok: true, archived: true })
+    }
+
+    if (kind === 'carrier') {
+      if (!isStaff(auth.role)) return forbidden()
+      const carrier = await db.carrier.findUnique({ where: { id }, select: { id: true, name: true } })
+      if (!carrier) return NextResponse.json({ error: 'Перевозчик не найден' }, { status: 404 })
+      if (carrier.id === auth.carrierId) {
+        return NextResponse.json({ error: 'Нельзя удалить компанию, с которой вы работаете' }, { status: 400 })
+      }
+      // участие в торгах и заявках: ставки и победы остаются в истории — компанию удалить нельзя
+      const [bids, won] = await Promise.all([
+        db.bid.count({ where: { carrierId: id } }),
+        db.request.count({ where: { winnerId: id } }),
+      ])
+      if (bids > 0 || won > 0) {
+        return NextResponse.json({ error: `Перевозчик участвовал в заявках (${bids} ставок, побед в ${won}) — его история не удаляется; можно закрыть доступ к площадке в карточке` }, { status: 409 })
+      }
+      // вложенные записи (водители, техника) уходят отдельными снимками архива
+      const drivers = await db.driver.findMany({ where: { carrierId: id }, select: { id: true } })
+      const trucks = await db.truck.findMany({ where: { carrierId: id }, select: { id: true } })
+      const trailers = await db.trailer.findMany({ where: { carrierId: id }, select: { id: true } })
+      for (const d of drivers) await snapshotDirectoryKind('driver', d.id, actor, `Перевозчик «${carrier.name}» удалён из справочника`)
+      for (const t of trucks) await snapshotDirectoryKind('truck', t.id, actor, `Перевозчик «${carrier.name}» удалён из справочника`)
+      for (const t of trailers) await snapshotDirectoryKind('trailer', t.id, actor, `Перевозчик «${carrier.name}» удалён из справочника`)
+      await snapshotDirectoryKind('carrier', id, actor, why || null)
+
+      await db.$transaction(async (tx) => {
+        for (const d of drivers) {
+          await tx.driverVerification.deleteMany({ where: { driverId: d.id } })
+          await tx.directoryPhoto.deleteMany({ where: { kind: 'driver', refId: d.id } })
+        }
+        for (const t of trucks) await tx.directoryPhoto.deleteMany({ where: { kind: 'truck', refId: t.id } })
+        for (const t of trailers) await tx.directoryPhoto.deleteMany({ where: { kind: 'trailer', refId: t.id } })
+        await tx.driver.deleteMany({ where: { carrierId: id } })
+        await tx.truck.deleteMany({ where: { carrierId: id } })
+        await tx.trailer.deleteMany({ where: { carrierId: id } })
+        // учётки перевозчика остаются (история входов), отвязываются от компании
+        await tx.user.updateMany({ where: { carrierId: id }, data: { carrierId: null } })
+        await tx.carrier.delete({ where: { id } })
+      })
+      notifyLive({ type: 'DIRECTORY_UPDATED' })
+      await plog({
+        type: 'DIRECTORY_ENTRY_DELETED', source: 'api/directory',
+        actor, message: `Перевозчик «${carrier.name}» удалён из справочника: снимки записей в архиве (${drivers.length + trucks.length + trailers.length + 1})${why ? `: ${why}` : ''}`,
+        objectType: 'carrier', objectId: id,
+        meta: { kind: 'carrier', reason: why || null, cascaded: drivers.length + trucks.length + trailers.length },
+      })
+      return NextResponse.json({ ok: true, archived: true })
+    }
+
+    // cargo
+    if (!isStaff(auth.role)) return forbidden()
+    const cargo = await db.cargoType.findUnique({ where: { id }, select: { name: true } })
+    if (!cargo) return NextResponse.json({ error: 'Груз не найден' }, { status: 404 })
+    await snapshotDirectoryKind('cargo', id, actor, why || null)
+    await db.$transaction([
+      // заявки остаются с денормализованным именем груза; ссылка снимается
+      db.request.updateMany({ where: { cargoTypeId: id }, data: { cargoTypeId: null } }),
+      db.cargoType.delete({ where: { id } }),
+    ])
+    notifyLive({ type: 'DIRECTORY_UPDATED' })
+    await plog({
+      type: 'DIRECTORY_ENTRY_DELETED', source: 'api/directory',
+      actor, message: `Груз «${cargo.name}» удалён из справочника — снимок в архиве платформы${why ? `: ${why}` : ''}`,
+      objectType: 'cargo', objectId: id,
+      meta: { kind: 'cargo', reason: why || null },
+    })
+    return NextResponse.json({ ok: true, archived: true })
+  } catch (e) {
+    console.error('directory delete error', e)
+    return NextResponse.json({ error: 'Не удалось удалить запись — попробуйте ещё раз' }, { status: 500 })
   }
 }

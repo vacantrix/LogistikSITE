@@ -29,6 +29,7 @@ import RequestsRegistryTab from '@/components/platform/requests-registry'
 import DirectoryTab from '@/components/platform/directories'
 import ReportsTab from '@/components/platform/reports'
 import JournalTab from '@/components/platform/journal'
+import ArchiveTab from '@/components/platform/archive'
 import EdoTab from '@/components/platform/edo'
 import SupportTab from '@/components/platform/support'
 import AdminUsersTab from '@/components/platform/admin-users'
@@ -353,6 +354,7 @@ function PlatformView(props: {
           {tab === 'directory' && <DirectoryTab {...tabProps} />}
           {tab === 'reports' && <ReportsTab {...tabProps} />}
           {tab === 'journal' && <JournalTab {...tabProps} />}
+          {tab === 'archive' && <ArchiveTab {...tabProps} />}
           {tab === 'support' && <SupportTab {...tabProps} />}
           {tab === 'contacts' && <ContactsMemoryTab {...tabProps} />}
           {tab === 'ai' && <AiAssistantTab {...tabProps} />}

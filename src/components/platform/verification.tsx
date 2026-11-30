@@ -270,7 +270,7 @@ export default function VerificationTab(props: TabProps) {
       {mode === 'requests' ? (
         <RequestsVerifyPanel {...props} />
       ) : (
-        <DriverVerifyPanel navFilters={props.navFilters ?? null} liveTick={props.liveTick} />
+        <DriverVerifyPanel navFilters={props.navFilters ?? null} onNavigate={props.onNavigate} liveTick={props.liveTick} />
       )}
     </div>
   )

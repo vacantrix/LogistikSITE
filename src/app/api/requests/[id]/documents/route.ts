@@ -4,6 +4,7 @@ import { isStaff, requireUser, viewerOf } from '@/lib/auth'
 import { DOC_SELECT, toDocumentDTO, toRequestDTO } from '@/lib/serialize'
 import { notifyLive } from '@/lib/notify'
 import { inTx, loadRequestFor } from '@/lib/requests'
+import { snapshotReplacedDocuments } from '@/lib/archive'
 import { imageDataUriError, isPdfDataUri } from '@/lib/settings'
 import { allowedFor, permDenied } from '@/lib/permissions'
 
@@ -47,7 +48,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   // повторная загрузка заменяет прежний документ того же типа — одной транзакцией;
-  // вложения (ATTACHMENT) не заменяются — каждый файл сохраняется отдельной записью
+  // вложения (ATTACHMENT) не заменяются — каждый файл сохраняется отдельной записью.
+  // прежний документ уходит снимком в архив платформы (просмотр — по доступу)
+  if (type !== 'ATTACHMENT') {
+    try {
+      await snapshotReplacedDocuments(id, type, { login: auth.login, name: auth.name, role: auth.role })
+    } catch (e) { console.error('archive snapshot (documents) failed', e) }
+  }
   const doc = await inTx(async (tx) => {
     if (type !== 'ATTACHMENT') {
       await tx.document.deleteMany({ where: { requestId: id, type } })
