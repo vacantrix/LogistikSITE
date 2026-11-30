@@ -194,6 +194,8 @@ export type AtiDealDto = {
   contactPhone: string | null
   stage: 'preliminary' | 'full'
   status: 'active' | 'cancelled'
+  /** откуда заявка попала на платформу: manual | auto | webhook | demo */
+  source?: 'manual' | 'auto' | 'webhook' | 'demo'
   comment: string | null
   cancelReason: string | null
   agreedAt: string

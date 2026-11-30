@@ -13,6 +13,10 @@ import { apiCallLine, logTech } from '@/lib/tech-log'
  * Старт сервера:
  *  — фоновое подведение итогов торгов: срок вышел — победитель получает уведомление сразу,
  *    а не когда кто-то откроет платформу; период — AUCTION_SWEEP_SEC (по умолчанию 30 с, 0 — выкл.);
+ *  — фоновый автоприём заявок ATI.SU: заказы биржи, по которым АЭМЗ заключился как
+ *    перевозчик, сами попадают в «Мои заявки» (контур собственного транспорта) —
+ *    без ручного внесения; период таймера — ATI_ORDERS_SYNC_SEC (по умолчанию 60 с,
+ *    0 — выкл.), сам интервал съёма и выключатель — в настройках автоприёма;
  *  — фоновая сверка ЭТрН с Диадоком (если интеграция настроена).
  *    Подписи перевозчика (Т2/Т4), УИД ГИС ЭПД и ошибки приходят без участия логиста;
  *    период — DIADOC_SYNC_INTERVAL_SEC (по умолчанию 180 с, 0 — только по кнопке).
@@ -36,6 +40,7 @@ export async function register(): Promise<void> {
   const g = globalThis as unknown as {
     __diadocSyncTimer?: ReturnType<typeof setInterval>
     __auctionSweepTimer?: ReturnType<typeof setInterval>
+    __atiOrdersTimer?: ReturnType<typeof setInterval>
   }
   const sweepSec = Number(process.env.AUCTION_SWEEP_SEC ?? 30)
   if (g.__auctionSweepTimer) clearInterval(g.__auctionSweepTimer)
@@ -45,6 +50,17 @@ export async function register(): Promise<void> {
         .then(({ sweepAuctions }) => sweepAuctions())
         .catch((e) => console.error('[auction-sweep] сбой подведения итогов', e))
     }, sweepSec * 1000)
+  }
+  // автоприём заявок ATI.SU: тик проверяет настройки сам (вкл/выкл, интервал,
+  // ключ биржи) — ошибочный тик пишется в состояние канала, а не в консоль
+  const atiOrdersSec = Number(process.env.ATI_ORDERS_SYNC_SEC ?? 60)
+  if (g.__atiOrdersTimer) clearInterval(g.__atiOrdersTimer)
+  if (Number.isFinite(atiOrdersSec) && atiOrdersSec > 0) {
+    g.__atiOrdersTimer = setInterval(() => {
+      void import('@/lib/kontur/atisu/orders')
+        .then(({ autoTick }) => autoTick())
+        .catch((e) => console.error('[ati-orders-sync] сбой автоприёма заявок ATI.SU', e))
+    }, atiOrdersSec * 1000)
   }
   const { diadocConfig, diadocEnabled } = await import('@/lib/diadoc/config')
   const interval = diadocConfig().syncIntervalSec

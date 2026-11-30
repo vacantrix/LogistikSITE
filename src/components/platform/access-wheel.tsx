@@ -110,7 +110,7 @@ function arcPath(a0: number, a1: number): string {
   ].join(' ')
 }
 
-export function AccessWheel({ groups, stateOf, selected, onSelect, contourLabel }: {
+export function AccessWheel({ groups, stateOf, selected, onSelect, contourLabel, maxW = 380 }: {
   /** группы прав контура (permGroupsFor) */
   groups: { title: string; items: PermItem[] }[]
   /** итоговое состояние права (должность + исключения) */
@@ -120,6 +120,8 @@ export function AccessWheel({ groups, stateOf, selected, onSelect, contourLabel 
   onSelect: (id: WheelSpecId | null) => void
   /** подпись контура в центре круга */
   contourLabel: string
+  /** размер колеса на экране, px (в диалоге выдачи прав — крупнее) */
+  maxW?: number
 }) {
   const [hover, setHover] = useState<WheelSpecId | null>(null)
 
@@ -163,7 +165,8 @@ export function AccessWheel({ groups, stateOf, selected, onSelect, contourLabel 
     <div className="animate-in fade-in zoom-in-95 fill-mode-both duration-500 ease-out">
       <svg
         viewBox={`0 0 ${SIZE} ${SIZE}`}
-        className="mx-auto block w-full max-w-[380px] select-none"
+        className="mx-auto block w-full select-none"
+        style={{ maxWidth: maxW }}
         role="group"
         aria-label={`Колесо прав: ${grantedTotal} из ${total} выдано`}
       >

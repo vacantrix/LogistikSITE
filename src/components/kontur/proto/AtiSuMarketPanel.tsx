@@ -16,7 +16,7 @@ import { authFetch } from '@/lib/kontur/session-token'
 import {
   ArrowRight, CalendarClock, Calculator, ChevronDown, ClipboardList, CircleOff, Clock3, EyeOff, FileCheck2, Handshake, Info,
   Mail, MapPin, Medal, Megaphone, MessageSquare, MoreVertical, Phone, PencilLine, RotateCcw, Route as RouteIcon,
-  Save, Search, ShieldCheck, SlidersHorizontal, Star, ThumbsUp, X,
+  Save, Search, ShieldCheck, SlidersHorizontal, Star, ThumbsUp, X, Zap,
 } from 'lucide-react'
 import { CarrierBadgesRow, LoadDetailsModal, MiniStars, openRouteTab } from './AtiLoadDetails'
 import { apiFetch as fetch } from '@/lib/kontur/base-path'
@@ -1367,6 +1367,20 @@ function DealCard({ d, busy, planned, onDocs, onCancel, onRestore, onNote, onMat
             {planned && (
               <Pill className="bg-violet-100 text-violet-700" title="Груз назначен составу — видно в «Занятости» и графике «Планирования»">
                 <CalendarClock className="h-3 w-3" aria-hidden />в плане
+              </Pill>
+            )}
+            {d.source && d.source !== 'manual' && (
+              <Pill
+                className={d.source === 'demo' ? 'bg-amber-100 text-amber-700' : 'bg-sky-100 text-sky-700'}
+                title={
+                  d.source === 'webhook'
+                    ? 'Заявка пришла вебхуком биржи — мгновенно, руками не вносилась'
+                    : d.source === 'demo'
+                      ? 'Демо-приём канала автосъёма (стенд без ключа ATI.SU)'
+                      : 'Заявка снята из ATI.SU API автоматически по расписанию — руками не вносилась'
+                }
+              >
+                <Zap className="h-3 w-3" aria-hidden />{d.source === 'demo' ? 'авто · демо' : 'авто'}
               </Pill>
             )}
           </div>
