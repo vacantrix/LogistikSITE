@@ -1,12 +1,10 @@
 'use client'
 
 /**
- * Раздел «Облачная LLM» (только администратор) — права нейросети ИИ-помощника.
- *
- * ИИ-помощник логистов отвечает на облаке: движок — GigaChat (Сбер), ключи в .env.local.
- * Этот раздел вынесен в «Управление» рядом с PaddleOCR (локальное распознавание
- * документов на серверах АЭМЗ) — так обе нейросети платформы настраиваются в одном
- * служебном меню. Здесь:
+ * Раздел «Облачная LLM» (администрация) — в «Функциях платформы»: права нейросети
+ * ИИ-помощника и состояние облачного движка. Рядом с PaddleOCR (локальное
+ * распознавание документов на серверах АЭМЗ) обе нейросети платформы
+ * настраиваются в одном меню функций. Здесь:
  *   1) состояние облачного движка: настроены ли ключи, модель, область доступа;
  *   2) матрица прав нейросети ИИ-помощника — те же режимы, что в разделе «Права»
  *      чата: правка действует сразу для следующих вопросов (промпт и контекст
@@ -45,6 +43,23 @@ interface EngineInfo {
   configured: boolean
   model: string
   scope: string
+}
+
+/** Плитка состояния движка — единая анатомия плиток платформы */
+function EngineTile({ Icon, label, children }: {
+  Icon: typeof CloudCog
+  label: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+        <Icon className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+        <span className="truncate">{label}</span>
+      </div>
+      <div className="mt-1 min-w-0 truncate text-sm font-bold text-slate-900">{children}</div>
+    </div>
+  )
 }
 
 export default function CloudLlmTab({ liveTick }: TabProps) {
@@ -98,8 +113,8 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
     <div>
       <SectionHeader
         title="Облачная LLM"
-        eyebrow="Администрирование"
-        tone="slate"
+        eyebrow="Функции платформы"
+        tone="amber"
         desc="Права нейросети ИИ-помощника и состояние облачного движка GigaChat (Сбер). Локальное распознавание документов — в разделе «PaddleOCR»."
       >
         <Button variant="outline" className="h-9" onClick={() => void load()}>
@@ -123,39 +138,21 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
-            <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                <CloudCog className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                <span className="truncate">Движок</span>
-              </div>
-              <div className="mt-0.5 truncate text-sm font-bold text-slate-900">GigaChat (Сбер)</div>
-            </div>
-            <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                <ShieldCheck className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                <span className="truncate">Область доступа</span>
-              </div>
-              <div className="mt-0.5 truncate text-sm font-bold text-slate-900 font-mono text-[13px]">{engine?.scope ?? '—'}</div>
-            </div>
-            <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                <Eye className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                <span className="truncate">Модель по умолчанию</span>
-              </div>
-              <div className="mt-0.5 truncate text-sm font-bold text-slate-900 font-mono text-[13px]">{engine?.model ?? '—'}</div>
-            </div>
-            <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                <KeyRound className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                <span className="truncate">Ключи GIGACHAT</span>
-              </div>
-              <div className="mt-1">
-                <StatusDot dot={engine?.configured ? 'bg-emerald-500' : 'bg-red-500'}>
-                  {engine == null ? '—' : engine.configured ? 'настроены' : 'не заполнены'}
-                </StatusDot>
-              </div>
-            </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <EngineTile Icon={CloudCog} label="Движок">
+              GigaChat (Сбер)
+            </EngineTile>
+            <EngineTile Icon={ShieldCheck} label="Область доступа">
+              <span className="font-mono text-[13px]">{engine?.scope ?? '—'}</span>
+            </EngineTile>
+            <EngineTile Icon={Eye} label="Модель по умолчанию">
+              <span className="font-mono text-[13px]">{engine?.model ?? '—'}</span>
+            </EngineTile>
+            <EngineTile Icon={KeyRound} label="Ключи GIGACHAT">
+              <StatusDot dot={engine?.configured ? 'bg-emerald-500' : 'bg-red-500'}>
+                {engine == null ? '—' : engine.configured ? 'настроены' : 'не заполнены'}
+              </StatusDot>
+            </EngineTile>
           </div>
 
           {engine && !engine.configured && (
@@ -192,7 +189,7 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
                 const Icon = RIGHT_ICON[r.mode]
                 const locked = lockedRights.includes(r.key)
                 return (
-                  <Card key={r.key} className="border-slate-200 shadow-sm">
+                  <Card key={r.key} className="border-slate-200 shadow-sm transition-all duration-200 hover:border-slate-300 hover:shadow-md">
                     <CardContent className="p-4">
                       <div className="flex flex-wrap items-center gap-2">
                         <Icon
@@ -250,24 +247,19 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5">
-              <div className="text-[11px] font-medium text-slate-500">Логист АЭМЗ</div>
-              <div className="mt-1 text-sm text-slate-700">
-                Право «ИИ-помощник» — в должностях контура; вкладка «ИИ-помощник» и «Избранное»
+            {[
+              { title: 'Логист АЭМЗ', text: 'Право «ИИ-помощник» — в должностях контура; вкладка «ИИ-помощник» и «Избранное»' },
+              { title: 'Администрация', text: 'Весь набор прав по должности «Администратор»; матрица прав нейросети правится здесь' },
+              { title: 'Перевозчики', text: 'Доступа к ИИ-помощнику нет: право существует только во внутреннем контуре' },
+            ].map((c) => (
+              <div
+                key={c.title}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 transition-all duration-200 hover:border-slate-300 hover:shadow-md"
+              >
+                <div className="text-[11px] font-medium text-slate-500">{c.title}</div>
+                <div className="mt-1 text-sm text-slate-700">{c.text}</div>
               </div>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5">
-              <div className="text-[11px] font-medium text-slate-500">Администрация</div>
-              <div className="mt-1 text-sm text-slate-700">
-                Весь набор прав по должности «Администратор»; матрица прав нейросети правится здесь
-              </div>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5">
-              <div className="text-[11px] font-medium text-slate-500">Перевозчики</div>
-              <div className="mt-1 text-sm text-slate-700">
-                Доступа к ИИ-помощнику нет: право существует только во внутреннем контуре
-              </div>
-            </div>
+            ))}
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
             Кому из логистов выдана вкладка — смотрите «Профили и доступы» → «Кто имеет право».
