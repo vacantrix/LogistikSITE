@@ -108,12 +108,12 @@ export async function seedDemo() {
     {
       externalId: 'ЗК-2104', number: 'ЗК-2104', customer: 'ООО «АрмавирСтройДеталь»',
       product: 'Уголок 75×75×6', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Армавир, ул. Кочубея, 184',
-      loadDatePlan: daysAgo(-1), unloadDatePlan: daysAgo(-2), tariff: 2050, kp: 'КП-411', status: 'ready_to_plan',
+      loadDatePlan: daysAgo(-1), unloadDatePlan: daysAgo(-2), tariff: 2050, kp: 'КП-411', status: 'new',
     },
     {
       externalId: 'ЗК-2105', number: 'ЗК-2105', customer: 'ООО «ЕйскПортТрейд»',
       product: 'Швеллер 18П', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Ейск, ул. Армавирская, 70',
-      loadDatePlan: daysAgo(-2), unloadDatePlan: daysAgo(-3), tariff: 1870, kp: null, status: 'ready_to_plan',
+      loadDatePlan: daysAgo(-2), unloadDatePlan: daysAgo(-3), tariff: 1870, kp: null, status: 'new',
     },
     {
       externalId: 'ЗК-2106', number: 'ЗК-2106', customer: 'ООО «ГеленджикСтройИнвест»',

@@ -448,7 +448,8 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
             )}
             <InfoTip label="Что здесь">
               Согласованные на бирже грузы ATI.SU «в силе» (кнопка «В план» назначает состав —
-              общий подбор с «Заказами»), заказы в статусе «к планированию» и грузы,
+              общий подбор с «Заказами»), новые заказы без рейса («Новый» и «К планированию»
+              объединены) и грузы,
               уже назначенные составом («в плане» — кнопка «Снять» освободит состав).
               Предварительные сделки ждут обмена документами. Назначенный груз занимает
               состав на доске «Сейчас» и появляется полосой в графике. Их же видно
@@ -557,11 +558,6 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
               ))}
             </div>
           )}
-          {plan.newOrders > 0 && (
-            <p className="text-[11px] text-slate-500">
-              Новых заказов: {plan.newOrders} — сначала проверьте их в «Заказах».
-            </p>
-          )}
         </CardContent>
       </Card>
 
@@ -662,7 +658,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
         <KpiTile value={overdueTotal} label="Просрочено" dot="bg-red-500" hint="События, чей срок прошёл, а факт не закрыт: погрузки/выгрузки рейсов, планы логиста, грузы без состава. В графике пульсируют красным"
           active={!showNow && chip === 'overdue'}
           onClick={() => { if (showNow) switchView('gantt'); setChip('overdue') }} />
-        <KpiTile value={waitingCount} label="Ждут планирования" dot="bg-violet-500" hint="Согласованные грузы ATI.SU без состава и заказы «к планированию» — колонка «Ждёт планирования»" />
+        <KpiTile value={waitingCount} label="Ждут планирования" dot="bg-violet-500" hint="Согласованные грузы ATI.SU без состава и новые заказы без рейса — колонка «Ждёт планирования»" />
         <KpiTile value={repairCount} label="Ремонт" dot="bg-red-500" hint="Тягачи и прицепы с флагом ремонта в «Справочниках» — в назначение не попадают, пока флаг не снят"
           onClick={canOccupy ? () => { if (!showNow) switchView('now') } : undefined} />
       </div>
@@ -1010,7 +1006,7 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
         overdue,
         tip: overdue
           ? `ПРОСРОЧКА: плановая погрузка заказа прошла, состав не назначен · ${w.order.loadPoint.split(',')[0]} → ${w.order.unloadPoint.split(',')[0]} — клик откроет заказ в «Заказах»`
-          : `Заказ «к планированию» · ${w.order.loadPoint.split(',')[0]} → ${w.order.unloadPoint.split(',')[0]} — клик откроет заказ в «Заказах»`,
+          : `Новый заказ без рейса · ${w.order.loadPoint.split(',')[0]} → ${w.order.unloadPoint.split(',')[0]} — клик откроет заказ в «Заказах»`,
         cls: overdue ? 'border-red-400 bg-red-200 anim-overdue' : 'border-slate-400 bg-slate-100',
         labelCls: overdue ? 'text-red-700' : 'text-slate-600',
         onClick: () => onFindOrder(w.order.number),

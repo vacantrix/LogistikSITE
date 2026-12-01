@@ -89,8 +89,7 @@ export type PlanResult = {
   rows: PlanRow[]
   waitingDeals: DealPlanInfo[] // согласовано, но состава ещё нет
   plannedDeals: DealPlanInfo[] // назначено составом
-  waitingOrders: WaitingOrder[] // заявки «к планированию» из «Заявок»
-  newOrders: number
+  waitingOrders: WaitingOrder[] // заявки без рейса (новые и «к планированию» — единый статус) из «Заявок»
   summary: {
     busy: number
     assigned: number
@@ -379,12 +378,12 @@ export function buildPlan(state: PlannerInput, now: Date | number): PlanResult {
   const waitingDeals = allDealInfos.filter((x) => !x.planned).sort((a, b) => stageRank(a) - stageRank(b) || (a.loadAt ?? Infinity) - (b.loadAt ?? Infinity))
   const plannedDeals = allDealInfos.filter((x) => x.planned)
 
-  // заявки «к планированию»
+  // заявки без рейса — «Новый» и «К планированию» объединены: вся
+  // незапланированная работа стоит в одной очереди
   const waitingOrders: WaitingOrder[] = state.orders
-    .filter((o) => o.status === 'ready_to_plan')
+    .filter((o) => o.status === 'new' || o.status === 'ready_to_plan')
     .map((o) => ({ order: o, loadAt: o.loadDatePlan ? new Date(o.loadDatePlan).getTime() : null }))
     .sort((a, b) => (a.loadAt ?? Infinity) - (b.loadAt ?? Infinity))
-  const newOrders = state.orders.filter((o) => o.status === 'new').length
 
   // сводка
   const dayStart = new Date(nowMs)
@@ -409,7 +408,6 @@ export function buildPlan(state: PlannerInput, now: Date | number): PlanResult {
     waitingDeals,
     plannedDeals,
     waitingOrders,
-    newOrders,
     summary: {
       busy: rows.filter((r) => r.status === 'on_trip').length,
       assigned: rows.filter((r) => r.status === 'assigned').length,

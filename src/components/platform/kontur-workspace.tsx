@@ -6,7 +6,8 @@
  * Раньше диспетчерская была отдельным кабинетом /kontur со своей шапкой и входом.
  * Теперь её разделы — нижний уровень навигации платформы: «Заказы», ATI.SU,
  * «Планирование» (доска «Сейчас» + график «Гант»), «Мониторинг», сводный
- * «Реестр рейсов и заказов» и «Аудит контура».
+ * «Реестр рейсов и заказов» (единый список: рейсы со своими заказами + заказы
+ * без рейса) и «Аудит контура».
  * Данные по-прежнему отдаёт /kontur/api/state: один источник для всех панелей.
  * Справочники парка живут в единых «Справочниках» платформы (контур «Собственный
  * парк»), занятость — вид «Сейчас» раздела «Планирование».
@@ -65,7 +66,7 @@ const TITLES_DESC: Partial<Record<TabKey, string>> = {
   'own-atisu': 'Реестр заказов ATI.SU: заказы, по которым грузовладелец принял встречное предложение, приходят сами — вебхуком мгновенно и съёмом из API каждые 5 с. Дальше логист назначает водителя, и заказ уезжает в «Обратные рейсы».',
   'own-backhaul': 'Синхронизация обратных маршрутов: рейсы, ждущие обратку с ATI.SU, заказы к назначению водителя и обратные плечи в работе — от принятого встречного до возврата машины на АЭМЗ.',
   'own-planning': 'Единая доска работы парка в двух видах: «Сейчас» — кто чем занят в моменте, «График» — план во времени. Один поиск, одни фильтры и одна очередь планирования на оба вида.',
-  'own-registry': 'Сводный реестр собственного транспорта: все рейсы и заказы в одном окне — поиск, статусы и карточки. Рабочие действия — в «Заказах» и «Планировании».',
+  'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Заказы». Рабочие действия — в «Заказах» и «Планировании».',
 }
 
 const ALERT_ICONS: Record<Alert['kind'], ReactNode> = {
@@ -295,14 +296,15 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
     onNavigate('own-requests')
   }
 
-  const newOrders = state?.orders.filter((o) => o.status === 'new').length ?? 0
+  // «Новый» и «К планированию» объединены: вся незапланированная работа — «новые заказы»
+  const newOrders = state?.orders.filter((o) => o.status === 'new' || o.status === 'ready_to_plan').length ?? 0
   const ackPending = state?.trips.filter((t) => t.ackStatus === 'pending' && t.status === 'active').length ?? 0
   const docsPending = state?.trips.reduce((n, t) => n + t.legs.filter((l) => l.docsPending).length, 0) ?? 0
   const docsLost = state?.trips.reduce((n, t) => n + t.legs.filter((l) => l.docsLost).length, 0) ?? 0
   const attentionTotal = newOrders + ackPending + docsPending + docsLost
   const showRequestAttention = can('section:ownRequests')
   // первые в очереди проблемы — цели переходов чипов (какие строки подсвечивать)
-  const firstNewOrder = state?.orders.find((o) => o.status === 'new') ?? null
+  const firstNewOrder = state?.orders.find((o) => o.status === 'new' || o.status === 'ready_to_plan') ?? null
   const firstAckTrip = state?.trips.find((t) => t.ackStatus === 'pending' && t.status === 'active') ?? null
   const firstDocsTrip = state?.trips.find((t) => t.legs.some((l) => l.docsPending)) ?? null
   const firstLostTrip = state?.trips.find((t) => t.legs.some((l) => l.docsLost)) ?? null

@@ -157,7 +157,7 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
         setJustCreated(user)
       } else {
         await api.adminUserUpdate({
-          id: draft.id, name: draft.name, role: draft.role, carrierId, transportScope,
+          id: draft.id, name: draft.name, role: draft.role, carrierId, templateId: draft.templateId || undefined, transportScope,
           ...(draft.password ? { password: draft.password } : {}), profile,
         })
         toast({ title: 'Профиль сохранён' })
@@ -351,6 +351,7 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
           key={accessUser.id}
           user={accessUser}
           templates={access.templates}
+          meId={access.meId}
           onEditCard={() => { setAccessUserId(null); openCardEdit(accessUser.id) }}
           onClose={() => setAccessUserId(null)}
           onSaved={(d) => { setAccess(d); void api.adminUsers().then((u) => setUsers(u.users)).catch(() => {}) }}
@@ -436,21 +437,21 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
                   </Select>
                 </div>
 
-                {draft.id === null ? (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="user-template">Должность</Label>
-                    <Select value={draft.templateId} onValueChange={(v) => setDraft((d) => (d ? { ...d, templateId: v } : d))}>
-                      <SelectTrigger id="user-template" aria-label="Должность"><SelectValue placeholder="Выберите должность" /></SelectTrigger>
-                      <SelectContent>
-                        {templatesOf(draft.role).map((t) => <SelectItem key={t.id} value={t.id}>{t.name}{t.isDefault ? ' (основная)' : ''}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                ) : editingRoleChange ? (
-                  <p className="self-end rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    Смена роли переводит на основную должность нового контура и снимает личные исключения.
+                <div className="space-y-1.5">
+                  <Label htmlFor="user-template">Должность</Label>
+                  <Select value={draft.templateId} onValueChange={(v) => setDraft((d) => (d ? { ...d, templateId: v } : d))}>
+                    <SelectTrigger id="user-template" aria-label="Должность"><SelectValue placeholder="Выберите должность" /></SelectTrigger>
+                    <SelectContent>
+                      {templatesOf(draft.role).map((t) => <SelectItem key={t.id} value={t.id}>{t.name}{t.isDefault ? ' (основная)' : ''}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {editingRoleChange && (
+                  <p className="sm:col-span-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    Смена роли переводит на основную должность нового контура и снимает личные исключения — переключатели колеса задают их заново.
                   </p>
-                ) : null}
+                )}
 
                 {draft.role === 'logist' && (
                   <div className="space-y-1.5 sm:col-span-2">

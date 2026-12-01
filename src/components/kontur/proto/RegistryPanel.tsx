@@ -1,19 +1,21 @@
 'use client'
 
 /**
- * «Реестр рейсов и заказов» — сводный реестр собственного транспорта (зеркало
- * реестров привлечённого транспорта): два вида внутри раздела — «Рейсы» (все
- * рейсы парка; клик по строке — карточка рейса) и «Заказы» (все загруженные заказы;
- * клик — рабочий раздел «Заказы» с поиском по номеру). Один поиск, статусы
- * с счётчиками, без рабочих действий: реестр отвечает на вопрос «что было и
- * что есть», работа — в «Заказах» и «Планировании».
+ * «Реестр рейсов и заказов» — сводный реестр собственного транспорта.
+ *
+ * Рейсы и заказы объединены в один список: строка = рейс (в ней видны его заказы
+ * плечами — чипы с номерами, клик ведёт в рабочий раздел «Заказы») или заказ
+ * без рейса (ещё не назначен состав — «Новый», сверху списка как требующий
+ * работы). Клик по строке рейса открывает карточку рейса, по строке заказа —
+ * рабочий раздел «Заказы» с поиском по номеру. Реестр отвечает на вопрос
+ * «что было и что есть»; рабочие действия — в «Заказах» и «Планировании».
  *
  * Данные — тот же /api/state, что у всех панелей контура: живое автообновление
  * приходит само (пульс платформы + шина WS через KonturWorkspace).
  */
 import { useEffect, useMemo, useState } from 'react'
 import {
-  Camera, CameraOff, Eye, Inbox, MapPin, RotateCcw, Search, Truck, UserX,
+  Camera, CameraOff, Eye, Inbox, MapPin, Package, RotateCcw, Search, Truck, UserX,
 } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
 import { Card, CardContent } from '@/components/kontur/ui/card'
@@ -25,39 +27,22 @@ import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   ACK_LABELS, ORDER_STATUS_META, TRIP_STATUS_LABELS, STATUS_LABELS,
-  type OrderDisplayStatus,
 } from '@/lib/kontur/constants'
-import { fmtDateTime } from '@/lib/kontur/client-types'
-import type { StateResponse, Trip } from '@/lib/kontur/client-types'
-import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK } from '@/lib/kontur/order-display'
-import { DotWord, InfoTip, Pill } from './bits'
+import type { Leg, Order, StateResponse, Trip } from '@/lib/kontur/client-types'
+import { orderDisplayStatus, tripLinksByOrder } from '@/lib/kontur/order-display'
+import { DotWord, Pill } from './bits'
 import { TripView } from './TripView'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 
-// Вид реестра: запоминается, как вид «Планирования» — вернулись и там же
-const VIEW_KEY = 'aemz.ownregistry.view'
-type View = 'trips' | 'orders'
+// Фильтр единого списка: стадия работы (заказы без рейса считаются работой)
+type RowFilter = 'all' | 'active' | 'done' | 'cancelled'
 
-type TripFilter = 'all' | 'active' | 'completed' | 'cancelled' | 'draft'
-type OrderFilter = 'all' | OrderDisplayStatus
-
-// Подсказки табов статусов (по наведению — вместо постоянных надписей)
-const TRIP_FILTERS: { value: TripFilter; label: string; hint: string }[] = [
-  { value: 'all', label: 'Все рейсы', hint: 'Все рейсы собственного парка' },
-  { value: 'active', label: 'Активен', hint: 'Рейсы в работе — состав назначен и выполняет план' },
-  { value: 'completed', label: 'Завершён', hint: 'Рейсы закрыты — документы закрываются в бухгалтерии (вне платформы)' },
+const ROW_FILTERS: { value: RowFilter; label: string; hint: string }[] = [
+  { value: 'all', label: 'Все', hint: 'Все рейсы и заказы собственного транспорта в одном списке' },
+  { value: 'active', label: 'В работе', hint: 'Заказы без рейса («Новый») и рейсы в работе (активные и черновики)' },
+  { value: 'done', label: 'Завершён', hint: 'Завершённые рейсы — их заказы выполнены, документы закрываются в бухгалтерии' },
   { value: 'cancelled', label: 'Отменён', hint: 'Отменённые рейсы' },
-  { value: 'draft', label: 'Черновик', hint: 'Рейсы, ещё не отправленные водителю' },
-]
-
-const ORDER_FILTERS: { value: OrderFilter; label: string; hint: string }[] = [
-  { value: 'all', label: 'Все заказы', hint: 'Все заказы собственного транспорта' },
-  { value: 'new', label: ORDER_STATUS_META.new.label, hint: 'Загружены файлом и ждут проверки логиста' },
-  { value: 'ready_to_plan', label: ORDER_STATUS_META.ready_to_plan.label, hint: 'Проверены — можно назначать состав' },
-  { value: 'planned', label: ORDER_STATUS_META.planned.label, hint: 'Состав назначен — ожидает подтверждения водителя и выезда' },
-  { value: 'in_trip', label: ORDER_STATUS_META.in_trip.label, hint: 'Рейсы выполняются — детали на карточках рейсов' },
-  { value: 'done', label: ORDER_STATUS_META.done.label, hint: 'Рейсы завершены — документы закрываются' },
 ]
 
 // Точка-и-слово статуса рейса и подтверждения водителя (цвет несёт точка)
@@ -73,9 +58,9 @@ const ACK_META: Record<string, { dot: string; tone?: 'warning' | 'danger' }> = {
   problem: { dot: 'bg-red-500', tone: 'danger' },
 }
 
-/** Порядок реестра рейсов: активные сверху, затем завершённые и отменённые;
- *  внутри группы — новые выше старых */
-const TRIP_RANK: Record<string, number> = { active: 0, draft: 1, completed: 2, cancelled: 3 }
+/** Порядок единого реестра: заказы без рейса (требуют работы) → активные рейсы →
+ *  черновики → завершённые → отменённые; внутри группы — новые выше старых */
+const TRIP_RANK: Record<string, number> = { active: 1, draft: 2, completed: 3, cancelled: 4 }
 
 const fmtDate = (iso?: string | null): string => {
   if (!iso) return '—'
@@ -99,17 +84,9 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
   /** поиск от нейросети (ai-links → filters): применяется по ts */
   initialQuery?: { q: string; ts: number } | null
 }) {
-  const [view, setView] = useState<View>(() => {
-    try { return localStorage.getItem(VIEW_KEY) === 'orders' ? 'orders' : 'trips' } catch { return 'trips' }
-  })
   const [query, setQuery] = useState('')
-  const [tripFilter, setTripFilter] = useState<TripFilter>('all')
-  const [orderFilter, setOrderFilter] = useState<OrderFilter>('all')
+  const [filter, setFilter] = useState<RowFilter>('all')
   const [tripViewId, setTripViewId] = useState<string | null>(null)
-
-  useEffect(() => {
-    try { localStorage.setItem(VIEW_KEY, view) } catch { /* приватный режим */ }
-  }, [view])
 
   // поиск от нейросети: применяется при каждом переходе с фильтром (ts растёт)
   useEffect(() => {
@@ -118,19 +95,39 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
     setQuery(initialQuery.q)
   }, [initialQuery?.ts])
 
-  // карта заказ → рейс и общий поиск: один источник для обоих видов
+  // карта заказ → связанный рейс (плечо несёт orderId): заказы со статусом
+  // «Новый» рейса не имеют — они и есть строки-заказы единого реестра
   const tripByOrder = useMemo(() => tripLinksByOrder(state.trips), [state.trips])
   const q = query.trim().toLowerCase()
+  const orderNumberById = useMemo(() => new Map(state.orders.map((o) => [o.id, o.number])), [state.orders])
+  const orderNumberOf = (id: string): string => orderNumberById.get(id) ?? ''
+  const orderByLeg = (leg: Leg): Order | undefined => (leg.orderId ? state.orders.find((o) => o.id === leg.orderId) : undefined)
 
-  // ——— Рейсы: фильтры и поиск ———
+  /** заказы без рейса — строки-заказы (сверху, требуют работы) */
+  const freeOrders = useMemo(() => {
+    const list = state.orders.filter((o) => orderDisplayStatus(o, tripByOrder.get(o.id)) === 'new')
+    return list
+      .filter((o) => {
+        if (!q) return true
+        return orderHay(o, tripByOrder.get(o.id)).includes(q)
+      })
+      .sort((a, b) => (a.loadDatePlan ?? '').localeCompare(b.loadDatePlan ?? '') || a.number.localeCompare(b.number))
+  }, [state.orders, tripByOrder, q])
+
+  /** рейсы со своими заказами (каждое плечо с orderId — чип в строке) */
   const trips = useMemo(() => {
     const list = state.trips.filter((t) => {
-      if (tripFilter !== 'all' && t.status !== tripFilter) return false
+      if (filter !== 'all') {
+        if (filter === 'active' && t.status !== 'active' && t.status !== 'draft') return false
+        if (filter === 'done' && t.status !== 'completed') return false
+        if (filter === 'cancelled' && t.status !== 'cancelled') return false
+      }
       if (!q) return true
       const route = tripRoute(t)
       const hay = [
         t.driver?.fullName, t.vehicle?.plate, t.vehicle?.brand, t.trailer?.plate,
         route.from, route.to, ...t.legs.flatMap((l) => [l.loadPoint, l.unloadPoint]),
+        ...t.legs.flatMap((l) => (l.orderId ? [orderNumberOf(l.orderId)] : [])),
         TRIP_STATUS_LABELS[t.status],
       ].filter(Boolean).join(' ').toLowerCase()
       return hay.includes(q)
@@ -138,364 +135,293 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
     return list.sort((a, b) =>
       (TRIP_RANK[a.status] ?? 9) - (TRIP_RANK[b.status] ?? 9) ||
       new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-  }, [state.trips, tripFilter, q])
+  }, [state.trips, filter, q, orderNumberById])
 
-  // ——— Заказы: фильтры и поиск (тот же порядок, что рабочий реестр) ———
-  const orders = useMemo(() => {
-    const list = state.orders.filter((o) => {
-      const link = tripByOrder.get(o.id)
-      if (orderFilter !== 'all' && orderDisplayStatus(o, link) !== orderFilter) return false
-      if (!q) return true
-      const hay = [
-        o.number, o.externalId, o.customer, o.product, o.loadPoint, o.unloadPoint,
-        link?.trip.driver?.fullName, link?.trip.vehicle?.plate,
-      ].filter(Boolean).join(' ').toLowerCase()
-      return hay.includes(q)
-    })
-    return list.sort((a, b) =>
-      ORDER_RANK[orderDisplayStatus(a, tripByOrder.get(a.id))] - ORDER_RANK[orderDisplayStatus(b, tripByOrder.get(b.id))])
-  }, [state.orders, tripByOrder, orderFilter, q])
-
-  const tripCounts = useMemo(() => {
-    const c = new Map<string, number>()
-    for (const t of state.trips) c.set(t.status, (c.get(t.status) ?? 0) + 1)
-    return c
-  }, [state.trips])
-  const orderCounts = useMemo(() => {
-    const c = new Map<OrderDisplayStatus, number>()
+  // счётчики фильтров: заказы без рейса считаются «в работе»
+  const counts = useMemo(() => {
+    const c = new Map<RowFilter, number>()
+    for (const t of state.trips) {
+      const f: RowFilter = t.status === 'active' || t.status === 'draft' ? 'active'
+        : t.status === 'completed' ? 'done'
+          : t.status === 'cancelled' ? 'cancelled' : 'all'
+      c.set('all', (c.get('all') ?? 0) + 1)
+      if (f !== 'all') c.set(f, (c.get(f) ?? 0) + 1)
+    }
     for (const o of state.orders) {
-      const d = orderDisplayStatus(o, tripByOrder.get(o.id))
-      c.set(d, (c.get(d) ?? 0) + 1)
+      if (orderDisplayStatus(o, tripByOrder.get(o.id)) !== 'new') continue
+      c.set('all', (c.get('all') ?? 0) + 1)
+      c.set('active', (c.get('active') ?? 0) + 1)
     }
     return c
-  }, [state.orders, tripByOrder])
+  }, [state.trips, state.orders, tripByOrder])
+
+  const showOrders = filter === 'all' || filter === 'active'
 
   // ——— карточка рейса: drill-down внутри реестра (как в «Заказах») ———
   if (tripViewId) {
     return <TripView tripId={tripViewId} state={state} onChanged={onChanged} onBack={() => setTripViewId(null)} backLabel="К реестру" />
   }
 
-  const filtered = tripFilter !== 'all' || orderFilter !== 'all' || query.trim()
+  const filtered = filter !== 'all' || query.trim()
 
   return (
     <div className="space-y-4">
-      {/* Вид реестра + поиск — единая строка, общий поиск на оба вида */}
+      {/* Поиск и выгрузка единого реестра: рейсы и заказы выгружаются по отдельности */}
       <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Вид реестра">
-            {([['trips', 'Рейсы', state.trips.length], ['orders', 'Заказы', state.orders.length]] as const).map(([value, label, count]) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={view === value}
-                onClick={() => setView(value)}
-                className={`rounded-md px-3 py-1.5 text-sm transition-colors ${view === value ? 'bg-white font-semibold text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
-              >
-                {label}
-                {'\u2009'}<span className="tabular-nums text-xs text-slate-400">{count}</span>
-              </button>
-            ))}
-          </div>
           <label className="relative min-w-56 flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Поиск: водитель, ТС, маршрут, номер…"
+              placeholder="Поиск: номер заказа, водитель, ТС, маршрут…"
               aria-label="Поиск по реестру"
               className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none transition-colors placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
             />
           </label>
           {filtered && (
-            <Button size="sm" variant="ghost" className="h-9" onClick={() => { setTripFilter('all'); setOrderFilter('all'); setQuery('') }}>
+            <Button size="sm" variant="ghost" className="h-9" onClick={() => { setFilter('all'); setQuery('') }}>
               <RotateCcw className="mr-1 h-3.5 w-3.5" />Сбросить
             </Button>
           )}
-          {/* выгрузка текущего вида реестра: рейсы или заказы (Task: загрузка/выгрузка) */}
-          <IoButtons
-            dataset={view === 'trips' ? 'own-registry-trips' : 'own-registry-orders'}
-            label={view === 'trips' ? 'Выгрузить рейсы' : 'Выгрузить заказы'}
-          />
+          <IoButtons dataset="own-registry-orders" label="Выгрузить заказы" size="sm" />
+          <IoButtons dataset="own-registry-trips" label="Выгрузить рейсы" size="sm" />
         </div>
       </div>
 
-      {/* ——— Вид «Рейсы»: один ряд = один рейс парка ——— */}
-      {view === 'trips' && (
-        <>
-          <Tabs value={tripFilter} onValueChange={(v) => setTripFilter(v as TripFilter)}>
-            <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
-              {TRIP_FILTERS.map((f) => (
-                <TabsTrigger
-                  key={f.value}
-                  value={f.value}
-                  title={f.hint}
-                  className="gap-1.5 data-[state=active]:bg-white"
-                >
-                  {f.value !== 'all' && (
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${TRIP_STATUS_META[f.value]}`} aria-hidden />
-                  )}
-                  {f.label}
-                  <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">
-                    {f.value === 'all' ? state.trips.length : tripCounts.get(f.value) ?? 0}
-                  </Badge>
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+      {/* Фильтры единого списка: стадия работы, а не тип объекта */}
+      <Tabs value={filter} onValueChange={(v) => setFilter(v as RowFilter)}>
+        <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
+          {ROW_FILTERS.map((f) => (
+            <TabsTrigger key={f.value} value={f.value} title={f.hint} className="gap-1.5 data-[state=active]:bg-white">
+              {f.value !== 'all' && (
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${f.value === 'active' ? 'bg-sky-500' : f.value === 'done' ? 'bg-emerald-600' : 'bg-red-500'}`}
+                  aria-hidden
+                />
+              )}
+              {f.label}
+              <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">
+                {counts.get(f.value) ?? 0}
+              </Badge>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
-          <Card className="rounded-xl border-slate-200 shadow-sm">
-            <CardContent className="p-0">
-              <div className={`max-h-[62vh] overflow-auto ${THIN_SCROLL}`}>
-                <Table>
-                  <TableHeader className="sticky top-0 z-10 bg-white shadow-[0_1px_0_0_#e2e8f0]">
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead className="w-[120px]">Создан</TableHead>
-                      <TableHead>Водитель</TableHead>
-                      <TableHead className="whitespace-nowrap">Состав</TableHead>
-                      <TableHead>Маршрут</TableHead>
-                      <TableHead className="whitespace-nowrap">Пробег</TableHead>
-                      <TableHead>Подтверждение</TableHead>
-                      <TableHead>Документы</TableHead>
-                      <TableHead>Статус</TableHead>
-                      <TableHead className="w-[90px]" />
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {trips.map((t) => {
-                      const route = tripRoute(t)
-                      const km = t.legs.reduce((n, l) => n + (l.kmFact ?? l.kmPlan ?? 0), 0)
-                      const docsPending = t.legs.filter((l) => l.docsPending).length
-                      const docsLost = t.legs.filter((l) => l.docsLost).length
-                      const ack = ACK_META[t.ackStatus] ?? ACK_META.acknowledged
-                      return (
-                        <TableRow
-                          key={t.id}
-                          tabIndex={0}
-                          aria-label={`Открыть карточку рейса: ${t.driver?.fullName ?? 'состав не назначен'}`}
-                          className="cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none"
-                          onClick={() => setTripViewId(t.id)}
-                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTripViewId(t.id) } }}
-                        >
-                          <TableCell className="whitespace-nowrap font-mono text-xs text-slate-600">{fmtDate(t.createdAt)}</TableCell>
-                          <TableCell className="text-slate-800">
-                            <div className="flex items-center gap-1.5">
-                              {t.waitingReturn && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-violet-500" title="Ожидает возврата на базу" aria-hidden />}
-                              {t.driver?.fullName ?? <span className="text-slate-400">—</span>}
-                            </div>
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap">
-                            <div className="font-mono text-xs text-slate-600" title={`${t.vehicle?.brand ?? ''} ${t.vehicle?.plate ?? ''}${t.trailer ? ` · прицеп ${t.trailer.plate}` : ''}`}>
-                              {t.vehicle?.plate ?? '—'}
-                              {t.trailer ? ` · ${t.trailer.plate}` : ''}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-1.5 text-xs text-slate-700" title={`${route.from} → ${route.to}`}>
-                              <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-                              <span className="max-w-[150px] truncate">{route.from}</span>
-                            </div>
-                            <div className="flex items-center gap-1.5 text-xs text-slate-700" title={`${route.from} → ${route.to}`}>
-                              <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-                              <span className="max-w-[150px] truncate">{route.to}</span>
-                            </div>
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap tabular-nums text-slate-700">
-                            {km ? `${km.toLocaleString('ru-RU')} км` : '—'}
-                            {route.legs > 1 && <div className="text-[10px] text-slate-400">плечей: {route.legs}</div>}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap">
-                            {t.status === 'active'
-                              ? <DotWord dot={ack.dot} tone={ack.tone}>{ACK_LABELS[t.ackStatus]}</DotWord>
-                              : <span className="text-sm text-slate-400">—</span>}
-                          </TableCell>
-                          <TableCell>
-                            {docsPending + docsLost === 0
-                              ? <span className="text-sm text-slate-400">—</span>
-                              : (
-                                <div className="flex items-center gap-2">
-                                  {docsPending > 0 && (
-                                    <Pill className="bg-amber-50 text-amber-700" title="Фото документов ожидается от водителя">
-                                      <Camera className="h-3 w-3" />{docsPending}
-                                    </Pill>
-                                  )}
-                                  {docsLost > 0 && (
-                                    <Pill className="bg-red-50 text-red-700" title="Документы утрачены — нужен разбор">
-                                      <CameraOff className="h-3 w-3" />{docsLost}
-                                    </Pill>
-                                  )}
-                                </div>
-                              )}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap">
-                            <DotWord dot={TRIP_STATUS_META[t.status] ?? 'bg-slate-400'} tone={t.status === 'cancelled' ? 'danger' : undefined}>
-                              {TRIP_STATUS_LABELS[t.status] ?? t.status}
-                            </DotWord>
-                          </TableCell>
-                          <TableCell onClick={(e) => e.stopPropagation()}>
-                            <div className="flex items-center justify-end gap-1">
-                              <Button
-                                size="icon" variant="ghost"
-                                className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
-                                onClick={() => setTripViewId(t.id)}
-                                aria-label={`Карточка рейса: ${t.driver?.fullName ?? t.vehicle?.plate ?? ''}`}
-                                title="Карточка рейса"
-                              >
-                                <Eye className="h-4 w-4" aria-hidden />
-                              </Button>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      )
-                    })}
-                    {trips.length === 0 && (
-                      <TableRow className="hover:bg-transparent">
-                        <TableCell colSpan={9} className="py-10 text-center text-sm font-medium text-slate-600">
-                          Рейсов по фильтру нет
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
-        </>
-      )}
-
-      {/* ——— Вид «Заказы»: один ряд = один заказ ——— */}
-      {view === 'orders' && (
-        <>
-          <Tabs value={orderFilter} onValueChange={(v) => setOrderFilter(v as OrderFilter)}>
-            <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
-              {ORDER_FILTERS.map((f) => (
-                <TabsTrigger
-                  key={f.value}
-                  value={f.value}
-                  title={f.hint}
-                  className="gap-1.5 data-[state=active]:bg-white"
-                >
-                  {f.value !== 'all' && (
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${ORDER_STATUS_META[f.value].dot}`} aria-hidden />
-                  )}
-                  {f.label}
-                  <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">
-                    {f.value === 'all' ? state.orders.length : orderCounts.get(f.value) ?? 0}
-                  </Badge>
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-
-          <Card className="rounded-xl border-slate-200 shadow-sm">
-            <CardContent className="p-0">
-              <div className={`max-h-[62vh] overflow-auto ${THIN_SCROLL}`}>
-                <Table>
-                  <TableHeader className="sticky top-0 z-10 bg-white shadow-[0_1px_0_0_#e2e8f0]">
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead className="w-[130px]">Заказ</TableHead>
-                      <TableHead>Заказчик</TableHead>
-                      <TableHead className="max-w-[220px]">Продукция</TableHead>
-                      <TableHead>Маршрут</TableHead>
-                      <TableHead className="whitespace-nowrap">Погрузка</TableHead>
-                      <TableHead className="whitespace-nowrap">Ставка</TableHead>
-                      <TableHead>Рейс (состав)</TableHead>
-                      <TableHead>Статус</TableHead>
-                      <TableHead className="w-[90px]" />
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {orders.map((o) => {
-                      const link = tripByOrder.get(o.id)
-                      const d = orderDisplayStatus(o, link)
-                      const meta = ORDER_STATUS_META[d]
-                      return (
-                        <TableRow
-                          key={o.id}
-                          tabIndex={0}
-                          aria-label={`Открыть заказ ${o.number} в разделе «Заказы»`}
-                          title="Откроется рабочий раздел «Заказы» с поиском по этому номеру"
-                          className="cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none"
+      <Card className="rounded-xl border-slate-200 shadow-sm">
+        <CardContent className="p-0">
+          <div className={`max-h-[62vh] overflow-auto ${THIN_SCROLL}`}>
+            <Table>
+              <TableHeader className="sticky top-0 z-10 bg-white shadow-[0_1px_0_0_#e2e8f0]">
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-[110px]">Дата</TableHead>
+                  <TableHead className="w-[130px]">Объект</TableHead>
+                  <TableHead>Маршрут</TableHead>
+                  <TableHead className="whitespace-nowrap">Состав</TableHead>
+                  <TableHead>Заказы · грузы</TableHead>
+                  <TableHead className="whitespace-nowrap">Пробег · документы</TableHead>
+                  <TableHead>Статус</TableHead>
+                  <TableHead className="w-[90px]" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {/* ——— заказы без рейса: строки-заказы, требуют работы ——— */}
+                {showOrders && freeOrders.map((o) => (
+                  <TableRow
+                    key={`order-${o.id}`}
+                    tabIndex={0}
+                    aria-label={`Открыть заказ ${o.number} в разделе «Заказы»`}
+                    title="Откроется рабочий раздел «Заказы» с поиском по этому номеру"
+                    className="cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none"
+                    onClick={() => onOpenOrder(o.number)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenOrder(o.number) } }}
+                  >
+                    <TableCell className="whitespace-nowrap font-mono text-xs text-slate-600">{fmtDate(o.loadDatePlan)}</TableCell>
+                    <TableCell>
+                      <Pill className="bg-sky-50 text-sky-700" title="Заказ ещё без рейса — состав не назначен">
+                        <Package className="h-3 w-3" aria-hidden />Заказ
+                      </Pill>
+                      <div className="mt-0.5 font-mono text-xs font-semibold text-slate-900">{o.number}</div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1.5 text-xs text-slate-700" title={o.loadPoint}>
+                        <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                        <span className="max-w-[170px] truncate">{o.loadPoint}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-xs text-slate-700" title={o.unloadPoint}>
+                        <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                        <span className="max-w-[170px] truncate">{o.unloadPoint}</span>
+                      </div>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-xs text-slate-400">— не назначен</TableCell>
+                    <TableCell className="max-w-[220px]">
+                      <div className="truncate text-sm text-slate-700" title={`${o.customer} · ${o.product}`}>{o.customer}</div>
+                      <div className="truncate text-xs text-slate-500" title={o.product}>{o.product}</div>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-slate-800">
+                      {o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽` : '—'}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <DotWord dot={ORDER_STATUS_META.new.dot}>{ORDER_STATUS_META.new.label}</DotWord>
+                    </TableCell>
+                    <TableCell onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          size="icon" variant="ghost"
+                          className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
                           onClick={() => onOpenOrder(o.number)}
-                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenOrder(o.number) } }}
+                          aria-label={`Открыть заказ ${o.number} в разделе «Заказы»`}
+                          title="Открыть в «Заказах»"
                         >
-                          <TableCell>
-                            <div className="font-mono text-xs font-semibold text-slate-900">{o.number}</div>
-                            <div className="truncate font-mono text-[10px] text-slate-400" title={o.externalId}>{o.externalId}</div>
-                          </TableCell>
-                          <TableCell className="text-slate-800">{o.customer}</TableCell>
-                          <TableCell className="max-w-[220px]">
-                            <div className="truncate text-sm text-slate-700" title={o.product}>{o.product}</div>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-1.5 text-xs text-slate-700" title={o.loadPoint}>
-                              <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-                              <span className="max-w-[170px] truncate">{o.loadPoint}</span>
-                            </div>
-                            <div className="flex items-center gap-1.5 text-xs text-slate-700" title={o.unloadPoint}>
-                              <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-                              <span className="max-w-[170px] truncate">{o.unloadPoint}</span>
-                            </div>
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap text-slate-700">{fmtDate(o.loadDatePlan)}</TableCell>
-                          <TableCell className="whitespace-nowrap text-slate-800">
-                            {o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽` : '—'}
-                          </TableCell>
-                          <TableCell>
-                            {link ? (
-                              <div className="space-y-0.5">
-                                <div className="text-sm font-medium text-slate-800">{link.trip.driver?.fullName}</div>
-                                <div className="font-mono text-xs text-slate-600">
-                                  {link.trip.vehicle?.plate}
-                                  {link.trip.trailer ? ` · ${link.trip.trailer.plate}` : ''}
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="text-xs text-slate-400">— не назначен</span>
-                            )}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap">
-                            <div className="flex flex-col items-start gap-0.5">
-                              <DotWord dot={meta.dot}>{meta.label}</DotWord>
-                              {d === 'planned' && link && link.trip.ackStatus === 'pending' && (
-                                <span className="inline-flex items-center gap-1 text-xs leading-tight text-slate-500">
-                                  <UserX className="h-3 w-3" aria-hidden />ожидает подтверждения
-                                </span>
-                              )}
-                              {d === 'in_trip' && link && (
-                                <span className="text-xs leading-tight text-slate-500">{STATUS_LABELS[link.leg.status] ?? link.leg.status}</span>
-                              )}
-                            </div>
-                          </TableCell>
-                          <TableCell onClick={(e) => e.stopPropagation()}>
-                            <div className="flex items-center justify-end gap-1">
-                              <Button
-                                size="icon" variant="ghost"
-                                className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
-                                onClick={() => onOpenOrder(o.number)}
-                                aria-label={`Открыть заказ ${o.number} в разделе «Заказы»`}
-                                title="Открыть в «Заказах»"
+                          <Inbox className="h-4 w-4" aria-hidden />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+
+                {/* ——— рейсы: заказы едут плечами внутри своего рейса ——— */}
+                {trips.map((t) => {
+                  const route = tripRoute(t)
+                  const km = t.legs.reduce((n, l) => n + (l.kmFact ?? l.kmPlan ?? 0), 0)
+                  const docsPending = t.legs.filter((l) => l.docsPending).length
+                  const docsLost = t.legs.filter((l) => l.docsLost).length
+                  const ack = ACK_META[t.ackStatus] ?? ACK_META.acknowledged
+                  return (
+                    <TableRow
+                      key={t.id}
+                      tabIndex={0}
+                      aria-label={`Открыть карточку рейса: ${t.driver?.fullName ?? 'состав не назначен'}`}
+                      className="cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none"
+                      onClick={() => setTripViewId(t.id)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTripViewId(t.id) } }}
+                    >
+                      <TableCell className="whitespace-nowrap font-mono text-xs text-slate-600">{fmtDate(t.createdAt)}</TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1.5">
+                          <Pill className="bg-slate-100 text-slate-700" title="Рейс собственного парка — клик открывает карточку">
+                            <Truck className="h-3 w-3" aria-hidden />Рейс
+                          </Pill>
+                          {route.legs > 1 && (
+                            <span className="text-[10px] text-slate-400" title="Число плеч рейса">{route.legs} плеча</span>
+                          )}
+                          {t.waitingReturn && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-violet-500" title="Ожидает возврата на базу" aria-hidden />}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1.5 text-xs text-slate-700" title={`${route.from} → ${route.to}`}>
+                          <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                          <span className="max-w-[150px] truncate">{route.from}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-xs text-slate-700" title={`${route.from} → ${route.to}`}>
+                          <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                          <span className="max-w-[150px] truncate">{route.to}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <div className="text-sm text-slate-800">{t.driver?.fullName ?? <span className="text-slate-400">—</span>}</div>
+                        <div className="font-mono text-xs text-slate-600" title={`${t.vehicle?.brand ?? ''} ${t.vehicle?.plate ?? ''}${t.trailer ? ` · прицеп ${t.trailer.plate}` : ''}`}>
+                          {t.vehicle?.plate ?? '—'}
+                          {t.trailer ? ` · ${t.trailer.plate}` : ''}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex max-w-[240px] flex-wrap gap-1">
+                          {[...t.legs].sort((a, b) => a.seq - b.seq).map((leg) => {
+                            const o = orderByLeg(leg)
+                            return o ? (
+                              <button
+                                key={leg.id}
+                                type="button"
+                                className="rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-medium text-sky-800 transition-colors hover:bg-sky-100 focus-visible:outline-2 focus-visible:outline-sky-400"
+                                title={`${o.customer} · ${o.product}${leg.status !== 'completed' && leg.status !== 'cancelled' ? ` · ${STATUS_LABELS[leg.status] ?? leg.status}` : ''} — откроется в «Заказах»`}
+                                onClick={(e) => { e.stopPropagation(); onOpenOrder(o.number) }}
                               >
-                                <Inbox className="h-4 w-4" aria-hidden />
-                              </Button>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      )
-                    })}
-                    {orders.length === 0 && (
-                      <TableRow className="hover:bg-transparent">
-                        <TableCell colSpan={9} className="py-10 text-center text-sm font-medium text-slate-600">
-                          Заказов по фильтру нет
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
-        </>
-      )}
+                                №&thinsp;{o.number}
+                              </button>
+                            ) : leg.cargoSource === 'ati' || leg.dealId ? (
+                              <Pill key={leg.id} className="bg-violet-100 text-violet-700" title="Плечо груза с биржи ATI.SU — сделка в разделе ATI.SU">ATI.SU</Pill>
+                            ) : null
+                          })}
+                          {t.legs.every((l) => !l.orderId && l.cargoSource !== 'ati' && !l.dealId) && (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <div className="tabular-nums text-slate-700">{km ? `${km.toLocaleString('ru-RU')} км` : '—'}</div>
+                        {docsPending + docsLost > 0 && (
+                          <div className="mt-0.5 flex items-center gap-1.5">
+                            {docsPending > 0 && (
+                              <Pill className="bg-amber-50 text-amber-700" title="Фото документов ожидается от водителя">
+                                <Camera className="h-3 w-3" />{docsPending}
+                              </Pill>
+                            )}
+                            {docsLost > 0 && (
+                              <Pill className="bg-red-50 text-red-700" title="Документы утрачены — нужен разбор">
+                                <CameraOff className="h-3 w-3" />{docsLost}
+                              </Pill>
+                            )}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <div className="flex flex-col items-start gap-0.5">
+                          <DotWord dot={TRIP_STATUS_META[t.status] ?? 'bg-slate-400'} tone={t.status === 'cancelled' ? 'danger' : undefined}>
+                            {TRIP_STATUS_LABELS[t.status] ?? t.status}
+                          </DotWord>
+                          {t.status === 'active' && t.ackStatus === 'pending' && (
+                            <span className="inline-flex items-center gap-1 text-xs leading-tight text-slate-500">
+                              <UserX className="h-3 w-3" aria-hidden />{ACK_LABELS[t.ackStatus]}
+                            </span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            size="icon" variant="ghost"
+                            className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                            onClick={() => setTripViewId(t.id)}
+                            aria-label={`Карточка рейса: ${t.driver?.fullName ?? t.vehicle?.plate ?? ''}`}
+                            title="Карточка рейса"
+                          >
+                            <Eye className="h-4 w-4" aria-hidden />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+
+                {showOrders && freeOrders.length === 0 && trips.length === 0 && (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={8} className="py-10 text-center text-sm font-medium text-slate-600">
+                      Рейсов и заказов по фильтру нет
+                    </TableCell>
+                  </TableRow>
+                )}
+                {!showOrders && trips.length === 0 && (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={8} className="py-10 text-center text-sm font-medium text-slate-600">
+                      Рейсов по фильтру нет
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   )
+}
+
+/** Поисковое «сено» строки заказа: номера, контрагенты, маршрут, состав */
+function orderHay(o: Order, link?: { trip: Trip }): string {
+  return [
+    o.number, o.externalId, o.customer, o.product, o.loadPoint, o.unloadPoint,
+    link?.trip.driver?.fullName, link?.trip.vehicle?.plate,
+  ].filter(Boolean).join(' ').toLowerCase()
 }

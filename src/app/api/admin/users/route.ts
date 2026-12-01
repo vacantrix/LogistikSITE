@@ -138,7 +138,7 @@ export async function POST(req: NextRequest) {
 
 /**
  * PUT /api/admin/users — отредактировать существующий профиль (только администрация).
- * { id, name?, role?, carrierId?, password?, profile? }
+ * { id, name?, role?, carrierId?, templateId?, password?, profile? }
  */
 export async function PUT(req: NextRequest) {
   const auth = await guard()
@@ -166,6 +166,20 @@ export async function PUT(req: NextRequest) {
       // новая роль — новый контур: должность по умолчанию контура, прежние исключения снимаются
       patch.role = role
       patch.templateId = await defaultTemplateId(role as Contour)
+    }
+  }
+
+  // должность: смена прямо в карточке профиля — контур должен совпадать с ролью
+  // (при смене роли должность обязана принадлежать новому контуру или сбросится на основную)
+  if (body?.templateId !== undefined) {
+    const tId = typeof body.templateId === 'string' && body.templateId ? body.templateId : null
+    if (tId) {
+      const effectiveRole = String(patch.role ?? existing.role)
+      const tpl = await db.accessTemplate.findUnique({ where: { id: tId } })
+      if (!tpl || tpl.contour !== effectiveRole) {
+        return NextResponse.json({ error: 'Выберите должность того же контура, что и роль' }, { status: 400 })
+      }
+      patch.templateId = tId
     }
   }
 

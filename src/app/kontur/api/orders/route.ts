@@ -6,8 +6,10 @@ import { denyUnless } from '@/lib/kontur/access'
 
 export const dynamic = 'force-dynamic'
 
-// Заказы: загрузка из Excel или ручной ввод; перевод new -> ready_to_plan (P1)
-// и планирование — назначение состава ИЗ СОБСТВЕННОГО ПАРКА АЭМЗ.
+// Заказы: загрузка из Excel, из АЭМЗ потока и ATI.SU, или ручной ввод;
+// планирование — назначение состава ИЗ СОБСТВЕННОГО ПАРКА АЭМЗ.
+// Статусы «Новый» и «К планированию» объединены: состав назначается прямо
+// из «Нового» (ready_to_plan в старых строках читается как «Новый»).
 export async function POST(req: Request) {
   const body = await req.json()
   const user = await getSessionUser()
@@ -17,26 +19,6 @@ export async function POST(req: Request) {
   const action = String(body.action ?? '')
   const denied = await denyUnless(user, action === 'plan' || action === 'append' ? 'own:assign' : 'own:process')
   if (denied) return denied
-  if (body.action === 'ready') {
-    // в план ставится только НОВЫЙ заказ: «разпланировать» заказ с активным
-    // рейсом или вернуть выполненный в «к планированию» нельзя (раньше статус
-    // ставился вслепую и ломал уже спланированные рейсы)
-    const order = await db.order.findUnique({ where: { id: body.orderId } })
-    if (!order) {
-      return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заказ не найден' } }, { status: 404 })
-    }
-    if (order.status !== 'new') {
-      return NextResponse.json(
-        { error: { code: 'STATE', message: 'В план ставится только новый заказ — этот уже в работе' } },
-        { status: 409 },
-      )
-    }
-    const o = await db.order.update({
-      where: { id: order.id },
-      data: { status: 'ready_to_plan' },
-    })
-    return NextResponse.json({ ok: true, order: o })
-  }
   if (body.action === 'create-manual') {
     const o = await db.order.create({
       data: {
@@ -61,8 +43,11 @@ export async function POST(req: Request) {
     if (!order) {
       return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заказ не найден' } }, { status: 404 })
     }
-    if (order.status !== 'ready_to_plan') {
-      return NextResponse.json({ error: { code: 'STATE', message: 'Заказ не в статусе «к планированию»' } }, { status: 409 })
+    if (order.status !== 'new' && order.status !== 'ready_to_plan') {
+      return NextResponse.json(
+        { error: { code: 'STATE', message: 'Состав назначается только новому заказу — этот уже в работе' } },
+        { status: 409 },
+      )
     }
     if (!body.vehicleId || !body.driverId) {
       return NextResponse.json({ error: { code: 'VALIDATION', message: 'Выберите ТС и водителя из собственного парка' } }, { status: 400 })
@@ -144,8 +129,11 @@ export async function POST(req: Request) {
     if (!order) {
       return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заказ не найден' } }, { status: 404 })
     }
-    if (order.status !== 'ready_to_plan') {
-      return NextResponse.json({ error: { code: 'STATE', message: 'Заказ не в статусе «к планированию»' } }, { status: 409 })
+    if (order.status !== 'new' && order.status !== 'ready_to_plan') {
+      return NextResponse.json(
+        { error: { code: 'STATE', message: 'К рейсу добавляется только новый заказ — этот уже в работе' } },
+        { status: 409 },
+      )
     }
     const trip = await db.trip.findUnique({ where: { id: body.tripId } })
     if (!trip || trip.status !== 'active') {
