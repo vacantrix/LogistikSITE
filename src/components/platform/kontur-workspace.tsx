@@ -291,7 +291,17 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
     if (orderId) openOrderRow(orderId)
     else openTripAnywhere(trip.id)
   }
+  // Гиперссылка на заказ (№ в едином реестре, «К заказу» и элементы диаграммы
+  // в планировании): подсветка — не привилегия чипов «Требует внимания», любой
+  // переход по ссылке ведёт прямо к строке в «Заказах» (подсветка + прокрутка,
+  // гаснет сама). Номер не разрешился в заказ (внешний номер 1С или данные ещё
+  // не загружены) — прежний путь: раздел «Заказы» с поиском по номеру.
   function findOrder(number: string) {
+    const o = state?.orders.find((row) => row.number === number)
+    if (o) {
+      openOrderRow(o.id)
+      return
+    }
     setQuery(number)
     onNavigate('own-requests')
   }
@@ -319,7 +329,10 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
   const title = TITLES[tab] ?? 'Собственный транспорт'
 
   return (
-    <div className="space-y-4">
+    // ключ перезапускает мягкое появление при смене раздела контура — в отличие
+    // от корня платформы (page.tsx, key «own») здесь это НЕ перемонтирует сам
+    // workspace: цели подсветки (focusOrder и др.) переживают переход
+    <div key={tab} className="space-y-4 animate-in fade-in slide-in-from-bottom-2 fill-mode-both duration-300 ease-out">
       {/* шапка — общий SectionHeader платформы: надзаголовок контура тем же
           словарём, что и привлечённый транспорт (синий) и ИИ (янтарный) */}
       <SectionHeader eyebrow="Собственный транспорт" tone="emerald" title={title} desc={TITLES_DESC[tab]}>
