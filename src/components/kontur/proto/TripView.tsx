@@ -306,11 +306,12 @@ export function TripView({
 
       {/* Диалог корректировки */}
       <Dialog open={correctionOpen} onOpenChange={setCorrectionOpen}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>Корректировка статуса плеча</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4">
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-md space-y-4">
             <div className="space-y-2">
               <Label>Плечо</Label>
               <Select value={targetLegId} onValueChange={setTargetLegId}>
@@ -341,7 +342,8 @@ export function TripView({
               События водителя, созданные до корректировки, не изменят статус. Отменить можно только новой корректировкой.
             </div>
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => setCorrectionOpen(false)}>Отмена</Button>
             <Button onClick={applyCorrection} disabled={busy}>Применить корректировку</Button>
           </DialogFooter>
@@ -350,11 +352,12 @@ export function TripView({
 
       {/* Диалог замены состава */}
       <Dialog open={compositionOpen} onOpenChange={setCompositionOpen}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>Замена состава</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4">
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-md space-y-4">
             <div className="space-y-2">
               <Label>Новый водитель</Label>
               <Select value={compDriver} onValueChange={setCompDriver}>
@@ -398,7 +401,8 @@ export function TripView({
               файлы принимаются, события уйдут в разбор логистом.
             </div>
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => setCompositionOpen(false)}>Отмена</Button>
             <Button onClick={applyComposition} disabled={busy}>Заменить состав</Button>
           </DialogFooter>

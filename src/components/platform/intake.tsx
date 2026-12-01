@@ -512,8 +512,8 @@ function CreateIntakeDialog({ open, onOpenChange, busy, onDone }: {
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
-        <DialogHeader>
+      <DialogContent fullscreen>
+        <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
           <DialogTitle className="flex items-center gap-2 text-base font-bold">
             <Plus className="h-4 w-4 text-blue-600" aria-hidden />
             Заявка в «АЭМЗ поток»
@@ -523,7 +523,11 @@ function CreateIntakeDialog({ open, onOpenChange, busy, onDone }: {
             из 1С по кнопке «Передать заявку на АЭМЗ поток».
           </DialogDescription>
         </DialogHeader>
+        <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-xl">
         <CreateIntakeFields busy={busy} onClose={() => onOpenChange(false)} onDone={onDone} />
+          </div>
+        </div>
       </DialogContent>
     </Dialog>
   )
@@ -646,7 +650,7 @@ function RouteAttractedDialog({ target, onOpenChange, busy, onConfirm }: {
 }) {
   return (
     <Dialog open={!!target} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent fullscreen>
         {target && <AttractedFields target={target} busy={busy} onOpenChange={onOpenChange} onConfirm={onConfirm} />}
       </DialogContent>
     </Dialog>
@@ -704,7 +708,7 @@ function AttractedFields({ target, busy, onOpenChange, onConfirm }: {
 
   return (
     <>
-        <DialogHeader>
+        <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
           <DialogTitle className="flex flex-wrap items-center gap-2 text-base font-bold">
             <FilePen className="h-4 w-4 text-blue-600" aria-hidden />
             В привлечённый транспорт
@@ -716,6 +720,8 @@ function AttractedFields({ target, busy, onOpenChange, onConfirm }: {
           </DialogDescription>
         </DialogHeader>
 
+        <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+        <div className="w-full max-w-xl">
         <div className="grid gap-3">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
@@ -758,8 +764,10 @@ function AttractedFields({ target, busy, onOpenChange, onConfirm }: {
             <Textarea id="att-comment" value={comment} onChange={(e) => setComment(e.target.value)} rows={2} />
           </div>
         </div>
+        </div>
+        </div>
 
-        <DialogFooter>
+        <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
           <Button variant="outline" onClick={() => onOpenChange(false)}>Отмена</Button>
           <Button onClick={submit} disabled={busy}>
             {busy && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
@@ -791,8 +799,8 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
 
   return (
     <Dialog open={!!target} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
+      <DialogContent fullscreen>
+        <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
           <DialogTitle className="flex flex-wrap items-center gap-2 text-base font-bold">
             <Truck className="h-4 w-4 text-emerald-600" aria-hidden />
             В собственный транспорт
@@ -804,6 +812,8 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
           </DialogDescription>
         </DialogHeader>
 
+        <div className="flex-1 overflow-y-auto p-5">
+        <div className="mx-auto max-w-2xl">
         {!hasOwnAccess ? (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
             Нет доступа к разделам собственного транспорта — распределить заявку в собственный парк
@@ -896,6 +906,8 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
             </div>
           </div>
         )}
+        </div>
+        </div>
       </DialogContent>
     </Dialog>
   )

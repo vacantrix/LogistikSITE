@@ -304,10 +304,10 @@ export default function EdoTab({ role, liveTick }: TabProps) {
 
       {/* предосмотр скана документа */}
       <Dialog open={!!previewDoc} onOpenChange={(o) => { if (!o) setPreviewDoc(null) }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogContent fullscreen>
           {previewDoc && (
             <>
-              <DialogHeader>
+              <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                 <DialogTitle className="flex flex-wrap items-center gap-2">
                   {previewDoc.doc.title}
                   <span className="text-slate-900">№{previewDoc.doc.number}</span>
@@ -316,7 +316,8 @@ export default function EdoTab({ role, liveTick }: TabProps) {
                   Рейс №{previewDoc.pack.request.number} · {previewDoc.doc.partyRole}
                 </DialogDescription>
               </DialogHeader>
-              <div className="space-y-3">
+              <div className="flex-1 overflow-y-auto p-5">
+              <div className="mx-auto max-w-2xl space-y-3">
                 <img
                   src={edoScanSvg(previewDoc.doc.payload, previewDoc.doc)}
                   alt={`${previewDoc.doc.title} №${previewDoc.doc.number}`}
@@ -328,6 +329,7 @@ export default function EdoTab({ role, liveTick }: TabProps) {
                   {previewDoc.doc.aemzSigner && <span>АЭМЗ: {previewDoc.doc.aemzSigner}{previewDoc.doc.aemzSignedAt ? ` · ${fmtDateTime(previewDoc.doc.aemzSignedAt)}` : ''}</span>}
                   {previewDoc.doc.partySigner && <span>{previewDoc.doc.partyRole}: {previewDoc.doc.partySigner}{previewDoc.doc.partySignedAt ? ` · ${fmtDateTime(previewDoc.doc.partySignedAt)}` : ''}</span>}
                 </div>
+              </div>
               </div>
             </>
           )}

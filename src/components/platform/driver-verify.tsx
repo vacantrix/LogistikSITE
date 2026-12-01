@@ -421,8 +421,8 @@ export function DriverVerifyPanel({ navFilters, onNavigate, liveTick }: {
 
       {/* диалог: фото паспорта на каждого отмеченного → нейропроверка */}
       <Dialog open={open} onOpenChange={(v) => { if (!busy) setOpen(v) }}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle className="flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-emerald-600" aria-hidden />
               {results ? 'Итог нейропроверки' : 'Нейропроверка паспортов'}
@@ -434,12 +434,14 @@ export function DriverVerifyPanel({ navFilters, onNavigate, liveTick }: {
             </DialogDescription>
           </DialogHeader>
 
+          <div className="flex-1 overflow-y-auto p-5">
+          <div className={`mx-auto max-w-2xl ${THIN_SCROLL}`}>
           {results ? (
-            <div className={`max-h-[60vh] space-y-3 overflow-y-auto pr-1 ${THIN_SCROLL}`}>
+            <div className="space-y-3">
               {results.map((r) => <ResultCard key={r.driverId} r={r} />)}
             </div>
           ) : (
-            <div className={`max-h-[55vh] space-y-2 overflow-y-auto pr-1 ${THIN_SCROLL}`}>
+            <div className="space-y-2">
               {selectedDrivers.map((d) => {
                 const photo = photos[d.id]
                 return (
@@ -491,8 +493,10 @@ export function DriverVerifyPanel({ navFilters, onNavigate, liveTick }: {
               )}
             </div>
           )}
+          </div>
+          </div>
 
-          <DialogFooter className="items-center gap-2 sm:justify-between">
+          <DialogFooter className="flex-none items-center gap-2 border-t border-slate-200 bg-slate-50 p-4 sm:justify-between">
             {results ? (
               <>
                 <span className="text-xs text-slate-500">
@@ -530,13 +534,15 @@ export function DriverVerifyPanel({ navFilters, onNavigate, liveTick }: {
 
       {/* окно журнала: последняя проверка водителя */}
       <Dialog open={logCheck !== null} onOpenChange={(v) => { if (!v) setLogCheck(null) }}>
-        <DialogContent className="max-w-xl">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle className="text-base">Проверка: {logCheck?.fullName}</DialogTitle>
             <DialogDescription>
               {logCheck?.lastCheck ? checkSummary(logCheck.lastCheck) : ''}
             </DialogDescription>
           </DialogHeader>
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-xl space-y-3">
           {logCheck?.lastCheck && (
             <div className="space-y-3">
               <StatusDot dot={logCheck.lastCheck.status === 'PASSED' ? 'bg-emerald-500' : 'bg-red-500'} tone={logCheck.lastCheck.status === 'PASSED' ? undefined : 'danger'}>
@@ -555,6 +561,8 @@ export function DriverVerifyPanel({ navFilters, onNavigate, liveTick }: {
               )}
             </div>
           )}
+          </div>
+          </div>
         </DialogContent>
       </Dialog>
     </section>

@@ -7,10 +7,10 @@
  *  — сразу после создания профиля кнопкой «Доступы и права»;
  *  — при нажатии «Редактировать» в списке пользователей, когда нужно изменить права.
  *
- * Устройство: слева — большое колесо спецификаций (привлечённый транспорт,
- * собственный, функции). Клик по сектору оставляет справа только права этой
- * спецификации; переключатель у права выдает или снимает его. Права держит
- * должность; снятие/выдача сверх должности — личное исключение с причиной
+ * Устройство: слева — большое колесо спецификаций (АЭМЗ поток, привлечённый
+ * транспорт, собственный, функции). Клик по сектору оставляет справа только
+ * права этой спецификации; переключатель у права выдает или снимает его. Права
+ * держит должность; снятие/выдача сверх должности — личное исключение с причиной
  * «колесом доступа» (видно в журнале изменений). Окно подтверждения показывает
  * «было → стало», сервер повторяет все проверки.
  */
@@ -144,8 +144,8 @@ export function AccessWheelDialog({ user, templates, onEditCard, onClose, onSave
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !saving) onClose() }}>
-      <DialogContent className="flex max-h-[92vh] flex-col gap-0 overflow-y-auto p-0 sm:max-w-5xl">
-        <DialogHeader className="border-b border-slate-200 p-5 pb-4">
+      <DialogContent fullscreen className="flex max-h-none flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
           <DialogTitle className="flex items-center gap-2 text-base">
             <ShieldCheck className="h-4 w-4 text-violet-600" aria-hidden />
             Доступы и права · {user.fullName}
@@ -156,9 +156,9 @@ export function AccessWheelDialog({ user, templates, onEditCard, onClose, onSave
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid flex-1 gap-0 lg:grid-cols-[minmax(340px,440px)_1fr]">
+        <div className="grid min-h-0 flex-1 gap-0 overflow-hidden lg:grid-cols-[minmax(340px,440px)_1fr]">
           {/* ——— левая колонна: колесо спецификаций ——— */}
-          <div className="border-b border-slate-200 p-5 lg:border-b-0 lg:border-r">
+          <div className="overflow-y-auto border-b border-slate-200 p-5 lg:border-b-0 lg:border-r">
             <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
               Колесо прав · спецификации
             </div>
@@ -289,7 +289,7 @@ export function AccessWheelDialog({ user, templates, onEditCard, onClose, onSave
           </div>
         </div>
 
-        <DialogFooter className="flex-row flex-wrap items-center gap-2 border-t border-slate-200 bg-slate-50 p-4">
+        <DialogFooter className="flex-row flex-wrap items-center gap-2 flex-none border-t border-slate-200 bg-slate-50 p-4">
           <span className="mr-auto text-sm text-slate-600">{changes.length ? `Изменений: ${changes.length}` : 'Изменений нет'}</span>
           <Button
             variant="ghost"

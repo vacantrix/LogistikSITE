@@ -226,8 +226,8 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
+      <DialogContent fullscreen>
+        <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
           <DialogTitle className="flex items-center gap-2">
             {!request ? 'Новая заявка' : isDraft ? `Черновик ${request.number}` : `Редактирование заявки ${request.number}`}
             <InfoTip label="Как сохраняется заявка">{formHint}</InfoTip>
@@ -235,7 +235,8 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
           <DialogDescription className="sr-only">{formHint}</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-5">
+        <div className="flex-1 overflow-y-auto p-5">
+        <div className="mx-auto max-w-2xl space-y-5">
           <section aria-label="Груз и маршрут" className="space-y-3">
             {sectionTitle(1, 'Груз и маршрут')}
             <div className="space-y-1.5">
@@ -382,8 +383,9 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
             )}
           </section>
         </div>
+        </div>
 
-        <DialogFooter className="gap-2 sm:gap-2">
+        <DialogFooter className="flex-none gap-2 border-t border-slate-200 bg-slate-50 p-4 sm:gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>Отмена</Button>
           {editing ? (
             <Button onClick={() => void submit('updated')} disabled={!canSave || saving !== null}>

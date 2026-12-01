@@ -183,8 +183,8 @@ export function IoButtons({ dataset, label, importable = false, params, onDone, 
       </div>
 
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setFile(null); setReport(null) } }}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>Загрузка из файла</DialogTitle>
             <DialogDescription>
               Заполненный шаблон раздела (xlsx или csv): строки создадутся, существующие записи — обновятся.
@@ -192,6 +192,8 @@ export function IoButtons({ dataset, label, importable = false, params, onDone, 
             </DialogDescription>
           </DialogHeader>
 
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-lg">
           {!report ? (
             <div className="space-y-3">
               <input
@@ -250,7 +252,10 @@ export function IoButtons({ dataset, label, importable = false, params, onDone, 
             </div>
           )}
 
-          <DialogFooter className="gap-2">
+          </div>
+          </div>
+
+          <DialogFooter className="flex-none gap-2 border-t border-slate-200 bg-slate-50 p-4">
             {!report && (
               <>
                 <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>Отмена</Button>

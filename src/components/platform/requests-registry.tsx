@@ -550,10 +550,10 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
 
       {/* Карточка заявки */}
       <Dialog open={!!detail} onOpenChange={(o) => { if (!o) setDetailId(null) }}>
-        <DialogContent className={`max-h-[88vh] overflow-y-auto sm:max-w-3xl ${THIN_SCROLL}`}>
+        <DialogContent fullscreen>
           {detail && (
             <>
-              <DialogHeader>
+              <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                 <DialogTitle className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   Заявка <span className="font-bold text-slate-900">№{detail.number}</span>
                   {/* статус-пузырь один — группа; точный статус — рядом словом (Task 67),
@@ -574,6 +574,8 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
                 </DialogDescription>
               </DialogHeader>
 
+              <div className={`flex-1 overflow-y-auto p-5 ${THIN_SCROLL}`}>
+              <div className="mx-auto max-w-3xl space-y-4">
               {/* Маршрут (Task 110-c): полные адреса точек, расстояние, построение маршрута */}
               <RoutePanel from={detail.fromPoint} to={detail.toPoint} number={detail.number} />
 
@@ -674,6 +676,8 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
                   </div>
                 </section>
               )}
+              </div>
+              </div>
             </>
           )}
         </DialogContent>
@@ -681,8 +685,8 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
 
       {/* Карантин заявки: причина обязательна, статус сохраняется для возврата */}
       <Dialog open={!!quarantineTarget} onOpenChange={(o) => { if (!o) { setQuarantineId(null); setQuarantineReason('') } }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle className="flex items-center gap-2">
               <ShieldAlert className="h-5 w-5 text-orange-600" aria-hidden />
               Поместить заявку в карантин
@@ -694,7 +698,8 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
               )}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-md space-y-2">
             <label htmlFor="quarantine-reason" className="text-sm font-medium text-slate-700">
               Причина карантина <span className="text-red-600">*</span>
             </label>
@@ -711,7 +716,8 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
               Причина сохраняется в журнале контура и в карточке заявки. {quarantineReason.length}/500
             </p>
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => { setQuarantineId(null); setQuarantineReason('') }}>Отмена</Button>
             <Button
               className="bg-orange-600 text-white hover:bg-orange-700 focus-visible:ring-orange-600"

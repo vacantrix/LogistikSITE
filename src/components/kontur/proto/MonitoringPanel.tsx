@@ -680,8 +680,8 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
 
       {/* 6а. Диалог: симулятор приложения водителя (тестовый контур) */}
       <Dialog open={simOpen} onOpenChange={setSimOpen}>
-        <DialogContent className="max-h-[88vh] max-w-2xl overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle className="flex items-center gap-2">
               <Smartphone className="h-4 w-4 text-slate-500" />
               Симулятор приложения водителя
@@ -692,7 +692,8 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4">
+          <div className="flex-1 overflow-y-auto p-5">
+          <div className="mx-auto max-w-2xl space-y-4">
             <div className="space-y-1">
               <Label>Водитель</Label>
               <Select value={simDriverId} onValueChange={setSimDriverId}>
@@ -802,13 +803,14 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
               </Button>
             </div>
           </div>
+          </div>
         </DialogContent>
       </Dialog>
 
       {/* 6б. Диалог: контракт телеметрии для будущего приложения */}
       <Dialog open={contractOpen} onOpenChange={setContractOpen}>
-        <DialogContent className="max-h-[88vh] max-w-2xl overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>Контракт синхронизации с приложением водителя</DialogTitle>
             <DialogDescription>
               Когда приложение будет готово, оно шлёт те же пакеты, что и симулятор
@@ -816,7 +818,8 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
               (раз в 30–60 с при движении), статус — по событию.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
+          <div className="flex-1 overflow-y-auto p-5">
+          <div className="mx-auto max-w-2xl space-y-3">
             <div className="text-xs leading-relaxed text-slate-600">
               Сервер сам выводит системные статусы: <b>нет связи</b> (&gt; {CONSTANTS.ONLINE_STALE_MIN} мин без
               телеметрии), <b>скоро завершит рейс</b> (&lt; {CONSTANTS.NEAR_UNLOAD_KM} км до выгрузки),
@@ -826,6 +829,7 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
               средняя скорость {data.meta.etaAvgKmh} км/ч + обязательные отдыхы (правило {CONSTANTS.ETA_BREAK_DRIVE_H} ч / {CONSTANTS.ETA_BREAK_MIN} мин).
             </div>
             <pre className="overflow-auto rounded-md bg-slate-900 p-3 text-[11px] leading-snug text-slate-100">{CONTRACT_SNIPPET}</pre>
+          </div>
           </div>
         </DialogContent>
       </Dialog>

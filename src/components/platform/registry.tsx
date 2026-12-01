@@ -533,10 +533,10 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
 
       {/* карточка рейса */}
       <Dialog open={!!detail} onOpenChange={(o) => { if (!o) setDetailId(null) }}>
-        <DialogContent className={`max-h-[85vh] overflow-y-auto sm:max-w-3xl ${THIN_SCROLL}`}>
+        <DialogContent fullscreen>
           {detail && (
             <>
-              <DialogHeader>
+              <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                 <DialogTitle className="flex flex-wrap items-center gap-2">
                   Рейс <span className="text-slate-900">№{detail.number}</span>
                   <StatusDot dot={TRIP_GROUP_META[tripGroupOf(detail.status)].dot} className="font-normal">
@@ -551,7 +551,8 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="space-y-4">
+              <div className={`flex-1 overflow-y-auto p-5 ${THIN_SCROLL}`}>
+              <div className="mx-auto max-w-3xl space-y-4">
                 <Pipeline status={detail.status} passPackage={detail.passPackage} etrnStatus={detail.etrnStatus} />
 
                 {/* Маршрут (Task 110-c): полные адреса точек, расстояние, построение маршрута */}
@@ -682,6 +683,7 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
                     </Button>
                   </div>
                 )}
+              </div>
               </div>
             </>
           )}
