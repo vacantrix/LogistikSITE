@@ -2,18 +2,31 @@
 
 /**
  * Карта зон заказов (Leaflet + OpenStreetMap) — вид «Карта заказов» контура
- * собственного транспорта.
+ * собственного транспорта и рабочее место «АЭМЗ поток».
  *
  * На карте — ТОЧКИ погрузок (маршруты пока не строим): база АЭМЗ в Абинске,
  * текущие заказы парка и заявки АЭМЗ потока (из 1С), и, по кнопке, слой
  * «старые заказы» — временный перенос истории погрузок из выгрузки 1С.
- * Маркеры красятся зонами (федеральные округа) — так видно, куда и что
- * катается парк. Модуль подключается через next/dynamic с ssr:false —
- * Leaflet работает только в браузере; тайлы идут через прокси
- * /api/map-tile (см. delivery-map.tsx).
+ * Модуль подключается через next/dynamic с ssr:false — Leaflet работает только
+ * в браузере; тайлы идут через прокси /api/map-tile (см. delivery-map.tsx).
+ *
+ * Скорость и обзор:
+ *  — тайлы не перезапрашиваются при щелчке зума (updateWhenZooming: false),
+ *    держится запас уже показанных тайлов (keepBuffer), мир не клонируется в
+ *    стороны (noWrap) — лишних запросов нет;
+ *  — вид подгоняется по маркерам только при первой отрисовке (fitOnce):
+ *    фильтры и выбор заявки не сбрасывают панораму пользователя — карта не
+ *    «дёргается» и не перезагружает тайлы;
+ *  — затемнение слоя «прошлых заказов» идёт CSS-переменной на контейнере:
+ *    ползунок яркости не перестраивает маркеры вообще.
+ *
+ * Рамка карты (maxBounds + minZoom): «за пределы РФ мы не катаемся» —
+ * «АЭМЗ поток» ограничивает обзор рабочим поясом перевозок (Кубань и Кавказ —
+ * юг, Москва и Петербург — север, Урал — восток).
  */
 
 import { useEffect, useRef } from 'react'
+import type { CSSProperties } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { MapCredit } from '@/components/platform/delivery-map'
@@ -34,6 +47,10 @@ export interface ZoneMarker {
   dx?: number
   /** мигающий маркер (точки выбранной заявки): кружок пульсирует */
   blink?: boolean
+  /** маркер слоя «прошлых заказов»: яркость регулируется ползунком —
+   * прозрачность берётся из CSS-переменной контейнера (dim-проп вида),
+   * сам маркер не перестраивается */
+  dim?: boolean
   /** заголовок карточки маркера */
   title: string
   /** подпись под заголовком («Юг · 4 погрузки») */
@@ -42,6 +59,20 @@ export interface ZoneMarker {
   rows?: string[]
   /** строка-подводка в конце карточки (примечание) */
   note?: string
+}
+
+/** Публичные пропсы вида карты */
+export interface ZoneMapViewProps {
+  markers: ZoneMarker[]
+  /** яркость dim-маркеров (0.15–1): CSS-переменная контейнера, маркеры не перестраиваются */
+  dim?: number
+  /** рамка карты [[юг, запад], [север, восток]] — жёсткий предел панорамирования (РФ) */
+  maxBounds?: [[number, number], [number, number]]
+  /** минимальный зум: вместе с рамкой не даёт уйти «в целый мир» */
+  minZoom?: number
+  /** подгонять вид по маркерам только при первой отрисовке — панорама
+   * пользователя не сбрасывается фильтрами и выбором заявки */
+  fitOnce?: boolean
 }
 
 /** Экранирование HTML в подписях маркеров */
@@ -71,20 +102,43 @@ function popupHtml(m: ZoneMarker): string {
   )
 }
 
-export default function ZoneMapView({ markers }: { markers: ZoneMarker[] }) {
+export default function ZoneMapView({ markers, dim = 1, maxBounds, minZoom, fitOnce = false }: ZoneMapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
   const layerRef = useRef<L.LayerGroup | null>(null)
+  // вид уже подгонялся по маркерам: при fitOnce панораму пользователя не трогаем
+  const fittedRef = useRef(false)
+  // опции инициализации фиксируются при монтировании (эффект с [] читает их
+  // один раз): рамка и минимальный зум в «АЭМЗ потоке» — константы модуля
+  const initRef = useRef({ maxBounds, minZoom })
 
-  // стабильная подпись набора маркеров: без изменений маркеры не перерисовываются
-  const signature = markers.map((m) => `${m.id}:${m.count}:${m.dx ?? 0}:${m.blink ? 1 : 0}:${m.color}`).join('|')
+  // стабильная подпись набора маркеров: без изменений маркеры не перерисовываются.
+  // dim-проп намеренно НЕ входит в подпись — яркость меняется CSS-переменной
+  const signature = markers
+    .map((m) => `${m.id}:${m.count}:${m.dx ?? 0}:${m.blink ? 1 : 0}:${m.dim ? 1 : 0}:${m.color}`)
+    .join('|')
 
   // инициализация карты — один раз на монтирование (как в delivery-map)
   useEffect(() => {
     const el = containerRef.current
     if (!el || mapRef.current) return
-    const map = L.map(el, { center: [47.5, 41.0], zoom: 5, attributionControl: false })
-    L.tileLayer('/api/map-tile/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(map)
+    const { maxBounds: bounds, minZoom: zMin } = initRef.current
+    const map = L.map(el, {
+      center: [47.5, 41.0],
+      zoom: 5,
+      attributionControl: false,
+      // «за пределы РФ не катаемся»: панорамирование упирается в рамку
+      ...(bounds ? { maxBounds: L.latLngBounds(bounds[0], bounds[1]), maxBoundsViscosity: 1.0 } : {}),
+      ...(zMin != null ? { minZoom: zMin } : {}),
+    })
+    // ускорение: при зуме тайлы не перезапрашиваются, вокруг держится запас,
+    // мир не клонируется по горизонтали
+    L.tileLayer('/api/map-tile/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      updateWhenZooming: false,
+      keepBuffer: 4,
+      noWrap: true,
+    }).addTo(map)
     new MapCredit({ position: 'bottomright' }).addTo(map)
     layerRef.current = L.layerGroup().addTo(map)
     mapRef.current = map
@@ -98,7 +152,7 @@ export default function ZoneMapView({ markers }: { markers: ZoneMarker[] }) {
     }
   }, [])
 
-  // маркеры точек — перестраиваются при смене состава слоёв (кнопка «старые заказы»)
+  // маркеры точек — перестраиваются при смене состава слоёв (signature)
   useEffect(() => {
     const map = mapRef.current
     const layer = layerRef.current
@@ -113,7 +167,10 @@ export default function ZoneMapView({ markers }: { markers: ZoneMarker[] }) {
         `display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;` +
         `border-radius:9999px;background:${m.color};color:#fff;font-size:${fontSize};` +
         `font-weight:700;line-height:1;border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45)` +
-        (m.dx ? `;transform:translateX(${m.dx}px)` : '')
+        (m.dx ? `;transform:translateX(${m.dx}px)` : '') +
+        // слой «прошлых заказов» затемняется ползунком яркости (CSS-переменная
+        // контейнера) — маркеры при этом не перестраиваются
+        (m.dim && !m.blink ? ';opacity:var(--zone-pin-dim,1)' : '')
       // мигающая точка заявки: кружок + расходящееся кольцо того же цвета роли
       const html = m.blink
         ? `<div style="position:relative;display:flex;align-items:center;justify-content:center;` +
@@ -131,12 +188,17 @@ export default function ZoneMapView({ markers }: { markers: ZoneMarker[] }) {
         iconAnchor: [box / 2, box / 2],
         popupAnchor: [0, -box / 2 - 2],
       })
-      const marker = L.marker([m.lat, m.lng], { icon, title: m.label }).addTo(layer)
+      const marker = L.marker([m.lat, m.lng], { icon, title: m.label, keyboard: false }).addTo(layer)
       marker.bindPopup(popupHtml(m), { maxWidth: 320 })
       bounds.extend([m.lat, m.lng])
     }
-    if (bounds.isValid()) map.fitBounds(bounds.pad(0.25), { maxZoom: 8 })
-    // маркеры читаются по signature — сами координаты стабильны
+    // вид подгоняется по маркерам только пока его ни разу не подгоняли
+    // (fitOnce): переключение фильтров и выбор заявки не сбрасывают панораму —
+    // карта не дёргается и не грузит тайлы заново
+    if (bounds.isValid() && (!fitOnce || !fittedRef.current)) {
+      map.fitBounds(bounds.pad(0.25), { maxZoom: 8 })
+      fittedRef.current = true
+    }
   }, [signature])
 
   return (
@@ -145,6 +207,7 @@ export default function ZoneMapView({ markers }: { markers: ZoneMarker[] }) {
       className="h-full w-full"
       role="application"
       aria-label="Карта зон заказов"
+      style={{ '--zone-pin-dim': String(dim) } as CSSProperties}
     />
   )
 }

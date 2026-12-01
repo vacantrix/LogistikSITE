@@ -218,3 +218,24 @@
 .intake-pin-ring {
   animation: intake-pin-ring 1.15s ease-out infinite;
 }
+
+/* ——— «АЭМЗ поток»: карточки заявок «падают» в левую колонку ———
+   Заявки приезжают в колонку сверху — опускаются с лёгким подскоком и
+   каскадом (задержка по номеру): глаз логиста сразу ловит движение,
+   новая заявка не теряется среди прочитанных. */
+@keyframes intake-card-drop {
+  0%   { opacity: 0; transform: translateY(-18px) scale(0.97); }
+  60%  { opacity: 1; transform: translateY(3px)  scale(1.01); }
+  100% { opacity: 1; transform: translateY(0)    scale(1); }
+}
+.intake-card-drop {
+  animation: intake-card-drop 0.45s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+/* подсветка внимания сильнее «падения» карточки: оба класса задают
+   animation, каскадом побеждает вспышка (чип «Требует распределения») */
+.intake-card-drop.attention-flash {
+  animation: attention-flash 3.2s ease-out 1 both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .intake-card-drop { animation: none; }
+}

@@ -1,8 +1,12 @@
 'use client'
 
 /**
- * «Карта заявок и движения» — карта в разделе «АЭМЗ поток» (внизу раздела,
- * под реестром заявок).
+ * «АЭМЗ поток» — рабочее место логиста на одном экране:
+ *  — слева карточки заявок: приезжают «падением» сверху, клик раскрывает
+ *    детали заявки и показывает её точки на карте мигающими маркерами;
+ *  — в центре карта во весь экран (Leaflet через /api/map-tile);
+ *  — справа управление картой: фильтры точек по цветам, ползунок яркости
+ *    прошлых заказов (выгрузка 1С), сворачиваемая легенда и данные слоя.
  *
  * Три типа точек по столбцам выгрузки 1С (lib/intake-flow-map-data.ts):
  *  — красный — куда изначально поехали со своим проданным металлом:
@@ -10,21 +14,23 @@
  *  — жёлтый — точка погрузки коммерческим транспортом (3-й столбец);
  *  — зелёный — точка выгрузки коммерческого транспорта (4-й столбец) —
  *    в основном Краснодарский край: «обратка» возвращается на юг к заводу.
- * Если в городе несколько ролей, кружки стоят рядом — цвета не смешиваются,
- * у Москвы читаются отдельные красные и жёлтые, в Краснодарском крае — зелёные.
  *
- * Управление картой:
- *  — легенда сворачивается и разворачивается кнопкой «Легенда и фильтры»;
- *  — каждый тип точек включается/выключается чекбоксом (наши точки);
- *  — выбранная заявка (кнопка «На карте» в реестре выше) показывает свои
- *    точки мигающими маркерами тех же цветов ролей: жёлтый — погрузка,
- *    зелёный — выгрузка.
+ * Скорость карты: вид не сбрасывается фильтрами (подгонка один раз),
+ * затемнение слоя прошлых заказов идёт CSS-переменной — маркеры не
+ * перестраиваются; тайлы не перезагружаются при щелчках зума. За пределы
+ * РФ не катаемся — панорамирование ограничено рамкой России.
  */
+
 import { useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
-import { ChevronDown, ChevronUp, Crosshair, Factory, MapPin, X } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
+import {
+  ArrowRight, CalendarDays, ChevronDown, Crosshair, Factory, FilePen, Inbox, MapPin,
+  SunDim, Truck, X,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Slider } from '@/components/ui/slider'
 import { FLOW_EXTRA_COORDS, FLOW_META, FLOW_POINTS, type FlowPoint } from '@/lib/intake-flow-map-data'
 import type { IntakeDTO } from '@/lib/types'
 import type { ZoneMarker } from '@/components/platform/zone-map-view'
@@ -38,6 +44,29 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 const FLOW_RED = '#dc2626' // куда поехали со своим проданным металлом (заказчик)
 const FLOW_YELLOW = '#eab308' // погрузка коммерческим транспортом
 const FLOW_GREEN = '#16a34a' // выгрузка коммерческого транспорта
+
+/** «За пределы РФ мы не катаемся»: рамка рабочего пояса перевозок —
+ * Кубань и Кавказ на юге, Москва и Петербург на севере, Урал на востоке */
+const RF_BOUNDS: [[number, number], [number, number]] = [[40.5, 24], [62.5, 67]]
+/** минимальный зум: не даём уйти «в целый мир» за рамкой России */
+const RF_MIN_ZOOM = 5
+
+/** Автоприглушение слоя прошлых заказов при выборе заявки */
+const AUTO_DIM = 0.35
+
+const STATUS_META: Record<string, { dot: string; label: string }> = {
+  pending: { dot: 'bg-amber-500', label: 'ждёт распределения' },
+  attracted: { dot: 'bg-blue-500', label: 'в черновиках привлечённого' },
+  own: { dot: 'bg-emerald-600', label: 'в заказах собственного парка' },
+}
+
+const SOURCE_LABEL: Record<string, string> = { manual: 'вручную', demo: 'демо из 1С', api: 'API' }
+
+const fmtCreated = (iso?: string | null): string =>
+  iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
+
+const fmtRouted = (iso?: string | null): string =>
+  iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
 
 /** Формы множественного числа (как в «Карте заказов») */
 function pluralRu(n: number, forms: [string, string, string]): string {
@@ -95,31 +124,211 @@ function requestRows(r: IntakeDTO): string[] {
   return rows.filter(Boolean)
 }
 
-/** Чекбокс-строка легенды — он же фильтр: клик показывает/скрывает точки роли.
- * Обычный компонент вне рендера (react-hooks/static-components) */
-function LegendToggle({ color, checked, onChange }: { color: string; checked: boolean; onChange: () => void }) {
+// ——— карточка заявки в левой колонке ———
+
+interface RequestCardProps {
+  r: IntakeDTO
+  index: number
+  pending: boolean
+  firstPending: boolean
+  selected: boolean
+  expanded: boolean
+  flash: boolean
+  missing: string[]
+  onToggle: () => void
+  onRouteAttracted: () => void
+  onRouteOwn: () => void
+  onNavigate: () => void
+}
+
+/** Карточка заявки: сверху маршрут и груз, внутри (по клику) — детали и действия.
+ * Клик по карточке раскрывает её и выбирает заявку на карте (точки мигают). */
+function RequestCard({
+  r, index, pending, firstPending, selected, expanded, flash, missing,
+  onToggle, onRouteAttracted, onRouteOwn, onNavigate,
+}: RequestCardProps) {
+  const status = STATUS_META[r.status] ?? { dot: 'bg-slate-400', label: r.status }
   return (
-    <label
-      className="inline-flex cursor-pointer select-none items-center gap-1.5"
-      title="клик — показать или скрыть точки этого типа на карте"
+    <div
+      id={firstPending ? 'intake-pending-first' : undefined}
+      className={`intake-card-drop rounded-xl border shadow-sm transition-colors ${
+        selected ? 'border-amber-300 ring-2 ring-amber-200/70' : pending ? 'border-slate-200 bg-white hover:border-slate-300' : 'border-slate-200/80 bg-slate-50/60'
+      } ${flash ? 'attention-flash' : ''}`}
+      style={{ animationDelay: `${Math.min(index, 12) * 40}ms` }}
     >
-      <input type="checkbox" className="sr-only" checked={checked} onChange={onChange} />
-      <span
-        className={`h-2.5 w-2.5 rounded-full transition-opacity ${checked ? '' : 'opacity-25'}`}
-        style={{ background: color }}
-        aria-hidden
+      <button type="button" onClick={onToggle} className="w-full px-3 py-2.5 text-left" aria-expanded={expanded}>
+        <div className="flex items-center gap-2">
+          <span className={`font-mono text-xs font-semibold ${pending ? 'text-slate-700' : 'text-slate-500'}`}>№{r.number}</span>
+          <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-500" title="Источник заявки">
+            {SOURCE_LABEL[r.source] ?? r.source}
+          </span>
+          {pending ? (
+            <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />ждёт
+            </span>
+          ) : (
+            <span className="ml-auto inline-flex items-center gap-1 text-[10px] text-slate-500">
+              <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} aria-hidden />{status.label}
+            </span>
+          )}
+          <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden />
+        </div>
+        <div className="mt-1 text-sm font-semibold leading-snug text-slate-900">
+          {r.fromPoint} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {r.toPoint}
+        </div>
+        <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+          <span className="max-w-full truncate">{r.cargo}</span>
+          {r.tonnage > 0 && <span>{r.tonnage} т</span>}
+          <span>{r.truckType}</span>
+          {r.rate != null && <span className="font-semibold text-slate-700">{r.rate.toLocaleString('ru-RU')} ₽/т</span>}
+        </div>
+        <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
+          <CalendarDays className="h-3 w-3 shrink-0" aria-hidden />
+          {r.loadDate || 'дата не задана'}{r.loadWindow ? ` · ${r.loadWindow}` : ''}
+        </div>
+      </button>
+
+      {expanded && (
+        <div className="border-t border-slate-100 px-3 py-2.5 text-xs text-slate-600">
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1.5">
+            <dt className="text-slate-400">заказчик</dt>
+            <dd className="text-slate-800">{r.customer}</dd>
+            <dt className="text-slate-400">создана</dt>
+            <dd>{fmtCreated(r.createdAt)}</dd>
+            {!pending && (
+              <>
+                <dt className="text-slate-400">ушла в</dt>
+                <dd className="text-slate-800">
+                  {status.label}{r.targetNumber ? ` · №${r.targetNumber}` : ''}
+                </dd>
+                {r.routedBy && (
+                  <>
+                    <dt className="text-slate-400">распределил</dt>
+                    <dd>{r.routedBy}{r.routedAt ? ` · ${fmtRouted(r.routedAt)}` : ''}</dd>
+                  </>
+                )}
+              </>
+            )}
+            {r.comment && (
+              <>
+                <dt className="text-slate-400">комментарий</dt>
+                <dd className="text-slate-700">{r.comment}</dd>
+              </>
+            )}
+          </dl>
+
+          {selected && (
+            <div className="mt-2 flex items-center gap-1.5 rounded-md bg-amber-50/80 px-2 py-1 text-[11px] text-amber-800">
+              <Crosshair className="h-3 w-3 shrink-0" aria-hidden />
+              точки заявки мигают на карте: жёлтая — погрузка, зелёная — выгрузка
+            </div>
+          )}
+          {missing.length > 0 && (
+            <div className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
+              без координат на карте: {missing.join(', ')}
+            </div>
+          )}
+
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {pending ? (
+              <>
+                <Button
+                  size="sm" variant="outline" className="h-7 text-xs"
+                  onClick={onRouteAttracted}
+                  title="Создать черновик заявки в «Черновиках заявок» привлечённого транспорта"
+                >
+                  <FilePen className="mr-1 h-3 w-3" aria-hidden />В привлечённый
+                </Button>
+                <Button
+                  size="sm" className="h-7 text-xs"
+                  onClick={onRouteOwn}
+                  title="Создать заказ в «Заказах» собственного парка — можно сразу назначить состав к окну погрузки"
+                >
+                  <Truck className="mr-1 h-3 w-3" aria-hidden />В собственный
+                </Button>
+              </>
+            ) : (
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-500 hover:text-slate-900" onClick={onNavigate}>
+                {r.status === 'attracted' ? 'Открыть черновики' : 'Открыть заказы'}
+                <ArrowRight className="ml-1 h-3 w-3" aria-hidden />
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ——— строка фильтра в правой колонке ———
+
+interface LayerFilterRowProps {
+  id: string
+  color: string
+  checked: boolean
+  onToggle: () => void
+  title: string
+  desc: string
+  trips: number
+  cities: number
+}
+
+/** Чекбокс видимости типа точек — крупный и читаемый: скрывает/показывает
+ * сразу весь слой цвета на карте */
+function LayerFilterRow({ id, color, checked, onToggle, title, desc, trips, cities }: LayerFilterRowProps) {
+  return (
+    <label htmlFor={id} className="flex cursor-pointer select-none items-start gap-2.5 rounded-lg p-1.5 hover:bg-slate-100/70">
+      <Checkbox
+        id={id}
+        checked={checked}
+        onCheckedChange={onToggle}
+        className="mt-0.5"
+        aria-label={`${checked ? 'Скрыть' : 'Показать'}: ${title}`}
       />
+      <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: color }} aria-hidden />
+      <span className={`min-w-0 flex-1 text-xs leading-snug ${checked ? 'text-slate-700' : 'text-slate-400'}`}>
+        <span className="font-semibold">{title}</span>
+        <span className="ml-1">— {desc}</span>
+        <span className="mt-0.5 block text-[11px] text-slate-400">
+          <b className={checked ? 'text-slate-600' : ''}>{trips}</b> {pluralRu(trips, ['рейс', 'рейса', 'рейсов'])} · {cities} {pluralRu(cities, ['город', 'города', 'городов'])}
+        </span>
+      </span>
     </label>
   )
 }
 
-export default function IntakeFlowMap({ selected, onClear }: { selected?: IntakeDTO | null; onClear?: () => void }) {
-  // фильтры «наших точек»: какие типы точек показываются
-  const [show, setShow] = useState({ red: true, yellow: true, green: true })
-  // легенда сворачивается и разворачивается
-  const [legendOpen, setLegendOpen] = useState(true)
+// ——— рабочее место «АЭМЗ поток» ———
 
-  // города по ролям — для счётчиков легенды
+export interface IntakeFlowWorkspaceProps {
+  /** все заявки потока: сначала ждущие распределения, затем распределённые */
+  requests: IntakeDTO[]
+  /** выбранная заявка (карточка раскрыта) — её точки мигают на карте */
+  selected: IntakeDTO | null
+  /** клик по карточке: раскрыть заявку и показать на карте (null — снять) */
+  onSelect: (r: IntakeDTO | null) => void
+  onRouteAttracted: (r: IntakeDTO) => void
+  onRouteOwn: (r: IntakeDTO) => void
+  onNavigate: (tab: 'drafts' | 'own-requests') => void
+  /** чип «Требует распределения» подсвечивает все карточки, ждущие распределения */
+  flashPending: boolean
+}
+
+export default function IntakeFlowWorkspace({
+  requests, selected, onSelect, onRouteAttracted, onRouteOwn, onNavigate, flashPending,
+}: IntakeFlowWorkspaceProps) {
+  // фильтры «наших точек»: какие цвета показываются на карте
+  const [show, setShow] = useState({ red: true, yellow: true, green: true })
+  // яркость слоя прошлых заказов (выгрузка 1С) — ползунок справа
+  const [pastDim, setPastDim] = useState(1)
+  // легенда в правой колонке сворачивается и разворачивается
+  const [legendOpen, setLegendOpen] = useState(true)
+  // раскрытая карточка заявки — единственная, синхронна с выбором на карте
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+
+  const pending = useMemo(() => requests.filter((r) => r.status === 'pending'), [requests])
+  const routed = useMemo(() => requests.filter((r) => r.status !== 'pending'), [requests])
+
+  // города по ролям — для счётчиков фильтров
   const stats = useMemo(
     () => {
       let red = 0
@@ -136,7 +345,9 @@ export default function IntakeFlowMap({ selected, onClear }: { selected?: Intake
   )
 
   // маркеры слоя: отдельный кружок на роль, в городе с несколькими ролями
-  // кружки раскладываются рядом (сдвиг dx) — цвета читаются без смешивания
+  // кружки раскладываются рядом (сдвиг dx) — цвета читаются без смешивания.
+  // Статичный слой прошлых заказов затемняется ползунком (dim), мигающие
+  // точки выбранной заявки всегда полные
   const markers = useMemo<ZoneMarker[]>(() => {
     const out: ZoneMarker[] = []
     FLOW_POINTS.forEach((p, i) => {
@@ -155,6 +366,7 @@ export default function IntakeFlowMap({ selected, onClear }: { selected?: Intake
           color: role.color,
           count: role.count,
           dx,
+          dim: true,
           icon: isFactory && role.key === 'green' ? 'АЭ' : undefined,
           title: p.label,
           subtitle: `${role.name}: ${role.count} ${pluralRu(role.count, ['рейс', 'рейса', 'рейсов'])}`,
@@ -173,7 +385,6 @@ export default function IntakeFlowMap({ selected, onClear }: { selected?: Intake
       const from = resolvePoint(selected.fromPoint)
       const to = resolvePoint(selected.toPoint)
       if (from) {
-        const sameIcon = from.point && from.point.yellow > 0 ? String(from.point.yellow) : '•'
         out.push({
           id: 'req-from',
           lat: from.lat,
@@ -181,7 +392,7 @@ export default function IntakeFlowMap({ selected, onClear }: { selected?: Intake
           label: selected.fromPoint,
           color: FLOW_YELLOW,
           count: from.point?.yellow ?? 0,
-          icon: sameIcon === '•' ? '•' : undefined,
+          icon: from.point && from.point.yellow > 0 ? undefined : '•',
           blink: true,
           title: selected.fromPoint,
           subtitle: 'точка погрузки выбранной заявки',
@@ -190,7 +401,6 @@ export default function IntakeFlowMap({ selected, onClear }: { selected?: Intake
         })
       }
       if (to) {
-        const sameIcon = to.point && to.point.green > 0 ? String(to.point.green) : '•'
         out.push({
           id: 'req-to',
           lat: to.lat,
@@ -198,7 +408,7 @@ export default function IntakeFlowMap({ selected, onClear }: { selected?: Intake
           label: selected.toPoint,
           color: FLOW_GREEN,
           count: to.point?.green ?? 0,
-          icon: sameIcon === '•' ? '•' : undefined,
+          icon: to.point && to.point.green > 0 ? undefined : '•',
           blink: true,
           title: selected.toPoint,
           subtitle: 'точка выгрузки выбранной заявки',
@@ -221,112 +431,263 @@ export default function IntakeFlowMap({ selected, onClear }: { selected?: Intake
 
   const toggle = (key: 'red' | 'yellow' | 'green') => setShow((s) => ({ ...s, [key]: !s[key] }))
 
-  return (
-    <Card className="border-slate-200 shadow-sm">
-      <CardContent className="p-4">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-            <MapPin className="h-4 w-4 text-slate-400" aria-hidden />
-            Карта заявок и движения
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="text-[11px] text-slate-400">
-              выгрузка 1С: {FLOW_META.from} — {FLOW_META.to} · {FLOW_META.records} {pluralRu(FLOW_META.records, ['рейс', 'рейса', 'рейсов'])}
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 text-xs"
-              onClick={() => setLegendOpen((v) => !v)}
-              aria-expanded={legendOpen}
-              title={legendOpen ? 'Скрыть легенду и фильтры' : 'Показать легенду и фильтры'}
-            >
-              {legendOpen ? <ChevronUp className="mr-1 h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="mr-1 h-3.5 w-3.5" aria-hidden />}
-              Легенда и фильтры
-            </Button>
-          </div>
-        </div>
+  // клик по карточке: раскрыть детали заявки и показать её точки на карте;
+  // повторный клик по раскрытой карточке — свернуть и снять с карты.
+  // Вместе с выбором слой прошлых заказов приглушается сам — мигающие точки
+  // заявки не перекрываются маркерами истории (вернуть можно ползунком)
+  const toggleCard = (r: IntakeDTO) => {
+    if (selected?.id === r.id && expandedId === r.id) {
+      setExpandedId(null)
+      onSelect(null)
+    } else {
+      setExpandedId(r.id)
+      onSelect(r)
+      if (pastDim === 1) setPastDim(AUTO_DIM)
+    }
+  }
 
-        {/* легенда с фильтрами — открывается и скрывается кнопкой выше */}
-        {legendOpen && (
-          <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-1.5">
-                <LegendToggle color={FLOW_RED} checked={show.red} onChange={() => toggle('red')} />
-                <span className={show.red ? '' : 'text-slate-400'}>
-                  красные — куда поехали со своим проданным металлом (заказчики, 1-й столбец):{' '}
-                  <b className="text-slate-800">{FLOW_META.red}</b>
-                  {pluralRu(FLOW_META.red, ['рейс', 'рейса', 'рейсов'])} · {stats.red} {pluralRu(stats.red, ['город', 'города', 'городов'])}
-                </span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <LegendToggle color={FLOW_YELLOW} checked={show.yellow} onChange={() => toggle('yellow')} />
-                <span className={show.yellow ? '' : 'text-slate-400'}>
-                  жёлтые — погрузка коммерческим транспортом:{' '}
-                  <b className="text-slate-800">{FLOW_META.yellow}</b>
-                  {pluralRu(FLOW_META.yellow, ['рейс', 'рейса', 'рейсов'])} · {stats.yellow} {pluralRu(stats.yellow, ['город', 'города', 'городов'])}
-                </span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <LegendToggle color={FLOW_GREEN} checked={show.green} onChange={() => toggle('green')} />
-                <span className={show.green ? '' : 'text-slate-400'}>
-                  зелёные — выгрузка коммерческого транспорта:{' '}
-                  <b className="text-slate-800">{FLOW_META.green}</b>
-                  {pluralRu(FLOW_META.green, ['рейс', 'рейса', 'рейсов'])} · {stats.green} {pluralRu(stats.green, ['город', 'города', 'городов'])}
-                </span>
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-slate-500">
-                <Factory className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
-                АЭМЗ — Абинск: сюда возвращается «обратка», отсюда уходит металл
-              </span>
+  const firstPendingId = pending[0]?.id
+  let cardIndex = 0
+
+  return (
+    <div className="flex h-[76vh] min-h-[560px] flex-col gap-3 xl:flex-row">
+      {/* ——— слева: карточки заявок «падают» в колонку ——— */}
+      <aside className="flex w-full shrink-0 flex-col gap-1.5 xl:w-[336px]">
+        <div className="flex flex-wrap items-center gap-2 px-1 pt-0.5 text-xs font-semibold text-slate-700">
+          <Inbox className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+          Заявки потока · {requests.length}
+          {pending.length > 0 && (
+            <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-amber-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />
+              {pending.length} {pluralRu(pending.length, ['ждёт', 'ждут', 'ждут'])} распределения
+            </span>
+          )}
+        </div>
+        <p className="px-1 text-[11px] text-slate-400">
+          клик по карточке — детали заявки и её точки мигают на карте
+        </p>
+
+        <div className="flex min-h-0 flex-col gap-2 overflow-y-auto pr-0.5">
+          {requests.length === 0 && (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-white/60 px-4 py-6 text-center text-xs leading-relaxed text-slate-400">
+              Заявок в потоке пока нет. Нажмите «Демо из 1С» — заявка появится здесь,
+              как будто её передал грузовладелец из 1С, или «Добавить заявку» для ручного ввода.
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
-              В городе несколько ролей — кружки стоят рядом, число в кружке — рейсов через точку.
-              Заявка из реестра выше подсвечивается мигающими маркерами: жёлтый — погрузка, зелёный — выгрузка.
-            </p>
+          )}
+          {pending.map((r) => (
+            <RequestCard
+              key={r.id}
+              r={r}
+              index={cardIndex++}
+              pending
+              firstPending={r.id === firstPendingId}
+              selected={selected?.id === r.id}
+              expanded={expandedId === r.id}
+              flash={flashPending}
+              missing={selected?.id === r.id ? missing : []}
+              onToggle={() => toggleCard(r)}
+              onRouteAttracted={() => onRouteAttracted(r)}
+              onRouteOwn={() => onRouteOwn(r)}
+              onNavigate={() => onNavigate('drafts')}
+            />
+          ))}
+          {routed.map((r) => (
+            <RequestCard
+              key={r.id}
+              r={r}
+              index={cardIndex++}
+              pending={false}
+              firstPending={false}
+              selected={selected?.id === r.id}
+              expanded={expandedId === r.id}
+              flash={false}
+              missing={selected?.id === r.id ? missing : []}
+              onToggle={() => toggleCard(r)}
+              onRouteAttracted={() => onRouteAttracted(r)}
+              onRouteOwn={() => onRouteOwn(r)}
+              onNavigate={() => onNavigate(r.status === 'attracted' ? 'drafts' : 'own-requests')}
+            />
+          ))}
+        </div>
+      </aside>
+
+      {/* ——— центр: карта во весь экран ——— */}
+      <div className="relative min-h-[420px] min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+        <ZoneMapView markers={markers} dim={pastDim} maxBounds={RF_BOUNDS} minZoom={RF_MIN_ZOOM} fitOnce />
+
+        {/* выбранная заявка — плашка поверх карты */}
+        {selected && (
+          <div className="absolute left-1/2 top-2.5 z-[800] flex max-w-[min(92%,560px)] -translate-x-1/2 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-200 bg-white/95 px-3 py-1.5 shadow-md backdrop-blur">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+              <Crosshair className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
+              Заявка №{selected.number}
+            </span>
+            <span className="text-xs text-slate-600">
+              {selected.fromPoint} → {selected.toPoint} · {selected.cargo}
+              {selected.tonnage > 0 ? ` · ${selected.tonnage} т` : ''}
+            </span>
+            <span className="text-[11px] text-slate-400">точки мигают</span>
+            <Button
+              variant="ghost" size="sm"
+              className="h-6 w-6 p-0 text-slate-400 hover:text-slate-800"
+              onClick={() => { onSelect(null); setExpandedId(null) }}
+              title="Снять заявку с карты"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden />
+            </Button>
+            {missing.length > 0 && (
+              <div className="w-full text-[11px] text-amber-700">без координат на карте: {missing.join(', ')}</div>
+            )}
           </div>
         )}
+      </div>
 
-        {/* выбранная заявка: её точки мигают на карте */}
-        {selected && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2">
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <Crosshair className="h-4 w-4 shrink-0 text-amber-600" aria-hidden />
-              <span className="font-semibold text-slate-800">Заявка №{selected.number}</span>
-              <span className="text-slate-700">
-                {selected.fromPoint} → {selected.toPoint} · {selected.cargo}
-                {selected.tonnage > 0 ? ` · ${selected.tonnage} т` : ''}
-              </span>
-              <span className="text-[11px] text-slate-500">
-                точки заявки мигают: жёлтая — погрузка, зелёная — выгрузка
+      {/* ——— справа: управление картой ——— */}
+      <aside className="flex w-full shrink-0 flex-col gap-3 overflow-y-auto xl:w-[292px]">
+        {/* фильтры: какие типы точек показываются */}
+        <Card className="border-slate-200 shadow-sm">
+          <CardContent className="p-3">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+              <MapPin className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+              Точки на карте
+              <span className="flex gap-1">
+                <Button variant="ghost" size="sm" className="h-5 px-1.5 text-[10px] text-slate-500" onClick={() => setShow({ red: true, yellow: true, green: true })}>все</Button>
+                <Button variant="ghost" size="sm" className="h-5 px-1.5 text-[10px] text-slate-500" onClick={() => setShow({ red: false, yellow: false, green: false })}>никто</Button>
               </span>
             </div>
-            {onClear && (
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-slate-500 hover:text-slate-900" onClick={onClear}>
-                <X className="mr-1 h-3 w-3" aria-hidden />Снять
+            <div className="mt-1.5 flex flex-col gap-0.5">
+              <LayerFilterRow
+                id="flow-filter-red"
+                color={FLOW_RED}
+                checked={show.red}
+                onToggle={() => toggle('red')}
+                title="красные"
+                desc="куда поехали со своим проданным металлом (заказчики, 1-й столбец)"
+                trips={FLOW_META.red}
+                cities={stats.red}
+              />
+              <LayerFilterRow
+                id="flow-filter-yellow"
+                color={FLOW_YELLOW}
+                checked={show.yellow}
+                onToggle={() => toggle('yellow')}
+                title="жёлтые"
+                desc="погрузка коммерческим транспортом (3-й столбец)"
+                trips={FLOW_META.yellow}
+                cities={stats.yellow}
+              />
+              <LayerFilterRow
+                id="flow-filter-green"
+                color={FLOW_GREEN}
+                checked={show.green}
+                onToggle={() => toggle('green')}
+                title="зелёные"
+                desc="выгрузка коммерческого транспорта (4-й столбец)"
+                trips={FLOW_META.green}
+                cities={stats.green}
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* ползунок яркости прошлых заказов */}
+        <Card className="border-slate-200 shadow-sm">
+          <CardContent className="p-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <SunDim className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+              Яркость прошлых заказов
+            </div>
+            <div className="mt-2.5 flex items-center gap-2">
+              <Slider
+                className="flex-1"
+                value={[Math.round(pastDim * 100)]}
+                min={15}
+                max={100}
+                step={5}
+                onValueChange={(v) => setPastDim(v[0] / 100)}
+                aria-label="Яркость слоя прошлых заказов (выгрузка 1С)"
+              />
+              <span className="w-10 text-right font-mono text-[11px] text-slate-500">{Math.round(pastDim * 100)}%</span>
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+              Прошлые рейсы из выгрузки 1С — статичный слой. Затемните его, когда смотрите заявку:
+              её мигающие точки не перекрываются маркерами истории. При выборе заявки слой
+              приглушается сам — верните ползунком, если он нужен ярко.
+            </p>
+            {pastDim < 1 && (
+              <Button
+                variant="ghost" size="sm" className="mt-1 h-6 px-2 text-[11px] text-slate-500"
+                onClick={() => setPastDim(1)}
+                title="Вернуть полную яркость слою прошлых заказов"
+              >
+                вернуть полную яркость
               </Button>
             )}
-            {missing.length > 0 && (
-              <div className="w-full text-[11px] text-amber-700">
-                без координат на карте: {missing.join(', ')}
+          </CardContent>
+        </Card>
+
+        {/* легенда — сворачивается и разворачивается */}
+        <Card className="border-slate-200 shadow-sm">
+          <CardContent className="p-3">
+            <button
+              type="button"
+              className="flex w-full items-center justify-between text-xs font-semibold text-slate-700"
+              onClick={() => setLegendOpen((v) => !v)}
+              aria-expanded={legendOpen}
+              title={legendOpen ? 'Скрыть легенду' : 'Показать легенду'}
+            >
+              Легенда
+              <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform ${legendOpen ? 'rotate-180' : ''}`} aria-hidden />
+            </button>
+            {legendOpen && (
+              <div className="mt-2 flex flex-col gap-1.5 text-[11px] leading-relaxed text-slate-500">
+                <div className="flex gap-1.5">
+                  <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: FLOW_RED }} aria-hidden />
+                  <span>куда изначально поехали со своим проданным металлом — заказчики (1-й столбец; в основном Москва и центр России).</span>
+                </div>
+                <div className="flex gap-1.5">
+                  <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: FLOW_YELLOW }} aria-hidden />
+                  <span>точки погрузки коммерческим транспортом (3-й столбец).</span>
+                </div>
+                <div className="flex gap-1.5">
+                  <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: FLOW_GREEN }} aria-hidden />
+                  <span>точки выгрузки коммерческого транспорта (4-й столбец; в основном Краснодарский край — «обратка» возвращается к заводу).</span>
+                </div>
+                <div className="flex gap-1.5">
+                  <Factory className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
+                  <span>АЭМЗ (Абинск) — завод: сюда возвращается коммерческая «обратка», отсюда уходит металл заказчикам.</span>
+                </div>
+                <div className="flex gap-1.5">
+                  <Crosshair className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
+                  <span>мигающие маркеры — точки выбранной заявки (жёлтый — погрузка, зелёный — выгрузка).</span>
+                </div>
+                <p className="mt-1 border-t border-slate-100 pt-1.5 text-slate-400">
+                  В городе несколько ролей — кружки стоят рядом, число в кружке — рейсов через точку.
+                  Мелкие населённые пункты стоят приблизительно.
+                </p>
               </div>
             )}
-          </div>
-        )}
+          </CardContent>
+        </Card>
 
-        {/* карта */}
-        <div className="mt-3 h-[540px] overflow-hidden rounded-xl border border-slate-100 bg-slate-50">
-          <ZoneMapView markers={markers} />
-        </div>
-
-        <p className="mt-2 px-1 text-[11px] leading-relaxed text-slate-400">
-          Красный — куда изначально поехали со своим проданным металлом (заказчики, 1-й столбец выгрузки 1С; в основном
-          Москва и центр России, местные заказчики — ст. Ивановская, х. Ленина — тоже красные). Жёлтый — где коммерческий
-          транспорт берёт погрузку (3-й столбец), зелёный — где выгружается (4-й столбец; в основном Краснодарский край —
-          «обратка» возвращается на юг). Мелкие населённые пункты стоят приблизительно, а без координат остались:{' '}
-          {FLOW_META.unresolved.join(', ')} — когда включится интеграция с 1С, статичный слой заменят живые заявки.
-        </p>
-      </CardContent>
-    </Card>
+        {/* данные слоя и ограничение обзора */}
+        <Card className="border-slate-200/70 bg-slate-50/50 shadow-sm">
+          <CardContent className="p-3 text-[11px] leading-relaxed text-slate-400">
+            <div>
+              выгрузка 1С: {FLOW_META.from} — {FLOW_META.to} · {FLOW_META.records}{' '}
+              {pluralRu(FLOW_META.records, ['рейс', 'рейса', 'рейсов'])}
+            </div>
+            <div className="mt-1">
+              без координат: {FLOW_META.unresolved.join(', ')} — когда включится интеграция
+              с 1С, статичный слой заменят живые заявки.
+            </div>
+            <div className="mt-1.5 flex gap-1.5 text-slate-500">
+              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+              за пределы РФ не катаемся — обзор карты ограничен рамкой России.
+            </div>
+          </CardContent>
+        </Card>
+      </aside>
+    </div>
   )
 }

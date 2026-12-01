@@ -13,19 +13,23 @@
  *    погрузки) или без назначения (состав подберут в «Заказах»).
  *
  * Блок подсказок удалён из интерфейса потока: подбор состава остаётся только
- * в диалоге распределения «В собственный транспорт», реестр — чистый список.
+ * в диалоге распределения «В собственный транспорт».
+ *
+ * Раздел — рабочее место на одном экране: слева карточки заявок («падают» в
+ * колонку, клик раскрывает детали и показывает точки заявки на карте), в центре
+ * карта во весь экран, справа фильтры точек, ползунок яркости прошлых заказов
+ * и сворачиваемая легенда — компонент intake-flow-map.tsx.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  ArrowRight, Building2, CalendarDays, Factory, FilePen, Inbox, Loader2, MapPin, Plus, RefreshCw,
-  Truck,
+  ArrowRight, CalendarDays, Factory, FilePen, Inbox, Loader2, Plus, RefreshCw, Truck,
 } from 'lucide-react'
 import {
-  AttentionChip, EmptyState, ErrorBlock, LoadingBlock, Pill, SectionHeader, StatusDot, useLiveTab, type TabProps,
+  AttentionChip, ErrorBlock, LoadingBlock, Pill, SectionHeader, useLiveTab, type TabProps,
 } from '@/components/platform/common'
 import { useCan } from '@/components/platform/perms'
 import { PointSelect } from '@/components/platform/point-autocomplete'
-import IntakeFlowMap from '@/components/platform/intake-flow-map'
+import IntakeFlowWorkspace from '@/components/platform/intake-flow-map'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -43,20 +47,6 @@ import type { PermKey } from '@/lib/perm-catalog'
 import type { CargoTypeDTO, IntakeDTO } from '@/lib/types'
 
 const TRUCK_TYPES = ['Тент', 'Борт'] as const
-
-const STATUS_META: Record<string, { dot: string; label: string; tone?: 'warning' | 'danger' }> = {
-  pending: { dot: 'bg-amber-500', label: 'ждёт распределения', tone: 'warning' },
-  attracted: { dot: 'bg-blue-500', label: 'в черновиках привлечённого' },
-  own: { dot: 'bg-emerald-600', label: 'в заказах собственного парка' },
-}
-
-const SOURCE_LABEL: Record<string, string> = { manual: 'вручную', demo: 'демо из 1С', api: 'API' }
-
-const fmtCreated = (iso?: string | null): string =>
-  iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
-
-const fmtRouted = (iso?: string | null): string =>
-  iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
 
 /** Заявка потока как «сделка» — кандидатoв считает общий движок планирования */
 function pseudoDealOf(r: IntakeDTO): AtiDealDto {
@@ -130,7 +120,6 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
   // движок «Планирования» остаётся для назначения состава в диалоге ———
 
   const pending = rows?.filter((r) => r.status === 'pending') ?? []
-  const routed = rows?.filter((r) => r.status !== 'pending') ?? []
 
   // подсветка «все заявки, ждущие распределения»: чип подсвечивает каждую строку
   const [flashPending, setFlashPending] = useState(false)
@@ -156,13 +145,8 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
   // подводка после распределения: куда ушла заявка и что делать дальше
   const [routedHint, setRoutedHint] = useState<{ text: string; go: 'drafts' | 'own-requests' } | null>(null)
 
-  // ——— выбранная заявка для карты: её точки мигают (заявки сверху, карта внизу) ———
+  // ——— выбранная заявка: карточка слева раскрыта, её точки мигают на карте ———
   const [mapTarget, setMapTarget] = useState<IntakeDTO | null>(null)
-  const mapAnchorRef = useRef<HTMLDivElement | null>(null)
-  const showOnMap = (r: IntakeDTO) => {
-    setMapTarget(r)
-    window.setTimeout(() => mapAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
-  }
 
   const createDemo = useCallback(async () => {
     setBusy('demo')
@@ -262,158 +246,23 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
         </div>
       )}
 
-      {/* Реестр заявок потока */}
+      {/* Рабочее место логиста: слева карточки заявок («падают» в колонку),
+          в центре карта во весь экран, справа фильтры точек, ползунок яркости
+          прошлых заказов и сворачиваемая легенда. Клик по карточке раскрывает
+          заявку и показывает её точки мигающими маркерами. */}
       {rows === null ? (
         <LoadingBlock label="Загружаем заявки потока…" />
-      ) : pending.length === 0 && routed.length === 0 ? (
-        <EmptyState
-          icon={<Inbox className="h-10 w-10 text-slate-300" aria-hidden />}
-          title="Заявок в потоке пока нет"
-          hint="Нажмите «Демо из 1С» — заявка появится здесь, как будто грузовладелец передал её из 1С (кнопка «Передать заявку на АЭМЗ поток»). Когда интеграция с 1С заработает, заявки будут приходить сами."
-        />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-                <th className="px-3 py-2 font-medium">Заявка</th>
-                <th className="px-3 py-2 font-medium">Маршрут и груз</th>
-                <th className="px-3 py-2 font-medium">Заказчик</th>
-                <th className="px-3 py-2 font-medium">Погрузка</th>
-                <th className="px-3 py-2 font-medium">Состояние</th>
-                <th className="px-3 py-2 text-right font-medium">Действия</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pending.map((r, i) => (
-                  <tr key={r.id} id={i === 0 ? 'intake-pending-first' : undefined} className={`border-b border-slate-100 transition-colors hover:bg-slate-50/60 ${flashPending ? 'attention-flash' : ''} ${mapTarget?.id === r.id ? 'bg-amber-50/70' : ''}`}>
-                    <td className="whitespace-nowrap px-3 py-2.5 align-top">
-                      <div className="font-mono text-xs font-semibold text-slate-700">{r.number}</div>
-                      <div className="text-[11px] text-slate-400">{fmtCreated(r.createdAt)}</div>
-                      <span className="mt-1 inline-block rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-600" title="Источник заявки">
-                        {SOURCE_LABEL[r.source] ?? r.source}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5 align-top">
-                      <div className="font-semibold text-slate-900">{r.fromPoint} → {r.toPoint}</div>
-                      <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                        <span className="max-w-56 truncate">{r.cargo}</span>
-                        {r.tonnage > 0 && <span>{r.tonnage} т</span>}
-                        <span>{r.truckType}</span>
-                        {r.rate != null && <span className="font-semibold text-slate-700">{r.rate.toLocaleString('ru-RU')} ₽/т</span>}
-                      </div>
-                    </td>
-                    <td className="max-w-44 px-3 py-2.5 align-top text-xs">
-                      <div className="truncate font-medium text-slate-800" title={r.customer}>
-                        <Building2 className="mr-1 inline h-3.5 w-3.5 align-[-2px] text-slate-400" aria-hidden />{r.customer}
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2.5 align-top text-xs text-slate-600">
-                      <div>{r.loadDate || '—'}</div>
-                      {r.loadWindow && <div className="text-slate-400">{r.loadWindow}</div>}
-                    </td>
-                    <td className="px-3 py-2.5 align-top">
-                      <StatusDot dot={STATUS_META.pending.dot} tone="warning">ждёт распределения</StatusDot>
-                    </td>
-                    <td className="px-3 py-2.5 align-top">
-                      <div className="flex flex-wrap justify-end gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className={`h-7 px-2 text-xs ${mapTarget?.id === r.id ? 'text-amber-700' : 'text-slate-500 hover:text-slate-900'}`}
-                          onClick={() => showOnMap(r)}
-                          title="Показать точки заявки на карте внизу мигающими маркерами"
-                        >
-                          <MapPin className="mr-1 h-3 w-3" aria-hidden />На карте
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs"
-                          onClick={() => setAttractedTarget(r)}
-                          title="Создать черновик заявки в «Черновиках заявок» привлечённого транспорта"
-                        >
-                          <FilePen className="mr-1 h-3 w-3" aria-hidden />В привлечённый
-                        </Button>
-                        <Button
-                          size="sm"
-                          className="h-7 text-xs"
-                          onClick={() => setOwnTarget(r)}
-                          title="Создать заказ в «Заказах» собственного парка — можно сразу назначить состав к окну погрузки"
-                        >
-                          <Truck className="mr-1 h-3 w-3" aria-hidden />В собственный
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              {routed.map((r) => (
-                <tr key={r.id} className={`border-b border-slate-100 last:border-0 text-slate-500 ${mapTarget?.id === r.id ? 'bg-amber-50/70' : ''}`}>
-                  <td className="whitespace-nowrap px-3 py-2.5 align-top">
-                    <div className="font-mono text-xs text-slate-500">{r.number}</div>
-                    <div className="text-[11px] text-slate-400">{fmtCreated(r.createdAt)}</div>
-                  </td>
-                  <td className="px-3 py-2.5 align-top">
-                    <div className="font-medium text-slate-700">{r.fromPoint} → {r.toPoint}</div>
-                    <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-slate-400">
-                      <span className="max-w-56 truncate">{r.cargo}</span>
-                      {r.tonnage > 0 && <span>{r.tonnage} т</span>}
-                    </div>
-                  </td>
-                  <td className="max-w-44 px-3 py-2.5 align-top text-xs">
-                    <div className="truncate" title={r.customer}>{r.customer}</div>
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5 align-top text-xs text-slate-400">{r.loadDate || '—'}</td>
-                  <td className="px-3 py-2.5 align-top">
-                    <StatusDot dot={STATUS_META[r.status]?.dot ?? 'bg-slate-400'}>
-                      {STATUS_META[r.status]?.label ?? r.status}
-                    </StatusDot>
-                    {r.targetNumber && (
-                      <div className="mt-0.5 font-mono text-[11px] text-slate-400">№{r.targetNumber}</div>
-                    )}
-                    {r.routedBy && <div className="text-[11px] text-slate-400">{r.routedBy}{r.routedAt ? ` · ${fmtRouted(r.routedAt)}` : ''}</div>}
-                  </td>
-                  <td className="px-3 py-2.5 align-top">
-                    <div className="flex justify-end">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className={`h-7 px-2 text-xs ${mapTarget?.id === r.id ? 'text-amber-700' : 'text-slate-500 hover:text-slate-900'}`}
-                        onClick={() => showOnMap(r)}
-                        title="Показать точки заявки на карте внизу мигающими маркерами"
-                      >
-                        <MapPin className="mr-1 h-3 w-3" aria-hidden />На карте
-                      </Button>
-                      {r.status === 'attracted' ? (
-                        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-500 hover:text-slate-900" onClick={() => onNavigate('drafts')}>
-                          Черновики<ArrowRight className="ml-1 h-3 w-3" aria-hidden />
-                        </Button>
-                      ) : (
-                        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-500 hover:text-slate-900" onClick={() => onNavigate('own-requests')}>
-                          Заказы<ArrowRight className="ml-1 h-3 w-3" aria-hidden />
-                        </Button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <IntakeFlowWorkspace
+          requests={rows}
+          selected={mapTarget}
+          onSelect={setMapTarget}
+          onRouteAttracted={setAttractedTarget}
+          onRouteOwn={setOwnTarget}
+          onNavigate={onNavigate}
+          flashPending={flashPending}
+        />
       )}
-
-      {rows !== null && (pending.length > 0 || routed.length > 0) && (
-        <p className="px-1 text-[11px] leading-relaxed text-slate-400">
-          Заявки приходят из 1С (интеграция в плане — пока «Демо из 1С» и ручной ввод) и ждут распределения:
-          «В привлечённый транспорт» — черновик заявки для площадки, «В собственный» — заказ собственного парка.
-        </p>
-      )}
-
-      {/* Карта заявок и движения — внизу раздела: заявки вверху, карта внизу.
-          Выбранная заявка (кнопка «На карте») показывает свои точки мигающими маркерами. */}
-      <div ref={mapAnchorRef}>
-        <IntakeFlowMap selected={mapTarget} onClear={() => setMapTarget(null)} />
-      </div>
 
       {/* ——— создание заявки вручную ——— */}
       <CreateIntakeDialog
