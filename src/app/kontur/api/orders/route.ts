@@ -18,8 +18,21 @@ export async function POST(req: Request) {
   const denied = await denyUnless(user, action === 'plan' || action === 'append' ? 'own:assign' : 'own:process')
   if (denied) return denied
   if (body.action === 'ready') {
+    // в план ставится только НОВЫЙ заказ: «разпланировать» заказ с активным
+    // рейсом или вернуть выполненный в «к планированию» нельзя (раньше статус
+    // ставился вслепую и ломал уже спланированные рейсы)
+    const order = await db.order.findUnique({ where: { id: body.orderId } })
+    if (!order) {
+      return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заказ не найден' } }, { status: 404 })
+    }
+    if (order.status !== 'new') {
+      return NextResponse.json(
+        { error: { code: 'STATE', message: 'В план ставится только новый заказ — этот уже в работе' } },
+        { status: 409 },
+      )
+    }
     const o = await db.order.update({
-      where: { id: body.orderId },
+      where: { id: order.id },
       data: { status: 'ready_to_plan' },
     })
     return NextResponse.json({ ok: true, order: o })

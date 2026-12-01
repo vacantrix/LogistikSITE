@@ -10,18 +10,40 @@ import { normalizePoint } from '@/lib/points'
 import { allowedFor, permDenied } from '@/lib/permissions'
 import { scopeAllows } from '@/lib/transport-scope'
 
+import type { PermKey } from '@/lib/perm-catalog'
+
 export const dynamic = 'force-dynamic'
 
 const STATUSES = ['DRAFT', 'PUBLISHED', 'AWARDED', 'DOCS_REVIEW', 'AT_LOGIST', 'QUARANTINE', 'CONFIRMED', 'CLOSED', 'DELETED']
 const MODES = ['AUCTION', 'CLOSED']
 const MAX_DEADLINE_HOURS = 30 * 24
 
+/** Разделы, в которых показывается список заявок (server-side гейт списка):
+ *  снимая все эти вкладки, администрация отзывает и доступ к данным. */
+const REQUEST_LIST_SECTIONS: PermKey[] = [
+  'section:board', 'section:drafts', 'section:requests', 'section:registry',
+  'section:my', 'section:crew', 'section:verify',
+]
+
 /** GET /api/requests — список заявок (фильтры: status, mode, q; includeDeleted=1 — только для логиста).
- *  Удалённые заявки (Task 65) по умолчанию скрыты от всех — их показывает только «Реестр заявок». */
+ *  Удалённые заявки (Task 65) по умолчанию скрыты от всех — их показывает только «Реестр заявок».
+ *  Доступ — хотя бы к одной вкладке со списком заявок (REQUEST_LIST_SECTIONS). */
 export async function GET(req: NextRequest) {
   const auth = await requireUser()
   if (auth instanceof NextResponse) return auth
   const viewer = viewerOf(auth)
+
+  // серверная проверка вкладок со списком заявок: без единой вкладки — 403
+  let listAllowed = false
+  for (const key of REQUEST_LIST_SECTIONS) {
+    if (await allowedFor(auth, key)) { listAllowed = true; break }
+  }
+  if (!listAllowed) {
+    return NextResponse.json(
+      { error: 'Нет права видеть список заявок. Его выдаёт администрация в «Профилях и доступах»' },
+      { status: 403 },
+    )
+  }
 
   await finalizeExpired()
 

@@ -110,6 +110,18 @@ function routeUrl(from?: string | null, to?: string | null): string {
   return `https://yandex.ru/maps/?rtext=${encodeURIComponent(a)}~${encodeURIComponent(b)}&rtt=auto`
 }
 
+/** Источник заказа для плашки: заказы из потока и ATI.SU подписываются честно
+ *  (раньше всё не-ручное называлось «загружен файлом») */
+function orderSourceLabel(source: string): string {
+  switch (source) {
+    case 'manual': return 'ручной ввод'
+    case 'csv': return 'загружен файлом'
+    case 'intake': return 'АЭМЗ поток'
+    case 'api': return 'ATI.SU (API)'
+    default: return source
+  }
+}
+
 /** Плитка-поле карточки заявки (стиль LogistikSITE: подпись сверху, значение снизу) */
 function FieldCard({ label, children }: {
   label: string
@@ -741,7 +753,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   <DialogTitle className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-lg font-bold">
                     Заказ {o.number}
                     <DotWord dot={meta.dot}>{meta.label}</DotWord>
-                    <Pill className="bg-slate-100 text-slate-600">{o.source === 'manual' ? 'ручной ввод' : 'загружен файлом'}</Pill>
+                    <Pill className="bg-slate-100 text-slate-600">{orderSourceLabel(o.source)}</Pill>
                   </DialogTitle>
                 </DialogHeader>
 

@@ -100,7 +100,7 @@ model Order {
   unloadDatePlan   DateTime?
   tariff           Float?
   kp               String?
-  source           String    @default("manual") // manual/csv
+  source           String    @default("manual") // manual/csv/intake (АЭМЗ поток)/api (ATI.SU, резерв)
   extra            String?
   status           String    @default("new") // new/ready_to_plan/planned
   createdAt        DateTime  @default(now())

@@ -12,6 +12,10 @@ export const dynamic = 'force-dynamic'
 // заключилась как перевозчик. Приоритет: переменная окружения ATISU_TOKEN;
 // сохранённый здесь токен действует, когда переменная не задана.
 //
+// Доступ — по праву section:atiToken (видимость вкладки «Токен ATI.SU»),
+// как и раздел: раньше проверялось own:atisu (сделки собственного парка),
+// и ведущий логист без вкладки мог читать и стирать токен.
+//
 //   GET  /api/atisu/token                       → состояние токена: маска,
 //                                                 источник (ENV/платформа),
 //                                                 срок действия, автоприём
@@ -26,7 +30,7 @@ export async function GET() {
   if (!user) {
     return NextResponse.json({ error: { code: 'AUTH', message: 'Нужен вход в платформу' } }, { status: 401 })
   }
-  const denied = await denyUnless(user, 'own:atisu')
+  const denied = await denyUnless(user, 'section:atiToken')
   if (denied) return denied
   const [token, state] = await Promise.all([atisuTokenInfo(), getSyncState()])
   return NextResponse.json({ token, state })
@@ -38,7 +42,7 @@ export async function POST(req: Request) {
   if (!user) {
     return NextResponse.json({ error: { code: 'AUTH', message: 'Нужен вход в платформу' } }, { status: 401 })
   }
-  const denied = await denyUnless(user, 'own:atisu')
+  const denied = await denyUnless(user, 'section:atiToken')
   if (denied) return denied
   const actor = user.fullName || user.login
 

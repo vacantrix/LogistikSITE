@@ -558,7 +558,12 @@ function orderStatusText(status: string, link?: { tripStatus: string; legStatus:
   if (link) return 'Запланирован'
   return status
 }
-const ORDER_SOURCE_LABEL: Record<string, string> = { manual: 'вручную', csv: 'загрузка файла' }
+const ORDER_SOURCE_LABEL: Record<string, string> = {
+  manual: 'вручную',
+  csv: 'загрузка файла',
+  intake: 'АЭМЗ поток',
+  api: 'ATI.SU (API)',
+}
 
 /** связь заказ → рейс (плечо с orderId) для отображаемого статуса */
 async function orderLinks(): Promise<Map<string, { tripStatus: string; legStatus: string }>> {

@@ -2,12 +2,14 @@ import { NextResponse } from 'next/server'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 
 /**
  * GET /api/driver-app/status — состояние модуля водителя для панели
  * «Приложение водителя». Панель не ходит в сервис водителя напрямую:
  * платформа проверяет его сама (localhost), поэтому наружу не нужен
- * отдельный порт и лишняя авторизация.
+ * отдельный порт и лишняя авторизация. Доступ — по праву section:driverApp
+ * (видимость вкладки «Функции»): снятие вкладки отзывает и данные.
  */
 export const dynamic = 'force-dynamic'
 
@@ -31,6 +33,12 @@ type DriverStatus = {
 export async function GET() {
   const auth = await requireUser('admin')
   if (auth instanceof NextResponse) return auth
+
+  // вкладка «Приложение водителя» закрыта правом section:driverApp: без него
+  // раздел скрыт в навигации — маршрут не отдаёт состояние модуля
+  if (!(await allowedFor(auth, 'section:driverApp'))) {
+    return NextResponse.json({ error: permDenied('section:driverApp') }, { status: 403 })
+  }
 
   let status: DriverStatus | null = null
   let error = ''

@@ -156,7 +156,11 @@ model Notification {
   id        String   @id @default(cuid())
   userId    String
   user      User     @relation(fields: [userId], references: [id])
-  type      String // BID_PLACED | BID_OUTBID | AUCTION_FINISHED | WINNER_AWARDED | CREW_ASSIGNED | DOCS_READY | DOCS_RETURNED | DOCS_CONFIRMED | TRIP_CLOSED | REQUEST_DELETED
+  type      String // полный словарь типов — как в lib/notify-users.ts (NotifyType):
+            // BID_PLACED | BID_OUTBID | AUCTION_FINISHED | WINNER_AWARDED | CREW_ASSIGNED
+            // | DOCS_READY | DOCS_RETURNED | DOCS_CONFIRMED | DOCS_EXCHANGED | TRIP_CLOSED
+            // | REQUEST_DELETED | MOVED_TO_DRAFT | EDO_READY | EDO_SIGNED | DOC_EXPIRY
+            // | TICKET_NEW | TICKET_REPLY | TICKET_CLOSED | REQUEST_QUARANTINED | REQUEST_RELEASED
   title     String
   body      String
   requestId String?

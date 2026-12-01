@@ -14,36 +14,10 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { authFetch } from '@/lib/kontur/session-token'
+import { api } from '@/lib/api'
+import type { DriverAppStatusDTO } from '@/lib/types'
 
-type DriverStatus = {
-  ok?: boolean
-  service?: string
-  version?: string
-  driverId?: string
-  trips?: number
-  activeTrips?: number
-  events?: number
-  journalSeq?: number
-  position?: {
-    lat: number
-    lon: number
-    speedKmh?: number
-    heading?: number
-    tripCode?: string
-    ts?: number
-    receivedAt?: number
-  } | null
-}
-
-type StatusResponse = {
-  service: 'online' | 'offline'
-  error: string
-  status: DriverStatus | null
-  links: { web: string; api: string; apk: string }
-  apk: { url: string; size: number; updatedAt: number | null }
-  now: number
-}
+type StatusResponse = DriverAppStatusDTO
 
 function fmtTime(ts?: number | null): string {
   if (!ts) return '—'
@@ -83,10 +57,10 @@ export function DriverAppTab({ liveTick = 0 }: { liveTick?: number }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await authFetch('/api/driver-app/status', { cache: 'no-store' })
-      const json = (await res.json().catch(() => null)) as StatusResponse | { error?: string } | null
-      if (!res.ok) throw new Error((json as { error?: string } | null)?.error ?? `HTTP ${res.status}`)
-      setData(json as StatusResponse)
+      // роут платформы /api/driver-app/status — без префикса /kontur (раньше
+      // authFetch добавлял basePath и панель всегда ловила 404)
+      const data = await api.driverAppStatus()
+      setData(data)
       setError('')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

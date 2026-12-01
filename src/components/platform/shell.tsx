@@ -52,19 +52,25 @@ import { activateAccount, api, getSessionToken, listAccounts } from '@/lib/api'
  *  перевозчик/экспедитор (кабинет). Профиль и обращения — у всех ролей.
  *  Task 113: внутри разделов функции скрываются по гранулярным правам (useCan).
  *
- *  Шапка — три колонки-меню (Task: «оптимизация места в шапке»):
- *  group = attracted — «Привлечённый» (площадка, торги, сверка, реестры),
+ *  Шапка — четыре колонки-меню (Task: «оптимизация места в шапке»):
+ *  group = intake — «АЭМЗ поток» (фиолетовая, первая слева: входящие заявки
+ *  до распределения между контурами),
+ *  attracted — «Привлечённый» (площадка, торги, сверка, реестры),
  *  own — «Собственный» (заказы, реестр, ATI.SU, планирование, мониторинг),
  *  funcs — «Функции» (справочники, отчёты, ИИ-помощник, избранное, журнал
  *  событий, а также служебные разделы администрации: PaddleOCR, Облачная LLM,
  *  профили и доступы, база данных). Колонки открываются наведением (плавно),
  *  внутри — все разделы группы.
  *  Видимость каждого раздела дополнительно закрыта правом section:* (SECTION_PERM). */
-type NavGroup = 'attracted' | 'own' | 'funcs'
+type NavGroup = 'intake' | 'attracted' | 'own' | 'funcs'
 
 const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup; muted?: boolean }[] = [
   { key: 'board', label: 'Площадка заявок', roles: ['logist', 'carrier', 'admin'], group: 'attracted' },
-  { key: 'intake', label: 'АЭМЗ поток', roles: ['logist', 'admin'], group: 'attracted' },
+  // — «АЭМЗ поток»: отдельная фиолетовая колонка — первая слева в шапке.
+  // Раздел только для логиста/администрации: входящие заявки до распределения
+  // между привлечённым и собственным контурами (порядок в NAV_ALL не меняет
+  // раздел по умолчанию после входа — остаётся «Площадка заявок»)
+  { key: 'intake', label: 'АЭМЗ поток', roles: ['logist', 'admin'], group: 'intake' },
   { key: 'drafts', label: 'Черновики заявок', roles: ['logist', 'admin'], group: 'attracted' },
   { key: 'my', label: 'Мои заявки', roles: ['carrier'], group: 'attracted' },
   { key: 'apply', label: 'Подать документы', roles: ['carrier'], group: 'attracted' },
@@ -170,15 +176,17 @@ function rowLabel(key: TabKey, label: string): string {
 
 /** Названия колонок шапки: полные и компактные (на узких экранах) */
 const GROUP_LABEL: Record<NavGroup, { long: string; short: string }> = {
+  intake: { long: 'АЭМЗ поток — входящие заявки', short: 'АЭМЗ поток' },
   attracted: { long: 'Привлечённый транспорт', short: 'Привлечённый' },
   own: { long: 'Собственный транспорт', short: 'Собственный' },
   funcs: { long: 'Функции платформы', short: 'Функции' },
 }
 
 /** Цветовые акценты колонок шапки: точка-индикатор, текст триггера и активная подложка.
- *  Ряды платформы читаются цветом: синий — привлечённый транспорт, зелёный —
- *  собственный, янтарный — функции. */
-const GROUP_TONE: Record<'attracted' | 'own' | 'funcs', { dot: string; text: string; active: string }> = {
+ *  Ряды платформы читаются цветом: фиолетовый — АЭМЗ поток (входящие заявки),
+ *  синий — привлечённый транспорт, зелёный — собственный, янтарный — функции. */
+const GROUP_TONE: Record<NavGroup, { dot: string; text: string; active: string }> = {
+  intake: { dot: 'bg-violet-400', text: 'text-violet-100', active: 'bg-violet-400/25 text-white' },
   attracted: { dot: 'bg-blue-400', text: 'text-blue-100', active: 'bg-white/15 text-white' },
   own: { dot: 'bg-emerald-400', text: 'text-emerald-100', active: 'bg-emerald-400/20 text-white' },
   funcs: { dot: 'bg-amber-400', text: 'text-amber-100', active: 'bg-amber-400/20 text-white' },
@@ -191,7 +199,7 @@ const GROUP_TONE: Record<'attracted' | 'own' | 'funcs', { dot: string; text: str
  *  Активный раздел группы показывается в самом триггере: видно, где находишься,
  *  не открывая меню. */
 function HeaderMenu({ group, items, tab, onNavigate }: {
-  group: 'attracted' | 'own' | 'funcs'
+  group: NavGroup
   items: { key: TabKey; label: string; muted?: boolean }[]
   tab: TabKey
   onNavigate: (t: TabKey) => void
@@ -812,6 +820,7 @@ function SideMenuSheet({ nav, tab, onNavigate }: {
   }, [open])
   const hasAi = nav.some((n) => n.key === 'ai')
   const groups: { title: string; items: { key: TabKey; label: string; muted?: boolean }[] }[] = [
+    { title: 'АЭМЗ поток', items: nav.filter((n) => n.group === 'intake') },
     { title: 'Привлечённый транспорт', items: nav.filter((n) => n.group === 'attracted') },
     { title: 'Собственный транспорт', items: nav.filter((n) => n.group === 'own') },
     { title: 'Функции платформы', items: nav.filter((n) => n.group === 'funcs' && n.key !== 'ai') },
@@ -919,6 +928,8 @@ export function Shell({ tab, onNavigate, role, user, onLogout, onAddAccount, liv
   // разделы роли; каждый раздел дополнительно закрыт правом section:* —
   // без права пункт меню исчезает целиком
   const nav = navFor(role.kind).filter((n) => sectionAllowed(n.key, can))
+  // «АЭМЗ поток» — первая колонка шапки (фиолетовая): заявки до распределения
+  const intakeNav = nav.filter((n) => n.group === 'intake')
   const attractedNav = nav.filter((n) => n.group === 'attracted')
   const ownNav = nav.filter((n) => n.group === 'own')
   // «Функции» — нетранспортные разделы (единый справочник парка, ИИ-помощник,
@@ -927,9 +938,10 @@ export function Shell({ tab, onNavigate, role, user, onLogout, onAddAccount, liv
   const funcsNav = nav.filter((n) => n.group === 'funcs')
   const ownTransportNav = ownNav
   const internal = role.kind !== 'carrier'
-  // у внутреннего контура верхняя строка — привлечённый транспорт, нижняя панель —
-  // собственный транспорт и функции; у перевозчика собственного транспорта нет,
-  // поэтому нижняя панель — его разделы (привлечённые + справочник из «Функций»)
+  // у внутреннего контура верхняя строка — фиолетовый ряд «АЭМЗ поток» и ряд
+  // привлечённого транспорта, нижняя панель — собственный транспорт и функции;
+  // у перевозчика собственного транспорта нет, поэтому нижняя панель — его
+  // разделы (привлечённые + справочник из «Функций»; потока у перевозчика нет)
   const mobileBottomNav = internal
     ? [...ownNav, ...funcsNav]
     : [...attractedNav, ...funcsNav]
@@ -960,7 +972,7 @@ export function Shell({ tab, onNavigate, role, user, onLogout, onAddAccount, liv
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [])
   // высота шапки — для sticky-шапок таблиц (реестры): меню разделов больше не
-  // переносится на вторую строку (три колонки), но офсет остаётся — шапка растёт
+  // переносится на вторую строку (четыре колонки), но офсет остаётся — шапка растёт
   // вместе с содержимым
   const headerRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
@@ -995,8 +1007,32 @@ export function Shell({ tab, onNavigate, role, user, onLogout, onAddAccount, liv
           </div>
         </div>
 
-        {/* Мобильный верхний уровень: привлечённый транспорт. Собственный транспорт —
-            в нижней панели: так две группы не конкурируют за место на экране. */}
+        {/* Мобильный верхний уровень — два ряда: «АЭМЗ поток» (фиолетовый) и
+            «Привлечённый транспорт». Собственный транспорт — в нижней панели:
+            так группы не конкурируют за место на экране. Перевозчику потока нет. */}
+        {internal && intakeNav.length > 0 && (
+          <nav aria-label="АЭМЗ поток" className="border-t border-white/10 md:hidden">
+            <div className="flex gap-1 overflow-x-auto px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <span className="shrink-0 self-center pr-1 text-[10px] font-semibold uppercase tracking-wide text-violet-300/70">Поток</span>
+              {intakeNav.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => onNavigate(item.key)}
+                  aria-current={tab === item.key ? 'page' : undefined}
+                  title={item.label}
+                  className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-xs transition-colors ${
+                    tab === item.key
+                      ? 'bg-violet-500 font-semibold text-white shadow-sm'
+                      : item.muted ? 'text-violet-200/45' : 'text-violet-100 hover:bg-white/10'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </nav>
+        )}
         {internal && ownNav.length > 0 && attractedNav.length > 0 && (
           <nav aria-label="Привлечённый транспорт" className="border-t border-white/10 md:hidden">
             <div className="flex gap-1 overflow-x-auto px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -1045,12 +1081,16 @@ export function Shell({ tab, onNavigate, role, user, onLogout, onAddAccount, liv
             />
           </div>
         </div>
-        {/* Десктопная навигация — три колонки-меню (Task «оптимизация места в шапке»):
-            «Привлечённый», «Собственный» и «Функции». Колонка открывается наведением
-            (плавно), внутри — все разделы группы с иконками; активный раздел виден
-            прямо в триггере. Меню администрации — справа, как прежде. */}
+        {/* Десктопная навигация — четыре колонки-меню (Task «оптимизация места в шапке»):
+            «АЭМЗ поток» (фиолетовая, первая слева), «Привлечённый», «Собственный»
+            и «Функции». Колонка открывается наведением (плавно), внутри — все
+            разделы группы с иконками; активный раздел виден прямо в триггере.
+            Меню администрации — справа, как прежде. */}
         <nav aria-label="Разделы платформы" className="hidden border-t border-white/10 md:block">
           <div className="flex w-full items-center gap-1 px-2 py-1 sm:px-4">
+            {intakeNav.length > 0 && (
+              <HeaderMenu group="intake" items={intakeNav} tab={tab} onNavigate={onNavigate} />
+            )}
             {attractedNav.length > 0 && (
               <HeaderMenu group="attracted" items={attractedNav} tab={tab} onNavigate={onNavigate} />
             )}

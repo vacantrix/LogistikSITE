@@ -2,13 +2,16 @@ import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { ACTOR_KINDS, actorKindOf, type ActorKind } from '@/lib/log-actor'
 
 export const dynamic = 'force-dynamic'
 
 /**
  * GET /api/platform-log — «Журнал событий» и «Логи платформы» (Task 76).
- * Только логист и администрация: все действия пользователей обоих контуров
+ * Только логист и администрация с правом section:journal (видимость вкладки
+ * «Журнал платформы»): снятие вкладки у должности отзывает доступ и к данным.
+ * Все действия пользователей обоих контуров
  * (платформа + диспетчерская), попытки входа, предупреждения и ошибки.
  *
  * Фильтры: level (INFO|WARN|ERROR), contour (platform|dispatcher), type, source,
@@ -84,6 +87,11 @@ function kindWhere(kind: ActorKind): Prisma.PlatformLogWhereInput {
 export async function GET(req: NextRequest) {
   const auth = await requireUser('admin', 'logist')
   if (auth instanceof NextResponse) return auth
+
+  // журнал — только с правом section:journal (вкладка «Журнал платформы»)
+  if (!(await allowedFor(auth, 'section:journal'))) {
+    return NextResponse.json({ error: permDenied('section:journal') }, { status: 403 })
+  }
 
   const sp = req.nextUrl.searchParams
 

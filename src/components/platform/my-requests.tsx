@@ -142,6 +142,8 @@ function agentLine(r: RequestDTO, myBid: BidDTO | null): AgentLine {
     }
     case 'AT_LOGIST':
       return { text: 'Документы у логиста на сверке', tone: 'info' }
+    case 'QUARANTINE':
+      return { text: 'Заявка в карантине — причина у логиста, после исправления вернётся в работу', tone: 'warning' }
     case 'CONFIRMED':
       return { text: 'Документы подтверждены, водитель может ехать на погрузку', tone: 'success' }
     case 'CLOSED':
