@@ -25,6 +25,7 @@ import {
 } from '@/components/platform/common'
 import { useCan } from '@/components/platform/perms'
 import { PointSelect } from '@/components/platform/point-autocomplete'
+import IntakeFlowMap from '@/components/platform/intake-flow-map'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -229,6 +230,9 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
       </SectionHeader>
 
       {error && <ErrorBlock message={error} onRetry={() => void load()} />}
+
+      {/* Карта заявок и движения — перенос выгрузки 1С (три типа точек, прямо в разделе) */}
+      <IntakeFlowMap />
 
       {pending.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-y border-slate-200 py-2.5" role="status" aria-label="Требует распределения">
