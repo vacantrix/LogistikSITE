@@ -425,6 +425,35 @@ export interface NnUpstreamDTO {
   error?: string | null
 }
 
+/** Состояние модуля «Приложение водителя» для панели «Функции»
+ *  (GET /api/driver-app/status — роут платформы, без префикса /kontur) */
+export interface DriverAppStatusDTO {
+  service: 'online' | 'offline'
+  error: string
+  status: {
+    ok?: boolean
+    service?: string
+    version?: string
+    driverId?: string
+    trips?: number
+    activeTrips?: number
+    events?: number
+    journalSeq?: number
+    position?: {
+      lat: number
+      lon: number
+      speedKmh?: number
+      heading?: number
+      tripCode?: string
+      ts?: number
+      receivedAt?: number
+    } | null
+  } | null
+  links: { web: string; api: string; apk: string }
+  apk: { url: string; size: number; updatedAt: number | null }
+  now: number
+}
+
 /** Узел файлового дерева проводника «Архитектуры» */
 export interface FileNodeDTO {
   n: string

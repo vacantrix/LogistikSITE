@@ -13,10 +13,13 @@ import { allowedFor } from '@/lib/permissions'
 import type { PermKey } from '@/lib/perm-catalog'
 import { getSessionUser, type SessionUser } from '@/lib/kontur/auth'
 
-/** Разделы собственного транспорта: достаточно любого, чтобы читать /api/state */
+/** Разделы собственного транспорта: достаточно любого, чтобы читать /api/state
+ *  (включая «Реестр рейсов и заказов» — у должности только с этим правом вкладка
+ *  видима, раньше /kontur/api/state отвечал ей 403) */
 export const OWN_SECTION_KEYS: PermKey[] = [
   'section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy',
-  'section:ownPlanning', 'section:ownMonitor', 'section:ownDirectory', 'section:ownAudit',
+  'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory',
+  'section:ownAudit',
 ]
 
 export async function konturAllowed(user: SessionUser, key: PermKey): Promise<boolean> {

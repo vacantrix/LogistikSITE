@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { apiCallLine, logTech, techSnapshot } from '@/lib/tech-log'
 import type { TechLogLevel } from '@/lib/types'
 
@@ -11,8 +12,9 @@ export const dynamic = 'force-dynamic'
  * GET  — лента строк о работе кода: вызовы API (метод, путь, код,
  *        длительность, полные параметры вызова), сбои сервера и интерфейса,
  *        системные события, исходящие вызовы платформы внешним сервисам
- *        и нейросети. Только логист и администрация. Фильтры: kind
- *        (api|server|client|system), q — поиск по пути/сообщению, limit.
+ *        и нейросети. Только логист и администрация с правом section:journal
+ *        (видимость вкладки «Журнал платформы» — обе вкладки раздела).
+ *        Фильтры: kind (api|server|client|system), q — поиск по пути/сообщению, limit.
  * POST — приём батча вызовов API из браузера (перехватчик window.fetch):
  *        любая активная сессия сообщает свои вызовы — с параметрами запроса
  *        (секреты замазываются на сервере ещё раз). Ограничение батча — 200 вызовов.
@@ -20,6 +22,11 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: NextRequest) {
   const auth = await requireUser('admin', 'logist')
   if (auth instanceof NextResponse) return auth
+
+  // тех-консоль — вкладка раздела «Журнал платформы»: то же право section:journal
+  if (!(await allowedFor(auth, 'section:journal'))) {
+    return NextResponse.json({ error: permDenied('section:journal') }, { status: 403 })
+  }
 
   const sp = req.nextUrl.searchParams
   const kindRaw = sp.get('kind') ?? 'all'

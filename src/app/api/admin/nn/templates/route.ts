@@ -1,15 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { deleteOcrTemplate, ocrTemplates, saveOcrTemplate, type OcrTemplateDTO } from '@/lib/ocr-templates'
 import { clearNnCache } from '@/lib/ocr-service'
 import { plog } from '@/lib/platform-log'
 
 export const dynamic = 'force-dynamic'
 
-/** GET /api/admin/nn/templates — все шаблоны документов PaddleOCR (заводские создаются автоматически) */
-export async function GET() {
+/** Право конструктора шаблонов — то же, что у вкладки «PaddleOCR» (section:neural):
+ *  без вкладки не отдаются и данные (снятие вкладки отзывает доступ).
+ *  Возвращает сессию админа или готовый ответ 401/403. */
+async function requireNeuralAdmin() {
   const auth = await requireUser('admin')
   if (auth instanceof NextResponse) return auth
+  if (!(await allowedFor(auth, 'section:neural'))) {
+    return NextResponse.json({ error: permDenied('section:neural') }, { status: 403 })
+  }
+  return auth
+}
+
+/** GET /api/admin/nn/templates — все шаблоны документов PaddleOCR (заводские создаются автоматически) */
+export async function GET() {
+  const denied = await requireNeuralAdmin()
+  if (denied instanceof NextResponse) return denied
 
   try {
     const templates = await ocrTemplates()
@@ -23,7 +36,7 @@ export async function GET() {
  *  Тело: { docType, title, enabled, order?, fields: [{ label, kind, optional, pattern?, hint? }] }.
  *  После сохранения кэш шаблонов сбрасывается: следующий документ распознаётся по новым полям. */
 export async function PUT(req: NextRequest) {
-  const auth = await requireUser('admin')
+  const auth = await requireNeuralAdmin()
   if (auth instanceof NextResponse) return auth
 
   const body = (await req.json().catch(() => null)) as Partial<OcrTemplateDTO> | null
@@ -65,7 +78,7 @@ export async function PUT(req: NextRequest) {
 
 /** DELETE /api/admin/nn/templates?docType=PASSPORT_PHOTO — удалить шаблон: вид перестаёт распознаваться */
 export async function DELETE(req: NextRequest) {
-  const auth = await requireUser('admin')
+  const auth = await requireNeuralAdmin()
   if (auth instanceof NextResponse) return auth
 
   const docType = new URL(req.url).searchParams.get('docType') ?? ''

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -27,10 +28,14 @@ const NN_LABEL: Record<string, string> = {
   modelSet: 'набор моделей',
 }
 
-/** GET /api/admin/nn — настройки нейросети + живая статистика пропуска документов (только админ) */
+/** GET /api/admin/nn — настройки нейросети + живая статистика пропуска документов (админ
+ *  с правом section:neural — видимость вкладки «PaddleOCR»: снятие вкладки отзывает и данные) */
 export async function GET() {
   const auth = await requireUser('admin')
   if (auth instanceof NextResponse) return auth
+  if (!(await allowedFor(auth, 'section:neural'))) {
+    return NextResponse.json({ error: permDenied('section:neural') }, { status: 403 })
+  }
 
   const [row, service, templates] = await Promise.all([
     db.setting.findUnique({
@@ -56,10 +61,14 @@ export async function GET() {
   })
 }
 
-/** PUT /api/admin/nn — сохранить настройки пропуска документов; применяются сразу (кэш 5 с) */
+/** PUT /api/admin/nn — сохранить настройки пропуска документов; применяются сразу (кэш 5 с).
+ *  Право — section:neural, как у вкладки «PaddleOCR». */
 export async function PUT(req: NextRequest) {
   const auth = await requireUser('admin')
   if (auth instanceof NextResponse) return auth
+  if (!(await allowedFor(auth, 'section:neural'))) {
+    return NextResponse.json({ error: permDenied('section:neural') }, { status: 403 })
+  }
 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
   if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Некорректный JSON' }, { status: 400 })
@@ -123,6 +132,9 @@ const TEST_DOCS: Record<string, { file: string; label: string }> = {
 export async function POST(req: NextRequest) {
   const auth = await requireUser('admin')
   if (auth instanceof NextResponse) return auth
+  if (!(await allowedFor(auth, 'section:neural'))) {
+    return NextResponse.json({ error: permDenied('section:neural') }, { status: 403 })
+  }
 
   const body = (await req.json().catch(() => null)) as { action?: string; docType?: string; fresh?: boolean } | null
   const action = body?.action
