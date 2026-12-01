@@ -391,7 +391,8 @@ function EntryDialog({ entryId, manage, onClose, onAccessChanged }: {
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent
-        className="flex! h-dvh w-screen! max-w-none! translate-x-0! translate-y-0! top-0! left-0! flex-col! gap-0! overflow-hidden rounded-none! border-0! p-0! duration-300! sm:max-w-none!"
+        fullscreen
+        className="duration-300"
         aria-label="Карточка записи архива — полный экран"
       >
         {/* закреплённая шапка: что за запись, кто и когда удалил — всегда видна */}
@@ -687,10 +688,13 @@ function PhotoTile({ label, dataUri }: { label: string; dataUri: string }) {
       </button>
       {enlarged && (
         <Dialog open onOpenChange={(o) => { if (!o) setEnlarged(false) }}>
-          <DialogContent className="max-w-2xl">
-            <DialogHeader>
+          <DialogContent fullscreen>
+            <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
               <DialogTitle className="text-sm">{label}</DialogTitle>
-            </DialogHeader>            <img src={dataUri} alt={label} className="max-h-[70vh] w-full rounded-lg border border-slate-200 object-contain" />
+            </DialogHeader>
+            <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+              <img src={dataUri} alt={label} className="max-h-full w-full rounded-lg border border-slate-200 object-contain" />
+            </div>
           </DialogContent>
         </Dialog>
       )}

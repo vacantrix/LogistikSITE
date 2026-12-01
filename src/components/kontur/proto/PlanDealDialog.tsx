@@ -85,8 +85,8 @@ export function PlanDealDialog({ deal, state, nowTick, onOpenChange, onDone }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
+      <DialogContent fullscreen>
+        <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
           <DialogTitle className="flex flex-wrap items-center gap-2 text-base font-bold">
             <CalendarClock className="h-4 w-4 text-violet-600" aria-hidden />
             Взять груз в план
@@ -98,6 +98,8 @@ export function PlanDealDialog({ deal, state, nowTick, onOpenChange, onDone }: {
           </DialogTitle>
         </DialogHeader>
 
+        <div className="flex-1 overflow-y-auto p-5">
+        <div className="mx-auto max-w-2xl space-y-3">
         {/* Условия груза */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
           <span className="font-semibold text-slate-800">{deal.cargo}</span>
@@ -144,6 +146,8 @@ export function PlanDealDialog({ deal, state, nowTick, onOpenChange, onDone }: {
             )}
           </div>
         )}
+        </div>
+        </div>
       </DialogContent>
     </Dialog>
   )

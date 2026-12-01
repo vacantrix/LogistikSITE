@@ -736,7 +736,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
 
       {/* Карточка заказа: модальное окно (стиль LogistikSITE: маршрут, поля, действия) */}
       <Dialog open={!!openCard} onOpenChange={(v) => !v && setOpenCardId(null)}>
-        <DialogContent className="max-h-[90vh] gap-3 overflow-y-auto sm:max-w-2xl" data-order-card={openCard?.number ?? ''}>
+        <DialogContent fullscreen data-order-card={openCard?.number ?? ''}>
           {openCard && (() => {
             const o = openCard
             const link = tripByOrder.get(o.id)
@@ -749,7 +749,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
             return (
               <>
                 {/* Заголовок: номер + статус + источник */}
-                <DialogHeader>
+                <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                   <DialogTitle className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-lg font-bold">
                     Заказ {o.number}
                     <DotWord dot={meta.dot}>{meta.label}</DotWord>
@@ -757,6 +757,8 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   </DialogTitle>
                 </DialogHeader>
 
+                <div className="flex-1 overflow-y-auto p-5">
+                <div className="mx-auto max-w-2xl space-y-3">
                 {/* Маршрут: погрузка → выгрузка, построение маршрута на карте */}
                 <div className="space-y-1.5">
                   <div className="flex items-start gap-2 text-sm">
@@ -977,8 +979,11 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   </div>
                 )}
 
+                </div>
+                </div>
+
                 {/* Действия по статусу заказа */}
-                <DialogFooter className="gap-2">
+                <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4 gap-2">
                   {d === 'new' && (
                     <Button size="sm" variant="outline" onClick={() => markReady(o.id)}>Перевести в план</Button>
                   )}
@@ -1001,11 +1006,12 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
 
       {/* Диалог назначения состава из собственного парка */}
       <Dialog open={!!planOrder} onOpenChange={(v) => !v && setPlanOrder(null)}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>Назначение состава</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4">
+          <div className="flex-1 overflow-y-auto p-5">
+          <div className="mx-auto max-w-2xl space-y-4">
             {planOrder && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
                 <span className="font-mono text-xs font-semibold">{planOrder.number}</span> · {planOrder.customer} · {planOrder.product}
@@ -1140,7 +1146,8 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
               )
             })()}
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => setPlanOrder(null)}>Отмена</Button>
             <Button onClick={applyPlan} disabled={busy}>Назначить и создать рейс</Button>
           </DialogFooter>

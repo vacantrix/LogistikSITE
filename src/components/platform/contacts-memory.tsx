@@ -703,8 +703,8 @@ export default function ContactsMemoryTab({ liveTick }: TabProps) {
 
       {/* диалог «Новый контакт» / «Изменить контакт» */}
       <Dialog open={contactDialog.open} onOpenChange={(open) => setContactDialog((s) => ({ ...s, open }))}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>{contactDialog.edit ? 'Изменить контакт' : 'Новый контакт'}</DialogTitle>
             <DialogDescription>
               {contactDialog.edit
@@ -712,7 +712,8 @@ export default function ContactsMemoryTab({ liveTick }: TabProps) {
                 : 'Запишите, с кем работали: тип, контакты и чем запомнился — чтобы не звонить повторно в пустоту.'}
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-4">
+          <div className="flex-1 overflow-y-auto p-5">
+          <div className="mx-auto grid max-w-lg gap-4">
             <div className="grid gap-1.5">
               <Label htmlFor="contact-name">Имя *</Label>
               <Input
@@ -808,7 +809,8 @@ export default function ContactsMemoryTab({ liveTick }: TabProps) {
               />
             </div>
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" className="h-11" onClick={() => setContactDialog({ open: false, edit: null })}>
               Отмена
             </Button>
@@ -822,14 +824,15 @@ export default function ContactsMemoryTab({ liveTick }: TabProps) {
 
       {/* диалог «Новая сделка» / «Изменить сделку» */}
       <Dialog open={dealDialog.open} onOpenChange={(open) => setDealDialog((s) => ({ ...s, open }))}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>{dealDialog.edit ? 'Изменить сделку' : 'Новая сделка'}</DialogTitle>
             <DialogDescription>
               Что искали и на чём остановились — направление, маршрут, груз, сумма и статус.
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-4">
+          <div className="flex-1 overflow-y-auto p-5">
+          <div className="mx-auto grid max-w-lg gap-4">
             <div className="grid gap-1.5">
               <Label>Направление</Label>
               <div className="flex flex-wrap gap-2" role="group" aria-label="Направление сделки">
@@ -904,7 +907,8 @@ export default function ContactsMemoryTab({ liveTick }: TabProps) {
               />
             </div>
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" className="h-11" onClick={() => setDealDialog((s) => ({ ...s, open: false }))}>
               Отмена
             </Button>

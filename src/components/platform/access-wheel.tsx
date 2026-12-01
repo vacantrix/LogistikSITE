@@ -116,6 +116,30 @@ function arcPath(a0: number, a1: number): string {
   ].join(' ')
 }
 
+/** Разложить total градусов по секторам пропорционально числу прав, но каждый
+ *  сектор не уже min: спецификация с одним правом («АЭМЗ поток») всё равно
+ *  занимает читаемую дугу — подпись и счётчик влезают; излишек снимается с
+ *  широких секторов пропорционально, круг заполняется целиком, без пустоты. */
+function layoutSpans(counts: number[], total: number, min: number): number[] {
+  const n = counts.length
+  if (n === 0) return []
+  const sum = counts.reduce((a, b) => a + b, 0)
+  if (sum <= 0) return counts.map(() => total / n)
+  let spans = counts.map((c) => (c / sum) * total)
+  for (let pass = 0; pass < n + 2; pass++) {
+    const low: number[] = []
+    for (let i = 0; i < n; i++) if (spans[i] < min) low.push(i)
+    if (low.length === 0) break
+    if (low.length === n) { spans = spans.map(() => total / n); break }
+    const rest = total - min * low.length
+    const restSum = counts.reduce((a, c, i) => (low.includes(i) ? a : a + c), 0)
+    for (let i = 0; i < n; i++) {
+      spans[i] = low.includes(i) ? min : restSum > 0 ? (counts[i] / restSum) * rest : rest / (n - low.length)
+    }
+  }
+  return spans
+}
+
 export function AccessWheel({ groups, stateOf, selected, onSelect, contourLabel, maxW = 380 }: {
   /** группы прав контура (permGroupsFor) */
   groups: { title: string; items: PermItem[] }[]
@@ -130,7 +154,6 @@ export function AccessWheel({ groups, stateOf, selected, onSelect, contourLabel,
   maxW?: number
 }) {
   const [hover, setHover] = useState<WheelSpecId | null>(null)
-
   // распределение прав по спецификациям
   const bySpec = new Map<WheelSpecId, { items: PermItem[]; granted: number }>()
   for (const g of groups) {
@@ -146,13 +169,15 @@ export function AccessWheel({ groups, stateOf, selected, onSelect, contourLabel,
   const total = activeSpecs.reduce((n, s) => n + (bySpec.get(s.id)?.items.length ?? 0), 0)
   const grantedTotal = activeSpecs.reduce((n, s) => n + (bySpec.get(s.id)?.granted ?? 0), 0)
 
-  // углы секторов: пропорционально числу прав, зазор 3° между секторами
+  // углы секторов: пропорционально числу прав, зазор 3° между секторами;
+  // сектор не уже MIN_SPAN — даже у одного права («АЭМЗ поток») дуга
+  // вмещает подпись и счётчик
   const GAP = 3
+  const MIN_SPAN = 40
   const usable = 360 - GAP * activeSpecs.length
-  const sectors = activeSpecs.map((s) => {
-    const count = bySpec.get(s.id)?.items.length ?? 0
-    return { spec: s, count, span: (count / total) * usable }
-  })
+  const counts = activeSpecs.map((s) => bySpec.get(s.id)?.items.length ?? 0)
+  const spans = layoutSpans(counts, usable, MIN_SPAN)
+  const sectors = activeSpecs.map((s, i) => ({ spec: s, count: counts[i], span: spans[i] }))
   const placed = sectors.reduce<{ spec: SpecMeta; count: number; span: number; a0: number; a1: number }[]>((acc, s) => {
     const prev = acc[acc.length - 1]
     const a0 = prev ? prev.a1 + GAP / 2 : GAP / 2
@@ -215,7 +240,8 @@ export function AccessWheel({ groups, stateOf, selected, onSelect, contourLabel,
                 strokeWidth={isSel ? 3 : 2}
                 style={{ transition: 'fill .25s ease-out, stroke .25s ease-out' }}
               />
-              {/* подпись на кольце: чуть растёт и «загорается» при наведении */}
+              {/* подпись на кольце: чуть растёт и «загорается» при наведении.
+                  Широкая дуга — по строке; узкая (MIN_SPAN) вмещает и подпись, и счётчик */}
               <text
                 x={lp.x}
                 y={lp.y}

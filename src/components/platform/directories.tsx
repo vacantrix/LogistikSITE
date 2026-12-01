@@ -1067,8 +1067,9 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {driversFlat.map(({ d, carrierName }) => (
+                          {driversFlat.map(({ d, carrierId, carrierName }) => (
                             <DriverRow key={d.id} d={d} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} showDelete={canDeleteRows} flash={flashRow?.id === d.id} onEdit={() => openEdit('driver', d.id, {
+                              carrierId,
                               fullName: d.fullName, birthDate: d.birthDate, passport: d.passport,
                               ownershipType: d.ownershipType,
                               ownerName: d.ownerName === '—' ? '' : d.ownerName,
@@ -1108,8 +1109,9 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {trucksFlat.map(({ t, carrierName }) => (
+                          {trucksFlat.map(({ t, carrierId, carrierName }) => (
                             <TruckRow key={t.id} t={t} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} showDelete={canDeleteRows} flash={flashRow?.id === t.id} onEdit={() => openEdit('truck', t.id, {
+                              carrierId,
                               brand: t.brand, plate: t.plate, vin: t.vin, sts: t.sts,
                               techTill: t.techTill === '—' ? '' : t.techTill, owner: t.owner,
                               ownershipType: t.ownershipType,
@@ -1141,8 +1143,9 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {trailersFlat.map(({ z, carrierName }) => (
+                          {trailersFlat.map(({ z, carrierId, carrierName }) => (
                             <TrailerRow key={z.id} z={z} carrierName={carrierName} showCarrier={isStaff} showEdit={canEditRows} showDelete={canDeleteRows} flash={flashRow?.id === z.id} onEdit={() => openEdit('trailer', z.id, {
+                              carrierId,
                               plate: z.plate, type: z.type, sts: z.sts, techTill: z.techTill === '—' ? '' : z.techTill,
                               owner: z.owner === '—' ? '' : z.owner,
                               ownershipType: z.ownershipType,
@@ -1166,15 +1169,16 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
 
       {/* диалог добавления / изменения записи */}
       <Dialog open={!!dialogKind} onOpenChange={(o) => { if (!o) closeDialog() }}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>{addKind ? 'Добавить запись' : 'Изменить запись'} — {addLabel}</DialogTitle>
             <DialogDescription className="sr-only">
               {addKind ? 'Новая запись справочника' : 'Изменение записи справочника'}
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3">
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-lg space-y-3">
             {/* перевозчик записи: внутренний контур выбирает, перевозчику запись принадлежит его аккаунту */}
             {isStaff && dialogKind && (
               <div className="space-y-1.5">
@@ -1251,7 +1255,9 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
             ))}
           </div>
 
-          <DialogFooter>
+          </div>
+
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={closeDialog}>Отмена</Button>
             <Button disabled={saving} onClick={() => void (addKind ? submitAdd() : submitEdit())}>
               {saving ? 'Сохранение…' : addKind ? 'Добавить' : 'Сохранить'}
@@ -1262,8 +1268,8 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
 
       {/* ——— удаление записи справочника: снимок уходит в архив платформы ——— */}
       <Dialog open={!!del} onOpenChange={(o) => { if (!o) { setDel(null); setDelReason('') } }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle className="flex items-center gap-2">
               <Trash2 className="h-4 w-4 text-red-500" aria-hidden />
               Удалить «{del?.title ?? ''}»?
@@ -1274,7 +1280,8 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
               Содержимое снимка увидят только те, кому администрация выдаст доступ.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-1.5">
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+            <div className="w-full max-w-md space-y-1.5">
             <Label htmlFor="del-reason">Причина удаления (необязательно — попадёт в архив)</Label>
             <Input
               id="del-reason"
@@ -1282,8 +1289,9 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
               onChange={(e) => setDelReason(e.target.value)}
               placeholder="Уволен, продана техника, ошибка ввода…"
             />
+            </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => { setDel(null); setDelReason('') }}>Отмена</Button>
             <Button variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>
               {deleting ? 'Удаление…' : 'Удалить — в архив'}
@@ -1294,23 +1302,24 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
 
       {/* ——— окно «Прикрепленные документы»: слоты со статусами (Task 54 + Task 62) ——— */}
       <Dialog open={!!photoView} onOpenChange={(o) => { if (!o) setPhotoView(null) }}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+        <DialogContent fullscreen>
           {photoView && (
             <>
-              <DialogHeader>
+              <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                 <DialogTitle>Прикрепленные документы — {photoView.title}</DialogTitle>
                 <DialogDescription className="sr-only">
                   Клик по миниатюре открывает полноразмерный просмотр с поворотом и зумом.
                 </DialogDescription>
               </DialogHeader>
 
+              <div className="flex-1 overflow-y-auto p-5">
               {photoLoading ? (
                 <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 px-4 py-10 text-sm text-slate-500" role="status">
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
                   Загружаем фото…
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                   {PHOTO_SLOTS[photoView.kind].map((slot) => {
                     const photo = photoList?.find((p) => p.label === slot.label)
                     const expiryDate = slot.expiryKey ? photoView.expiry?.[slot.expiryKey] : undefined
@@ -1366,6 +1375,7 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                   })}
                 </div>
               )}
+              </div>
             </>
           )}
         </DialogContent>

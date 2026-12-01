@@ -360,8 +360,8 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
       {/* ——— Профиль создан: кнопка «Доступы и права» выкидывает колесо ——— */}
       {justCreated && (
         <Dialog open onOpenChange={(o) => { if (!o) setJustCreated(null) }}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
+          <DialogContent fullscreen>
+            <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
               <DialogTitle className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-violet-600" aria-hidden />
                 Профиль создан
@@ -370,18 +370,20 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
                 {justCreated.profile?.fullName || justCreated.name} · логин {justCreated.login} · {CONTOUR_META[justCreated.role].label}
               </DialogDescription>
             </DialogHeader>
-            <div className="space-y-3 text-sm leading-relaxed text-slate-600">
+            <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+              <div className="w-full max-w-md space-y-3 text-sm leading-relaxed text-slate-600">
               <p>
-                Доступы выдаёт колесо — сектора спецификаций: привлечённый транспорт, собственный,
-                функции. Нажмите «Доступы и права» — колесо вылезет сейчас; позже оно открывается
+                Доступы выдаёт колесо — сектора спецификаций: АЭМЗ поток, привлечённый транспорт,
+                собственный, функции. Нажмите «Доступы и права» — колесо вылезет сейчас; позже оно открывается
                 кнопкой редактирования в строке пользователя.
               </p>
               <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
                 <TemplateChip name={access.templates.find((t) => t.id === justCreated.templateId)?.name ?? access.templates.find((t) => t.contour === justCreated.role && t.isDefault)?.name ?? '—'} />
                 <span>должность сработает сразу — колесо уточняет права поверх неё</span>
               </div>
+              </div>
             </div>
-            <DialogFooter className="gap-2 sm:justify-between">
+            <DialogFooter className="flex-none gap-2 border-t border-slate-200 bg-slate-50 p-4 sm:justify-between">
               <Button variant="outline" onClick={() => setJustCreated(null)}>Позже</Button>
               <Button onClick={() => { const id = justCreated.id; setJustCreated(null); setAccessUserId(id) }}>
                 <ShieldCheck className="h-4 w-4" aria-hidden />
@@ -395,12 +397,13 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
       {/* ——— Окно создания / редактирования профиля ——— */}
       {draft && (
         <Dialog open onOpenChange={(o) => { if (!o) setDraft(null) }}>
-          <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-            <DialogHeader>
+          <DialogContent fullscreen>
+            <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
               <DialogTitle>{draft.id === null ? 'Новый профиль' : `Профиль: ${draft.name || draft.login}`}</DialogTitle>
             </DialogHeader>
 
-            <div className="grid gap-4">
+            <div className="flex-1 overflow-y-auto p-5">
+            <div className="grid mx-auto max-w-2xl gap-4">
               {draft.id === null && (
                 <div className="space-y-1.5">
                   <Label htmlFor="user-login">Логин</Label>
@@ -517,7 +520,9 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
               </div>
             </div>
 
-            <DialogFooter className="gap-2">
+            </div>
+
+            <DialogFooter className="flex-none gap-2 border-t border-slate-200 bg-slate-50 p-4">
               <Button variant="outline" onClick={() => setDraft(null)} disabled={saving}>Отмена</Button>
               <Button onClick={submit} disabled={saving}>
                 {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}

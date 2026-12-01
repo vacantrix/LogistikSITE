@@ -1067,14 +1067,15 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
 
       {/* диалог возврата агенту */}
       <Dialog open={returnOpen} onOpenChange={(o) => { if (!o) setReturnOpen(false) }}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>Отправить на доработку / Отклонить</DialogTitle>
             <DialogDescription>
               {selected && <>№{selected.number} · {selected.winnerName ?? '—'}</>}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-lg space-y-2">
             <Label htmlFor="return-reason">Причина</Label>
             <Select value={returnReason} onValueChange={setReturnReason}>
               <SelectTrigger id="return-reason" aria-label="Причина возврата заявки агенту">
@@ -1096,7 +1097,8 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
               aria-label="Комментарий для водителя или менеджера"
             />
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => setReturnOpen(false)}>Отмена</Button>
             <Button disabled={!returnReason || busy !== null} onClick={() => void doReturn()}>
               <Undo2 className="h-4 w-4" aria-hidden />

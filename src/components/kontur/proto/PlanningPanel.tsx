@@ -724,12 +724,14 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
 
       {/* Диалог отметки недоступности — общая база со «Справочниками» */}
       <Dialog open={markOpen} onOpenChange={(v) => { if (!v) closeMark() }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle className="text-base font-bold">
               {markDriver ? `Отметка недоступности — ${markDriver.fullName}` : 'Отметить недоступность водителя'}
             </DialogTitle>
           </DialogHeader>
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-md space-y-4">
           {!markDriver && (
             <div className="space-y-2">
               <Input value={markQuery} onChange={(e) => setMarkQuery(e.target.value)} placeholder="Поиск водителя…" className="h-9" />
@@ -775,6 +777,8 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
               </div>
             </div>
           )}
+          </div>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

@@ -276,13 +276,15 @@ function AttachArea({
 function MediaLightbox({ att, onClose }: { att: TicketAttachmentDTO | null; onClose: () => void }) {
   return (
     <Dialog open={!!att} onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent fullscreen>
         {att && (
-          <div className="space-y-3">
-            <DialogHeader className="space-y-0.5 text-left">
+          <>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4 text-left">
               <DialogTitle className="break-words text-sm font-semibold text-slate-900">{att.fileName}</DialogTitle>
               <DialogDescription className="text-xs">{fmtSize(att.sizeBytes)} · картинка откроется в новой вкладке по щелчку</DialogDescription>
-            </DialogHeader>
+          </DialogHeader>
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-3xl space-y-3">
             <a
               href={secureFileUrl(att.url)}
               target="_blank"
@@ -305,6 +307,8 @@ function MediaLightbox({ att, onClose }: { att: TicketAttachmentDTO | null; onCl
               </Button>
             </div>
           </div>
+          </div>
+          </>
         )}
       </DialogContent>
     </Dialog>
@@ -886,8 +890,8 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
 
       {/* ——— новое обращение: перевозчик — в поддержку, персонал — перевозчику ——— */}
       <Dialog open={newOpen} onOpenChange={setNewOpen}>
-        <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>{isStaffRole ? 'Написать перевозчику' : 'Новое обращение'}</DialogTitle>
             <DialogDescription>
               {isStaffRole
@@ -895,7 +899,8 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
                 : 'Опишите проблему — логист или администрация ответят в этой ветке. К обращению можно приложить документы и медиа до 10 МБ.'}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
+          <div className="flex-1 overflow-y-auto p-5">
+          <div className="mx-auto max-w-lg space-y-4">
             {isStaffRole && (
               <div className="space-y-1.5">
                 <Label htmlFor="ticket-carrier">Перевозчик</Label>
@@ -966,7 +971,8 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
               />
             </div>
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" className="h-11" onClick={() => setNewOpen(false)} disabled={creating}>
               Отмена
             </Button>

@@ -164,8 +164,8 @@ export function EtrnSendDialog({ open, onOpenChange, target, diadoc, onSent }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-4xl">
-        <DialogHeader>
+      <DialogContent fullscreen>
+        <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
           <DialogTitle className="flex items-center gap-2">
             Отправить ЭТрН в Диадок · №{target?.requestNumber}
             <InfoTip label="Как отправляется накладная">
@@ -179,6 +179,8 @@ export function EtrnSendDialog({ open, onOpenChange, target, diadoc, onSent }: {
           <DialogDescription className="sr-only">Титул грузоотправителя Т1 — {diadoc.stand}</DialogDescription>
         </DialogHeader>
 
+        <div className="flex-1 overflow-y-auto p-5">
+        <div className="mx-auto max-w-4xl space-y-3">
         {loadError && <NoticeLine tone="danger">{loadError}</NoticeLine>}
         {!v && !loadError && (
           <div className="flex items-center gap-2 py-8 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Собираем данные рейса…</div>
@@ -272,8 +274,10 @@ export function EtrnSendDialog({ open, onOpenChange, target, diadoc, onSent }: {
             )}
           </div>
         )}
+        </div>
+        </div>
 
-        <DialogFooter className="gap-2 sm:justify-between">
+        <DialogFooter className="flex-none gap-2 border-t border-slate-200 bg-slate-50 p-4 sm:justify-between">
           <Badge variant="outline" className="self-center border-slate-200 text-slate-600">{diadoc.stand}</Badge>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)}>Отмена</Button>

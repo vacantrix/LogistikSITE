@@ -281,16 +281,17 @@ export default function DraftsTab({ onNavigate, liveTick, navFilters }: TabProps
 
       {/* публикация черновика: новый срок приёма ставок и стартовая ставка */}
       <Dialog open={publishTarget !== null} onOpenChange={(o) => { if (!o) setPublishId(null) }}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent fullscreen>
           {publishTarget && (
             <>
-              <DialogHeader>
+              <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                 <DialogTitle>Опубликовать {publishTarget.number}</DialogTitle>
                 <DialogDescription>
                   {pointInfo(publishTarget.fromPoint).short} → {pointInfo(publishTarget.toPoint).short} · {publishTarget.cargo}, {num(publishTarget.tonnage)} т
                 </DialogDescription>
               </DialogHeader>
-              <div className="space-y-3">
+              <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+              <div className="w-full max-w-md space-y-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="dp-rate" className="flex items-center gap-1.5">
                     Стартовая ставка, ₽/т
@@ -315,7 +316,8 @@ export default function DraftsTab({ onNavigate, liveTick, navFilters }: TabProps
                   </NoticeLine>
                 )}
               </div>
-              <DialogFooter>
+              </div>
+              <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
                 <Button variant="outline" onClick={() => setPublishId(null)}>Отмена</Button>
                 <Button onClick={() => void doPublish()} disabled={!canPublish || busy}>
                   {busy ? 'Публикуем…' : 'Опубликовать'}

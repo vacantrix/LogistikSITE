@@ -359,8 +359,8 @@ export default function AdminDbTab({ liveTick }: TabProps) {
       {/* ——— Окно создания / редактирования записи ——— */}
       {editing && (
         <Dialog open onOpenChange={(o) => { if (!o) setEditing(null) }}>
-          <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-2xl">
-            <DialogHeader>
+          <DialogContent fullscreen>
+            <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
               <DialogTitle>
                 {editing.op === 'create' ? `Новая запись — ${currentLabel}` : `Запись ${editing.id}`}
               </DialogTitle>
@@ -369,6 +369,8 @@ export default function AdminDbTab({ liveTick }: TabProps) {
               </DialogDescription>
             </DialogHeader>
 
+            <div className="flex-1 overflow-y-auto p-5">
+            <div className="mx-auto max-w-2xl">
             {rowLoading ? (
               <div className="flex items-center justify-center gap-2 py-10 text-slate-500">
                 <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
@@ -412,8 +414,10 @@ export default function AdminDbTab({ liveTick }: TabProps) {
                 <p className="text-xs text-muted-foreground">Пустое значение сохраняется как NULL (для необязательных полей)</p>
               </>
             ) : null}
+            </div>
+            </div>
 
-            <DialogFooter className="gap-2">
+            <DialogFooter className="flex-none gap-2 border-t border-slate-200 bg-slate-50 p-4">
               {editing.op === 'update' && (
                 <Button
                   variant="outline"

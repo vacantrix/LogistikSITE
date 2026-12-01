@@ -130,15 +130,16 @@ export function PlanEntryDialog({ open, initialDate, initialDriverId, state, onO
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
+      <DialogContent fullscreen>
+        <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
           <DialogTitle className="flex items-center gap-2 text-base">
             <CalendarPlus className="h-4 w-4 text-slate-400" aria-hidden />
             Запланировать работу состава
           </DialogTitle>
         </DialogHeader>
 
-        <div className="grid gap-3">
+        <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+        <div className="w-full max-w-lg grid gap-3">
           <div className="grid gap-1.5">
             <Label htmlFor="pe-driver">Состав (водитель)</Label>
             <select id="pe-driver" value={driverId} onChange={(e) => setDriverId(e.target.value)} className={SELECT_CLS}>
@@ -205,8 +206,9 @@ export function PlanEntryDialog({ open, initialDate, initialDriverId, state, onO
             />
           </div>
         </div>
+        </div>
 
-        <div className="mt-1 flex justify-end gap-2">
+        <div className="mt-1 flex flex-none border-t border-slate-200 bg-slate-50 p-4 justify-end gap-2">
           <Button variant="outline" size="sm" className="h-9" onClick={() => onOpenChange(false)} disabled={busy}>
             Отмена
           </Button>

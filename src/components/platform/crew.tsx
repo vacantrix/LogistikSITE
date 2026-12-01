@@ -888,8 +888,8 @@ export default function CrewTab({ activeCarrierId, role, liveTick }: TabProps) {
 
       {/* Предпросмотр массовой загрузки Excel: проверка строк */}
       <Dialog open={excelOpen} onOpenChange={(o) => { setExcelOpen(o); if (!o) setImportRows(null) }}>
-        <DialogContent className="max-w-3xl">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle className="flex items-center gap-2">
               Массовое назначение из Excel
               <InfoTip label="Проверка строк">
@@ -898,7 +898,8 @@ export default function CrewTab({ activeCarrierId, role, liveTick }: TabProps) {
             </DialogTitle>
             <DialogDescription className="sr-only">Проверка строк файла перед назначением экипажей</DialogDescription>
           </DialogHeader>
-          <div className={`max-h-[50vh] overflow-auto rounded-xl border border-slate-200 ${THIN_SCROLL}`}>
+          <div className={`flex-1 overflow-auto p-5 ${THIN_SCROLL}`}>
+          <div className={`mx-auto max-w-4xl overflow-hidden rounded-xl border border-slate-200 ${THIN_SCROLL}`}>
             <table className="w-full min-w-[720px] text-left text-xs">
               <thead>
                 <tr className="bg-slate-50 text-xs text-slate-500">
@@ -936,7 +937,8 @@ export default function CrewTab({ activeCarrierId, role, liveTick }: TabProps) {
               </tbody>
             </table>
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => { setExcelOpen(false); setImportRows(null) }}>Отмена</Button>
             <Button onClick={() => void runImport()} disabled={importOkCount === 0 || importing}>
               {importing ? (

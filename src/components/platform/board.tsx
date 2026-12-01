@@ -1184,19 +1184,21 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
 
       {/* Диалог ставки (торги / закрытые ставки) */}
       <Dialog open={bidReq !== null} onOpenChange={(o) => { if (!o) closeBid() }}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent fullscreen>
           {bidReq && (
             <>
-              {bidStep !== 'success' && (
-                <DialogHeader>
-                  <DialogTitle>
-                    {bidStep === 'confirm' ? 'Подтверждение ставки' : bidReq.mode === 'CLOSED' ? 'Закрытая ставка' : 'Ставка'} · заявка {bidReq.number}
-                  </DialogTitle>
-                  <DialogDescription>
-                    {pointInfo(bidReq.fromPoint).short} → {pointInfo(bidReq.toPoint).short}, {bidReq.cargo}
-                  </DialogDescription>
-                </DialogHeader>
-              )}
+              <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
+                <DialogTitle>
+                  {bidStep === 'success' ? 'Ставка принята' : bidStep === 'confirm' ? 'Подтверждение ставки' : bidReq.mode === 'CLOSED' ? 'Закрытая ставка' : 'Ставка'} · заявка {bidReq.number}
+                </DialogTitle>
+                <DialogDescription>
+                  {bidStep === 'success' && bidFinal !== null
+                    ? <>Новая ставка: {rate(bidFinal)}</>
+                    : <>{pointInfo(bidReq.fromPoint).short} → {pointInfo(bidReq.toPoint).short}, {bidReq.cargo}</>}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto p-5">
+                <div className="mx-auto w-full max-w-md space-y-4">
               {bidStep === 'form' && (
                 <div className="space-y-4">
                   {bidReq.mode === 'AUCTION' && (
@@ -1272,8 +1274,10 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                   </div>
                 </div>
               )}
+                </div>
+              </div>
               {bidStep !== 'success' ? (
-                <DialogFooter>
+                <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
                   {bidStep === 'confirm' && (
                     <Button variant="outline" onClick={() => setBidStep('form')} disabled={busyId !== null}>Назад</Button>
                   )}
@@ -1288,7 +1292,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                   )}
                 </DialogFooter>
               ) : (
-                <DialogFooter className="sm:justify-center">
+                <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4 sm:justify-center">
                   <Button variant="outline" onClick={closeBid}>Закрыть</Button>
                   <Button onClick={() => { closeBid(); onNavigate('my') }}>Открыть «Мои заявки»</Button>
                 </DialogFooter>
@@ -1300,10 +1304,10 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
 
       {/* Детали заявки */}
       <Dialog open={detailReq !== null} onOpenChange={(o) => { if (!o) setDetailId(null) }}>
-        <DialogContent className={`max-h-[90vh] overflow-y-auto sm:max-w-2xl ${THIN_SCROLL}`}>
+        <DialogContent fullscreen>
           {detailReq && (
             <>
-              <DialogHeader>
+              <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                 <DialogTitle className="flex flex-wrap items-center gap-2">
                   Заявка <span className="text-slate-900">{detailReq.number}</span>
                   {/* пузырь «На площадке» в деталях не нужен (Task 34): режим и так виден рядом;
@@ -1324,6 +1328,8 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                 </DialogDescription>
               </DialogHeader>
 
+              <div className={`flex-1 overflow-y-auto p-5 ${THIN_SCROLL}`}>
+              <div className="mx-auto max-w-2xl space-y-4">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {[
                   { label: 'Груз', value: `${detailReq.cargo}${detailReq.cargoCategory ? ` · ${detailReq.cargoCategory}` : ''}, ${detailReq.tonnage} т` },
@@ -1420,6 +1426,8 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                   </div>
                 </WithTip>
               )}
+              </div>
+              </div>
             </>
           )}
         </DialogContent>
@@ -1427,8 +1435,8 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
 
       {/* прямое предложение перевозчику */}
       <Dialog open={!!offerReq} onOpenChange={(o) => { if (!o) setOfferReq(null) }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>Предложить заявку напрямую</DialogTitle>
             <DialogDescription>
               {offerReq && (
@@ -1436,7 +1444,8 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
               )}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+            <div className="w-full max-w-md space-y-2">
             <Label htmlFor="offer-carrier">Перевозчик</Label>
             <Select value={offerCarrierId} onValueChange={setOfferCarrierId}>
               <SelectTrigger id="offer-carrier" aria-label="Выбор перевозчика для прямого предложения">
@@ -1450,8 +1459,9 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                 ))}
               </SelectContent>
             </Select>
+            </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => setOfferReq(null)}>Отмена</Button>
             <Button disabled={!offerCarrierId || busyId !== null} onClick={() => void confirmOffer()}>
               <Handshake className="h-4 w-4" aria-hidden />
@@ -1463,8 +1473,8 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
 
       {/* поднятие стартовой ставки */}
       <Dialog open={!!raiseReq} onOpenChange={(o) => { if (!o) setRaiseReq(null) }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>Поднять стартовую ставку</DialogTitle>
             <DialogDescription>
               {raiseReq && (
@@ -1472,7 +1482,8 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
               )}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+            <div className="w-full max-w-md space-y-2">
             <Label htmlFor="raise-amount">Новая стартовая ставка, ₽/т</Label>
             <Input
               id="raise-amount"
@@ -1487,8 +1498,9 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
             />
             {raiseReq && <div className="text-xs text-slate-500">Текущая стартовая ставка: {rate(raiseReq.startRate)}</div>}
             {raiseError && <div className="text-xs font-medium text-red-600">{raiseError}</div>}
+            </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => setRaiseReq(null)}>Отмена</Button>
             <Button disabled={busyId !== null} onClick={() => void submitRaise()}>Поднять ставку</Button>
           </DialogFooter>
@@ -1497,8 +1509,8 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
 
       {/* Диалог «Карта доставки» — точки выгрузки по текущей выборке */}
       <Dialog open={mapOpen} onOpenChange={(o) => { setMapOpen(o); if (!o) setFocusPointId(null) }}>
-        <DialogContent className="grid h-[92vh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:max-w-5xl">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle className="flex items-center gap-2">
               <MapPin className="h-5 w-5 text-slate-500" aria-hidden />
               Карта доставки
@@ -1509,7 +1521,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
               {pluralRu(mapPoints.reduce((n, p) => n + p.requests.length, 0), ['заявка', 'заявки', 'заявок'])}. Точки появляются, когда заявка открыта для ставок и срок не вышел.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex min-h-0 flex-col gap-3 md:flex-row">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 p-5 md:flex-row">
             {/* Боковой список точек: клик — фокус на маркере */}
             <aside
               className="flex max-h-44 w-full shrink-0 flex-col gap-1.5 overflow-y-auto pr-1 md:max-h-none md:w-64 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300"

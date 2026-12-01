@@ -96,7 +96,7 @@ export function DocumentPreviewModal({ open, onOpenChange, src, title, fileName,
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[92vh] max-w-[96vw] flex-col gap-3 overflow-hidden p-4 sm:max-w-[96vw]">
+      <DialogContent fullscreen className="flex flex-col gap-3 overflow-hidden p-4">
         <DialogHeader className="pr-10">
           <DialogTitle className="truncate text-base">{title}</DialogTitle>
           <DialogDescription className="truncate text-xs">

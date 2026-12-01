@@ -418,8 +418,8 @@ export default function AuctionsTab({ activeCarrierId: _activeCarrierId, onNavig
 
       {/* прямое предложение перевозчику */}
       <Dialog open={!!offerRequest} onOpenChange={(o) => { if (!o) setOfferRequest(null) }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>Предложить заявку напрямую</DialogTitle>
             <DialogDescription>
               {offerRequest && (
@@ -427,7 +427,8 @@ export default function AuctionsTab({ activeCarrierId: _activeCarrierId, onNavig
               )}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-md space-y-2">
             <Label htmlFor="offer-carrier">Перевозчик</Label>
             <Select value={offerCarrierId} onValueChange={setOfferCarrierId}>
               <SelectTrigger id="offer-carrier" aria-label="Выбор перевозчика для прямого предложения">
@@ -442,7 +443,8 @@ export default function AuctionsTab({ activeCarrierId: _activeCarrierId, onNavig
               </SelectContent>
             </Select>
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => setOfferRequest(null)}>Отмена</Button>
             <Button disabled={!offerCarrierId || busy !== null} onClick={() => void confirmOffer()}>
               <Handshake className="h-4 w-4" aria-hidden />
@@ -454,8 +456,8 @@ export default function AuctionsTab({ activeCarrierId: _activeCarrierId, onNavig
 
       {/* поднятие стартовой ставки */}
       <Dialog open={!!raiseRequest} onOpenChange={(o) => { if (!o) setRaiseRequest(null) }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>Поднять стартовую ставку</DialogTitle>
             <DialogDescription>
               {raiseRequest && (
@@ -463,7 +465,8 @@ export default function AuctionsTab({ activeCarrierId: _activeCarrierId, onNavig
               )}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-md space-y-2">
             <Label htmlFor="raise-amount">Новая стартовая ставка, ₽/т</Label>
             <Input
               id="raise-amount"
@@ -479,7 +482,8 @@ export default function AuctionsTab({ activeCarrierId: _activeCarrierId, onNavig
             {raiseRequest && <div className="text-xs text-slate-500">Текущая стартовая ставка: {rate(raiseRequest.startRate)}</div>}
             {raiseError && <div className="text-xs font-medium text-red-600">{raiseError}</div>}
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => setRaiseRequest(null)}>Отмена</Button>
             <Button disabled={busy !== null} onClick={() => void submitRaise()}>Поднять ставку</Button>
           </DialogFooter>

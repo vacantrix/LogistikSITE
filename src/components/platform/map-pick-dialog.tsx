@@ -77,8 +77,8 @@ export default function MapPickDialog({
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
+      <DialogContent fullscreen>
+        <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
           <DialogTitle className="flex items-center gap-2">
             <MapPin className="h-4 w-4 text-blue-700" aria-hidden />
             {title}: выбор на карте
@@ -87,8 +87,8 @@ export default function MapPickDialog({
             Щёлкните по карте — адрес точки подставится в поле после нажатия «Подставить».
           </DialogDescription>
         </DialogHeader>
-        <div ref={setEl} className="h-[55vh] min-h-[280px] w-full overflow-hidden rounded-lg border border-slate-200" />
-        <div className="flex min-h-9 flex-wrap items-center gap-2">
+        <div ref={setEl} className="min-h-0 w-full flex-1 overflow-hidden" />
+        <div className="flex min-h-9 flex-none flex-wrap items-center gap-2 border-t border-slate-200 bg-slate-50 p-4">
           <div className="min-w-0 flex-1 text-sm" aria-live="polite">
             {loading ? (
               <span className="inline-flex items-center gap-1.5 text-muted-foreground">

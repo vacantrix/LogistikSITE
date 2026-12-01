@@ -1541,10 +1541,10 @@ export default function MyRequestsTab({ activeCarrierId, onNavigate, liveTick }:
 
       {/* ——— Окно новой ставки: форма → подтверждение → успех ——— */}
       <Dialog open={bidReq !== null} onOpenChange={(o) => { if (!o) closeBid() }}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent fullscreen>
           {bidReq && bidStep === 'form' && (
             <>
-              <DialogHeader>
+              <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                 <DialogTitle>
                   {bidReq.mode === 'CLOSED' ? 'Закрытая ставка' : 'Новая ставка'} · заявка {bidReq.number}
                 </DialogTitle>
@@ -1552,7 +1552,8 @@ export default function MyRequestsTab({ activeCarrierId, onNavigate, liveTick }:
                   {pointInfo(bidReq.fromPoint).short} → {pointInfo(bidReq.toPoint).short}, {bidReq.cargo}
                 </DialogDescription>
               </DialogHeader>
-              <div className="space-y-4">
+              <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+              <div className="w-full max-w-md space-y-4">
                 {bidReq.mode === 'AUCTION' && (
                   <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
                     Текущая лучшая: <span className="font-semibold text-slate-900">{rate(bidReq.bestRate ?? bidReq.startRate)}</span>
@@ -1582,7 +1583,8 @@ export default function MyRequestsTab({ activeCarrierId, onNavigate, liveTick }:
                   />
                 </div>
               </div>
-              <DialogFooter>
+              </div>
+              <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
                 <Button variant="outline" onClick={closeBid}>Отмена</Button>
                 <Button onClick={() => { if (validateBidAmount() != null) setBidStep('confirm') }} disabled={busy !== null || !bidAmount.trim()}>
                   Подтвердить ставку
@@ -1596,13 +1598,14 @@ export default function MyRequestsTab({ activeCarrierId, onNavigate, liveTick }:
             const floor = bidReq.bestRate ?? bidReq.startRate
             return (
               <>
-                <DialogHeader>
+                <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                   <DialogTitle>Подтверждение ставки</DialogTitle>
                   <DialogDescription className="sr-only">
                     Проверьте итоговые условия — после подтверждения ставка уйдёт организатору
                   </DialogDescription>
                 </DialogHeader>
-                <div className="space-y-3">
+                <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+                <div className="w-full max-w-md space-y-3">
                   <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <span className="font-mono text-sm font-semibold text-slate-900">{bidReq.number}</span>
@@ -1626,7 +1629,8 @@ export default function MyRequestsTab({ activeCarrierId, onNavigate, liveTick }:
                     )}
                   </div>
                 </div>
-                <DialogFooter>
+                </div>
+                <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
                   <Button variant="outline" onClick={() => setBidStep('form')} disabled={busy !== null}>Назад</Button>
                   <Button onClick={() => void doBid()} disabled={busy !== null}>
                     {busy === bidReq.id ? 'Отправляем…' : 'Подтверждаю ставку'}
@@ -1638,20 +1642,22 @@ export default function MyRequestsTab({ activeCarrierId, onNavigate, liveTick }:
 
           {bidReq && bidStep === 'success' && (
             <>
-              <DialogHeader>
+              <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                 <DialogTitle>Ставка принята</DialogTitle>
                 <DialogDescription>
                   {pointInfo(bidReq.fromPoint).short} → {pointInfo(bidReq.toPoint).short} · заявка {bidReq.number}
                 </DialogDescription>
               </DialogHeader>
-              <div className="space-y-3 py-1 text-center" role="status">
+              <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+              <div className="w-full max-w-md space-y-3 py-1 text-center" role="status">
                 <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" aria-hidden />
                 <p className="text-sm font-semibold text-slate-900">
                   {lastBid != null ? <>Новая ставка: <span className="text-slate-900">{rate(lastBid)}</span></> : 'Новая ставка принята'}
                   {bidReq.mode === 'CLOSED' && ' (закрытая)'}
                 </p>
               </div>
-              <DialogFooter>
+              </div>
+              <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
                 <Button onClick={closeBid}>Закрыть</Button>
               </DialogFooter>
             </>

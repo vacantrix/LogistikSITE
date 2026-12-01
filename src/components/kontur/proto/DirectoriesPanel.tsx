@@ -926,15 +926,16 @@ export function DirectoriesPanel({ state, onChanged, onNavigate }: {
 
       {/* диалог добавления / изменения записи */}
       <Dialog open={!!dialogKind} onOpenChange={(o) => { if (!o) closeDialog() }}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
             <DialogTitle>{addKind ? 'Добавить запись' : 'Изменить запись'} — {addLabel}</DialogTitle>
             <DialogDescription className="sr-only">
               {addKind ? 'Новая запись справочника собственного парка' : 'Изменение записи справочника собственного парка'}
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3">
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-lg space-y-3">
             {dialogKind === 'drivers' && (
               <div className="space-y-1.5">
                 <Label>Статус водителя</Label>
@@ -1012,8 +1013,9 @@ export function DirectoriesPanel({ state, onChanged, onNavigate }: {
               </div>
             )}
           </div>
+          </div>
 
-          <DialogFooter>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={closeDialog}>Отмена</Button>
             <Button disabled={saving} onClick={() => void submit()}>
               {saving ? 'Сохранение…' : addKind ? 'Добавить' : 'Сохранить'}

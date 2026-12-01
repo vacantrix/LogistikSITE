@@ -91,8 +91,8 @@ export function RouteButton({
           {label}
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
+      <DialogContent fullscreen>
+        <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
           <DialogTitle>Маршрут рейса{number ? ` ${number}` : ''}</DialogTitle>
           <DialogDescription className="sr-only">
             {b.known
@@ -101,7 +101,8 @@ export function RouteButton({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+        <div className="w-full max-w-md space-y-4">
           {/* Погрузка */}
           <div className="flex gap-3">
             <div className="flex flex-col items-center gap-1">
@@ -140,6 +141,7 @@ export function RouteButton({
             {b.known ? 'Построить маршрут в Яндекс.Картах' : 'Открыть точку погрузки в Яндекс.Картах'}
           </a>
         </Button>
+        </div>
       </DialogContent>
     </Dialog>
   )
