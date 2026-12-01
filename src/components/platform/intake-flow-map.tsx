@@ -89,7 +89,7 @@ function flowMarkers(): ZoneMarker[] {
 }
 
 export default function IntakeFlowMap() {
-  const markers = useMemo(flowMarkers, [])
+  const markers = useMemo(() => flowMarkers(), [])
   const stats = useMemo(() => {
     let red = 0
     let yellow = 0
