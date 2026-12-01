@@ -814,24 +814,26 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
   }
 
   // ——— полоса «Требует внимания»: только реальная работа (вместо удалённой «Сводки») ———
-  // каждый чип — ссылка «прям к проблеме»: внутри раздела строка подсвечивается,
-  // переход в другой раздел открывает нужную заявку/черновик сразу с подсветкой
-  const [flashId, setFlashId] = useState<string | null>(null)
+  // каждый чип — ссылка «прям к проблеме», причём подсвечиваются ВСЕ строки этой
+  // проблемы (не только первая): внутри раздела строки вспыхивают, переход в другой
+  // раздел открывает нужные заявки/черновики сразу с подсветкой
+  const [flashIds, setFlashIds] = useState<string[] | null>(null)
   useEffect(() => {
-    if (!flashId) return
+    if (!flashIds) return
+    const first = flashIds[0]
     const t1 = window.setTimeout(() => {
-      document.getElementById(`board-row-${flashId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      if (first) document.getElementById(`board-row-${first}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }, 80)
-    const t2 = window.setTimeout(() => setFlashId(null), 3300)
+    const t2 = window.setTimeout(() => setFlashIds(null), 3300)
     return () => { window.clearTimeout(t1); window.clearTimeout(t2) }
-  }, [flashId])
-  const attendTo = (id: string) => {
-    setExpandedId(id)
-    setFlashId(id)
+  }, [flashIds])
+  const attendTo = (ids: string[]) => {
+    setExpandedId(ids[0] ?? null)
+    setFlashIds(ids)
   }
   const attention = useMemo(() => {
     if (!isStaff || !requests) return []
-    const items: { key: string; icon: LucideIcon; label: string; count?: number; onClick: () => void }[] = []
+    const items: { key: string; icon: LucideIcon; label: string; count?: number; onClick: () => void; title?: string }[] = []
     const published = requests.filter((r) => r.status === 'PUBLISHED')
     const closingSoon = published.filter((r) => {
       if (!r.deadline || now === null) return false
@@ -842,7 +844,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
       items.push({
         key: 'closing', icon: Clock,
         label: 'Закрываются в ближайший час', count: closingSoon.length,
-        onClick: () => attendTo(closingSoon[0].id),
+        onClick: () => attendTo(closingSoon.map((r) => r.id)),
       })
     }
     const noBids = published.filter((r) => r.bids.every((b) => b.withdrawn))
@@ -850,28 +852,28 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
       items.push({
         key: 'nobids', icon: TrendingUp,
         label: 'Без ставок, стоит поднять цену', count: noBids.length,
-        onClick: () => attendTo(noBids[0].id),
+        onClick: () => attendTo(noBids.map((r) => r.id)),
       })
     }
     const draftList = requests.filter((r) => r.status === 'DRAFT')
     if (draftList.length > 0) {
       items.push({
         key: 'drafts', icon: FilePen, label: 'В черновиках', count: draftList.length,
-        onClick: () => onNavigate('drafts', { filters: { focus: draftList[0].id } }),
+        onClick: () => onNavigate('drafts', { filters: { focus: draftList.map((r) => r.id).join(',') } }),
       })
     }
     const atLogist = requests.filter((r) => r.status === 'AT_LOGIST')
     if (atLogist.length > 0) {
       items.push({
         key: 'verify', icon: ScanSearch, label: 'На сверке', count: atLogist.length,
-        onClick: () => onNavigate('verify', { filters: { focus: atLogist[0].id } }),
+        onClick: () => onNavigate('verify', { filters: { focus: atLogist.map((r) => r.id).join(',') } }),
       })
     }
     const needFix = requests.filter((r) => r.status === 'DOCS_REVIEW')
     if (needFix.length > 0) {
       items.push({
         key: 'fix', icon: Undo2, label: 'У агента на исправлении', count: needFix.length,
-        onClick: () => onNavigate('verify', { filters: { focus: needFix[0].id } }),
+        onClick: () => onNavigate('verify', { filters: { focus: needFix.map((r) => r.id).join(',') } }),
       })
     }
     return items
@@ -1013,7 +1015,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                           <tr
                             id={`board-row-${r.id}`}
                             onClick={() => onRowClick(r)}
-                            className={`cursor-pointer align-middle transition-colors hover:bg-slate-50 ${my ? 'bg-slate-50/70' : ''} ${flashId === r.id ? 'attention-flash' : ''}`}
+                            className={`cursor-pointer align-middle transition-colors hover:bg-slate-50 ${my ? 'bg-slate-50/70' : ''} ${flashIds !== null && flashIds.includes(r.id) ? 'attention-flash' : ''}`}
                           >
                             <td className="border-b border-slate-100 py-3 pr-3">
                               <div className="flex flex-col items-start gap-1">

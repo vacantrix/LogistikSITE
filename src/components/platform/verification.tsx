@@ -290,30 +290,31 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
   const [docTab, setDocTab] = useState<DocType | null>(null)
   const [stateFilter, setStateFilter] = useState<'ALL' | QueueState>('ALL')
   const [q, setQ] = useState('')
-  // цель чипа «На сверке»/«На исправлении» с площадки: открыть заявку сразу,
-  // снять фильтры и подсветить её в списке очереди. Корректировка при смене
+  // цель чипа «На сверке»/«На исправлении» с площадки: подсветить ВСЕ нужные
+  // заявки (первую открыть сразу), снять фильтры. Корректировка при смене
   // входа — паттерн «adjust state during render» (как в page.tsx): работает
   // и при переходе из другого раздела (вкладка монтируется уже с фокусом)
-  const focusId = navFilters?.tab === 'verify' ? navFilters.filters.focus ?? null : null
-  const [flashId, setFlashId] = useState<string | null>(null)
-  const [focusSnap, setFocusSnap] = useState<string | null>(null)
-  if (focusSnap !== focusId) {
-    setFocusSnap(focusId)
-    setFlashId(focusId)
-    if (focusId) {
+  const focusIds = navFilters?.tab === 'verify' ? (navFilters.filters.focus ?? '').split(',').filter(Boolean) : []
+  const focusKey = focusIds.join(',')
+  const [flashIds, setFlashIds] = useState<string[] | null>(null)
+  const [focusSnap, setFocusSnap] = useState<string>('')
+  if (focusSnap !== focusKey) {
+    setFocusSnap(focusKey)
+    setFlashIds(focusIds.length > 0 ? focusIds : null)
+    if (focusIds.length > 0) {
       setStateFilter('ALL')
       setQ('')
-      setSelectedId(focusId)
+      setSelectedId(focusIds[0])
     }
   }
   useEffect(() => {
-    if (!flashId) return
+    if (!flashIds || flashIds.length === 0) return
     const t1 = window.setTimeout(() => {
-      document.getElementById(`verify-row-${flashId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      document.getElementById(`verify-row-${flashIds[0]}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }, 120)
-    const t2 = window.setTimeout(() => setFlashId(null), 3300)
+    const t2 = window.setTimeout(() => setFlashIds(null), 3300)
     return () => { window.clearTimeout(t1); window.clearTimeout(t2) }
-  }, [flashId])
+  }, [flashIds])
 
   const [comment, setComment] = useState('')
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -659,7 +660,7 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
                         active
                           ? 'border-slate-300 bg-slate-100 shadow-[inset_3px_0_0_#0f172a]'
                           : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                      } ${flashId === r.id ? 'attention-flash' : ''}`}
+                      } ${flashIds !== null && flashIds.includes(r.id) ? 'attention-flash' : ''}`}
                     >
                       <span className="font-mono text-sm font-semibold text-slate-900">№{r.number}</span>
                       <span className="mt-1 flex items-center gap-1 text-xs text-slate-700">

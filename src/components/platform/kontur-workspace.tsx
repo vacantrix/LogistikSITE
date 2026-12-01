@@ -217,9 +217,10 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
   const [query, setQuery] = useState('')
   const [focusTrip, setFocusTrip] = useState<{ id: string; ts: number } | null>(null)
   const [focusDevice, setFocusDevice] = useState<{ id: string; ts: number } | null>(null)
-  // цель подсветки в реестре заказов: чип «Требует внимания» ведёт не просто
-  // в раздел, а к самой строке — заказ подсвечивается и плавно гаснет
-  const [focusOrder, setFocusOrder] = useState<{ id: string; ts: number } | null>(null)
+  // цель подсветки в реестре заказов — НЕ ОДНА строка, а все, что требует
+  // внимания: чипы «Требует внимания» и гиперссылки подсвечивают каждый
+  // подходящий заказ (например, все новые), прокручивая к первому
+  const [focusOrders, setFocusOrders] = useState<{ ids: string[]; ts: number } | null>(null)
   const [error, setError] = useState('')
   // переход от нейросети с фильтрами (ai-links → filters): own-requests — поиск q
   // в рабочем реестре (общий state), own-registry — поиск передаётся панели реестра
@@ -277,19 +278,23 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
     onNavigate('own-requests')
     setFocusTrip({ id: tripId, ts: Date.now() })
   }
-  // ——— чипы «Требуют внимания»: прямо к строке-проблеме (заказ) или карточке рейса ———
-  function openOrderRow(orderId: string) {
+  // ——— чипы «Требуют внимания»: подсвечивают ВСЕ проблемные строки ———
+  function openOrderRows(orderIds: string[]) {
     onNavigate('own-requests')
     setQuery('')
-    setFocusOrder({ id: orderId, ts: Date.now() })
+    setFocusOrders({ ids: orderIds, ts: Date.now() })
   }
-  /** рейс с проблемой: есть связанный заказ — к его строке в реестре (подсветка);
-  *  заказ не привязан (например, обратное плечо ATI.SU) — к карточке рейса */
-  function openTripProblem(trip: Trip | null) {
-    if (!trip) { onNavigate('own-requests'); return }
-    const orderId = trip.legs.find((l) => l.orderId)?.orderId
-    if (orderId) openOrderRow(orderId)
-    else openTripAnywhere(trip.id)
+  function openOrderRow(orderId: string) {
+    openOrderRows([orderId])
+  }
+  /** проблемные рейсы: их заказы подсвечиваются строками в реестре (все сразу);
+  *  рейсов без связанного заказа нет (например, обратное плечо ATI.SU) —
+  *  карточка первого такого рейса */
+  function openTripsProblem(trips: Trip[]) {
+    if (trips.length === 0) { onNavigate('own-requests'); return }
+    const orderIds = [...new Set(trips.flatMap((t) => t.legs.filter((l) => l.orderId).map((l) => l.orderId!)))]
+    if (orderIds.length > 0) openOrderRows(orderIds)
+    else openTripAnywhere(trips[0].id)
   }
   // Гиперссылка на заказ (№ в едином реестре, «К заказу» и элементы диаграммы
   // в планировании): подсветка — не привилегия чипов «Требует внимания», любой
@@ -307,17 +312,12 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
   }
 
   // «Новый» и «К планированию» объединены: вся незапланированная работа — «новые заказы»
-  const newOrders = state?.orders.filter((o) => o.status === 'new' || o.status === 'ready_to_plan').length ?? 0
-  const ackPending = state?.trips.filter((t) => t.ackStatus === 'pending' && t.status === 'active').length ?? 0
-  const docsPending = state?.trips.reduce((n, t) => n + t.legs.filter((l) => l.docsPending).length, 0) ?? 0
-  const docsLost = state?.trips.reduce((n, t) => n + t.legs.filter((l) => l.docsLost).length, 0) ?? 0
-  const attentionTotal = newOrders + ackPending + docsPending + docsLost
+  const newOrders = state?.orders.filter((o) => o.status === 'new' || o.status === 'ready_to_plan') ?? []
+  const ackPending = state?.trips.filter((t) => t.ackStatus === 'pending' && t.status === 'active') ?? []
+  const docsPending = state?.trips.filter((t) => t.legs.some((l) => l.docsPending)) ?? []
+  const docsLost = state?.trips.filter((t) => t.legs.some((l) => l.docsLost)) ?? []
+  const attentionTotal = newOrders.length + ackPending.length + docsPending.length + docsLost.length
   const showRequestAttention = can('section:ownRequests')
-  // первые в очереди проблемы — цели переходов чипов (какие строки подсвечивать)
-  const firstNewOrder = state?.orders.find((o) => o.status === 'new' || o.status === 'ready_to_plan') ?? null
-  const firstAckTrip = state?.trips.find((t) => t.ackStatus === 'pending' && t.status === 'active') ?? null
-  const firstDocsTrip = state?.trips.find((t) => t.legs.some((l) => l.docsPending)) ?? null
-  const firstLostTrip = state?.trips.find((t) => t.legs.some((l) => l.docsLost)) ?? null
 
   // Алерты фильтруются правами: мониторинг — только тем, кто видит мониторинг,
   // остальное — тем, кто работает с заявками.
@@ -361,32 +361,32 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
           aria-label="Требует внимания"
         >
           <span className="mr-1 text-xs font-medium text-amber-700">Требует внимания:</span>
-          {newOrders > 0 && (
+          {newOrders.length > 0 && (
             <AttentionChip
-              icon={<Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="новые заказы" count={newOrders}
-              title="Перейти к первому новому заказу — строка подсветится"
-              onClick={() => (firstNewOrder ? openOrderRow(firstNewOrder.id) : onNavigate('own-requests'))}
+              icon={<Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="новые заказы" count={newOrders.length}
+              title="Подсветить ВСЕ новые заказы — каждая строка вспыхнет в реестре"
+              onClick={() => openOrderRows(newOrders.map((o) => o.id))}
             />
           )}
-          {ackPending > 0 && (
+          {ackPending.length > 0 && (
             <AttentionChip
-              icon={<UserX className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="не подтверждено" count={ackPending}
-              title="Перейти к рейсу без подтверждения водителя"
-              onClick={() => openTripProblem(firstAckTrip)}
+              icon={<UserX className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="не подтверждено" count={ackPending.length}
+              title="Подсветить заказы всех рейсов без подтверждения водителя"
+              onClick={() => openTripsProblem(ackPending)}
             />
           )}
-          {docsPending > 0 && (
+          {docsPending.length > 0 && (
             <AttentionChip
-              icon={<Camera className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="фото ожидается" count={docsPending}
-              title="Перейти к рейсу с недоставленными фото ТТН"
-              onClick={() => openTripProblem(firstDocsTrip)}
+              icon={<Camera className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="фото ожидается" count={docsPending.length}
+              title="Подсветить заказы всех рейсов с недоставленными фото ТТН"
+              onClick={() => openTripsProblem(docsPending)}
             />
           )}
-          {docsLost > 0 && (
+          {docsLost.length > 0 && (
             <AttentionChip
-              icon={<CameraOff className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="фото утрачено" count={docsLost}
-              title="Перейти к рейсу с утраченным фото"
-              onClick={() => openTripProblem(firstLostTrip)}
+              icon={<CameraOff className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="фото утрачено" count={docsLost.length}
+              title="Подсветить заказы всех рейсов с утраченным фото"
+              onClick={() => openTripsProblem(docsLost)}
             />
           )}
         </div>
@@ -444,8 +444,8 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
               query={query}
               focusTrip={focusTrip}
               onFocusTripConsumed={() => setFocusTrip(null)}
-              focusOrder={focusOrder}
-              onFocusOrderConsumed={() => setFocusOrder(null)}
+              focusOrders={focusOrders}
+              onFocusOrdersConsumed={() => setFocusOrders(null)}
             />
           )}
           {tab === 'own-atisu' && (
