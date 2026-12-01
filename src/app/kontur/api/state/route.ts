@@ -139,8 +139,8 @@ export async function GET() {
         text: `Устройство ${d.id} · legacy-приложение`,
       })
   }
-  // Новые заказы
-  const newOrders = orders.filter((o) => o.status === 'new').length
+  // Новые заказы (статусы «Новый» и «К планированию» объединены — считаем вместе)
+  const newOrders = orders.filter((o) => o.status === 'new' || o.status === 'ready_to_plan').length
   if (newOrders) alerts.push({ level: 'info', kind: 'new_orders', text: `Новые заказы: ${newOrders}` })
 
   // Обратный маршрут (бизнес-процесс собственного транспорта): рейс близок к

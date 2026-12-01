@@ -18,7 +18,7 @@ import { useMemo, useState } from 'react'
 import { ChevronDown, IdCard, Loader2, ShieldCheck } from 'lucide-react'
 import { AccessWheel, specOfGroup, type WheelSpecId } from '@/components/platform/access-wheel'
 import {
-  CONTOUR_META, DiffList, ExceptionChip, RiskBadge, effectiveOf, exActive, plural, ruDate, todayIso,
+  CONTOUR_META, CONTOUR_ORDER, DiffList, ExceptionChip, RiskBadge, effectiveOf, exActive, plural, ruDate, todayIso,
   type DiffLine, type ExceptionDraft,
 } from '@/components/platform/access-ui'
 import { StatusDot } from '@/components/platform/common'
@@ -37,23 +37,29 @@ import { useToast } from '@/hooks/use-toast'
 import { api } from '@/lib/api'
 import { permGroupsFor, permLabel, permsFor, type PermKey } from '@/lib/perm-catalog'
 import type { AccessDataDTO, AccessTemplateDTO, AccessUserDTO } from '@/lib/types'
+import type { RoleKind } from '@/components/platform/common'
 
 /** Причина исключения, созданного колесом, — попадает в журнал изменений */
 const REASON_GRANT = 'Выдано колесом доступа'
 const REASON_DENY = 'Снято колесом доступа'
 
-export function AccessWheelDialog({ user, templates, onEditCard, onClose, onSaved }: {
+export function AccessWheelDialog({ user, templates, meId, onEditCard, onClose, onSaved }: {
   user: AccessUserDTO
   templates: AccessTemplateDTO[]
+  /** собственная учётка: роль себе не меняется (сервер тоже не даст) */
+  meId?: string
   /** открыть карточку профиля (правки ФИО, пароля и т.д.) поверх колеса закрывает его */
   onEditCard: () => void
   onClose: () => void
   onSaved: (data: AccessDataDTO) => void
 }) {
   const { toast } = useToast()
-  const contour = user.role
   const today = todayIso()
-  const own = templates.filter((t) => t.contour === contour)
+  // роль (контур) — прописывается прямо здесь: смена переводит на основную
+  // должность нового контура и снимает личные исключения (как в карточке профиля)
+  const [role, setRole] = useState<RoleKind>(user.role)
+  const contour = role
+  const own = useMemo(() => templates.filter((t) => t.contour === contour), [templates, contour])
   const [templateId, setTemplateId] = useState(user.templateId ?? own.find((t) => t.isDefault)?.id ?? own[0]?.id ?? '')
   const [exceptions, setExceptions] = useState<ExceptionDraft[]>(user.exceptions.map(({ key, effect, reason, expiresAt }) => ({ key, effect, reason, expiresAt })))
   const [wheelSel, setWheelSel] = useState<WheelSpecId | null>(null)
@@ -62,11 +68,23 @@ export function AccessWheelDialog({ user, templates, onEditCard, onClose, onSave
   const [saveError, setSaveError] = useState('')
   const [showSees, setShowSees] = useState(false)
 
+  const roleChanged = role !== user.role
   const tpl = own.find((t) => t.id === templateId)
   const tplPerms = new Set(tpl?.perms ?? [])
   const beforeTpl = new Set(templates.find((t) => t.id === user.templateId)?.perms ?? [])
   const catalog = permsFor(contour)
   const groups = permGroupsFor(contour)
+
+  /** Смена роли в колесе: новый контур — основная должность, личные исключения снимаются */
+  const pickRole = (v: string) => {
+    const next = v as RoleKind
+    if (next === role) return
+    const nextOwn = templates.filter((t) => t.contour === next)
+    setRole(next)
+    setTemplateId(nextOwn.find((t) => t.isDefault)?.id ?? nextOwn[0]?.id ?? '')
+    setExceptions([])
+    setWheelSel(null)
+  }
 
   /** Колесо: итоговое состояние права (должность + действующие исключения) */
   const stateOf = (key: string) => {
@@ -100,6 +118,14 @@ export function AccessWheelDialog({ user, templates, onEditCard, onClose, onSave
   /** Изменения «было → стало» для окна подтверждения */
   const changes = useMemo<DiffLine[]>(() => {
     const lines: DiffLine[] = []
+    if (roleChanged) {
+      lines.push({ sign: '•', text: `Роль: «${CONTOUR_META[user.role].label}» → «${CONTOUR_META[contour].label}»` })
+      if (user.exceptions.length > 0) {
+        lines.push({ sign: '•', text: `Личные исключения снимаются (${user.exceptions.length}) — новый контур свои должности и права` })
+      }
+      lines.push({ sign: '•', text: `Должность: «${user.templateName}» → «${tpl?.name ?? '—'}» (контур «${CONTOUR_META[contour].label}»)` })
+      return lines
+    }
     if (templateId !== user.templateId) {
       lines.push({ sign: '•', text: `Должность: «${user.templateName}» → «${tpl?.name ?? '—'}»` })
     }
@@ -121,7 +147,7 @@ export function AccessWheelDialog({ user, templates, onEditCard, onClose, onSave
       if (a !== b) lines.push({ sign: b ? '+' : '−', text: permLabel(p.key, contour) })
     }
     return lines
-  }, [templateId, exceptions, user, tpl, tplPerms, today, contour, catalog])
+  }, [role, templateId, exceptions, user, tpl, tplPerms, beforeTpl, today, contour, catalog, roleChanged])
 
   const effOn = catalog.filter((p) => effectiveOf(tplPerms, exceptions, p.key, today).on)
   const activeExceptions = exceptions.filter((e) => exActive(e, today))
@@ -130,8 +156,16 @@ export function AccessWheelDialog({ user, templates, onEditCard, onClose, onSave
     setSaving(true)
     setSaveError('')
     try {
-      const data = await api.accessUserSave({ userId: user.id, templateId, exceptions })
-      toast({ title: 'Доступ сохранён', description: `${user.fullName}: права обновятся у пользователя сразу, без перезагрузки страницы` })
+      const data = await api.accessUserSave({
+        userId: user.id, templateId, role: contour,
+        exceptions: roleChanged ? [] : exceptions,
+      })
+      toast({
+        title: 'Доступ сохранён',
+        description: roleChanged
+          ? `${user.fullName}: роль «${CONTOUR_META[contour].label}» — права обновятся при следующем входе`
+          : `${user.fullName}: права обновятся у пользователя сразу, без перезагрузки страницы`,
+      })
       setConfirm(false)
       onSaved(data)
       onClose()
@@ -177,20 +211,39 @@ export function AccessWheelDialog({ user, templates, onEditCard, onClose, onSave
             </p>
           </div>
 
-          {/* ——— правая колонна: должность + права переключателями ——— */}
+          {/* ——— правая колонна: роль + должность + права переключателями ——— */}
           <div className="overflow-y-auto px-5 py-4">
             <section className="pb-4">
-              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Должность</div>
-              <Select value={templateId} onValueChange={setTemplateId}>
-                <SelectTrigger aria-label="Должность" className="w-full"><SelectValue placeholder="Выберите должность" /></SelectTrigger>
-                <SelectContent>
-                  {own.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>
-                      {t.name} — {t.perms.length} {plural(t.perms.length, 'право', 'права', 'прав')}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Роль и должность</div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Select value={role} onValueChange={pickRole}>
+                  <SelectTrigger aria-label="Роль (контур)" className="w-full" disabled={meId === user.id}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CONTOUR_ORDER.map((c) => <SelectItem key={c} value={c}>{CONTOUR_META[c].label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Select value={templateId} onValueChange={setTemplateId}>
+                  <SelectTrigger aria-label="Должность" className="w-full"><SelectValue placeholder="Выберите должность" /></SelectTrigger>
+                  <SelectContent>
+                    {own.map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.name} — {t.perms.length} {plural(t.perms.length, 'право', 'права', 'прав')}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {meId === user.id && (
+                <p className="mt-2 text-xs text-slate-500">Свою роль не меняет сам администратор — попросите другого.</p>
+              )}
+              {roleChanged && (
+                <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Смена роли переводит на выбранную должность нового контура и снимает личные исключения.
+                  Перевозчиком может стать только учётка с привязкой к компании — она задаётся в карточке профиля.
+                </p>
+              )}
               {tpl?.description && <p className="mt-2 text-xs text-slate-500">{tpl.description}</p>}
             </section>
 

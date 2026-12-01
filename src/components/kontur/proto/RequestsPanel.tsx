@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { authFetch } from '@/lib/kontur/session-token'
 import { withBasePath } from '@/lib/kontur/base-path'
 import {
-  CalendarDays, Check, CircleCheck, ClipboardList, Eye, MapPin, Pin, Route,
+  CalendarDays, Check, ClipboardList, Eye, MapPin, Pin, Route,
   Smartphone, Sparkles, TriangleAlert, Truck, UserX, Warehouse,
 } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
@@ -41,10 +41,10 @@ const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:b
 type DisplayStatus = OrderDisplayStatus
 const ORDER_STATUS = ORDER_STATUS_META
 
-// Стадии жизненного цикла заказа (подсказки табов — по наведению вместо постоянных надписей)
+// Стадии жизненного цикла заказа (подсказки табов — по наведению вместо постоянных надписей):
+// «Новый» и «К планированию» объединены — статус один, состав назначается прямо из «Нового»
 const STATUS_HINTS: Record<DisplayStatus, string> = {
-  new: 'Загружены файлом и ждут проверки логиста',
-  ready_to_plan: 'Проверены — можно назначать состав',
+  new: 'Файлом, из потока или вручную — ждут назначения состава',
   planned: 'Состав назначен — ожидает подтверждения водителя и выезда',
   in_trip: 'Рейсы выполняются — детали на карточках рейсов',
   done: 'Рейсы завершены — документы закрываются',
@@ -156,13 +156,13 @@ function MatchReasonChip({ kind, text }: { kind: string; text: string }) {
 }
 
 /** Карточка кандидата: скор + состав + когда/где освобождается + почему + действия */
-function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disabled, busy, pinBusy }: {
+function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disabled = false, busy, pinBusy }: {
   cand: MatchCandidate
   orderId: string
   actionLabel: string
   onAction: (c: MatchCandidate) => void
   onPin?: (c: MatchCandidate) => void
-  disabled: boolean
+  disabled?: boolean
   busy: boolean
   pinBusy?: boolean
 }) {
@@ -269,9 +269,14 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [dateFilter, setDateFilter] = useState<DateFilter>('all')
 
+  // ——— открытая карточка заявки и диалог планирования: оверлеи над реестром ———
+  const [openCardId, setOpenCardId] = useState<string | null>(null)
+  const [planOrder, setPlanOrder] = useState<Order | null>(null)
+
   // корректировка при смене входа (паттерн «adjust state during render», как в
-  // page.tsx): чип пришёл — снимаем фильтры реестра, чтобы строка была видна,
-  // и включаем подсветку. Прокрутка — эффектом ниже; подсветка гаснет сама.
+  // page.tsx): чип пришёл — снимаем фильтры и закрываем оверлеи реестра (карточку
+  // рейса/заказа и диалог планирования — иначе строки не видно и подсветке не на
+  // чем сработать), включаем подсветку. Прокрутка — эффектом ниже; подсветка гаснет сама.
   const [focusSnap, setFocusSnap] = useState<{ id: string; ts: number } | null>(null)
   if (focusSnap !== (focusOrder ?? null)) {
     setFocusSnap(focusOrder ?? null)
@@ -279,22 +284,28 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
       setStatusFilter('all')
       setDateFilter('all')
       setHlOrderId(focusOrder.id)
+      setTripViewId(null)
+      setOpenCardId(null)
+      setPlanOrder(null)
     }
   }
+  // колбэк родителя пересоздаётся каждый его рендер (пульс /api/state) — держим
+  // в ref, чтобы таймер подсветки не перезапускался от чужого рендера
+  const consumedRef = useRef(onFocusOrderConsumed)
+  consumedRef.current = onFocusOrderConsumed
   useEffect(() => {
     if (!focusOrder) return
-    const t1 = window.setTimeout(() => {
+    // строка может отрисоваться позже монтажа (смена раздела) — прокрутка с ретраями
+    const tries = [80, 300, 700, 1200].map((ms) => window.setTimeout(() => {
       orderRowRefs.current.get(focusOrder.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }, 80)
+    }, ms))
     const t2 = window.setTimeout(() => {
       setHlOrderId(null)
-      onFocusOrderConsumed?.()
+      consumedRef.current?.()
     }, 3300)
-    return () => { window.clearTimeout(t1); window.clearTimeout(t2) }
-  }, [focusOrder, onFocusOrderConsumed])
+    return () => { tries.forEach((t) => window.clearTimeout(t)); window.clearTimeout(t2) }
+  }, [focusOrder])
 
-  // ——— открытая карточка заявки (модальное окно поверх реестра) ———
-  const [openCardId, setOpenCardId] = useState<string | null>(null)
   const openCard = openCardId ? state.orders.find((row) => row.id === openCardId) ?? null : null
 
   // ——— умный подбор: кто и какой рейс подойдёт под открытую заявку ———
@@ -329,7 +340,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
   }, [openCardId, state])
 
   // ——— планирование состава из собственного парка ———
-  const [planOrder, setPlanOrder] = useState<Order | null>(null)
   const [planVehicle, setPlanVehicle] = useState('')
   const [planTrailer, setPlanTrailer] = useState('')
   const [planDriver, setPlanDriver] = useState('')
@@ -519,18 +529,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
     }
   }
 
-  async function markReady(orderId: string) {
-    const res = await authFetch('/api/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'ready', orderId }),
-    })
-    if (res.ok) {
-      toast({ title: 'Заказ готов к планированию' })
-      onChanged()
-    }
-  }
-
   // ——— карточка рейса: drill-down внутри раздела ———
   if (tripViewId) {
     return <TripView tripId={tripViewId} state={state} onChanged={onChanged} onBack={() => setTripViewId(null)} />
@@ -684,17 +682,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
                           {d === 'new' && (
-                            <Button
-                              size="icon" variant="ghost"
-                              className="h-8 w-8 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700"
-                              onClick={() => markReady(o.id)}
-                              aria-label={`Перевести заказ ${o.number} в план`}
-                              title="Перевести в план"
-                            >
-                              <CircleCheck className="h-4 w-4" aria-hidden />
-                            </Button>
-                          )}
-                          {d === 'ready_to_plan' && (
                             <Button
                               size="icon" variant="ghost"
                               className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
@@ -889,7 +876,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                 )}
 
                 {/* Умный подбор: кто и какой рейс подойдёт под заказ */}
-                {(d === 'new' || d === 'ready_to_plan') && (
+                {d === 'new' && (
                   <div className="rounded-lg border border-slate-200 p-3">
                     <div className="mb-2 flex flex-wrap items-center gap-2">
                       <Sparkles className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
@@ -932,7 +919,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                                 actionLabel="Добавить к рейсу"
                                 onAction={appendOrder}
                                 onPin={togglePin}
-                                disabled={d !== 'ready_to_plan'}
                                 busy={appendBusy}
                                 pinBusy={pinBusy}
                               />
@@ -957,7 +943,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                                 actionLabel="Назначить состав"
                                 onAction={(cc) => openPlan(o, { vehicleId: cc.vehicle.id, trailerId: cc.trailer?.id, driverId: cc.driver.id })}
                                 onPin={togglePin}
-                                disabled={d !== 'ready_to_plan'}
                                 busy={false}
                                 pinBusy={pinBusy}
                               />
@@ -982,12 +967,9 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                 </div>
                 </div>
 
-                {/* Действия по статусу заказа */}
+                {/* Действия по статусу заказа: из «Нового» — сразу назначение состава */}
                 <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4 gap-2">
                   {d === 'new' && (
-                    <Button size="sm" variant="outline" onClick={() => markReady(o.id)}>Перевести в план</Button>
-                  )}
-                  {d === 'ready_to_plan' && (
                     <Button size="sm" onClick={() => openPlan(o)}>
                       <Truck className="h-3.5 w-3.5" />Назначить состав
                     </Button>

@@ -164,12 +164,24 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
   // сюда — подсветить и прокрутить строку устройства
   const [hlDeviceId, setHlDeviceId] = useState<string | null>(null)
   const deviceRowRefs = useRef(new Map<string, HTMLTableRowElement>())
+  // колбэк родителя пересоздаётся каждый его рендер (пульс /api/state) — держим
+  // в ref, чтобы подсветка не зависела от чужих рендеров
+  const consumedRef = useRef(onFocusDeviceConsumed)
+  consumedRef.current = onFocusDeviceConsumed
   useEffect(() => {
     if (!focusDevice) return
     setHlDeviceId(focusDevice.id)
-    deviceRowRefs.current.get(focusDevice.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    onFocusDeviceConsumed?.()
-  }, [focusDevice, onFocusDeviceConsumed])
+    // строка может отрисоваться позже монтажа (смена раздела) — прокрутка с ретраями
+    const tries = [80, 300, 700, 1200].map((ms) => window.setTimeout(() => {
+      deviceRowRefs.current.get(focusDevice.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, ms))
+    const off = window.setTimeout(() => setHlDeviceId(null), 3300)
+    return () => { tries.forEach((t) => window.clearTimeout(t)); window.clearTimeout(off) }
+  }, [focusDevice])
+  useEffect(() => {
+    if (!focusDevice) return
+    consumedRef.current?.()
+  }, [focusDevice])
 
   async function deviceAction(action: string, deviceId: string, value?: boolean) {
     const res = await fetch('/api/devices', {
@@ -632,7 +644,7 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
                   <tr
                     key={d.id}
                     ref={(el) => { if (el) deviceRowRefs.current.set(d.id, el); else deviceRowRefs.current.delete(d.id) }}
-                    className={`border-b border-slate-100 transition-colors ${hlDeviceId === d.id ? 'bg-slate-100 ring-2 ring-inset ring-slate-300' : ''}`}
+                    className={`border-b border-slate-100 transition-colors ${hlDeviceId === d.id ? 'attention-flash' : ''}`}
                   >
                     <td className="py-2 pr-2 font-mono text-xs">{d.id}</td>
                     <td className="py-2 pr-2">{d.driver?.fullName || '—'}</td>

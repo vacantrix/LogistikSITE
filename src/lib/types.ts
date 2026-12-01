@@ -712,6 +712,8 @@ export interface AccessDataDTO {
 export interface AccessUserInput {
   userId: string
   templateId: string
+  /** смена роли (контура) прямо из колеса прав: должность и исключения пересчитываются под неё */
+  role?: string
   exceptions: { key: string; effect: 'allow' | 'deny'; reason: string; expiresAt: string | null }[]
 }
 

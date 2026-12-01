@@ -221,7 +221,19 @@ export async function POST(req: NextRequest) {
       const userId = typeof body?.userId === 'string' ? body.userId : ''
       const user = await db.user.findUnique({ where: { id: userId }, include: { exceptions: true } })
       if (!user || !isContour(user.role)) fail('Пользователь не найден — обновите страницу')
-      const c = user!.role as Contour
+      // смена роли (контура) прямо из колеса: новый контур определяет и должность,
+      // и допустимые права; прежние личные исключения снимаются
+      const roleRaw = body?.role
+      const role: string = roleRaw === undefined ? user!.role : (typeof roleRaw === 'string' ? roleRaw : '')
+      const roleChanged = role !== user!.role
+      if (roleChanged) {
+        if (!isContour(role)) fail('Укажите контур: логист, перевозчик или администрация')
+        if (user!.id === auth.id) fail('Нельзя сменить роль себе: вы потеряете доступ к этому разделу')
+        if (role === 'carrier' && !user!.carrierId) {
+          fail('Учётке перевозчика нужна привязка к компании — укажите её в карточке профиля, затем смените роль')
+        }
+      }
+      const c = (roleChanged ? role : user!.role) as Contour
       const templateId = typeof body?.templateId === 'string' ? body.templateId : ''
       const tpl = await db.accessTemplate.findUnique({ where: { id: templateId }, include: { perms: true } })
       if (!tpl || tpl.contour !== c) fail(`Выберите должность контура «${CONTOUR_LABELS[c]}»`)
@@ -242,7 +254,8 @@ export async function POST(req: NextRequest) {
         const day = typeof e.expiresAt === 'string' && e.expiresAt ? e.expiresAt : null
         const expiresAt = day ? endOfDay(day) : null
         if (day && !expiresAt) fail(`Срок исключения «${permLabel(k, c)}» — дата в формате ГГГГ-ММ-ДД`)
-        const old = user!.exceptions.find((x) => x.key === k)
+        // при смене роли прежние исключения снимаются — сравнивать «не изменилось» не с чем
+        const old = roleChanged ? undefined : user!.exceptions.find((x) => x.key === k)
         const unchanged = old && old.effect === effect && old.reason === reasonText && dayOf(old.expiresAt) === day
         if (!unchanged && expiresAt && expiresAt < today) fail(`Срок исключения «${permLabel(k, c)}» уже прошёл`)
         // исключение должно что-то менять относительно должности
@@ -251,25 +264,22 @@ export async function POST(req: NextRequest) {
         return { key: k, effect: effect as PermEffect, reason: reasonText, expiresAt, day }
       })
 
-      // не остаться без администратора и не снять доступ к разделу у себя
+      // не остаться без администратора и не снять доступ к разделу у себя;
+      // уход с контура администрации — та же защита: кто-то должен остаться у руля
       const list = await allAccess()
       const current = list.find((x) => x.row.id === user!.id)?.access
-      if (c === 'admin' && current) {
-        const proposed: Access = {
-          ...current, templateId: tpl!.id, templateName: tpl!.name, perms: tplPerms,
-          exceptions: new Map(exceptions.map((e) => [e.key, { effect: e.effect, expiresAt: e.expiresAt }])),
-        }
-        const holders = adminHolders(list, { userId: user!.id, userAccess: proposed })
+      const afterAccess: Access = {
+        contour: c, templateId: tpl!.id, templateName: tpl!.name, perms: tplPerms,
+        exceptions: new Map(exceptions.map((e) => [e.key, { effect: e.effect, expiresAt: e.expiresAt }])),
+      }
+      if ((c === 'admin' && current) || (user!.role === 'admin' && roleChanged)) {
+        const holders = adminHolders(list, { userId: user!.id, userAccess: afterAccess })
         if (user!.id === auth.id && !holders.includes(auth.id)) fail('Нельзя снять у себя право «Профили и доступы»: вы потеряете доступ к этому разделу. Попросите другого администратора')
         if (holders.length === 0) fail('После сохранения ни у кого не останется права «Профили и доступы» — некому будет управлять доступом')
       }
 
       // итог «было → стало» для журнала
       const beforeAccess = current
-      const afterAccess: Access = {
-        contour: c, templateId: tpl!.id, templateName: tpl!.name, perms: tplPerms,
-        exceptions: new Map(exceptions.map((e) => [e.key, { effect: e.effect, expiresAt: e.expiresAt }])),
-      }
       const plus: string[] = [], minus: string[] = []
       for (const p of permsFor(c)) {
         const a = beforeAccess ? effective(beforeAccess, p.key).on : false
@@ -278,10 +288,21 @@ export async function POST(req: NextRequest) {
       }
 
       await db.$transaction(async (tx) => {
-        await tx.user.update({ where: { id: user!.id }, data: { templateId: tpl!.id } })
+        // смена роли: новый контур, та же компания только для перевозчика, сессии завершаются
+        await tx.user.update({
+          where: { id: user!.id },
+          data: {
+            templateId: tpl!.id,
+            ...(roleChanged ? {
+              role: c,
+              carrierId: c === 'carrier' ? user!.carrierId : null,
+              sessionVersion: { increment: 1 },
+            } : {}),
+          },
+        })
         const keep = new Set<string>()
         for (const e of exceptions) {
-          const old = user!.exceptions.find((x) => x.key === e.key)
+          const old = roleChanged ? undefined : user!.exceptions.find((x) => x.key === e.key)
           if (old && old.effect === e.effect && old.reason === e.reason && dayOf(old.expiresAt) === e.day) { keep.add(old.id); continue }
           if (old) await tx.permException.delete({ where: { id: old.id } })
           const created = await tx.permException.create({
@@ -294,16 +315,18 @@ export async function POST(req: NextRequest) {
 
       const exParts: string[] = []
       for (const e of exceptions) {
-        const old = user!.exceptions.find((x) => x.key === e.key)
+        const old = roleChanged ? undefined : user!.exceptions.find((x) => x.key === e.key)
         if (old && old.effect === e.effect && old.reason === e.reason && dayOf(old.expiresAt) === e.day) continue
         exParts.push(`исключение «${permLabel(e.key, c)}» — ${e.effect === 'allow' ? 'разрешено' : 'запрещено'}${e.day ? ` до ${ruDay(e.day)}` : ' бессрочно'}`)
         reason = e.reason
       }
-      for (const old of user!.exceptions) {
+      if (!roleChanged) for (const old of user!.exceptions) {
         if (!exceptions.some((e) => e.key === old.key) && isPermKey(old.key)) exParts.push(`снято исключение «${permLabel(old.key, c)}»`)
       }
       const parts = [
+        roleChanged ? `роль «${CONTOUR_LABELS[user!.role as Contour]}» → «${CONTOUR_LABELS[c]}»` : '',
         beforeAccess && beforeAccess.templateId !== tpl!.id ? `должность «${beforeAccess.templateName}» → «${tpl!.name}»` : '',
+        roleChanged && user!.exceptions.length > 0 ? `личные исключения сняты (${user!.exceptions.length})` : '',
         ...exParts,
         plus.length ? `появилось: ${plus.join(', ')}` : '',
         minus.length ? `убрано: ${minus.join(', ')}` : '',

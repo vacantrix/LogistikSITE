@@ -183,17 +183,19 @@ export const MONITOR_KPIS: {
 ]
 
 // —— Статусы заказа (раздел «Заказы»): единый словарь контура ——
-// В БД хранится стадия new/ready_to_plan/planned; «planned» уточняется
-// по состоянию рейса (in_trip/done) — так реестр показывает честный жизненный цикл.
-// Заказы попадают в контур загрузкой файла (шаблон Excel): бракованные строки
+// В БД хранится стадия new/ready_to_plan/planned; «Новый» и «К планированию»
+// объединены (не отличались, кроме способа добавления) — оба читаются как
+// «Новый»: заказ ждёт назначения состава, в план ставится прямо из «Нового».
+// «planned» уточняется по состоянию рейса (in_trip/done) — так реестр
+// показывает честный жизненный цикл. Заказы попадают в контур загрузкой файла
+// (шаблон Excel), из АЭМЗ потока и ATI.SU, или ручным вводом; бракованные строки
 // отклоняются при загрузке с причиной и в базу не попадают.
 // Цвета согласованы со словарём привлечённого транспорта (src/lib/status.ts):
-// sky — новое, violet — в работе, blue — у логиста, emerald — в рейсе/успех.
-export type OrderDisplayStatus = 'new' | 'ready_to_plan' | 'planned' | 'in_trip' | 'done'
+// sky — новое, blue — у логиста, emerald — в рейсе/успех.
+export type OrderDisplayStatus = 'new' | 'planned' | 'in_trip' | 'done'
 
 export const ORDER_STATUS_META: Record<OrderDisplayStatus, { dot: string; label: string }> = {
   new: { dot: 'bg-sky-500', label: 'Новый' },
-  ready_to_plan: { dot: 'bg-violet-500', label: 'К планированию' },
   planned: { dot: 'bg-blue-600', label: 'Запланирован' },
   in_trip: { dot: 'bg-emerald-500', label: 'В рейсе' },
   done: { dot: 'bg-emerald-600', label: 'Выполнен' },
