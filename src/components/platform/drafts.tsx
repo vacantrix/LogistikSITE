@@ -62,24 +62,26 @@ export default function DraftsTab({ onNavigate, liveTick, navFilters }: TabProps
   const [busy, setBusy] = useState(false)
   const [publishHours, setPublishHours] = useState('4')
   const [publishRate, setPublishRate] = useState('')
-  // цель чипа «В черновиках» с площадки: подсветить нужный черновик и прокрутить к нему.
-  // Корректировка при смене входа — паттерн «adjust state during render» (как в page.tsx):
+  // цель чипа «В черновиках» с площадки: подсветить НУЖНЫЕ черновики и прокрутить
+  // к первому (чип теперь ведёт сразу ко всем, а не к ближайшему). Корректировка
+  // при смене входа — паттерн «adjust state during render» (как в page.tsx):
   // работает и при переходе из другого раздела (вкладка монтируется уже с фокусом)
-  const focusId = navFilters?.tab === 'drafts' ? navFilters.filters.focus ?? null : null
-  const [flashId, setFlashId] = useState<string | null>(null)
-  const [focusSnap, setFocusSnap] = useState<string | null>(null)
-  if (focusSnap !== focusId) {
-    setFocusSnap(focusId)
-    setFlashId(focusId)
+  const focusIds = navFilters?.tab === 'drafts' ? (navFilters.filters.focus ?? '').split(',').filter(Boolean) : []
+  const focusKey = focusIds.join(',')
+  const [flashIds, setFlashIds] = useState<string[] | null>(null)
+  const [focusSnap, setFocusSnap] = useState<string>('')
+  if (focusSnap !== focusKey) {
+    setFocusSnap(focusKey)
+    setFlashIds(focusIds.length > 0 ? focusIds : null)
   }
   useEffect(() => {
-    if (!flashId) return
+    if (!flashIds || flashIds.length === 0) return
     const t1 = window.setTimeout(() => {
-      document.getElementById(`draft-card-${flashId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      document.getElementById(`draft-card-${flashIds[0]}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }, 80)
-    const t2 = window.setTimeout(() => setFlashId(null), 3300)
+    const t2 = window.setTimeout(() => setFlashIds(null), 3300)
     return () => { window.clearTimeout(t1); window.clearTimeout(t2) }
-  }, [flashId])
+  }, [flashIds])
   // права платформы (Task 111): каждая функция видна только при включённом праве —
   // без права кнопка исчезает из интерфейса целиком (сервер проверяет то же самое)
   const can = useCan()
@@ -181,7 +183,7 @@ export default function DraftsTab({ onNavigate, liveTick, navFilters }: TabProps
               const origin = draftOrigin(r)
               const passed = loadDatePassed(r.loadDate)
               return (
-                <Card key={r.id} id={`draft-card-${r.id}`} className={`border-slate-200 shadow-sm ${flashId === r.id ? 'attention-flash' : ''}`}>
+                <Card key={r.id} id={`draft-card-${r.id}`} className={`border-slate-200 shadow-sm ${flashIds !== null && flashIds.includes(r.id) ? 'attention-flash' : ''}`}>
                   <CardContent className="space-y-3 p-4">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-slate-900">{r.number}</span>

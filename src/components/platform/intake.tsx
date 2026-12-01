@@ -9,25 +9,23 @@
  *  — «В привлечённый транспорт» → черновик заявки в «Черновиках заявок»
  *    (дальше публикация на площадку и торги);
  *  — «В собственный транспорт» → заказ в «Заказах» собственного парка:
- *    сразу составом (подсказка планирования — кто скоро вернётся на АЭМЗ)
- *    или без назначения (состав подберут в «Заказах»).
+ *    сразу составом (движок «Планирования» подбирает, кто вернётся к окну
+ *    погрузки) или без назначения (состав подберут в «Заказах»).
  *
- * Подсказки планирования считает общий движок контура (lib/kontur/planner.ts):
- * свободные составы на базе и рейсы, возвращающиеся к окну погрузки, — те же
- * кандидаты, что и в «Планировании» / ATI.SU, чтобы все разделы сходились.
+ * Блок подсказок удалён из интерфейса потока: подбор состава остаётся только
+ * в диалоге распределения «В собственный транспорт», реестр — чистый список.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight, Building2, CalendarDays, Factory, FilePen, Inbox, Loader2, Plus, RefreshCw,
-  Route, Sparkles, Truck, Users,
+  Truck,
 } from 'lucide-react'
 import {
-  AttentionChip, EmptyState, ErrorBlock, InfoTip, LoadingBlock, Pill, SectionHeader, StatusDot, useLiveTab, type TabProps,
+  AttentionChip, EmptyState, ErrorBlock, LoadingBlock, Pill, SectionHeader, StatusDot, useLiveTab, type TabProps,
 } from '@/components/platform/common'
 import { useCan } from '@/components/platform/perms'
 import { PointSelect } from '@/components/platform/point-autocomplete'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
@@ -38,7 +36,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 import { api } from '@/lib/api'
 import { authFetch } from '@/lib/kontur/session-token'
-import { buildPlan, dealCandidates, fmtWhen } from '@/lib/kontur/planner'
+import { dealCandidates, fmtWhen } from '@/lib/kontur/planner'
 import type { AtiDealDto, StateResponse } from '@/lib/kontur/client-types'
 import type { PermKey } from '@/lib/perm-catalog'
 import type { CargoTypeDTO, IntakeDTO } from '@/lib/types'
@@ -127,25 +125,26 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
   // живое окно: события WS (пришла заявка из 1С / распределение) и «пульс» платформы
   useLiveTab(() => { void load({ silent: true }); void loadPark() }, liveTick)
 
-  // ——— подсказки планирования: кто скоро вернётся на АЭМЗ ———
-  const plan = useMemo(() => (state ? buildPlan(state, nowTick) : null), [state, nowTick])
-  const returningSoon = useMemo(
-    () => (plan?.rows ?? [])
-      .filter((r) => r.status !== 'free' && r.returnAt != null && r.returnAt > nowTick)
-      .sort((a, b) => (a.returnAt ?? 0) - (b.returnAt ?? 0)),
-    [plan, nowTick],
-  )
-  const freeAtBase = useMemo(
-    () => (plan?.rows ?? []).filter((r) => r.status === 'free' && r.vehicleId),
-    [plan],
-  )
-  const candidatesFor = useCallback(
-    (r: IntakeDTO) => (state ? dealCandidates(pseudoDealOf(r), state, nowTick) : []),
-    [state, nowTick],
-  )
+  // ——— подсказка распределения больше не часть интерфейса АЭМЗ потока:
+  // движок «Планирования» остаётся для назначения состава в диалоге ———
 
   const pending = rows?.filter((r) => r.status === 'pending') ?? []
   const routed = rows?.filter((r) => r.status !== 'pending') ?? []
+
+  // подсветка «все заявки, ждущие распределения»: чип подсвечивает каждую строку
+  const [flashPending, setFlashPending] = useState(false)
+  useEffect(() => {
+    if (!flashPending) return
+    const t = window.setTimeout(() => setFlashPending(false), 3300)
+    return () => window.clearTimeout(t)
+  }, [flashPending])
+  const flashAllPending = () => {
+    setFlashPending(false)
+    window.setTimeout(() => {
+      setFlashPending(true)
+      document.getElementById('intake-pending-first')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 30)
+  }
 
   // ——— создание заявки (вручную) ———
   const [createOpen, setCreateOpen] = useState(false)
@@ -213,7 +212,7 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
         eyebrow="Входящие заявки"
         tone="blue"
         title="АЭМЗ поток"
-        desc="Заявки попадают сюда из 1С (кнопка «Передать заявку на АЭМЗ поток» — интеграция в плане; пока работают ручной ввод и демо-приём). Дальше логист распределяет заявку между контурами платформы: «В привлечённый транспорт» — черновик заявки для площадки и торгов; «В собственный транспорт» — заказ собственного парка. Подсказки планирования показывают, кто из водителей скоро вернётся на АЭМЗ, чтобы назначить его на новый рейс по заявке."
+        desc="Заявки попадают сюда из 1С (кнопка «Передать заявку на АЭМЗ поток» — интеграция в плане; пока работают ручной ввод и демо-приём). Дальше логист распределяет заявку между контурами платформы: «В привлечённый транспорт» — черновик заявки для площадки и торгов; «В собственный транспорт» — заказ собственного парка, при желании сразу с назначением состава."
       >
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" className="h-9" onClick={() => void createDemo()} disabled={busy === 'demo'}>
@@ -238,67 +237,10 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
             icon={<Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden />}
             label="заявки"
             count={pending.length}
-            title="Заявки, которые ждут распределения между привлечённым и собственным транспортом"
-            onClick={() => document.getElementById('intake-pending-first')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+            title="Подсветить все заявки, которые ждут распределения между привлечённым и собственным транспортом"
+            onClick={flashAllPending}
           />
         </div>
-      )}
-
-      {/* Подсказки планирования: кто скоро вернётся на АЭМЗ — чтобы назначить на новый рейс */}
-      {hasOwnAccess && (
-        <Card className="rounded-xl border-slate-200 shadow-sm">
-          <CardContent className="p-3.5">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <Sparkles className="h-4 w-4 text-violet-600" aria-hidden />
-                Подсказки планирования
-                <InfoTip>
-                  Единый движок «Планирования»: свободные составы на базе АЭМЗ и рейсы, которые
-                  вот-вот вернутся, — чтобы назначать новые заявки без порожняка и простоя.
-                </InfoTip>
-              </div>
-              {plan && (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-                  <span className="inline-flex items-center gap-1">
-                    <Users className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                    свободно на базе: <b className="text-slate-900">{freeAtBase.length}</b>
-                  </span>
-                  {returningSoon.length > 0 && (
-                    <span className="inline-flex items-center gap-1">
-                      <Route className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                      возвращаются: <b className="text-slate-900">{returningSoon.length}</b>
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-            {plan ? (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                {returningSoon.slice(0, 6).map((r) => (
-                  <Pill key={r.driverId} className="bg-violet-50 text-violet-700" title={`Вернётся на базу АЭМЗ: ${fmtWhen(r.returnAt, nowTick)} · ${r.vehicleLabel}`}>
-                    {r.driverName} · вернётся {fmtWhen(r.returnAt, nowTick)}
-                  </Pill>
-                ))}
-                {freeAtBase.slice(0, 4).map((r) => (
-                  <Pill key={`f-${r.driverId}`} className="bg-emerald-50 text-emerald-700" title={`Свободен на базе АЭМЗ · ${r.vehicleLabel}`}>
-                    {r.driverName} · на базе
-                  </Pill>
-                ))}
-                {returningSoon.length === 0 && freeAtBase.length === 0 && (
-                  <span className="text-xs text-slate-500">Парк занят: составы в рейсах, возвратов пока нет</span>
-                )}
-              </div>
-            ) : stateDenied ? (
-              <div className="mt-2 text-xs leading-relaxed text-slate-500">
-                Подсказки недоступны: нет доступа к разделам собственного транспорта.
-              </div>
-            ) : (
-              <div className="mt-2 flex items-center gap-2 text-xs text-slate-400">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> Загружаем план парка…
-              </div>
-            )}
-          </CardContent>
-        </Card>
       )}
 
       {routedHint && (
@@ -329,18 +271,13 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
                 <th className="px-3 py-2 font-medium">Маршрут и груз</th>
                 <th className="px-3 py-2 font-medium">Заказчик</th>
                 <th className="px-3 py-2 font-medium">Погрузка</th>
-                <th className="px-3 py-2 font-medium">Подсказка парка</th>
                 <th className="px-3 py-2 font-medium">Состояние</th>
                 <th className="px-3 py-2 text-right font-medium">Действия</th>
               </tr>
             </thead>
             <tbody>
-              {pending.map((r, i) => {
-                const cands = candidatesFor(r)
-                const best = cands[0]
-                const second = cands[1]
-                return (
-                  <tr key={r.id} id={i === 0 ? 'intake-pending-first' : undefined} className="border-b border-slate-100 transition-colors hover:bg-slate-50/60">
+              {pending.map((r, i) => (
+                  <tr key={r.id} id={i === 0 ? 'intake-pending-first' : undefined} className={`border-b border-slate-100 transition-colors hover:bg-slate-50/60 ${flashPending ? 'attention-flash' : ''}`}>
                     <td className="whitespace-nowrap px-3 py-2.5 align-top">
                       <div className="font-mono text-xs font-semibold text-slate-700">{r.number}</div>
                       <div className="text-[11px] text-slate-400">{fmtCreated(r.createdAt)}</div>
@@ -366,27 +303,6 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
                       <div>{r.loadDate || '—'}</div>
                       {r.loadWindow && <div className="text-slate-400">{r.loadWindow}</div>}
                     </td>
-                    <td className="px-3 py-2.5 align-top text-xs">
-                      {best ? (
-                        <div className="space-y-1">
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">
-                            <Truck className="h-3 w-3 shrink-0" aria-hidden />
-                            {best.driverName}
-                            {best.kind === 'composition' ? ' · на базе' : ` · вернётся ${fmtWhen(best.freesAt, nowTick)}`}
-                          </span>
-                          {second && (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
-                              {second.driverName}
-                              {second.kind === 'composition' ? ' · на базе' : ` · вернётся ${fmtWhen(second.freesAt, nowTick)}`}
-                            </span>
-                          )}
-                        </div>
-                      ) : hasOwnAccess ? (
-                        <span className="text-slate-400">под груз парка нет</span>
-                      ) : (
-                        <span className="text-slate-300" title="Нет доступа к собственному транспорту">—</span>
-                      )}
-                    </td>
                     <td className="px-3 py-2.5 align-top">
                       <StatusDot dot={STATUS_META.pending.dot} tone="warning">ждёт распределения</StatusDot>
                     </td>
@@ -405,15 +321,14 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
                           size="sm"
                           className="h-7 text-xs"
                           onClick={() => setOwnTarget(r)}
-                          title="Создать заказ в «Заказах» собственного парка — можно сразу назначить состав из подсказки"
+                          title="Создать заказ в «Заказах» собственного парка — можно сразу назначить состав к окну погрузки"
                         >
                           <Truck className="mr-1 h-3 w-3" aria-hidden />В собственный
                         </Button>
                       </div>
                     </td>
                   </tr>
-                )
-              })}
+                ))}
               {routed.map((r) => (
                 <tr key={r.id} className="border-b border-slate-100 last:border-0 text-slate-500">
                   <td className="whitespace-nowrap px-3 py-2.5 align-top">
@@ -431,7 +346,6 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
                     <div className="truncate" title={r.customer}>{r.customer}</div>
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 align-top text-xs text-slate-400">{r.loadDate || '—'}</td>
-                  <td className="px-3 py-2.5 align-top text-xs text-slate-300">—</td>
                   <td className="px-3 py-2.5 align-top">
                     <StatusDot dot={STATUS_META[r.status]?.dot ?? 'bg-slate-400'}>
                       {STATUS_META[r.status]?.label ?? r.status}
@@ -465,8 +379,6 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
         <p className="px-1 text-[11px] leading-relaxed text-slate-400">
           Заявки приходят из 1С (интеграция в плане — пока «Демо из 1С» и ручной ввод) и ждут распределения:
           «В привлечённый транспорт» — черновик заявки для площадки, «В собственный» — заказ собственного парка.
-          Подсказка парка считает кандидатов тем же движком, что «Планирование»: свободные составы на базе
-          и водители, которые скоро вернутся на АЭМЗ к окну погрузки.
         </p>
       )}
 
@@ -778,7 +690,7 @@ function AttractedFields({ target, busy, onOpenChange, onConfirm }: {
   )
 }
 
-// ——— распределение в собственный транспорт: заказ + подсказки планирования ———
+// ——— распределение в собственный транспорт: заказ + назначение состава ———
 
 function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, busy, onOpenChange, onConfirm }: {
   target: IntakeDTO | null
@@ -808,7 +720,7 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
           </DialogTitle>
           <DialogDescription>
             Создаётся заказ в «Заказах» собственного парка: {target.fromPoint} → {target.toPoint} · {target.cargo}.
-            Можно сразу назначить состав — платформа подсказывает, кто скоро вернётся на АЭМЗ.
+            Можно сразу назначить состав — по возвратам парка к окну погрузки заявки.
           </DialogDescription>
         </DialogHeader>
 
@@ -823,8 +735,7 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
           <div className="space-y-4">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                <Sparkles className="h-3.5 w-3.5 text-violet-500" aria-hidden />
-                Подсказки планирования — состав к окну погрузки
+                Состав к окну погрузки
               </div>
               {state === null && !stateDenied && (
                 <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-3 text-sm text-slate-400">
@@ -833,7 +744,7 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
               )}
               {stateDenied && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                  Подсказки недоступны: нет доступа к данным собственного транспорта.
+                  Данные парка недоступны: нет доступа к разделам собственного транспорта.
                 </div>
               )}
               {candidates.length === 0 && state !== null && (

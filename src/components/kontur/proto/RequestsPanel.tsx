@@ -239,15 +239,15 @@ function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disab
   )
 }
 
-export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocusTripConsumed, focusOrder, onFocusOrderConsumed }: {
+export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed }: {
   state: StateResponse
   onChanged: () => void
   query?: string
   focusTrip?: { id: string; ts: number } | null
   onFocusTripConsumed?: () => void
-  /** цель чипа «Требует внимания»: прокрутить реестр к строке заказа и подсветить её */
-  focusOrder?: { id: string; ts: number } | null
-  onFocusOrderConsumed?: () => void
+  /** цель чипа «Требует внимания»: прокрутить реестр к первой строке и подсветить их ВСЕ */
+  focusOrders?: { ids: string[]; ts: number } | null
+  onFocusOrdersConsumed?: () => void
 }) {
   const { toast } = useToast()
 
@@ -261,8 +261,8 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
     onFocusTripConsumed?.()
   }, [focusTrip, onFocusTripConsumed])
 
-  // ——— чип «Требует внимания» → к самой строке-проблеме ———
-  const [hlOrderId, setHlOrderId] = useState<string | null>(null)
+  // ——— чип «Требует внимания» → к строкам-проблемам (все сразу) ———
+  const [hlOrderIds, setHlOrderIds] = useState<string[] | null>(null)
   const orderRowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map())
 
   // ——— фильтры реестра ———
@@ -276,14 +276,15 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
   // корректировка при смене входа (паттерн «adjust state during render», как в
   // page.tsx): чип пришёл — снимаем фильтры и закрываем оверлеи реестра (карточку
   // рейса/заказа и диалог планирования — иначе строки не видно и подсветке не на
-  // чем сработать), включаем подсветку. Прокрутка — эффектом ниже; подсветка гаснет сама.
-  const [focusSnap, setFocusSnap] = useState<{ id: string; ts: number } | null>(null)
-  if (focusSnap !== (focusOrder ?? null)) {
-    setFocusSnap(focusOrder ?? null)
-    if (focusOrder) {
+  // чем сработать), включаем подсветку ВСЕХ целевых строк. Прокрутка — эффектом
+  // ниже (к первой строке); подсветка гаснет сама.
+  const [focusSnap, setFocusSnap] = useState<{ ids: string[]; ts: number } | null>(null)
+  if (focusSnap !== (focusOrders ?? null)) {
+    setFocusSnap(focusOrders ?? null)
+    if (focusOrders) {
       setStatusFilter('all')
       setDateFilter('all')
-      setHlOrderId(focusOrder.id)
+      setHlOrderIds(focusOrders.ids)
       setTripViewId(null)
       setOpenCardId(null)
       setPlanOrder(null)
@@ -291,20 +292,21 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
   }
   // колбэк родителя пересоздаётся каждый его рендер (пульс /api/state) — держим
   // в ref, чтобы таймер подсветки не перезапускался от чужого рендера
-  const consumedRef = useRef(onFocusOrderConsumed)
-  consumedRef.current = onFocusOrderConsumed
+  const consumedRef = useRef(onFocusOrdersConsumed)
+  consumedRef.current = onFocusOrdersConsumed
   useEffect(() => {
-    if (!focusOrder) return
-    // строка может отрисоваться позже монтажа (смена раздела) — прокрутка с ретраями
+    if (!focusOrders) return
+    // строки могут отрисоваться позже монтажа (смена раздела) — прокрутка с ретраями к первой
+    const first = focusOrders.ids[0]
     const tries = [80, 300, 700, 1200].map((ms) => window.setTimeout(() => {
-      orderRowRefs.current.get(focusOrder.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      if (first) orderRowRefs.current.get(first)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }, ms))
     const t2 = window.setTimeout(() => {
-      setHlOrderId(null)
+      setHlOrderIds(null)
       consumedRef.current?.()
     }, 3300)
     return () => { tries.forEach((t) => window.clearTimeout(t)); window.clearTimeout(t2) }
-  }, [focusOrder])
+  }, [focusOrders])
 
   const openCard = openCardId ? state.orders.find((row) => row.id === openCardId) ?? null : null
 
@@ -611,7 +613,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   const link = tripByOrder.get(o.id)
                   const d = orderDisplayStatus(o, link)
                   const meta = ORDER_STATUS[d]
-                  const hl = hlOrderId === o.id
+                  const hl = hlOrderIds !== null && hlOrderIds.includes(o.id)
                   return (
                     <TableRow
                       key={o.id}
