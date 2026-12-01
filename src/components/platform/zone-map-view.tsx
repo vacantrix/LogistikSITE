@@ -29,6 +29,11 @@ export interface ZoneMarker {
   count: number
   /** значок вместо числа (база — «» */
   icon?: string
+  /** горизонтальный сдвиг кружка в пикселях: в городе несколько ролей —
+   * маркеры раскладываются рядом, чтобы цвета читались без смешивания */
+  dx?: number
+  /** мигающий маркер (точки выбранной заявки): кружок пульсирует */
+  blink?: boolean
   /** заголовок карточки маркера */
   title: string
   /** подпись под заголовком («Юг · 4 погрузки») */
@@ -72,7 +77,7 @@ export default function ZoneMapView({ markers }: { markers: ZoneMarker[] }) {
   const layerRef = useRef<L.LayerGroup | null>(null)
 
   // стабильная подпись набора маркеров: без изменений маркеры не перерисовываются
-  const signature = markers.map((m) => `${m.id}:${m.count}`).join('|')
+  const signature = markers.map((m) => `${m.id}:${m.count}:${m.dx ?? 0}:${m.blink ? 1 : 0}:${m.color}`).join('|')
 
   // инициализация карты — один раз на монтирование (как в delivery-map)
   useEffect(() => {
@@ -101,18 +106,30 @@ export default function ZoneMapView({ markers }: { markers: ZoneMarker[] }) {
     layer.clearLayers()
     const bounds = L.latLngBounds([])
     for (const m of markers) {
-      const size = m.icon ? 34 : 30
+      const size = m.blink ? 32 : m.icon ? 34 : 30
       const label = m.icon ?? String(m.count)
       const fontSize = m.icon ? '16px' : '13px'
+      const circleStyle =
+        `display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;` +
+        `border-radius:9999px;background:${m.color};color:#fff;font-size:${fontSize};` +
+        `font-weight:700;line-height:1;border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45)` +
+        (m.dx ? `;transform:translateX(${m.dx}px)` : '')
+      // мигающая точка заявки: кружок + расходящееся кольцо того же цвета роли
+      const html = m.blink
+        ? `<div style="position:relative;display:flex;align-items:center;justify-content:center;` +
+          `width:${size + 16}px;height:${size + 16}px">` +
+          `<span class="intake-pin-ring" style="position:absolute;inset:0;border-radius:9999px;` +
+          `border:3px solid ${m.color}"></span>` +
+          `<span class="intake-pin-blink" style="${circleStyle}">${esc(label)}</span>` +
+          `</div>`
+        : `<span style="${circleStyle}">${esc(label)}</span>`
+      const box = m.blink ? size + 16 : size
       const icon = L.divIcon({
         className: 'zone-map-pin',
-        html:
-          `<span style="display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;` +
-          `border-radius:9999px;background:${m.color};color:#fff;font-size:${fontSize};` +
-          `font-weight:700;line-height:1;border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45)">${esc(label)}</span>`,
-        iconSize: [size, size],
-        iconAnchor: [size / 2, size / 2],
-        popupAnchor: [0, -size / 2 - 2],
+        html,
+        iconSize: [box, box],
+        iconAnchor: [box / 2, box / 2],
+        popupAnchor: [0, -box / 2 - 2],
       })
       const marker = L.marker([m.lat, m.lng], { icon, title: m.label }).addTo(layer)
       marker.bindPopup(popupHtml(m), { maxWidth: 320 })

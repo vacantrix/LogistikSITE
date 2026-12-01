@@ -15,9 +15,9 @@
  * Блок подсказок удалён из интерфейса потока: подбор состава остаётся только
  * в диалоге распределения «В собственный транспорт», реестр — чистый список.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowRight, Building2, CalendarDays, Factory, FilePen, Inbox, Loader2, Plus, RefreshCw,
+  ArrowRight, Building2, CalendarDays, Factory, FilePen, Inbox, Loader2, MapPin, Plus, RefreshCw,
   Truck,
 } from 'lucide-react'
 import {
@@ -156,6 +156,14 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
   // подводка после распределения: куда ушла заявка и что делать дальше
   const [routedHint, setRoutedHint] = useState<{ text: string; go: 'drafts' | 'own-requests' } | null>(null)
 
+  // ——— выбранная заявка для карты: её точки мигают (заявки сверху, карта внизу) ———
+  const [mapTarget, setMapTarget] = useState<IntakeDTO | null>(null)
+  const mapAnchorRef = useRef<HTMLDivElement | null>(null)
+  const showOnMap = (r: IntakeDTO) => {
+    setMapTarget(r)
+    window.setTimeout(() => mapAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
+  }
+
   const createDemo = useCallback(async () => {
     setBusy('demo')
     try {
@@ -231,9 +239,6 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
 
       {error && <ErrorBlock message={error} onRetry={() => void load()} />}
 
-      {/* Карта заявок и движения — перенос выгрузки 1С (три типа точек, прямо в разделе) */}
-      <IntakeFlowMap />
-
       {pending.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-y border-slate-200 py-2.5" role="status" aria-label="Требует распределения">
           <span className="mr-1 text-xs font-medium text-amber-700">Требует распределения:</span>
@@ -281,7 +286,7 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
             </thead>
             <tbody>
               {pending.map((r, i) => (
-                  <tr key={r.id} id={i === 0 ? 'intake-pending-first' : undefined} className={`border-b border-slate-100 transition-colors hover:bg-slate-50/60 ${flashPending ? 'attention-flash' : ''}`}>
+                  <tr key={r.id} id={i === 0 ? 'intake-pending-first' : undefined} className={`border-b border-slate-100 transition-colors hover:bg-slate-50/60 ${flashPending ? 'attention-flash' : ''} ${mapTarget?.id === r.id ? 'bg-amber-50/70' : ''}`}>
                     <td className="whitespace-nowrap px-3 py-2.5 align-top">
                       <div className="font-mono text-xs font-semibold text-slate-700">{r.number}</div>
                       <div className="text-[11px] text-slate-400">{fmtCreated(r.createdAt)}</div>
@@ -314,6 +319,15 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
                       <div className="flex flex-wrap justify-end gap-1.5">
                         <Button
                           size="sm"
+                          variant="ghost"
+                          className={`h-7 px-2 text-xs ${mapTarget?.id === r.id ? 'text-amber-700' : 'text-slate-500 hover:text-slate-900'}`}
+                          onClick={() => showOnMap(r)}
+                          title="Показать точки заявки на карте внизу мигающими маркерами"
+                        >
+                          <MapPin className="mr-1 h-3 w-3" aria-hidden />На карте
+                        </Button>
+                        <Button
+                          size="sm"
                           variant="outline"
                           className="h-7 text-xs"
                           onClick={() => setAttractedTarget(r)}
@@ -334,7 +348,7 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
                   </tr>
                 ))}
               {routed.map((r) => (
-                <tr key={r.id} className="border-b border-slate-100 last:border-0 text-slate-500">
+                <tr key={r.id} className={`border-b border-slate-100 last:border-0 text-slate-500 ${mapTarget?.id === r.id ? 'bg-amber-50/70' : ''}`}>
                   <td className="whitespace-nowrap px-3 py-2.5 align-top">
                     <div className="font-mono text-xs text-slate-500">{r.number}</div>
                     <div className="text-[11px] text-slate-400">{fmtCreated(r.createdAt)}</div>
@@ -361,6 +375,15 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
                   </td>
                   <td className="px-3 py-2.5 align-top">
                     <div className="flex justify-end">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className={`h-7 px-2 text-xs ${mapTarget?.id === r.id ? 'text-amber-700' : 'text-slate-500 hover:text-slate-900'}`}
+                        onClick={() => showOnMap(r)}
+                        title="Показать точки заявки на карте внизу мигающими маркерами"
+                      >
+                        <MapPin className="mr-1 h-3 w-3" aria-hidden />На карте
+                      </Button>
                       {r.status === 'attracted' ? (
                         <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-500 hover:text-slate-900" onClick={() => onNavigate('drafts')}>
                           Черновики<ArrowRight className="ml-1 h-3 w-3" aria-hidden />
@@ -385,6 +408,12 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
           «В привлечённый транспорт» — черновик заявки для площадки, «В собственный» — заказ собственного парка.
         </p>
       )}
+
+      {/* Карта заявок и движения — внизу раздела: заявки вверху, карта внизу.
+          Выбранная заявка (кнопка «На карте») показывает свои точки мигающими маркерами. */}
+      <div ref={mapAnchorRef}>
+        <IntakeFlowMap selected={mapTarget} onClear={() => setMapTarget(null)} />
+      </div>
 
       {/* ——— создание заявки вручную ——— */}
       <CreateIntakeDialog

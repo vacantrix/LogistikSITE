@@ -198,3 +198,23 @@
 .attention-flash {
   animation: attention-flash 3.2s ease-out 1 both;
 }
+
+/* ——— Мигающие маркеры выбранной заявки на карте «АЭМЗ поток» ———
+   Значок с тем же цветом роли (жёлтый — погрузка, зелёный — выгрузка),
+   но кружок пульсирует, чтобы точку заявки было видно на фоне статичного
+   слоя выгрузки 1С. Пульс мягкий: масштаб 0.88–1 + просвет прозрачности. */
+@keyframes intake-pin-blink {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+.intake-pin-blink {
+  animation: intake-pin-blink 1.15s ease-in-out infinite;
+}
+/* кольцо-«пинг» вокруг мигающего маркера: расходится и гаснет */
+@keyframes intake-pin-ring {
+  0% { transform: scale(0.55); opacity: 0.75; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+.intake-pin-ring {
+  animation: intake-pin-ring 1.15s ease-out infinite;
+}
