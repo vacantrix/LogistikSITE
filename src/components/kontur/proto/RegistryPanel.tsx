@@ -7,8 +7,9 @@
  * плечами — чипы с номерами, клик ведёт в рабочий раздел «Заказы») или заказ
  * без рейса (ещё не назначен состав — «Новый», сверху списка как требующий
  * работы). Клик по строке рейса открывает карточку рейса, по строке заказа —
- * рабочий раздел «Заказы» с поиском по номеру. Реестр отвечает на вопрос
- * «что было и что есть»; рабочие действия — в «Заказах» и «Планировании».
+ * рабочий раздел «Заказы»: строка заказа подсвечивается и прокручивается
+ * (подсветка доступна любому элементу, не только проблемному). Реестр отвечает
+ * на вопрос «что было и что есть»; рабочие действия — в «Заказах» и «Планировании».
  *
  * Данные — тот же /api/state, что у всех панелей контура: живое автообновление
  * приходит само (пульс платформы + шина WS через KonturWorkspace).
@@ -232,7 +233,7 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
                     key={`order-${o.id}`}
                     tabIndex={0}
                     aria-label={`Открыть заказ ${o.number} в разделе «Заказы»`}
-                    title="Откроется рабочий раздел «Заказы» с поиском по этому номеру"
+                    title="Откроется рабочий раздел «Заказы» — строка заказа подсветится"
                     className="cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none"
                     onClick={() => onOpenOrder(o.number)}
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenOrder(o.number) } }}
@@ -272,7 +273,7 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
                           className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
                           onClick={() => onOpenOrder(o.number)}
                           aria-label={`Открыть заказ ${o.number} в разделе «Заказы»`}
-                          title="Открыть в «Заказах»"
+                          title="Открыть в «Заказах» — строка подсветится"
                         >
                           <Inbox className="h-4 w-4" aria-hidden />
                         </Button>
@@ -335,7 +336,7 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
                                 key={leg.id}
                                 type="button"
                                 className="rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-medium text-sky-800 transition-colors hover:bg-sky-100 focus-visible:outline-2 focus-visible:outline-sky-400"
-                                title={`${o.customer} · ${o.product}${leg.status !== 'completed' && leg.status !== 'cancelled' ? ` · ${STATUS_LABELS[leg.status] ?? leg.status}` : ''} — откроется в «Заказах»`}
+                                title={`${o.customer} · ${o.product}${leg.status !== 'completed' && leg.status !== 'cancelled' ? ` · ${STATUS_LABELS[leg.status] ?? leg.status}` : ''} — откроется в «Заказах», строка подсветится`}
                                 onClick={(e) => { e.stopPropagation(); onOpenOrder(o.number) }}
                               >
                                 №&thinsp;{o.number}

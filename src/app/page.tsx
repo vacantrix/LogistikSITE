@@ -336,8 +336,14 @@ function PlatformView(props: {
 
   return (
     <Shell tab={tab} onNavigate={go} role={role} user={user} onLogout={onLogout} onAddAccount={onAddAccount} liveTick={liveTick}>
-      {/* каждая смена раздела — мягкое появление контента (key=tab перезапускает анимацию) */}
-      <div key={tab} className="animate-in fade-in slide-in-from-bottom-2 fill-mode-both duration-300 ease-out">
+      {/* смена раздела — мягкое появление контента. Разделы контура собственного
+          транспорта живут в ОДНОМ поддереве (key «own»): KonturWorkspace держит
+          цели переходов (focusOrder/focusTrip/focusDevice — чипы «Требует
+          внимания» и гиперссылки на заказы) в собственном состоянии, и смена
+          key его бы перемонтировала — подсветка цели терялась бы при переходе
+          с другой вкладки. Анимацию внутри контура перезапускает сам workspace
+          (key=tab на его корне) */}
+      <div key={isOwnTab(tab) ? 'own' : tab} className="animate-in fade-in slide-in-from-bottom-2 fill-mode-both duration-300 ease-out">
       {!allowed ? (
         <RoleNotice role={role.kind} />
       ) : isOwnTab(tab) ? (

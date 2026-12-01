@@ -519,7 +519,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
                       variant="outline"
                       className="h-7 px-2.5 text-xs"
                       onClick={() => onFindOrder(w.order.number)}
-                      title="Открыть заказ в разделе «Заказы»: проверка и назначение состава"
+                      title="Открыть заказ в разделе «Заказы»: строка подсветится; проверка и назначение состава"
                     >
                       <Inbox className="mr-1 h-3 w-3" aria-hidden />К заказу
                     </Button>
@@ -1005,8 +1005,8 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
         time: fmtHM(w.loadAt),
         overdue,
         tip: overdue
-          ? `ПРОСРОЧКА: плановая погрузка заказа прошла, состав не назначен · ${w.order.loadPoint.split(',')[0]} → ${w.order.unloadPoint.split(',')[0]} — клик откроет заказ в «Заказах»`
-          : `Новый заказ без рейса · ${w.order.loadPoint.split(',')[0]} → ${w.order.unloadPoint.split(',')[0]} — клик откроет заказ в «Заказах»`,
+          ? `ПРОСРОЧКА: плановая погрузка заказа прошла, состав не назначен · ${w.order.loadPoint.split(',')[0]} → ${w.order.unloadPoint.split(',')[0]} — клик откроет заказ в «Заказах», строка подсветится`
+          : `Новый заказ без рейса · ${w.order.loadPoint.split(',')[0]} → ${w.order.unloadPoint.split(',')[0]} — клик откроет заказ в «Заказах», строка подсветится`,
         cls: overdue ? 'border-red-400 bg-red-200 anim-overdue' : 'border-slate-400 bg-slate-100',
         labelCls: overdue ? 'text-red-700' : 'text-slate-600',
         onClick: () => onFindOrder(w.order.number),
