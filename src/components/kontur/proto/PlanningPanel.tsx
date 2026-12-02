@@ -29,7 +29,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import {
   CalendarClock, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, ClipboardList, FileCheck2,
-  Hourglass, Inbox, ListChecks, Plus, RefreshCw, RotateCcw, Search, X,
+  Hourglass, Inbox, ListChecks, Map as MapIcon, Plus, RefreshCw, RotateCcw, Search, X,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Button } from '@/components/kontur/ui/button'
@@ -194,12 +194,14 @@ type Ghost = {
 
 // ——— объединённый раздел ———
 
-export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, onFindOrder }: {
+export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, onFindOrder, onOpenMap }: {
   state: StateResponse
   onChanged: () => void
   onOpenTrip: (tripId: string) => void
   onOpenAtiDeals: () => void
   onFindOrder: (number: string) => void
+  /** гиперссылка в «Карту заказов» — план этого раздела виден на карте точками */
+  onOpenMap?: () => void
 }) {
   const { toast } = useToast()
   const can = useCan()
@@ -640,6 +642,18 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
             <Button size="sm" variant="outline" className="h-8" onClick={onChanged}>
               <RefreshCw className="mr-1 h-3.5 w-3.5" />Обновить
             </Button>
+            {onOpenMap && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8"
+                onClick={onOpenMap}
+                title="Карта заказов: план и грузовые потоки парка — точки записей «Планирования» на карте согласованы с этим разделом"
+              >
+                <MapIcon className="mr-1 h-3.5 w-3.5" aria-hidden />
+                Карта заказов
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>

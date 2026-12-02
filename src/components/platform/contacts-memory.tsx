@@ -70,6 +70,8 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 import { getSessionToken } from '@/lib/api'
+import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
+import { resolveGeoPoint } from '@/lib/geo-point'
 import { useCan } from '@/components/platform/perms'
 import { authFetch } from '@/lib/kontur/session-token'
 import type { StateResponse } from '@/lib/kontur/client-types'
@@ -165,7 +167,6 @@ const DIRECTION_LABEL: Record<string, string> = { load: 'Груз', truck: 'Ма
 const OWN_PERMS: PermKey[] = [
   'section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory',
-  'section:ownAudit',
 ]
 
 /** ключ сравнения: нижний регистр, без ё и знаков — «ООО "Ромашка-Юг"» = «ромашкаюг» */
@@ -187,6 +188,8 @@ export interface RidingStat {
   drivers: number
   /** строки для подробностей — что именно совпало */
   rows: string[]
+  /** маршруты совпадений (откуда → куда) — карта «где катались» в карточке */
+  routes: { from: string; to: string; label: string }[]
 }
 
 /** Нормализованные ключи контакта: имя, компания, телефон */
@@ -201,7 +204,7 @@ function contactKeys(c: ContactDTO): { names: Set<string>; phone: string } {
 
 /** Сверка контакта с контуром: сделки ATI.SU, заказы и водители/рейсы парка */
 function ridingOf(c: ContactDTO, own: StateResponse | null): RidingStat {
-  const empty: RidingStat = { atiDeals: 0, orders: 0, drivers: 0, rows: [] }
+  const empty: RidingStat = { atiDeals: 0, orders: 0, drivers: 0, rows: [], routes: [] }
   if (!own) return empty
   const { names, phone } = contactKeys(c)
   const hit = (s: string | null | undefined): boolean => {
@@ -209,7 +212,7 @@ function ridingOf(c: ContactDTO, own: StateResponse | null): RidingStat {
     const k = normKey(s)
     return k.length >= 3 && names.has(k)
   }
-  const stat: RidingStat = { atiDeals: 0, orders: 0, drivers: 0, rows: [] }
+  const stat: RidingStat = { atiDeals: 0, orders: 0, drivers: 0, rows: [], routes: [] }
   // 1) сделки ATI.SU: контакт — менеджер грузовладельца, чьи грузы возил парк
   for (const d of own.deals ?? []) {
     if (d.status === 'cancelled') continue
@@ -218,6 +221,7 @@ function ridingOf(c: ContactDTO, own: StateResponse | null): RidingStat {
     if (byName || byPhone) {
       stat.atiDeals += 1
       stat.rows.push(`ATI.SU · ${d.from} → ${d.to} · ${d.cargo}`)
+      stat.routes.push({ from: d.from, to: d.to, label: `ATI.SU · ${d.cargo}` })
     }
   }
   // 2) заказы парка (1С): заказчик совпал с контактом — по его грузам катались
@@ -225,6 +229,7 @@ function ridingOf(c: ContactDTO, own: StateResponse | null): RidingStat {
     if (hit(o.customer)) {
       stat.orders += 1
       stat.rows.push(`Заказ №${o.number} · ${o.customer} · ${o.product} → ${o.unloadPoint}`)
+      stat.routes.push({ from: o.loadPoint || 'Абинск', to: o.unloadPoint, label: `Заказ №${o.number}` })
     }
   }
   // 3) водители парка: имя контакта-водителя совпало — сколько активных рейсов
@@ -576,6 +581,40 @@ function ContactCard({ contact, expanded, onToggle, onEdit, onAddDeal, onEditDea
                     <li className="text-xs text-emerald-700">…и ещё {riding.rows.length - 6}</li>
                   )}
                 </ul>
+                {/* Где катались: карта маршрутов совпадений — точки и дуги,
+                    в раскрывающейся карточке контакта там, где место карте */}
+                {riding.routes.length > 0 && (() => {
+                  const byLabel = new Map<string, MiniPoint>()
+                  const missing = new Set<string>()
+                  const addPt = (raw: string, icon: string, color: string, sub: string) => {
+                    const geo = resolveGeoPoint(raw)
+                    if (!geo) {
+                      if (raw) missing.add(raw)
+                      return null
+                    }
+                    if (byLabel.has(geo.label)) return `p-${geo.label}`
+                    byLabel.set(geo.label, {
+                      id: `p-${geo.label}`, lat: geo.lat, lng: geo.lng, label: geo.label,
+                      color, icon, title: geo.label, subtitle: sub, rows: [sub],
+                    })
+                    return `p-${geo.label}`
+                  }
+                  const flows: { id: string; fromId: string; toId: string; color: string; count?: number; dashed?: boolean; title?: string }[] = []
+                  for (const r of riding.routes) {
+                    const fromId = addPt(r.from, 'П', '#2563eb', `откуда · ${r.label}`)
+                    const toId = addPt(r.to, 'В', '#0d9488', `куда · ${r.label}`)
+                    if (fromId && toId && fromId !== toId) {
+                      flows.push({ id: `f-${r.from}-${r.to}`, fromId, toId, color: '#059669', count: 1, dashed: true, title: r.label })
+                    }
+                  }
+                  const pts = [...byLabel.values()]
+                  if (pts.length === 0) return null
+                  return (
+                    <div className="mt-2">
+                      <PointsMiniMap points={pts} flows={flows} height={200} missing={[...missing]} />
+                    </div>
+                  )
+                })()}
               </div>
             )}
             <div className="flex items-center justify-between gap-2">

@@ -33,6 +33,10 @@ import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK } from '@/lib/kontur/o
 import { DotWord, InfoTip, Pill, StatusChip } from './bits'
 import { TripView } from './TripView'
 import { CallButton } from './CallButton'
+import { DriverPhoto } from '@/components/platform/driver-photo'
+import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
+import { resolveGeoPoint } from '@/lib/geo-point'
+import { BASE_CITY } from '@/lib/zone-map-data'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 
@@ -735,6 +739,44 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
             const load = splitPoint(o.loadPoint)
             const unload = splitPoint(o.unloadPoint)
             const mapsUrl = routeUrl(o.loadPoint, o.unloadPoint)
+            // — карта маршрута заказа: погрузка (завод — от базы АЭМЗ) → выгрузка —
+            // точки + дуга; пункт без координат честно уходит в подпись под картой
+            const loadGeo = resolveGeoPoint(o.loadPoint)
+            const unloadGeo = resolveGeoPoint(o.unloadPoint)
+            const basePoint: MiniPoint = {
+              id: 'p-base', lat: BASE_CITY.lat, lng: BASE_CITY.lng, label: BASE_CITY.label,
+              color: '#059669', icon: 'АЭ',
+              title: `${BASE_CITY.label} — база АЭМЗ`,
+              subtitle: 'погрузка на заводе — выезд с базы',
+              rows: ['погрузка на заводе — выезд с базы'],
+            }
+            const orderMapPoints: MiniPoint[] = []
+            const orderMapMissing: string[] = []
+            if (loadGeo || unloadGeo) {
+              if (loadGeo) {
+                orderMapPoints.push({
+                  id: 'p-load', lat: loadGeo.lat, lng: loadGeo.lng, label: loadGeo.label,
+                  color: '#2563eb', icon: 'П',
+                  title: loadGeo.label, subtitle: 'погрузка', rows: [`погрузка: ${o.loadPoint}`],
+                })
+              } else if (o.loadPoint) {
+                orderMapPoints.push(basePoint)
+                orderMapMissing.push(o.loadPoint)
+              } else {
+                orderMapPoints.push(basePoint)
+              }
+              if (unloadGeo) {
+                orderMapPoints.push({
+                  id: 'p-unload', lat: unloadGeo.lat, lng: unloadGeo.lng, label: unloadGeo.label,
+                  color: '#0d9488', icon: 'В',
+                  title: unloadGeo.label, subtitle: 'выгрузка', rows: [`выгрузка: ${o.unloadPoint}`],
+                })
+              } else if (o.unloadPoint) {
+                orderMapMissing.push(o.unloadPoint)
+              }
+            }
+            const fromId = orderMapPoints.length === 2 ? orderMapPoints[0].id : null
+            const toId = orderMapPoints.length === 2 ? orderMapPoints[1].id : null
             return (
               <>
                 {/* Заголовок: номер + статус + источник */}
@@ -777,11 +819,28 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                     </div>
                   </div>
                   {mapsUrl && (
-                    <Button size="sm" variant="outline" className="mt-1" onClick={() => window.open(mapsUrl, '_blank', 'noopener')}>
-                      <Route className="h-3.5 w-3.5" />Построить маршрут
+                    <Button size="sm" variant="outline" className="mt-1" onClick={() => window.open(mapsUrl, '_blank', 'noopener')} title="Построить автомобильный маршрут в Яндекс.Картах (новая вкладка)">
+                      <Route className="h-3.5 w-3.5" />Открыть в Яндекс.Картах
                     </Button>
                   )}
                 </div>
+
+                {/* Карта маршрута заказа: точки погрузки и выгрузки + дуга —
+                    в карточке там, где логически место карте */}
+                {orderMapPoints.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                      <MapPin className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+                      Маршрут на карте
+                    </div>
+                    <PointsMiniMap
+                      points={orderMapPoints}
+                      flows={fromId && toId ? [{ id: 'f-order', fromId, toId, color: '#2563eb', count: 1, title: `${o.loadPoint || 'база АЭМЗ'} → ${o.unloadPoint}` }] : []}
+                      height={240}
+                      missing={orderMapMissing}
+                    />
+                  </div>
+                )}
 
                 {/* Поля заказа (загруженный документ) */}
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -843,6 +902,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                       </div>
                       <div className="text-sm">
                         <div className="flex flex-wrap items-center gap-2">
+                          <DriverPhoto driverId={link.trip.driver?.id} fullName={link.trip.driver?.fullName ?? '—'} size="sm" />
                           <span className="font-medium text-slate-800">{link.trip.driver?.fullName}</span>
                           {link.trip.driver?.phone && (
                             <CallButton

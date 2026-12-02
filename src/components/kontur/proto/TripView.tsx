@@ -14,7 +14,11 @@ import type { StateResponse, TripDetail } from '@/lib/kontur/client-types'
 import { fmtDateTime } from '@/lib/kontur/client-types'
 import { StatusChip, TimelineItem, DotWord, Pill } from './bits'
 import { CallButton } from './CallButton'
-import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, Wrench, ExternalLink, Loader2, MapPinned, Trash2, Route } from 'lucide-react'
+import { DriverPhoto } from '@/components/platform/driver-photo'
+import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
+import { resolveGeoPoint } from '@/lib/geo-point'
+import { BASE_CITY } from '@/lib/zone-map-data'
+import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, Wrench, ExternalLink, Loader2, MapPinned, Trash2, Route, Map as MapIcon } from 'lucide-react'
 import { apiFetch as fetch } from '@/lib/kontur/base-path'
 
 export function TripView({
@@ -147,6 +151,63 @@ export function TripView({
 
   const uploadedFiles = files.filter((f) => f.state === 'uploaded')
 
+  // ——— маршрут рейса на карте: точки плечей погрузка → выгрузка ———
+  // карта в карточке рейса — «где логически должна быть карта»: точки в порядке
+  // плечей + дуги между ними; адрес без координат честно уходит в подпись снизу.
+  // Вычисление без хука: блок живёт ПОСЛЕ раннего возврата «Загрузка карточки» —
+  // useMemo там нарушил бы порядок хуков (Rules of Hooks), а пересчёт копеечный
+  function buildRouteMap(legs: TripDetail['legs']) {
+    const byId = new Map<string, MiniPoint>()
+    const missing = new Set<string>()
+    // добавляет точку на карту; возвращает id точки (маршрут дуг ссылается на него)
+    const addPoint = (raw: string | null | undefined, icon: string, color: string, subtitle: string): string | null => {
+      const geo = resolveGeoPoint(raw)
+      if (!geo) {
+        if (raw) missing.add(raw)
+        return null
+      }
+      const id = `p-${geo.label}`
+      const existing = byId.get(id)
+      if (existing) {
+        existing.rows = [...(existing.rows ?? []), subtitle]
+        existing.subtitle = existing.rows.join(' · ')
+        return id
+      }
+      byId.set(id, {
+        id, lat: geo.lat, lng: geo.lng, label: geo.label,
+        color, icon,
+        title: geo.label,
+        subtitle,
+        rows: [subtitle],
+      })
+      return id
+    }
+    type FlowRow = { id: string; from: string | null; to: string | null; label: string }
+    const flowRows: FlowRow[] = []
+    for (const leg of legs) {
+      const loadGeo = resolveGeoPoint(leg.loadPoint)
+      // погрузка на заводе — адрес без координат или пустой пункт: точка от базы АЭМЗ
+      const fromBase = !leg.loadPoint || !loadGeo
+      const fromId = fromBase
+        ? addPoint(BASE_CITY.label, 'АЭ', '#059669', 'база АЭМЗ — погрузка на заводе')
+        : addPoint(leg.loadPoint, 'П', '#2563eb', `плечо ${leg.seq} · погрузка`)
+      const toId = addPoint(leg.unloadPoint, 'В', leg.type === 'main' ? '#0d9488' : '#059669', `плечо ${leg.seq} · выгрузка${leg.type === 'return' ? ' (обратное)' : ''}`)
+      flowRows.push({ id: `f-${leg.id}`, from: fromId, to: toId, label: `Плечо ${leg.seq}: ${leg.loadPoint || 'база АЭМЗ'} → ${leg.unloadPoint}` })
+      if (leg.loadPoint && !loadGeo) missing.add(leg.loadPoint)
+    }
+    const points = [...byId.values()]
+    const flows = flowRows
+      .filter((f) => f.from && f.to && f.from !== f.to)
+      .map((f) => ({
+        id: f.id, fromId: f.from!, toId: f.to!,
+        color: '#2563eb', count: 1,
+        title: f.label,
+      }))
+    return { points, flows, missing: [...missing] }
+  }
+
+  const routeMap = buildRouteMap(legs)
+
   return (
     <div className="space-y-4">
       {/* Возврат к реестру заказов (раздел «Заказы» или «Реестр», drill-down) */}
@@ -157,35 +218,38 @@ export function TripView({
           </Button>
         </div>
       )}
-      {/* Шапка карточки */}
+      {/* Шапка карточки: фото водителя из «Справочников» + состав + статусы */}
       <Card className="border-slate-200 shadow-sm">
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1">
-              <CardTitle className="text-lg">Рейс {trip.id.slice(0, 8)}</CardTitle>
-              <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
-                <span>
-                  {driver?.fullName} · {vehicle?.brand} ({vehicle?.plate}){trailer ? ` · прицеп ${trailer.plate}` : ''}
-                </span>
-                {driver?.phone && (
-                  <CallButton
-                    phone={driver.phone}
-                    name={driver.fullName}
-                    driverId={driver.id}
-                    orderId={legs.find((l) => l.orderId)?.orderId ?? undefined}
-                  />
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <DotWord
-                  dot={trip.status === 'active' ? 'bg-emerald-500' : trip.status === 'completed' ? 'bg-emerald-600' : trip.status === 'cancelled' ? 'bg-red-500' : 'bg-slate-400'}
-                  tone={trip.status === 'cancelled' ? 'danger' : undefined}
-                >
-                  {TRIP_STATUS_LABELS[trip.status]}
-                </DotWord>
-                <DotWord dot={trip.ackStatus === 'pending' ? 'bg-amber-500' : 'bg-emerald-500'} tone={trip.ackStatus === 'pending' ? 'warning' : undefined}>
-                  {ACK_LABELS[trip.ackStatus]}
-                </DotWord>
+            <div className="flex items-start gap-3">
+              <DriverPhoto driverId={driver?.id} fullName={driver?.fullName ?? '—'} />
+              <div className="space-y-1">
+                <CardTitle className="text-lg">Рейс {trip.id.slice(0, 8)}</CardTitle>
+                <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+                  <span>
+                    {driver?.fullName} · {vehicle?.brand} ({vehicle?.plate}){trailer ? ` · прицеп ${trailer.plate}` : ''}
+                  </span>
+                  {driver?.phone && (
+                    <CallButton
+                      phone={driver.phone}
+                      name={driver.fullName}
+                      driverId={driver.id}
+                      orderId={legs.find((l) => l.orderId)?.orderId ?? undefined}
+                    />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <DotWord
+                    dot={trip.status === 'active' ? 'bg-emerald-500' : trip.status === 'completed' ? 'bg-emerald-600' : trip.status === 'cancelled' ? 'bg-red-500' : 'bg-slate-400'}
+                    tone={trip.status === 'cancelled' ? 'danger' : undefined}
+                  >
+                    {TRIP_STATUS_LABELS[trip.status]}
+                  </DotWord>
+                  <DotWord dot={trip.ackStatus === 'pending' ? 'bg-amber-500' : 'bg-emerald-500'} tone={trip.ackStatus === 'pending' ? 'warning' : undefined}>
+                    {ACK_LABELS[trip.ackStatus]}
+                  </DotWord>
+                </div>
               </div>
             </div>
             <div className="flex flex-col gap-2">
@@ -201,6 +265,27 @@ export function TripView({
             </div>
           </div>
         </CardHeader>
+      </Card>
+
+      {/* Маршрут рейса на карте: точки плечей (погрузка «П», выгрузка «В», база «АЭ»)
+          и дуги между ними — карта там, где ей логически место в карточке рейса */}
+      <Card className="border-slate-200 shadow-sm">
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <MapIcon className="h-4 w-4 text-slate-400" aria-hidden />
+              Маршрут рейса на карте
+            </CardTitle>
+            <span className="text-xs text-slate-400">
+              {routeMap.points.length > 0
+                ? `${routeMap.points.length} ${routeMap.points.length === 1 ? 'точка' : routeMap.points.length < 5 ? 'точки' : 'точек'} · дуги — плечи по порядку`
+                : 'координаты плечей неизвестны'}
+            </span>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <PointsMiniMap points={routeMap.points} flows={routeMap.flows} height={300} missing={routeMap.missing} />
+        </CardContent>
       </Card>
 
       {/* Плечи */}

@@ -5,9 +5,10 @@
  *
  * Раньше диспетчерская была отдельным кабинетом /kontur со своей шапкой и входом.
  * Теперь её разделы — нижний уровень навигации платформы: «Заказы», ATI.SU,
- * «Планирование» (доска «Сейчас» + график «Гант»), «Мониторинг», сводный
+ * «Планирование» (доска «Сейчас» + график «Гант»), «Мониторинг» и сводный
  * «Реестр рейсов и заказов» (единый список: рейсы со своими заказами + заказы
- * без рейса) и «Аудит контура».
+ * без рейса). Прежний раздел «Аудит контура» убран — сквозной журнал действий
+ * обоих контуров полностью даёт единый «Журнал платформы» в «Функциях».
  * Данные по-прежнему отдаёт /kontur/api/state: один источник для всех панелей.
  * Справочники парка живут в единых «Справочниках» платформы (контур «Собственный
  * парк»), занятость — вид «Сейчас» раздела «Планирование».
@@ -15,15 +16,15 @@
  * Видимость и действия ограничены правами section:* и own:*: панели не показывают
  * чужие разделы, а API диспетчерской дублирует проверку на сервере.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
-  ArrowRight, BookUser, Camera, CameraOff, CircleAlert, Clock3, Inbox, MapPin, RefreshCw, RotateCcw, Search, Smartphone, Timer, UserX,
+  ArrowRight, BookUser, Camera, CameraOff, CircleAlert, Inbox, MapPin, RefreshCw, RotateCcw, Search, Smartphone, Timer, UserX,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/hooks/use-toast'
 import { useCan } from '@/components/platform/perms'
 import { IoButtons } from '@/components/platform/io-buttons'
-import { AttentionChip, Pill, SectionHeader, useLiveTab, type TabKey } from '@/components/platform/common'
+import { AttentionChip, SectionHeader, type TabKey } from '@/components/platform/common'
 import type { Alert, StateResponse, Trip } from '@/lib/kontur/client-types'
 import { authFetch } from '@/lib/kontur/session-token'
 import { RequestsPanel } from '@/components/kontur/proto/RequestsPanel'
@@ -32,23 +33,12 @@ import { BackhaulPanel } from '@/components/kontur/proto/BackhaulPanel'
 import { MonitoringPanel } from '@/components/kontur/proto/MonitoringPanel'
 import { PlanningPanel } from '@/components/kontur/proto/PlanningPanel'
 import { RegistryPanel } from '@/components/kontur/proto/RegistryPanel'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/kontur/ui/table'
 
-/** Строка сквозного журнала (контракт /kontur/api/contour-audit) */
-type ContourAuditEntry = {
-  contour: 'platform' | 'dispatcher'
-  action: string
-  actorLogin?: string | null
-  actorName?: string | null
-  actorRole?: string | null
-  objectType?: string | null
-  objectId?: string | null
-  requestNumber?: string | null
-  before?: string | null
-  after?: string | null
-  message?: string
-  at?: string
-}
+/**
+ * Сквозной журнал действий платформы и собственного транспорта — единый
+ * «Журнал платформы» в «Функциях» (журнал обоих контуров с пометкой источника).
+ * Отдельный раздел «Аудит контура» в контуре не нужен и убран.
+ */
 
 const TITLES: Partial<Record<TabKey, string>> = {
   'own-requests': 'Заказы',
@@ -57,7 +47,6 @@ const TITLES: Partial<Record<TabKey, string>> = {
   'own-planning': 'Планирование',
   'own-monitor': 'Мониторинг',
   'own-registry': 'Реестр рейсов и заказов',
-  'own-audit': 'Аудит контура',
 }
 
 // Описания разделов — под значком «i» заголовка (постоянных надписей в интерфейсе нет)
@@ -67,7 +56,6 @@ const TITLES_DESC: Partial<Record<TabKey, string>> = {
   'own-backhaul': 'Синхронизация обратных маршрутов: рейсы, ждущие обратку с ATI.SU, заказы к назначению водителя и обратные плечи в работе — от принятого встречного до возврата машины на АЭМЗ.',
   'own-planning': 'Единая доска работы парка в двух видах: «Сейчас» — кто чем занят в моменте, «График» — план во времени. Один поиск, одни фильтры и одна очередь планирования на оба вида.',
   'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Заказы». Рабочие действия — в «Заказах» и «Планировании».',
-  'own-audit': 'Сквозной журнал действий: кто, когда и что менял в платформе и собственном транспорте — заявки, заказы, рейсы, назначения, документы, статусы. Раздел для администрации — разбор споров, контроль работы и восстановление картины «что происходило». На каждое изменение в контуре приходится запись журнала; работать логисту здесь не нужно.',
 }
 
 const ALERT_ICONS: Record<Alert['kind'], ReactNode> = {
@@ -90,117 +78,6 @@ function AlertButton({ a, onGo }: { a: Alert; onGo: (a: Alert) => void }) {
       onClick={() => onGo(a)}
       title={`Перейти к проблеме: ${a.text}`}
     />
-  )
-}
-
-/** Сквозной журнал платформы и диспетчерской — только для администрации. */
-function ContourAuditPanel({ liveTick }: { liveTick: number }) {
-  const [entries, setEntries] = useState<ContourAuditEntry[]>([])
-  const [loading, setLoading] = useState(true)
-  const [query, setQuery] = useState('')
-  const [contour, setContour] = useState<'all' | 'platform' | 'dispatcher'>('all')
-  const [error, setError] = useState('')
-  // живой журнал: после первой загрузки обновления идут тихо — спиннер не мигает,
-  // прежние строки остаются на месте, пока летит новый ответ
-  const hasDataRef = useRef(false)
-
-  const load = useCallback(async () => {
-    if (!hasDataRef.current) setLoading(true)
-    setError('')
-    try {
-      const sp = new URLSearchParams({ contour, limit: '300' })
-      if (query.trim()) sp.set('q', query.trim())
-      const res = await authFetch(`/api/contour-audit?${sp.toString()}`)
-      const json = await res.json().catch(() => null)
-      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
-      setEntries(Array.isArray(json?.entries) ? json.entries : [])
-      hasDataRef.current = true
-    } catch (e) {
-      // тихое обновление не сносит таблицу: строки остаются, ошибка — строкой выше
-      setError(e instanceof Error ? e.message : 'Журнал недоступен')
-    } finally {
-      setLoading(false)
-    }
-  }, [contour, query])
-
-  useEffect(() => { void load() }, [load])
-  // постоянное тихое автообновление: общий «пульс» платформы (события WS + page.tsx)
-  // и страховочный интервал — окно журнала всегда живое, без кнопки «Обновить»
-  useLiveTab(load, liveTick)
-
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Источник журнала">
-          {([['all', 'Оба контура'], ['platform', 'Платформа'], ['dispatcher', 'Собственный транспорт']] as const).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={contour === value}
-              onClick={() => setContour(value)}
-              className={`rounded-md px-3 py-1.5 text-sm transition-colors ${contour === value ? 'bg-white font-semibold text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <label className="relative min-w-56 flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') void load() }}
-            placeholder="Действие, человек, объект…"
-            className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none transition-colors placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-          />
-        </label>
-        <Button variant="outline" size="sm" className="h-9" onClick={() => void load()} disabled={loading}>
-          <RefreshCw className={`mr-1 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Обновить
-        </Button>
-      </div>
-
-      {error && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
-
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-        <Table>
-          <TableHeader>
-            <TableRow className="bg-slate-50">
-              <TableHead className="w-40">Время</TableHead>
-              <TableHead className="w-32">Контур</TableHead>
-              <TableHead className="w-44">Кто</TableHead>
-              <TableHead className="w-44">Действие</TableHead>
-              <TableHead>Объект / сообщение</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {entries.map((e, i) => (
-              <TableRow key={`${e.at ?? ''}-${i}`}>
-                <TableCell className="whitespace-nowrap text-xs text-slate-500">
-                  {e.at ? new Date(e.at).toLocaleString('ru-RU') : '—'}
-                </TableCell>
-                <TableCell className="text-xs">
-                  <Pill className={e.contour === 'platform' ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700'}>
-                    {e.contour === 'platform' ? 'Платформа' : 'Собственный транспорт'}
-                  </Pill>
-                </TableCell>
-                <TableCell className="text-xs text-slate-600">
-                  {[e.actorName, e.actorRole].filter(Boolean).join(' · ') || e.actorLogin || 'система'}
-                </TableCell>
-                <TableCell className="font-mono text-[11px] text-slate-600">{e.action}</TableCell>
-                <TableCell className="text-xs text-slate-700">
-                  {e.message || [e.objectType, e.objectId, e.after].filter(Boolean).join(' · ') || '—'}
-                </TableCell>
-              </TableRow>
-            ))}
-            {!loading && entries.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={5} className="py-8 text-center text-sm text-slate-400">Записей нет</TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-    </div>
   )
 }
 
@@ -476,7 +353,7 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
             <BackhaulPanel state={state} onChanged={onChanged} onOpenTrip={openTripAnywhere} />
           )}
           {tab === 'own-planning' && (
-            <PlanningPanel state={state} onChanged={onChanged} onOpenTrip={openTripAnywhere} onOpenAtiDeals={openAtiDeals} onFindOrder={findOrder} />
+            <PlanningPanel state={state} onChanged={onChanged} onOpenTrip={openTripAnywhere} onOpenAtiDeals={openAtiDeals} onFindOrder={findOrder} onOpenMap={() => onNavigate('map')} />
           )}
           {tab === 'own-monitor' && (
             <MonitoringPanel
@@ -496,7 +373,6 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
               initialQuery={registryQuery}
             />
           )}
-          {tab === 'own-audit' && <ContourAuditPanel liveTick={liveTick} />}
         </>
       )}
     </div>

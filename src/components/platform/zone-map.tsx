@@ -60,7 +60,6 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 const OWN_PERMS: PermKey[] = [
   'section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory',
-  'section:ownAudit',
 ]
 
 /** Формы множественного числа */

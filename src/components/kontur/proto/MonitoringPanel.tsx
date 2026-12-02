@@ -34,6 +34,7 @@ import { fmtDateTime } from '@/lib/kontur/client-types'
 import { bearingDeg, haversineKm, interpolate, progressOnSegment, type LatLng } from '@/lib/kontur/geo'
 import { DotWord, InfoTip, Pill, StatusChip } from './bits'
 import { KpiTile } from '@/components/platform/common'
+import { DriverPhoto } from '@/components/platform/driver-photo'
 import { CallButton } from './CallButton'
 import {
   AlertTriangle, Beaker, BookOpen, ClipboardList, Clock, Coffee, Compass, Flag, Gauge, Loader2, LocateFixed,
@@ -894,17 +895,20 @@ function ObjectCard({ row, nowTick, follow, onFollow, onLocate, onOpenTrip, etaM
   return (
     <Card className="flex h-full flex-col rounded-xl border-slate-200 shadow-sm">
       <CardContent className="flex flex-1 flex-col gap-3 p-4">
-        {/* Шапка: водитель + статус */}
+        {/* Шапка: фото водителя (из «Справочников») + данные + статус */}
         <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-sm font-bold text-slate-900">{row.fullName}</span>
-              <CallButton phone={row.phone} name={row.fullName} driverId={row.driverId} withLabel={false} className="h-7 w-7" />
-            </div>
-            <div className="mt-0.5 text-xs text-slate-500">
-              {row.vehicle ? `${row.vehicle.plate} · ${row.vehicle.brand}` : 'ТС не назначено'}
-              {row.trailer ? ` + ${row.trailer.plate}` : ''}
-              {row.vehicle?.isRepair && <Pill className="ml-1.5 bg-slate-100 text-slate-600"><span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-hidden />в ремонте</Pill>}
+          <div className="flex min-w-0 items-start gap-3">
+            <DriverPhoto driverId={row.driverId} fullName={row.fullName} />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-sm font-bold text-slate-900">{row.fullName}</span>
+                <CallButton phone={row.phone} name={row.fullName} driverId={row.driverId} withLabel={false} className="h-7 w-7 shrink-0" />
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {row.vehicle ? `${row.vehicle.plate} · ${row.vehicle.brand}` : 'ТС не назначено'}
+                {row.trailer ? ` + ${row.trailer.plate}` : ''}
+                {row.vehicle?.isRepair && <Pill className="ml-1.5 bg-slate-100 text-slate-600"><span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-hidden />в ремонте</Pill>}
+              </div>
             </div>
           </div>
           <div className="text-right">

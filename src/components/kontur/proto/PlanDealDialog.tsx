@@ -16,6 +16,8 @@ import { Button } from '@/components/kontur/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/kontur/ui/dialog'
 import { CallButton } from '@/components/kontur/proto/CallButton'
 import { Pill } from '@/components/kontur/proto/bits'
+import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
+import { resolveGeoPoint } from '@/lib/geo-point'
 import { dealCandidates, fmtWhen, type DealCandidate } from '@/lib/kontur/planner'
 import { authFetch } from '@/lib/kontur/session-token'
 import { useToast } from '@/hooks/use-toast'
@@ -83,6 +85,31 @@ export function PlanDealDialog({ deal, state, nowTick, onOpenChange, onDone }: {
 
   if (!deal) return null
 
+  // ——— карта направления груза: погрузка → выгрузка (дуга — расстояние) ———
+  // оба пункта биржи — где груз и куда едет; без координат — подпись под картой
+  const fromGeo = resolveGeoPoint(deal.from)
+  const toGeo = resolveGeoPoint(deal.to)
+  const dealPoints: MiniPoint[] = []
+  const dealMissing: string[] = []
+  if (fromGeo) {
+    dealPoints.push({
+      id: 'p-from', lat: fromGeo.lat, lng: fromGeo.lng, label: fromGeo.label,
+      color: '#2563eb', icon: 'П', title: fromGeo.label,
+      subtitle: 'погрузка', rows: [`погрузка: ${deal.from}`],
+    })
+  } else if (deal.from) {
+    dealMissing.push(deal.from)
+  }
+  if (toGeo) {
+    dealPoints.push({
+      id: 'p-to', lat: toGeo.lat, lng: toGeo.lng, label: toGeo.label,
+      color: '#0d9488', icon: 'В', title: toGeo.label,
+      subtitle: 'выгрузка', rows: [`выгрузка: ${deal.to}`],
+    })
+  } else if (deal.to) {
+    dealMissing.push(deal.to)
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent fullscreen>
@@ -109,6 +136,17 @@ export function PlanDealDialog({ deal, state, nowTick, onOpenChange, onDone }: {
           <span>погрузка {deal.loadDateFrom ?? '—'}{deal.loadDateTo ? `–${deal.loadDateTo}` : ''}</span>
           <span className="text-slate-400">· заявка в силе (документы обменяны)</span>
         </div>
+
+        {/* Направление груза на карте: точки погрузки и выгрузки + дуга —
+            согласуется с «Картой заказов»: дуга станет грузовым потоком */}
+        {dealPoints.length > 0 && (
+          <PointsMiniMap
+            points={dealPoints}
+            flows={dealPoints.length === 2 ? [{ id: 'f-deal', fromId: 'p-from', toId: 'p-to', color: '#059669', count: 1, dashed: true, title: `${deal.from} → ${deal.to}` }] : []}
+            height={220}
+            missing={dealMissing}
+          />
+        )}
 
         {/* Кандидаты */}
         {comps.length === 0 && trips.length === 0 ? (
