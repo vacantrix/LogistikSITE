@@ -80,12 +80,55 @@ export interface ZoneMarker {
   note?: string
 }
 
+/** Грузовой поток между городами: дуга от погрузки к выгрузке. Толщина дуги —
+ *  по числу рейсов (больше рейсов — толще), пунктир — потенциальный поток
+ *  (заявки из 1С, ждущие распределения; обратные плечи ATI.SU) */
+export interface ZoneFlow {
+  id: string
+  from: [number, number]
+  to: [number, number]
+  color: string
+  /** число рейсов по потоку — толщина дуги */
+  count: number
+  /** пунктирная дуга — потенциальный поток, ещё не работа парка */
+  dashed?: boolean
+  title: string
+  subtitle?: string
+  rows?: string[]
+  note?: string
+}
+
+/** Маркер движения водителя — позиция из мобильного приложения (телеметрия):
+ *  значок-машина цвета статуса, курс — стрелка по направлению движения,
+ *  трек — пунктирная линия пройденного пути */
+export interface DriverPin {
+  id: string
+  lat: number
+  lng: number
+  /** ФИО водителя (в тултипе значка) */
+  label: string
+  /** цвет значка по статусу (едет / погрузка / поломка…) */
+  color: string
+  /** курс движения, градусы по компасу — поворачивает стрелку */
+  headingDeg?: number | null
+  /** пройденный трек — линия движения позади машины */
+  track?: [number, number][]
+  title: string
+  subtitle?: string
+  rows?: string[]
+  note?: string
+}
+
 /** Область на карте: круг или произвольный контур — фильтр «что отрисовывать»
  * (реализация в lib/map-area.ts — без Leaflet, доступна и на сервере) */
 
 /** Публичные пропсы вида карты */
 export interface ZoneMapViewProps {
   markers: ZoneMarker[]
+  /** грузовые потоки между городами (город → город, толщина — по числу рейсов) */
+  flows?: ZoneFlow[]
+  /** движение водителей из мобильного приложения: позиции, курс, треки */
+  drivers?: DriverPin[]
   /** яркость dim-маркеров (0.15–1): CSS-переменная контейнера, маркеры не перестраиваются */
   dim?: number
   /** рамка карты [[юг, запад], [север, восток]] — жёсткий предел панорамирования (РФ) */
@@ -113,8 +156,11 @@ function esc(v: string): string {
   )
 }
 
+/** данные попапа — общие для точек, потоков и водителей */
+type PopupItem = Pick<ZoneMarker, 'title' | 'subtitle' | 'rows' | 'note'>
+
 /** Карточка маркера: заголовок, подпись, строки (до 12) и примечание */
-function popupHtml(m: ZoneMarker): string {
+function popupHtml(m: PopupItem): string {
   const shown = m.rows?.slice(0, 12) ?? []
   const rest = (m.rows?.length ?? 0) - shown.length
   const rows = shown
@@ -145,12 +191,17 @@ const AREA_MIN_RADIUS_M = 1000
 const AREA_STYLE = { color: '#0f172a', weight: 2, dashArray: '6 6', fillColor: '#0f172a', fillOpacity: 0.06 } as const
 
 export default function ZoneMapView({
-  markers, dim = 1, maxBounds, minZoom, fitOnce = false, cluster = false,
+  markers, flows, drivers, dim = 1, maxBounds, minZoom, fitOnce = false, cluster = false,
   drawMode = null, area = null, onAreaChange,
 }: ZoneMapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
   const layerRef = useRef<L.LayerGroup | null>(null)
+  // слои потоков и водителей: дуги — под кружками городов, машины — поверх;
+  // треки — под дугами. Порядок добавления = порядок отрисовки (ниже = глубже)
+  const flowLayerRef = useRef<L.LayerGroup | null>(null)
+  const trackLayerRef = useRef<L.LayerGroup | null>(null)
+  const driverLayerRef = useRef<L.LayerGroup | null>(null)
   const areaLayerRef = useRef<L.LayerGroup | null>(null)
   // вид уже подгонялся по маркерам: при fitOnce панораму пользователя не трогаем
   const fittedRef = useRef(false)
@@ -161,12 +212,18 @@ export default function ZoneMapView({
   // (обновление в эффекте: lint запрещает писать ref во время рендера)
   const markersRef = useRef(markers)
   const clusterRef = useRef(cluster)
+  // потоки и водители — так же по требованию: тексты попапов меняются без
+  // перестройки геометрии, позиция/курс водителей — с перестройкой
+  const flowsRef = useRef(flows)
+  const driversRef = useRef(drivers)
   // колбэк области тоже читается по требованию — эффект рисования живёт,
   // пока активен инструмент
   const onAreaChangeRef = useRef(onAreaChange)
   useEffect(() => {
     markersRef.current = markers
     clusterRef.current = cluster
+    flowsRef.current = flows
+    driversRef.current = drivers
     onAreaChangeRef.current = onAreaChange
   })
 
@@ -179,6 +236,103 @@ export default function ZoneMapView({
   const signature = markers
     .map((m) => `${m.id}:${m.count}:${m.dx ?? 0}:${m.blink ? 1 : 0}:${m.dim ? 1 : 0}:${m.color}:${m.lat.toFixed(5)}:${m.lng.toFixed(5)}`)
     .join('|')
+
+  // подписи потоков и водителей: геометрия и цвет — в подписи, тексты попапов — нет
+  const flowsSignature = (flows ?? [])
+    .map((f) => `${f.id}:${f.count}:${f.color}:${f.dashed ? 1 : 0}:${f.from[0].toFixed(4)}:${f.from[1].toFixed(4)}:${f.to[0].toFixed(4)}:${f.to[1].toFixed(4)}`)
+    .join('|')
+  const driversSignature = (drivers ?? [])
+    .map((d) => `${d.id}:${d.color}:${Math.round(d.headingDeg ?? 0)}:${d.lat.toFixed(4)}:${d.lng.toFixed(4)}:${d.track?.length ?? 0}`)
+    .join('|')
+
+  // ——— потоки и водители —————————————————————————————————————————
+
+  /** Точка квадратичной дуги Безье: P(t) = (1-t)²·A + 2t(1-t)·C + t²·B */
+  const qPoint = useCallback((a: [number, number], c: [number, number], b: [number, number], t: number): [number, number] => {
+    const u = 1 - t
+    return [u * u * a[0] + 2 * t * u * c[0] + t * t * b[0], u * u * a[1] + 2 * t * u * c[1] + t * t * b[1]]
+  }, [])
+
+  /** Грузовой поток: дуга от погрузки к выгрузке + стрелка направления.
+   *  Толщина — по числу рейсов, пунктир — потенциальный поток */
+  const drawFlow = useCallback((f: ZoneFlow, layer: L.LayerGroup) => {
+    const a = f.from
+    const b = f.to
+    // контрольная точка: середина + перпендикулярный сдвиг — дуга «дугой»
+    const mLat = (a[0] + b[0]) / 2
+    const mLng = (a[1] + b[1]) / 2
+    const c: [number, number] = [mLat - (b[1] - a[1]) * 0.18, mLng + (b[0] - a[0]) * 0.18]
+    const path: [number, number][] = []
+    const N = 36
+    for (let i = 0; i <= N; i++) path.push(qPoint(a, c, b, i / N))
+    const weight = Math.min(9, 2 + Math.sqrt(f.count) * 1.3)
+    const line = L.polyline(path, {
+      color: f.color,
+      weight,
+      opacity: 0.65,
+      ...(f.dashed ? { dashArray: '7 7' } : {}),
+    })
+    line.bindPopup(popupHtml(f), { maxWidth: 320 })
+    line.addTo(layer)
+    // стрелка направления у конца дуги — курс по касательной
+    const t = 0.92
+    const u = 1 - t
+    const p = qPoint(a, c, b, t)
+    const tanLat = 2 * u * (c[0] - a[0]) + 2 * t * (b[0] - c[0])
+    const tanLng = 2 * u * (c[1] - a[1]) + 2 * t * (b[1] - c[1])
+    const heading = (Math.atan2(tanLng, tanLat) * 180) / Math.PI
+    const icon = L.divIcon({
+      className: 'zone-flow-arrow',
+      html: `<span style="display:flex;align-items:center;justify-content:center;width:16px;height:16px;transform:rotate(${heading.toFixed(1)}deg)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 1.5 L12.5 13 L8 10.2 L3.5 13 Z" fill="${f.color}" stroke="#fff" stroke-width="1"/></svg></span>`,
+      iconSize: [16, 16],
+      iconAnchor: [8, 8],
+    })
+    L.marker([p[0], p[1]], { icon, interactive: false, keyboard: false }).addTo(layer)
+  }, [qPoint])
+
+  /** Машина водителя: значок цвета статуса + стрелка курса на ободе + трек позади */
+  const drawDriver = useCallback((d: DriverPin, layer: L.LayerGroup) => {
+    const size = 30
+    const heading = d.headingDeg != null ? Math.round(d.headingDeg) : null
+    const truck =
+      `<svg width="18" height="18" viewBox="0 0 24 24" fill="#fff">` +
+      `<rect x="2" y="7" width="12" height="9" rx="1"/><path d="M14 9.5h4.6l3.4 3.4V16a1 1 0 0 1-1 1H14z"/>` +
+      `<circle cx="7" cy="18.5" r="2.1"/><circle cx="18" cy="18.5" r="2.1"/></svg>`
+    const html =
+      `<div style="position:relative;display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px">` +
+      (heading != null
+        ? `<span style="position:absolute;left:50%;top:50%;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid ${d.color};transform:translate(-50%,-50%) rotate(${heading}deg) translateY(-19px)"></span>`
+        : '') +
+      `<span style="display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:9999px;background:${d.color};border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45)">${truck}</span>` +
+      `</div>`
+    const icon = L.divIcon({
+      className: 'zone-driver-pin',
+      html,
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2],
+      popupAnchor: [0, -size / 2 - 2],
+    })
+    const marker = L.marker([d.lat, d.lng], { icon, title: d.label, keyboard: false, zIndexOffset: 500 }).addTo(layer)
+    marker.bindPopup(popupHtml(d), { maxWidth: 320 })
+  }, [])
+
+  // перестроение потоков и водителей — по подписям (геометрия/цвет/позиция)
+  const renderFlowsDrivers = useCallback(() => {
+    const flowLayer = flowLayerRef.current
+    const trackLayer = trackLayerRef.current
+    const driverLayer = driverLayerRef.current
+    if (!flowLayer || !trackLayer || !driverLayer) return
+    flowLayer.clearLayers()
+    trackLayer.clearLayers()
+    driverLayer.clearLayers()
+    for (const f of flowsRef.current ?? []) drawFlow(f, flowLayer)
+    for (const d of driversRef.current ?? []) {
+      if (d.track && d.track.length >= 2) {
+        L.polyline(d.track, { color: d.color, weight: 2, opacity: 0.45, dashArray: '3 7' }).addTo(trackLayer)
+      }
+      drawDriver(d, driverLayer)
+    }
+  }, [drawFlow, drawDriver])
 
   // ——— отрисовка одного маркера (кружок роли, мигающая точка заявки) ———
   const renderPin = useCallback((m: ZoneMarker, map: L.Map, layer: L.LayerGroup) => {
@@ -314,7 +468,12 @@ export default function ZoneMapView({
       noWrap: true,
     }).addTo(map)
     new MapCredit({ position: 'bottomright' }).addTo(map)
+    // порядок слоёв — глубина отрисовки: дуги потоков и треки — под кружками
+    // городов, машины водителей — поверх, рамка области — сверху
+    flowLayerRef.current = L.layerGroup().addTo(map)
+    trackLayerRef.current = L.layerGroup().addTo(map)
     layerRef.current = L.layerGroup().addTo(map)
+    driverLayerRef.current = L.layerGroup().addTo(map)
     areaLayerRef.current = L.layerGroup().addTo(map)
     mapRef.current = map
     const ro = new ResizeObserver(() => map.invalidateSize())
@@ -324,9 +483,19 @@ export default function ZoneMapView({
       map.remove()
       mapRef.current = null
       layerRef.current = null
+      flowLayerRef.current = null
+      trackLayerRef.current = null
+      driverLayerRef.current = null
       areaLayerRef.current = null
     }
   }, [])
+
+  // потоки и водители перестраиваются по своим подписям — эффект стоит ПОСЛЕ
+  // инициализации карты (при монтировании слои уже существуют). Порядок эффектов
+  // в React — сверху вниз: раньше инициализации эффект не видел бы слоёв
+  useEffect(() => {
+    renderFlowsDrivers()
+  }, [flowsSignature, driversSignature, renderFlowsDrivers])
 
   // маркеры точек — перестраиваются при смене состава слоёв (signature);
   // движение и зум карты пересобирают слой по новому видимому экрану
