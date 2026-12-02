@@ -16,6 +16,12 @@
  *  — зелёный — точка выгрузки коммерческого транспорта (4-й столбец) —
  *    в основном Краснодарский край: «обратка» возвращается на юг к заводу.
  *
+ * Размер кружка — по числу рейсов (больше число — больше кружок, меньше —
+ * меньше; lib/pin-scale.ts); в городе с несколькими ролями кружки
+ * раскладываются в ряд по своим размерам. Заявки из 1С грузятся на заводе
+ * АЭМЗ (Абинск) — мигает ОДНА точка заявки (выгрузка): погрузка «не на
+ * заводе» — редкий случай с второй точкой. Ручные заявки — обе точки.
+ *
  * Скорость карты: вид не сбрасывается фильтрами, календарём и областью
  * (подгонка один раз), затемнение слоя прошлых заказов идёт CSS-переменной —
  * маркеры не перестраиваются; вне видимого экрана маркеры не рисуются,
@@ -38,6 +44,7 @@ import {
 import type { IntakeDTO } from '@/lib/types'
 import type { MapArea, ZoneMarker } from '@/components/platform/zone-map-view'
 import { pointInArea } from '@/lib/map-area'
+import { pinSize } from '@/lib/pin-scale'
 
 /** Карта Leaflet работает только в браузере — без SSR (как «Карта заказов») */
 const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'), {
@@ -124,6 +131,19 @@ function resolvePoint(name: string): { lat: number; lng: number; point?: FlowPoi
   }
   return null
 }
+
+/** Завод АЭМЗ (Абинск) — координаты из слоя: погрузка заявок из 1С
+ * происходит на заводе, поэтому точка погрузки заявке из 1С не нужна —
+ * на карте уже стоит значок «АЭ». Допуск ~5 км покрывает и подписи
+ * «Абинск» / «Абинский ЭМЗ» из дополнительного словаря координат */
+const FACTORY_POINT = POINT_INDEX.get(norm('АЭМЗ (Абинск)'))
+function nearFactory(p: { lat: number; lng: number }): boolean {
+  if (!FACTORY_POINT) return false
+  return Math.abs(p.lat - FACTORY_POINT.lat) < 0.05 && Math.abs(p.lng - FACTORY_POINT.lng) < 0.05
+}
+
+/** Заявка пришла из 1С: демо-приём сейчас, API-интеграция потом */
+const is1CSource = (r: IntakeDTO): boolean => r.source === 'demo' || r.source === 'api'
 
 /** Строки карточки заявки в подсказке мигающего маркера */
 function requestRows(r: IntakeDTO): string[] {
@@ -355,22 +375,29 @@ export default function IntakeFlowWorkspace({
     return { inside, total: points.length }
   }, [area, points])
 
-  // маркеры слоя: отдельный кружок на роль, в городе с несколькими ролями
-  // кружки раскладываются рядом (сдвиг dx) — цвета читаются без смешивания.
-  // Календарь ограничивает слой периодом, область — районом; мигающие точки
-  // выбранной заявки всегда полные. Статичный слой прошлых заказов затемняется
-  // ползунком (dim), мигающие точки выбранной заявки всегда полные
+  // маркеры слоя: отдельный кружок на роль; размер кружка — по числу
+  // рейсов (lib/pin-scale). В городе с несколькими ролями кружки
+  // раскладываются в ряд ПО СВОИМ РАЗМЕРАМ (сдвиг dx) — крупный кружок
+  // не наезжает на соседа, цвета читаются без смешивания. Календарь
+  // ограничивает слой периодом, область — районом; мигающие точки
+  // выбранной заявки всегда полные. Статичный слой прошлых заказов
+  // затемняется ползунком (dim), мигающие точки — всегда полные
   const markers = useMemo<ZoneMarker[]>(() => {
     const out: ZoneMarker[] = []
     points.forEach((p, i) => {
       if (area && !pointInArea(p.lat, p.lng, area)) return
       const isFactory = p.label === 'АЭМЗ (Абинск)'
-      const roles: { key: string; count: number; color: string; name: string }[] = []
-      if (show.red && p.red > 0) roles.push({ key: 'red', count: p.red, color: FLOW_RED, name: 'выгрузка металла у заказчика' })
-      if (show.yellow && p.yellow > 0) roles.push({ key: 'yellow', count: p.yellow, color: FLOW_YELLOW, name: 'погрузка коммерческим транспортом' })
-      if (show.green && p.green > 0) roles.push({ key: 'green', count: p.green, color: FLOW_GREEN, name: 'выгрузка коммерческого транспорта' })
-      roles.forEach((role, k) => {
-        const dx = Math.round((k - (roles.length - 1) / 2) * 34)
+      // размер кружка роли: значок завода не мельче 34 px
+      const roles: { key: string; count: number; color: string; name: string; size: number }[] = []
+      if (show.red && p.red > 0) roles.push({ key: 'red', count: p.red, color: FLOW_RED, name: 'выгрузка металла у заказчика', size: pinSize(p.red) })
+      if (show.yellow && p.yellow > 0) roles.push({ key: 'yellow', count: p.yellow, color: FLOW_YELLOW, name: 'погрузка коммерческим транспортом', size: pinSize(p.yellow) })
+      if (show.green && p.green > 0) roles.push({ key: 'green', count: p.green, color: FLOW_GREEN, name: 'выгрузка коммерческого транспорта', size: isFactory ? Math.max(34, pinSize(p.green)) : pinSize(p.green) })
+      // ряд кружков города: ширина по размерам + зазор, ряд центрируется
+      const ROW_GAP = 6
+      let cursor = -(roles.reduce((s, r) => s + r.size, 0) + ROW_GAP * (roles.length - 1)) / 2
+      roles.forEach((role) => {
+        const dx = Math.round(cursor + role.size / 2)
+        cursor += role.size + ROW_GAP
         out.push({
           id: `flow-${i}-${role.key}`,
           lat: p.lat,
@@ -393,11 +420,16 @@ export default function IntakeFlowWorkspace({
       })
     })
 
-    // мигающие точки выбранной заявки: жёлтая — погрузка, зелёная — выгрузка
+    // мигающие точки выбранной заявки. Заявки из 1С грузятся на заводе
+    // АЭМЗ (Абинск) — подсвечивается ОДНА точка (выгрузка): погрузка уже
+    // на карте значком «АЭ». Погрузка «не на заводе» — редкий случай,
+    // тогда появляется и жёлтая точка. Ручные заявки показывают обе точки:
+    // логист заполняет обе
     if (selected) {
+      const from1C = is1CSource(selected)
       const from = resolvePoint(selected.fromPoint)
       const to = resolvePoint(selected.toPoint)
-      if (from) {
+      if (from && (!from1C || !nearFactory(from))) {
         out.push({
           id: 'req-from',
           lat: from.lat,
@@ -408,7 +440,7 @@ export default function IntakeFlowWorkspace({
           icon: from.point && from.point.yellow > 0 ? undefined : '•',
           blink: true,
           title: selected.fromPoint,
-          subtitle: 'точка погрузки выбранной заявки',
+          subtitle: from1C ? 'редкий случай: погрузка не на заводе' : 'точка погрузки выбранной заявки',
           rows: requestRows(selected),
           note: 'жёлтый мигающий маркер — погрузка этой заявки',
         })
@@ -426,18 +458,22 @@ export default function IntakeFlowWorkspace({
           title: selected.toPoint,
           subtitle: 'точка выгрузки выбранной заявки',
           rows: requestRows(selected),
-          note: 'зелёный мигающий маркер — выгрузка этой заявки',
+          note: from1C
+            ? 'погрузка — завод АЭМЗ (Абинск): отдельной точки не требует'
+            : 'зелёный мигающий маркер — выгрузка этой заявки',
         })
       }
     }
     return out
   }, [show.red, show.yellow, show.green, selected, points, area])
 
-  // точки выбранной заявки, которых не нашли на карте
+  // точки выбранной заявки, которых не нашли на карте. Заявки из 1С
+  // грузятся на заводе — точка погрузки на карте не нужна, ищем выгрузку;
+  // ручные заявки — обе точки
   const missing = useMemo(() => {
     if (!selected) return [] as string[]
     const miss: string[] = []
-    if (!resolvePoint(selected.fromPoint)) miss.push(selected.fromPoint)
+    if (!is1CSource(selected) && !resolvePoint(selected.fromPoint)) miss.push(selected.fromPoint)
     if (!resolvePoint(selected.toPoint)) miss.push(selected.toPoint)
     return miss
   }, [selected])
@@ -755,6 +791,14 @@ export default function IntakeFlowWorkspace({
                   {ROLE_HINT[key]}
                 </span>
               ))}
+              <span className="flex items-center gap-2">
+                <span className="flex shrink-0 items-center gap-1" aria-hidden>
+                  <span className="h-1.5 w-1.5 rounded-full bg-slate-300" />
+                  <span className="h-2 w-2 rounded-full bg-slate-400" />
+                  <span className="h-3 w-3 rounded-full bg-slate-500" />
+                </span>
+                размер кружка — число рейсов
+              </span>
               <span className="flex items-center gap-2">
                 <Factory className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
                 завод АЭМЗ (Абинск)
