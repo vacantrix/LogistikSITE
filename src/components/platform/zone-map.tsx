@@ -35,6 +35,7 @@ import type { StateResponse } from '@/lib/kontur/client-types'
 import type { IntakeDTO } from '@/lib/types'
 import type { PermKey } from '@/lib/perm-catalog'
 import { BASE_CITY, OLD_ORDERS, ZONES, oldOrdersByCity, cityPointOf } from '@/lib/zone-map-data'
+import { pinSize } from '@/lib/pin-scale'
 import type { ZoneMarker } from '@/components/platform/zone-map-view'
 
 /** Карта Leaflet работает только в браузере — без SSR (как «Карта доставки») */
@@ -198,8 +199,14 @@ export default function ZoneMapTab({ liveTick }: TabProps) {
       })
     }
     for (const p of intakeLayer.points) {
+      // заявки из 1С грузятся на заводе: фиолетовый кружок в Абинске стоит
+      // на значке базы «АЭ» — сдвигаем его вправо на полразмера кружка,
+      // чтобы оба читались; кружки масштабируются по числу заявок
+      const atBase = p.label === BASE_CITY.label
+      const size = pinSize(p.count)
       list.push({
         id: p.key, lat: p.lat, lng: p.lng, label: p.label, color: COLOR_INTAKE, count: p.count,
+        dx: atBase ? Math.round(34 / 2 + size / 2 + 6) : undefined,
         title: p.label,
         subtitle: `из 1С · ${p.count} ${pluralRu(p.count, ['заявка ждёт распределения', 'заявки ждут распределения', 'заявок ждут распределения'])}`,
         rows: p.rows,
@@ -306,8 +313,9 @@ export default function ZoneMapTab({ liveTick }: TabProps) {
       )}
 
       <p className="px-1 text-[11px] leading-relaxed text-slate-400">
-        Точки из 1С сгруппированы по городам: кружок показывает число погрузок, цвет — зону (федеральный
-        округ). Возврат — с погрузок в Краснодарский край и далее на базу АЭМЗ в Абинск. Слой «старые
+        Точки из 1С сгруппированы по городам: кружок показывает число погрузок и масштабируется по нему
+        (больше погрузок — больше кружок), цвет — зону (федеральный округ). Возврат — с погрузок в Краснодарский
+        край и далее на базу АЭМЗ в Абинск. Слой «старые
         заказы» — временный перенос истории (06.01–06.02.2026, {oldLoadsTotal} {pluralRu(oldLoadsTotal, ['погрузка', 'погрузки', 'погрузок'])});
         когда заработает интеграция с 1С, историю заменят живые заказы из системы.
       </p>

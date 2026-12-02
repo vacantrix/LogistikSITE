@@ -16,6 +16,10 @@
  *    и отдаление не «дёргаются»;
  *  — ВИДИМЫЙ ЭКРАН: рисуются только маркеры в текущей рамке (плюс запас 20%)
  *    — при панорамировании DOM содержит десятки маркеров, а не сотни;
+ *  — РАЗМЕР КРУЖКА — по счётчику (больше рейсов — больше кружок,
+ *    меньше — меньше): корневая шкала в lib/pin-scale.ts, кластеры
+ *    далёких зумов масштабируются суммой; мигающая точка заявки и значок
+ *    базы/завода — фиксированного размера;
  *  — КЛАСТЕРИЗАЦИЯ (проп cluster, «АЭМЗ поток»): на далёких зумах (<= 8)
  *    соседние точки сливаются в один кружок с общим числом рейсов — страна
  *    без «скрипа»; на близких зумах кружки разделяются. Мигающие точки
@@ -41,6 +45,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { MapCredit } from '@/components/platform/delivery-map'
 import { pointInArea, type MapArea } from '@/lib/map-area'
+import { pinFont, pinSize } from '@/lib/pin-scale'
 
 export type { MapArea } from '@/lib/map-area'
 export { pointInArea } from '@/lib/map-area'
@@ -173,9 +178,11 @@ export default function ZoneMapView({
 
   // ——— отрисовка одного маркера (кружок роли, мигающая точка заявки) ———
   const renderPin = useCallback((m: ZoneMarker, map: L.Map, layer: L.LayerGroup) => {
-    const size = m.blink ? 32 : m.icon ? 34 : 30
+    // размер кружка — по числу рейсов (lib/pin-scale); мигающая точка
+    // заявки и значок базы/завода — фиксированные, читаются поверх слоя
+    const size = m.blink ? 32 : m.icon ? Math.max(34, pinSize(m.count)) : pinSize(m.count)
     const label = m.icon ?? String(m.count)
-    const fontSize = m.icon ? '16px' : '13px'
+    const fontSize = m.blink ? 13 : m.icon ? 16 : pinFont(size, label)
     const circleStyle =
       `display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;` +
       `border-radius:9999px;background:${m.color};color:#fff;font-size:${fontSize};` +
