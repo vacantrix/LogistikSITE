@@ -24,7 +24,7 @@
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
   Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
-  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapIcon, MessagesSquare, MoreHorizontal, Phone, Radar, Repeat2, Save, ScanSearch, ScrollText, ShieldCheck, Smartphone, Star, Terminal, Truck,
+  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapIcon, MessagesSquare, MoreHorizontal, Phone, Radar, Repeat2, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users,
 } from 'lucide-react'
 import {
@@ -96,7 +96,6 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // — «Карта заказов»: зоны погрузок из 1С — актуальные заказы и история («старые
   // заказы»), только точки без маршрутов; доступ — тем же правам, что контур
   { key: 'map', label: 'Карта заказов', roles: ['logist', 'admin'], group: 'own' },
-  { key: 'own-audit', label: 'Аудит контура', roles: ['admin'], group: 'own' },
   { key: 'driver-app', label: 'Приложение водителя', roles: ['admin'], group: 'own' },
 
   // — «Функции» — нетранспортные разделы платформы: единый справочник парка
@@ -150,7 +149,6 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   'own-monitor': { Icon: Radar, short: 'Мониторинг' },
   'own-registry': { Icon: Files, short: 'Реестр' },
   map: { Icon: MapIcon, short: 'Карта' },
-  'own-audit': { Icon: ScrollText, short: 'Аудит' },
   'driver-app': { Icon: Smartphone, short: 'Водитель' },
   'ati-token': { Icon: KeyRound, short: 'Токен' },
 }
@@ -345,8 +343,7 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   'own-planning': ['section:ownPlanning', 'section:ownOccupancy'],
   'own-monitor': 'section:ownMonitor',
   'own-registry': 'section:ownRegistry',
-  map: ['section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy', 'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory', 'section:ownAudit'],
-  'own-audit': 'section:ownAudit',
+  map: ['section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy', 'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory'],
   'driver-app': 'section:driverApp',
   'ati-token': 'section:atiToken',
 }

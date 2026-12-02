@@ -20,6 +20,9 @@ import { Textarea } from '@/components/kontur/ui/textarea'
 import { authFetch } from '@/lib/kontur/session-token'
 import { useToast } from '@/hooks/use-toast'
 import type { StateResponse } from '@/lib/kontur/client-types'
+import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
+import { resolveGeoPoint } from '@/lib/geo-point'
+import { BASE_CITY } from '@/lib/zone-map-data'
 
 export function isoDate(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
@@ -94,6 +97,58 @@ export function PlanEntryDialog({ open, initialDate, initialDriverId, state, onO
   const selDriver = driverOptions.find((d) => d.id === driverId) ?? null
   const needPoint = kind === 'load' || kind === 'unload'
   const canSubmit = !!driverId && !!date && (!needPoint || point.trim().length > 0) && !busy
+
+  // ——— мини-карта: где встанет запись плана ———
+  // погрузка/выгрузка — пункт из поля + база АЭМЗ (откуда уходит состав),
+  // возврат — база. Город не распознался — карта честно предупреждает: запись
+  // сохранится, но точки на «Карте заказов» не даст — поправьте написание
+  const planGeo = useMemo(
+    () => (needPoint || kind === 'return'
+      ? (kind === 'return' ? BASE_CITY.label : point)
+      : null),
+    [needPoint, kind, point],
+  )
+  const planMap = useMemo(() => {
+    const geo = resolveGeoPoint(planGeo)
+    if (!geo) {
+      return {
+        points: [] as MiniPoint[],
+        flows: [],
+        missing: [planGeo ?? ''].filter(Boolean),
+        resolved: null as string | null,
+      }
+    }
+    const atBase = geo.label === BASE_CITY.label
+    const points: MiniPoint[] = atBase
+      ? [{
+          id: 'p-plan', lat: BASE_CITY.lat, lng: BASE_CITY.lng, label: BASE_CITY.label,
+          color: '#059669', icon: 'АЭ',
+          title: `${BASE_CITY.label} — база АЭМЗ`,
+          subtitle: kind === 'return' ? 'возврат состава на базу' : 'пункт записи',
+          rows: [kind === 'return' ? 'возврат состава на базу' : `${point}`],
+        }]
+      : [
+          {
+            id: 'p-base', lat: BASE_CITY.lat, lng: BASE_CITY.lng, label: BASE_CITY.label,
+            color: '#059669', icon: 'АЭ',
+            title: `${BASE_CITY.label} — база АЭМЗ`,
+            subtitle: 'откуда уходит состав', rows: ['база парка — выезд на пункт'],
+          },
+          {
+            id: 'p-plan', lat: geo.lat, lng: geo.lng, label: geo.label,
+            color: '#d97706', icon: kind === 'load' ? 'П' : 'В',
+            title: geo.label,
+            subtitle: kind === 'load' ? 'запланированная погрузка' : 'запланированная выгрузка',
+            rows: [`${point}${note.trim() ? ` — ${note.trim()}` : ''}`],
+          },
+        ]
+    return {
+      points,
+      flows: atBase ? [] : [{ id: 'f-plan', fromId: 'p-base', toId: 'p-plan', color: '#d97706', count: 1, dashed: true, title: 'порожний перегон к пункту' }],
+      missing: [] as string[],
+      resolved: geo.label,
+    }
+  }, [planGeo, kind, point, note])
 
   async function submit() {
     if (!canSubmit) return
@@ -192,6 +247,22 @@ export function PlanEntryDialog({ open, initialDate, initialDriverId, state, onO
                 placeholder="Например: Новороссийск"
                 className="h-9"
               />
+              {point.trim() && (
+                <p className={`text-[11px] ${planMap.resolved ? 'text-emerald-600' : 'text-amber-600'}`}>
+                  {planMap.resolved
+                    ? `Город распознан: ${planMap.resolved} — точка появится и в разделе «Карта заказов»`
+                    : 'Город не распознан по справочнику — на карте не показан; запись всё равно сохранится'}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Мини-карта: где встанет запись плана (точка + база АЭМЗ) —
+              наглядно при вводе, согласовано с «Картой заказов» */}
+          {(needPoint || kind === 'return') && (
+            <div className="grid gap-1.5">
+              <Label>Точка на карте</Label>
+              <PointsMiniMap points={planMap.points} flows={planMap.flows} height={180} missing={planMap.missing} />
             </div>
           )}
 

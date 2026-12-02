@@ -19,7 +19,6 @@ import { getSessionUser, type SessionUser } from '@/lib/kontur/auth'
 export const OWN_SECTION_KEYS: PermKey[] = [
   'section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory',
-  'section:ownAudit',
 ]
 
 export async function konturAllowed(user: SessionUser, key: PermKey): Promise<boolean> {

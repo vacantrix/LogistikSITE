@@ -80,7 +80,6 @@ export type PermKey =
   | 'section:ownMonitor'
   | 'section:ownRegistry'
   | 'section:ownDirectory'
-  | 'section:ownAudit'
   | 'section:driverApp'
   | 'section:atiToken'
   | 'section:intake'
@@ -188,7 +187,6 @@ export const PERMS: PermItem[] = [
   { key: 'section:ownMonitor', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Мониторинг', hint: 'Вкладка «Мониторинг»: статусы, геолокация и устройства' },
   { key: 'section:ownRegistry', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Реестр рейсов и заказов', hint: 'Вкладка «Реестр рейсов и заказов»: все рейсы и заказы собственного транспорта — поиск и статусы, без рабочих действий' },
   { key: 'section:ownDirectory', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Справочники парка', hint: 'Контур «Собственный парк» в единых «Справочниках»: водители, тягачи и прицепы АЭМЗ' },
-  { key: 'section:ownAudit', group: 'Разделы: собственный транспорт', contours: A, risk: 'important', label: 'Аудит контура', hint: 'Сквозной журнал действий платформы и диспетчерской' },
   { key: 'section:driverApp', group: 'Разделы: функции', contours: A, risk: 'normal', label: 'Приложение водителя', hint: 'Вкладка «Приложение водителя»: веб-версия, APK, состояние сервиса и GPS' },
   { key: 'section:atiToken', group: 'Разделы: функции', contours: A, risk: 'important', label: 'Токен ATI.SU', hint: 'Вкладка «Токен ATI.SU» в «Функциях»: ключ доступа к API биржи (ENV имеет приоритет) и канал автоприёма заказов — интервал съёма и вебхук' },
   { key: 'section:adminUsers', group: 'Разделы: функции', contours: A, risk: 'critical', label: 'Профили и доступы', hint: 'Раздел «Профили и доступы» в «Функциях»: учётные записи, круговая схема прав, должности и исключения' },
@@ -272,7 +270,7 @@ export const OWN_VIEW_SECTIONS: PermKey[] = [
 ]
 export const ADMIN_VIEW_SECTIONS: PermKey[] = [
   'section:adminUsers', 'section:adminDb', 'section:neural', 'section:llm',
-  'section:ownAudit', 'section:driverApp', 'section:atiToken',
+  'section:driverApp', 'section:atiToken',
 ]
 export const CARRIER_VIEW_SECTIONS: PermKey[] = [
   'section:board', 'section:my', 'section:apply', 'section:crew',
