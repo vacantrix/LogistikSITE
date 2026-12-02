@@ -5,8 +5,10 @@
  *  — слева карточки заявок: приезжают «падением» сверху, клик раскрывает
  *    детали заявки и показывает её точки на карте мигающими маркерами;
  *  — в центре карта во весь экран (Leaflet через /api/map-tile);
- *  — справа управление картой: фильтры точек по цветам, ползунок яркости
- *    прошлых заказов (выгрузка 1С), сворачиваемая легенда и данные слоя.
+ *  — справа управление картой: КАЛЕНДАРЬ ВЫГРУЗКИ (период — слой пересобирается
+ *    по реальным рейсам периода), ОБЛАСТЬ НА КАРТЕ (круг или произвольный
+ *    контур — на карте остаются только точки района), фильтры точек по цветам,
+ *    ползунок яркости прошлых заказов, сворачиваемая легенда и данные слоя.
  *
  * Три типа точек по столбцам выгрузки 1С (lib/intake-flow-map-data.ts):
  *  — красный — куда изначально поехали со своим проданным металлом:
@@ -15,25 +17,30 @@
  *  — зелёный — точка выгрузки коммерческого транспорта (4-й столбец) —
  *    в основном Краснодарский край: «обратка» возвращается на юг к заводу.
  *
- * Скорость карты: вид не сбрасывается фильтрами (подгонка один раз),
- * затемнение слоя прошлых заказов идёт CSS-переменной — маркеры не
- * перестраиваются; тайлы не перезагружаются при щелчках зума. За пределы
- * РФ не катаемся — панорамирование ограничено рамкой России.
+ * Скорость карты: вид не сбрасывается фильтрами, календарём и областью
+ * (подгонка один раз), затемнение слоя прошлых заказов идёт CSS-переменной —
+ * маркеры не перестраиваются; вне видимого экрана маркеры не рисуются,
+ * а на далёких зумах соседи сливаются в кластеры (cluster в ZoneMapView).
+ * За пределы РФ не катаемся — панорамирование ограничено рамкой России.
  */
 
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import {
-  ArrowRight, CalendarDays, ChevronDown, Crosshair, Factory, FilePen, Inbox, MapPin,
-  SunDim, Truck, X,
+  ArrowRight, CalendarDays, CalendarRange, ChevronDown, Circle, Crosshair, Eraser,
+  Factory, FilePen, Inbox, Lasso, MapPin, SunDim, Truck, X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Slider } from '@/components/ui/slider'
-import { FLOW_EXTRA_COORDS, FLOW_META, FLOW_POINTS, type FlowPoint } from '@/lib/intake-flow-map-data'
+import {
+  aggregateFlowPoints, flowRecordsInRange, FLOW_EXTRA_COORDS, FLOW_META, FLOW_POINTS,
+  FLOW_RANGE, isoToRu, type FlowDateRange, type FlowPoint,
+} from '@/lib/intake-flow-map-data'
 import type { IntakeDTO } from '@/lib/types'
-import type { ZoneMarker } from '@/components/platform/zone-map-view'
+import type { MapArea, ZoneMarker } from '@/components/platform/zone-map-view'
+import { pointInArea } from '@/lib/map-area'
 
 /** Карта Leaflet работает только в браузере — без SSR (как «Карта заказов») */
 const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'), {
@@ -99,7 +106,7 @@ function resolvePoint(name: string): { lat: number; lng: number; point?: FlowPoi
     return { lat: p.lat, lng: p.lng, point: p }
   }
   if (FLOW_EXTRA_COORDS[n]) return FLOW_EXTRA_COORDS[n]
-  // последний сегмент адреса: «Краснодарский край, Динской р-н, Динск» → «Динск»
+  // последний сегмент адреса: «Краснодарский край, Динский р-н, Динск» → «Динск»
   const last = n.split(',').map((s) => s.trim()).filter(Boolean).pop()
   if (last) {
     if (POINT_INDEX.has(last)) {
@@ -123,6 +130,21 @@ function requestRows(r: IntakeDTO): string[] {
   ]
   return rows.filter(Boolean)
 }
+
+/** Дата на N месяцев раньше (ISO) — быстрые периоды календаря */
+function minusMonths(iso: string, months: number): string {
+  const d = new Date(`${iso}T00:00:00Z`)
+  d.setUTCMonth(d.getUTCMonth() - months)
+  return d.toISOString().slice(0, 10)
+}
+
+/** Быстрые периоды календаря относительно конца выгрузки 1С */
+const PERIOD_PRESETS: { label: string; from: string | null; to: string | null }[] = [
+  { label: 'всё время', from: null, to: null },
+  { label: 'месяц', from: minusMonths(FLOW_RANGE.to, 1), to: FLOW_RANGE.to },
+  { label: '3 месяца', from: minusMonths(FLOW_RANGE.to, 3), to: FLOW_RANGE.to },
+  { label: 'полгода', from: minusMonths(FLOW_RANGE.to, 6), to: FLOW_RANGE.to },
+]
 
 // ——— карточка заявки в левой колонке ———
 
@@ -324,33 +346,60 @@ export default function IntakeFlowWorkspace({
   const [legendOpen, setLegendOpen] = useState(true)
   // раскрытая карточка заявки — единственная, синхронна с выбором на карте
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  // календарь выгрузки: период (ISO) или null = край не ограничен
+  const [range, setRange] = useState<FlowDateRange>({ from: null, to: null })
+  // инструмент рисования области и сама область (круг/контур)
+  const [drawMode, setDrawMode] = useState<'circle' | 'polygon' | null>(null)
+  const [area, setArea] = useState<MapArea | null>(null)
 
   const pending = useMemo(() => requests.filter((r) => r.status === 'pending'), [requests])
   const routed = useMemo(() => requests.filter((r) => r.status !== 'pending'), [requests])
 
-  // города по ролям — для счётчиков фильтров
-  const stats = useMemo(
-    () => {
-      let red = 0
-      let yellow = 0
-      let green = 0
-      for (const p of FLOW_POINTS) {
-        if (p.red > 0) red += 1
-        if (p.yellow > 0) yellow += 1
-        if (p.green > 0) green += 1
-      }
-      return { red, yellow, green }
-    },
-    [],
+  // точки слоя за выбранный период: счётчики и карточки — по реальным рейсам
+  // периода (календарь), а не по статичной выгрузке целиком
+  const points = useMemo(
+    () => aggregateFlowPoints(range.from, range.to),
+    [range.from, range.to],
   )
+  // число рейсов в периоде (визиты одного рейса имеют общий номер)
+  const records = useMemo(
+    () => flowRecordsInRange(range.from, range.to),
+    [range.from, range.to],
+  )
+
+  // города и рейсы по ролям — для счётчиков фильтров (динамика периода)
+  const stats = useMemo(() => {
+    let red = 0
+    let yellow = 0
+    let green = 0
+    let redCities = 0
+    let yellowCities = 0
+    let greenCities = 0
+    for (const p of points) {
+      if (p.red > 0) { red += p.red; redCities += 1 }
+      if (p.yellow > 0) { yellow += p.yellow; yellowCities += 1 }
+      if (p.green > 0) { green += p.green; greenCities += 1 }
+    }
+    return { red, yellow, green, redCities, yellowCities, greenCities }
+  }, [points])
+
+  // точки выбранного периода внутри области: счётчик для карточки области
+  const areaStats = useMemo(() => {
+    if (!area) return { inside: 0, total: points.length }
+    let inside = 0
+    for (const p of points) if (pointInArea(p.lat, p.lng, area)) inside += 1
+    return { inside, total: points.length }
+  }, [area, points])
 
   // маркеры слоя: отдельный кружок на роль, в городе с несколькими ролями
   // кружки раскладываются рядом (сдвиг dx) — цвета читаются без смешивания.
-  // Статичный слой прошлых заказов затемняется ползунком (dim), мигающие
-  // точки выбранной заявки всегда полные
+  // Календарь ограничивает слой периодом, область — районом; мигающие точки
+  // выбранной заявки всегда полные. Статичный слой прошлых заказов затемняется
+  // ползунком (dim), мигающие точки выбранной заявки всегда полные
   const markers = useMemo<ZoneMarker[]>(() => {
     const out: ZoneMarker[] = []
-    FLOW_POINTS.forEach((p, i) => {
+    points.forEach((p, i) => {
+      if (area && !pointInArea(p.lat, p.lng, area)) return
       const isFactory = p.label === 'АЭМЗ (Абинск)'
       const roles: { key: string; count: number; color: string; name: string }[] = []
       if (show.red && p.red > 0) roles.push({ key: 'red', count: p.red, color: FLOW_RED, name: 'выгрузка металла у заказчика' })
@@ -418,7 +467,7 @@ export default function IntakeFlowWorkspace({
       }
     }
     return out
-  }, [show.red, show.yellow, show.green, selected])
+  }, [show.red, show.yellow, show.green, selected, points, area])
 
   // точки выбранной заявки, которых не нашли на карте
   const missing = useMemo(() => {
@@ -430,6 +479,12 @@ export default function IntakeFlowWorkspace({
   }, [selected])
 
   const toggle = (key: 'red' | 'yellow' | 'green') => setShow((s) => ({ ...s, [key]: !s[key] }))
+
+  // область готова (или снята Esc'ом): сохраняем и гасим инструмент рисования
+  const handleArea = useCallback((a: MapArea | null) => {
+    setArea(a)
+    setDrawMode(null)
+  }, [])
 
   // клик по карточке: раскрыть детали заявки и показать её точки на карте;
   // повторный клик по раскрытой карточке — свернуть и снять с карты.
@@ -448,6 +503,8 @@ export default function IntakeFlowWorkspace({
 
   const firstPendingId = pending[0]?.id
   let cardIndex = 0
+
+  const periodLabel = `${range.from ? isoToRu(range.from) : FLOW_META.from} — ${range.to ? isoToRu(range.to) : FLOW_META.to}`
 
   return (
     <div className="flex h-[76vh] min-h-[560px] flex-col gap-3 xl:flex-row">
@@ -513,7 +570,46 @@ export default function IntakeFlowWorkspace({
 
       {/* ——— центр: карта во весь экран ——— */}
       <div className="relative min-h-[420px] min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
-        <ZoneMapView markers={markers} dim={pastDim} maxBounds={RF_BOUNDS} minZoom={RF_MIN_ZOOM} fitOnce />
+        <ZoneMapView
+          markers={markers}
+          dim={pastDim}
+          maxBounds={RF_BOUNDS}
+          minZoom={RF_MIN_ZOOM}
+          fitOnce
+          cluster
+          drawMode={drawMode}
+          area={area}
+          onAreaChange={handleArea}
+        />
+
+        {/* подсказка инструмента рисования области */}
+        {drawMode && (
+          <div className="absolute left-2.5 top-2.5 z-[800] max-w-[min(92%,420px)] rounded-lg border border-slate-200 bg-white/95 px-3 py-1.5 text-[11px] leading-relaxed text-slate-600 shadow-md backdrop-blur">
+            {drawMode === 'circle'
+              ? 'круг: клик — центр, второй клик — радиус · Esc — снять'
+              : 'контур: клики — вершины, двойной клик или клик по первой точке — замкнуть · Esc — снять'}
+          </div>
+        )}
+
+        {/* выбранная область — плашка поверх карты */}
+        {area && !drawMode && (
+          <div className="absolute left-2.5 top-2.5 z-[800] flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border border-slate-200 bg-white/95 px-3 py-1.5 text-[11px] text-slate-600 shadow-md backdrop-blur">
+            <span className="font-semibold text-slate-800">
+              {area.kind === 'circle'
+                ? `круг · R ${Math.round(area.radiusM / 1000)} км`
+                : `контур · ${area.points.length} ${pluralRu(area.points.length, ['вершина', 'вершины', 'вершин'])}`}
+            </span>
+            <span>· {areaStats.inside} {pluralRu(areaStats.inside, ['точка', 'точки', 'точек'])} из {areaStats.total}</span>
+            <Button
+              variant="ghost" size="sm"
+              className="h-6 px-1.5 text-[11px] text-slate-400 hover:text-slate-800"
+              onClick={() => setArea(null)}
+              title="Снять область — показать весь слой периода"
+            >
+              снять
+            </Button>
+          </div>
+        )}
 
         {/* выбранная заявка — плашка поверх карты */}
         {selected && (
@@ -544,6 +640,115 @@ export default function IntakeFlowWorkspace({
 
       {/* ——— справа: управление картой ——— */}
       <aside className="flex w-full shrink-0 flex-col gap-3 overflow-y-auto xl:w-[292px]">
+        {/* календарь выгрузки: период фильтрует слой по реальным рейсам */}
+        <Card className="border-slate-200 shadow-sm">
+          <CardContent className="p-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <CalendarRange className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+              Календарь выгрузки
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1">
+              {PERIOD_PRESETS.map((p) => {
+                const active = range.from === p.from && range.to === p.to
+                return (
+                  <Button
+                    key={p.label}
+                    size="sm" variant={active ? 'default' : 'outline'}
+                    className="h-6 px-2 text-[11px]"
+                    onClick={() => setRange({ from: p.from, to: p.to })}
+                    title={p.from ? `с ${isoToRu(p.from)} по ${isoToRu(p.to ?? FLOW_RANGE.to)}` : 'вся выгрузка 1С'}
+                  >
+                    {p.label}
+                  </Button>
+                )
+              })}
+            </div>
+            <div className="mt-2 flex items-center gap-1.5 text-xs">
+              <input
+                type="date"
+                className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                value={range.from ?? ''}
+                min={FLOW_RANGE.from}
+                max={FLOW_RANGE.to}
+                onChange={(e) => {
+                  const v = e.target.value || null
+                  setRange((r) => ({ from: v, to: r.to && v && r.to < v ? v : r.to }))
+                }}
+                aria-label="Начало периода выгрузки"
+              />
+              <span className="text-slate-400">—</span>
+              <input
+                type="date"
+                className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                value={range.to ?? ''}
+                min={FLOW_RANGE.from}
+                max={FLOW_RANGE.to}
+                onChange={(e) => {
+                  const v = e.target.value || null
+                  setRange((r) => ({ from: r.from && v && v < r.from ? v : r.from, to: v }))
+                }}
+                aria-label="Конец периода выгрузки"
+              />
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+              {periodLabel}: {records} {pluralRu(records, ['рейс', 'рейса', 'рейсов'])} · {points.length}{' '}
+              {pluralRu(points.length, ['город', 'города', 'городов'])}.
+              Слой карты пересобирается по рейсам периода.
+            </p>
+          </CardContent>
+        </Card>
+
+        {/* область на карте: круг или произвольный контур */}
+        <Card className="border-slate-200 shadow-sm">
+          <CardContent className="p-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <Lasso className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+              Область на карте
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <Button
+                size="sm" variant={drawMode === 'circle' ? 'default' : 'outline'}
+                className="h-7 text-xs"
+                onClick={() => { setDrawMode((m) => (m === 'circle' ? null : 'circle')) }}
+                title="Клик по карте — центр круга, второй клик — радиус"
+              >
+                <Circle className="mr-1 h-3.5 w-3.5" aria-hidden />Кругом
+              </Button>
+              <Button
+                size="sm" variant={drawMode === 'polygon' ? 'default' : 'outline'}
+                className="h-7 text-xs"
+                onClick={() => { setDrawMode((m) => (m === 'polygon' ? null : 'polygon')) }}
+                title="Клики по карте — вершины контура, двойной клик — замкнуть"
+              >
+                <Lasso className="mr-1 h-3.5 w-3.5" aria-hidden />Произвольно
+              </Button>
+              {area && (
+                <Button
+                  size="sm" variant="ghost"
+                  className="h-7 text-xs text-slate-500 hover:text-slate-900"
+                  onClick={() => setArea(null)}
+                  title="Снять область — слой покажет весь период"
+                >
+                  <Eraser className="mr-1 h-3.5 w-3.5" aria-hidden />Снять
+                </Button>
+              )}
+            </div>
+            {area ? (
+              <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                {area.kind === 'circle'
+                  ? `круг радиусом ${Math.round(area.radiusM / 1000)} км — на карте остались точки района`
+                  : `произвольный контур из ${area.points.length} ${pluralRu(area.points.length, ['вершины', 'вершин', 'вершин'])} — на карте остались точки района`}
+                : {areaStats.inside} из {areaStats.total}.
+              </p>
+            ) : (
+              <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+                Обведите район прямо на карте: «кругом» или «произвольно» — слой
+                покажет только его точки. Календарь и область действуют вместе.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
         {/* фильтры: какие типы точек показываются */}
         <Card className="border-slate-200 shadow-sm">
           <CardContent className="p-3">
@@ -563,8 +768,8 @@ export default function IntakeFlowWorkspace({
                 onToggle={() => toggle('red')}
                 title="красные"
                 desc="куда поехали со своим проданным металлом (заказчики, 1-й столбец)"
-                trips={FLOW_META.red}
-                cities={stats.red}
+                trips={stats.red}
+                cities={stats.redCities}
               />
               <LayerFilterRow
                 id="flow-filter-yellow"
@@ -573,8 +778,8 @@ export default function IntakeFlowWorkspace({
                 onToggle={() => toggle('yellow')}
                 title="жёлтые"
                 desc="погрузка коммерческим транспортом (3-й столбец)"
-                trips={FLOW_META.yellow}
-                cities={stats.yellow}
+                trips={stats.yellow}
+                cities={stats.yellowCities}
               />
               <LayerFilterRow
                 id="flow-filter-green"
@@ -583,8 +788,8 @@ export default function IntakeFlowWorkspace({
                 onToggle={() => toggle('green')}
                 title="зелёные"
                 desc="выгрузка коммерческого транспорта (4-й столбец)"
-                trips={FLOW_META.green}
-                cities={stats.green}
+                trips={stats.green}
+                cities={stats.greenCities}
               />
             </div>
           </CardContent>
@@ -662,8 +867,9 @@ export default function IntakeFlowWorkspace({
                   <span>мигающие маркеры — точки выбранной заявки (жёлтый — погрузка, зелёный — выгрузка).</span>
                 </div>
                 <p className="mt-1 border-t border-slate-100 pt-1.5 text-slate-400">
-                  В городе несколько ролей — кружки стоят рядом, число в кружке — рейсов через точку.
-                  Мелкие населённые пункты стоят приблизительно.
+                  В городе несколько ролей — кружки стоят рядом, число в кружке — рейсов через точку
+                  за выбранный период. На далёких зумах соседи сливаются в кластер — приблизьте,
+                  чтобы разделить. Мелкие населённые пункты стоят приблизительно.
                 </p>
               </div>
             )}
@@ -676,6 +882,7 @@ export default function IntakeFlowWorkspace({
             <div>
               выгрузка 1С: {FLOW_META.from} — {FLOW_META.to} · {FLOW_META.records}{' '}
               {pluralRu(FLOW_META.records, ['рейс', 'рейса', 'рейсов'])}
+              {range.from || range.to ? ` · в периоде ${periodLabel}: ${records}` : ''}
             </div>
             <div className="mt-1">
               без координат: {FLOW_META.unresolved.join(', ')} — когда включится интеграция
