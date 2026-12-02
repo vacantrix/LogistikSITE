@@ -17,7 +17,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  ArrowRight, Camera, CameraOff, CircleAlert, Clock3, Inbox, MapPin, RefreshCw, RotateCcw, Search, Smartphone, Timer, UserX,
+  ArrowRight, BookUser, Camera, CameraOff, CircleAlert, Clock3, Inbox, MapPin, RefreshCw, RotateCcw, Search, Smartphone, Timer, UserX,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/hooks/use-toast'
@@ -67,6 +67,7 @@ const TITLES_DESC: Partial<Record<TabKey, string>> = {
   'own-backhaul': 'Синхронизация обратных маршрутов: рейсы, ждущие обратку с ATI.SU, заказы к назначению водителя и обратные плечи в работе — от принятого встречного до возврата машины на АЭМЗ.',
   'own-planning': 'Единая доска работы парка в двух видах: «Сейчас» — кто чем занят в моменте, «График» — план во времени. Один поиск, одни фильтры и одна очередь планирования на оба вида.',
   'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Заказы». Рабочие действия — в «Заказах» и «Планировании».',
+  'own-audit': 'Сквозной журнал действий: кто, когда и что менял в платформе и собственном транспорте — заявки, заказы, рейсы, назначения, документы, статусы. Раздел для администрации — разбор споров, контроль работы и восстановление картины «что происходило». На каждое изменение в контуре приходится запись журнала; работать логисту здесь не нужно.',
 }
 
 const ALERT_ICONS: Record<Alert['kind'], ReactNode> = {
@@ -337,6 +338,20 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
           словарём, что и привлечённый транспорт (синий) и ИИ (янтарный) */}
       <SectionHeader eyebrow="Собственный транспорт" tone="emerald" title={title} desc={TITLES_DESC[tab]}>
         <div className="flex flex-wrap items-center gap-2">
+          {/* ATI.SU → «Память контактов»: гиперссылка на тетрадь, связанную с биржей, —
+              проверка «катались ли» по сделкам и заказам контура */}
+          {tab === 'own-atisu' && can('section:contacts') && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9"
+              onClick={() => onNavigate('contacts')}
+              title="Память контактов: с кем работали на бирже — проверка «катались ли» по сделкам ATI.SU и заказам парка"
+            >
+              <BookUser className="mr-1 h-3.5 w-3.5" />
+              Память контактов
+            </Button>
+          )}
           {/* «Заказы»: шаблон + загрузка файла и выгрузка раздела
               (Task: загрузка/выгрузка). Загрузка — по праву обработки заказов */}
           {tab === 'own-requests' && (

@@ -56,7 +56,8 @@ import { activateAccount, api, getSessionToken, listAccounts } from '@/lib/api'
  *  group = intake — «АЭМЗ поток» (фиолетовая, первая слева: входящие заявки
  *  до распределения между контурами),
  *  attracted — «Привлечённый» (площадка, торги, сверка, реестры),
- *  own — «Собственный» (заказы, реестр, ATI.SU, планирование, мониторинг),
+ *  own — «Собственный» (заказы, реестр, ATI.SU, память контактов, планирование,
+ *  мониторинг),
  *  funcs — «Функции» (справочники, отчёты, ИИ-помощник, избранное, журнал
  *  событий, а также служебные разделы администрации: PaddleOCR, Облачная LLM,
  *  профили и доступы, база данных). Колонки открываются наведением (плавно),
@@ -80,10 +81,14 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   { key: 'registry', label: 'Реестр рейсов', roles: ['logist', 'admin'], group: 'attracted' },
   { key: 'edo', label: 'Подписать ЭДО', roles: ['logist', 'carrier', 'admin'], group: 'attracted', muted: true },
   { key: 'support', label: 'Обращения', roles: ['logist', 'carrier', 'admin'], group: 'attracted' },
-  { key: 'contacts', label: 'Память контактов', roles: ['logist', 'admin'], group: 'attracted' },
 
   { key: 'own-requests', label: 'Заказы', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-atisu', label: 'ATI.SU', roles: ['logist', 'admin'], group: 'own' },
+  // — «Память контактов» переехала из привлечённого транспорта в собственный:
+  // рабочая тетрадь связана с разделом ATI.SU (контакты биржи и грузовладельцев),
+  // и отсюда логист проверяет по сделкам, катались ли машины. Вёрстка вкладки
+  // прежняя — раздел рендерится напрямую в page.tsx (не внутри KonturWorkspace)
+  { key: 'contacts', label: 'Память контактов', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-backhaul', label: 'Обратные рейсы', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-planning', label: 'Планирование', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-monitor', label: 'Мониторинг', roles: ['logist', 'admin'], group: 'own' },
