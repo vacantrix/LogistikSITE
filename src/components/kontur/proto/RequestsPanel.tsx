@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { authFetch } from '@/lib/kontur/session-token'
 import { withBasePath } from '@/lib/kontur/base-path'
 import {
-  CalendarDays, Check, ClipboardList, Eye, MapPin, Pin, Route,
+  CalendarDays, Check, ClipboardList, Eye, Map as MapIcon, MapPin, Pin, Route,
   Smartphone, Sparkles, TriangleAlert, Truck, UserX, Warehouse,
 } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
@@ -32,6 +32,7 @@ import type { MatchCandidate, MatchResponse, Order, StateResponse } from '@/lib/
 import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK } from '@/lib/kontur/order-display'
 import { DotWord, InfoTip, Pill, StatusChip } from './bits'
 import { TripView } from './TripView'
+import { OrdersMapMode } from './OrdersMapMode'
 import { CallButton } from './CallButton'
 import { DriverPhoto } from '@/components/platform/driver-photo'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
@@ -243,7 +244,7 @@ function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disab
   )
 }
 
-export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed }: {
+export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed, onNavigateMap }: {
   state: StateResponse
   onChanged: () => void
   query?: string
@@ -252,15 +253,24 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
   /** цель чипа «Требует внимания»: прокрутить реестр к первой строке и подсветить их ВСЕ */
   focusOrders?: { ids: string[]; ts: number } | null
   onFocusOrdersConsumed?: () => void
+  /** гиперссылка «К полной карте заказов» (режим «Карта»): раздел «Карта заказов» */
+  onNavigateMap?: () => void
 }) {
   const { toast } = useToast()
+
+  // ——— режим раздела: реестр (как «площадка заявок») или карта (как «АЭМЗ поток») —
+  // табы-статусы, поиск и дата фильтруют заказы ОБОИХ режимов; подсветка целей
+  // (чипы и алерты) автоматически возвращает в реестр — вспышку строк видно
+  const [viewMode, setViewMode] = useState<'list' | 'map'>('list')
 
   // ——— drill-down: карточка рейса внутри раздела ———
   const [tripViewId, setTripViewId] = useState<string | null>(null)
 
   // Навигация из алерта-кнопки шапки: открыть карточку проблемного рейса
+  // (подсветка целей и карточка рейса живут в реестре — из режима карты вернуться)
   useEffect(() => {
     if (!focusTrip) return
+    setViewMode('list')
     setTripViewId(focusTrip.id)
     onFocusTripConsumed?.()
   }, [focusTrip, onFocusTripConsumed])
@@ -292,6 +302,8 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
       setTripViewId(null)
       setOpenCardId(null)
       setPlanOrder(null)
+      // вспышка строк — в реестре: из режима «Карта» возвращаемся, чтобы цель была видна
+      setViewMode('list')
     }
   }
   // колбэк родителя пересоздаётся каждый его рендер (пульс /api/state) — держим
@@ -561,9 +573,34 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
         </TabsList>
       </Tabs>
 
-      {/* Фильтры реестра */}
+      {/* Фильтры реестра/карты + переключатель режимов раздела */}
       <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
+          {/* два режима раздела: реестр — как «площадка заявок» (привлечённый
+              транспорт), карта — как «АЭМЗ поток»; табы-статусы, поиск и дата
+              фильтруют заказы в обоих режимах — режимы делят один набор */}
+          <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-slate-100 p-0.5" role="tablist" aria-label="Режим раздела">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${viewMode === 'list' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+              title="Реестр заказов — список с фильтрами (как «Площадка заявок» привлечённого транспорта)"
+            >
+              <ClipboardList className="h-3.5 w-3.5" aria-hidden />Реестр
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'map'}
+              onClick={() => setViewMode('map')}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${viewMode === 'map' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+              title="Карта заказов парка: погрузка на заводе → выгрузка, дуги «что и куда пойдёт» (как карта «АЭМЗ поток»)"
+            >
+              <MapIcon className="h-3.5 w-3.5" aria-hidden />Карта
+            </button>
+          </div>
           <Select value={dateFilter} onValueChange={(v) => setDateFilter(v as DateFilter)}>
             <SelectTrigger className="h-9 w-[190px]" aria-label="Фильтр по дате погрузки">
               <SelectValue />
@@ -594,7 +631,15 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
         </div>
       </div>
 
-      {/* Реестр заказов */}
+      {/* Таблица (режим «Реестр») или карта (режим «Карта») — один набор заказов */}
+      {viewMode === 'map' ? (
+        <OrdersMapMode
+          state={state}
+          orders={orders}
+          onOpenOrder={(id) => setOpenCardId(id)}
+          onNavigateMap={() => onNavigateMap?.()}
+        />
+      ) : (
       <Card className="rounded-xl border-slate-200 shadow-sm">
         <CardContent className="p-0">
           <div className={`max-h-[62vh] overflow-auto ${THIN_SCROLL}`}>
@@ -726,6 +771,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
           </div>
         </CardContent>
       </Card>
+      )}
 
       {/* Карточка заказа: модальное окно (стиль LogistikSITE: маршрут, поля, действия) */}
       <Dialog open={!!openCard} onOpenChange={(v) => !v && setOpenCardId(null)}>
