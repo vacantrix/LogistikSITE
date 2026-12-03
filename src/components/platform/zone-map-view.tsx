@@ -92,6 +92,9 @@ export interface ZoneFlow {
   count: number
   /** пунктирная дуга — потенциальный поток, ещё не работа парка */
   dashed?: boolean
+  /** множитель размера стрелки направления у конца дуги (1 — обычная).
+     Карта парка «Планирования» просит БОЛЬШИЕ стрелки: 1.8–2 */
+  arrowScale?: number
   title: string
   subtitle?: string
   rows?: string[]
@@ -111,6 +114,9 @@ export interface DriverPin {
   color: string
   /** курс движения, градусы по компасу — поворачивает стрелку */
   headingDeg?: number | null
+  /** БОЛЬШАЯ стрелка курса (карта парка «Планирования»): заметнее обычной,
+     вынесена дальше от значка и подсвечена сиянием цвета состояния */
+  bigArrow?: boolean
   /** пройденный трек — линия движения позади машины */
   track?: [number, number][]
   title: string
@@ -141,6 +147,9 @@ export interface ZoneMapViewProps {
   /** кластеризация соседних маркеров на далёких зумах (<= 8): «АЭМЗ поток» —
    * страна без сотни кружков; мигающие точки выбранной заявки не сливаются */
   cluster?: boolean
+  /** позиция кнопок зума Leaflet (по умолчанию topleft — как всегда; карта парка
+   *  «Планирования» несёт свою плавающую панель слева сверху — зум уходит вниз) */
+  zoomPosition?: 'topleft' | 'topright' | 'bottomleft' | 'bottomright'
   /** активный инструмент рисования области: 'circle' | 'polygon' | null */
   drawMode?: 'circle' | 'polygon' | null
   /** нарисованная область — показывается рамкой на карте (маркеры фильтрует родитель) */
@@ -192,7 +201,7 @@ const AREA_STYLE = { color: '#0f172a', weight: 2, dashArray: '6 6', fillColor: '
 
 export default function ZoneMapView({
   markers, flows, drivers, dim = 1, maxBounds, minZoom, fitOnce = false, cluster = false,
-  drawMode = null, area = null, onAreaChange,
+  drawMode = null, area = null, onAreaChange, zoomPosition = 'topleft',
 }: ZoneMapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -207,7 +216,7 @@ export default function ZoneMapView({
   const fittedRef = useRef(false)
   // опции инициализации фиксируются при монтировании (эффект с [] читает их
   // один раз): рамка и минимальный зум в «АЭМЗ потоке» — константы модуля
-  const initRef = useRef({ maxBounds, minZoom })
+  const initRef = useRef({ maxBounds, minZoom, zoomPosition })
   // последние маркеры и флаг кластеризации — рендер слоя читает их по требованию
   // (обновление в эффекте: lint запрещает писать ref во время рендера)
   const markersRef = useRef(markers)
@@ -274,23 +283,27 @@ export default function ZoneMapView({
     })
     line.bindPopup(popupHtml(f), { maxWidth: 320 })
     line.addTo(layer)
-    // стрелка направления у конца дуги — курс по касательной
+    // стрелка направления у конца дуги — курс по касательной; размер — обычный,
+    // карта парка просит большие (arrowScale)
     const t = 0.92
     const u = 1 - t
     const p = qPoint(a, c, b, t)
     const tanLat = 2 * u * (c[0] - a[0]) + 2 * t * (b[0] - c[0])
     const tanLng = 2 * u * (c[1] - a[1]) + 2 * t * (b[1] - c[1])
     const heading = (Math.atan2(tanLng, tanLat) * 180) / Math.PI
+    const arrowSize = Math.round(16 * (f.arrowScale ?? 1))
     const icon = L.divIcon({
       className: 'zone-flow-arrow',
-      html: `<span style="display:flex;align-items:center;justify-content:center;width:16px;height:16px;transform:rotate(${heading.toFixed(1)}deg)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 1.5 L12.5 13 L8 10.2 L3.5 13 Z" fill="${f.color}" stroke="#fff" stroke-width="1"/></svg></span>`,
-      iconSize: [16, 16],
-      iconAnchor: [8, 8],
+      html: `<span style="display:flex;align-items:center;justify-content:center;width:${arrowSize}px;height:${arrowSize}px;transform:rotate(${heading.toFixed(1)}deg)"><svg width="${arrowSize}" height="${arrowSize}" viewBox="0 0 16 16"><path d="M8 1.5 L12.5 13 L8 10.2 L3.5 13 Z" fill="${f.color}" stroke="#fff" stroke-width="1"/></svg></span>`,
+      iconSize: [arrowSize, arrowSize],
+      iconAnchor: [arrowSize / 2, arrowSize / 2],
     })
     L.marker([p[0], p[1]], { icon, interactive: false, keyboard: false }).addTo(layer)
   }, [qPoint])
 
-  /** Машина водителя: значок цвета статуса + стрелка курса на ободе + трек позади */
+  /** Машина водителя: значок цвета статуса + стрелка курса на ободе + трек позади.
+   *  bigArrow — заметная большая стрелка (карта парка): вынесена за значок
+   *  и «дышит» пульсом цвета состояния */
   const drawDriver = useCallback((d: DriverPin, layer: L.LayerGroup) => {
     const size = 30
     const heading = d.headingDeg != null ? Math.round(d.headingDeg) : null
@@ -298,11 +311,13 @@ export default function ZoneMapView({
       `<svg width="18" height="18" viewBox="0 0 24 24" fill="#fff">` +
       `<rect x="2" y="7" width="12" height="9" rx="1"/><path d="M14 9.5h4.6l3.4 3.4V16a1 1 0 0 1-1 1H14z"/>` +
       `<circle cx="7" cy="18.5" r="2.1"/><circle cx="18" cy="18.5" r="2.1"/></svg>`
+    const arrowHtml =
+      heading == null ? '' : d.bigArrow
+        ? `<span style="position:absolute;left:50%;top:50%;width:0;height:0;filter:drop-shadow(0 1px 2px rgba(15,23,42,.45));border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:20px solid ${d.color};transform:translate(-50%,-50%) rotate(${heading}deg) translateY(-32px)"></span>`
+        : `<span style="position:absolute;left:50%;top:50%;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid ${d.color};transform:translate(-50%,-50%) rotate(${heading}deg) translateY(-19px)"></span>`
     const html =
       `<div style="position:relative;display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px">` +
-      (heading != null
-        ? `<span style="position:absolute;left:50%;top:50%;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid ${d.color};transform:translate(-50%,-50%) rotate(${heading}deg) translateY(-19px)"></span>`
-        : '') +
+      arrowHtml +
       `<span style="display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:9999px;background:${d.color};border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45)">${truck}</span>` +
       `</div>`
     const icon = L.divIcon({
@@ -448,11 +463,14 @@ export default function ZoneMapView({
   useEffect(() => {
     const el = containerRef.current
     if (!el || mapRef.current) return
-    const { maxBounds: bounds, minZoom: zMin } = initRef.current
+    const { maxBounds: bounds, minZoom: zMin, zoomPosition: zoomPos } = initRef.current
     const map = L.map(el, {
       center: [47.5, 41.0],
       zoom: 5,
       attributionControl: false,
+      // зум-кнопки: topleft — дефолт Leaflet в L.map; иначе добавляем сами позицией
+      // zoomPosition (карта парка держит свою панель слева сверху — зум уходит вниз)
+      zoomControl: zoomPos === 'topleft',
       // «за пределы РФ не катаемся»: панорамирование упирается в рамку
       ...(bounds ? { maxBounds: L.latLngBounds(bounds[0], bounds[1]), maxBoundsViscosity: 1.0 } : {}),
       ...(zMin != null ? { minZoom: zMin } : {}),
@@ -461,6 +479,7 @@ export default function ZoneMapView({
       preferCanvas: true,
       markerZoomAnimation: false,
     })
+    if (zoomPos !== 'topleft') L.control.zoom({ position: zoomPos }).addTo(map)
     // ускорение: при зуме тайлы не перезапрашиваются, вокруг держится запас,
     // мир не клонируется по горизонтали, тайлы появляются без затухания
     L.tileLayer('/api/map-tile/{z}/{x}/{y}.png', {

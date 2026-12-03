@@ -47,6 +47,7 @@ import { useCan } from '@/components/platform/perms'
 import { useToast } from '@/hooks/use-toast'
 import type { AtiDealDto, Driver, StateResponse } from '@/lib/kontur/client-types'
 import { OccupancyBoard, OFF_META, type BusyRow, type PlanChip, type WeekDay } from '@/components/kontur/proto/OccupancyPanel'
+import { FleetMapPanel } from '@/components/kontur/proto/FleetMapPanel'
 
 const DAY_MS = 86400000
 const HOUR_MS = 3600000
@@ -148,8 +149,9 @@ const MANUAL_KIND_LABEL: Record<string, string> = {
   note: 'Заметка',
 }
 
-/** Вид раздела: «Сейчас» (доска занятости) или «График» (Гант). Запоминается в браузере */
-type PlanView = 'now' | 'gantt'
+/** Вид раздела: «Сейчас» (доска занятости), «График» (Гант) или «Карта» (только карта
+ *  парка — машины-индикаторы с большими стрелками). Запоминается в браузере */
+type PlanView = 'now' | 'gantt' | 'map'
 const VIEW_STORAGE_KEY = 'aemz.plan.view'
 
 // ——— модель строки графика ———
@@ -245,7 +247,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
     }
     let saved: string | null = null
     try { saved = localStorage.getItem(VIEW_STORAGE_KEY) } catch { /* приватный режим */ }
-    if (saved === 'now' || saved === 'gantt') setView(saved)
+    if (saved === 'now' || saved === 'gantt' || saved === 'map') setView(saved)
   }, [])
 
   // права загрузились/изменились: вид должен оставаться разрешённым —
@@ -364,14 +366,15 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
   const backhaulRows = plan.rows.filter((r) => r.awaitingBackhaul)
 
   const showNow = canOccupy && view === 'now'
+  const showMap = canGantt && view === 'map'
 
   function switchView(next: PlanView) {
     if (next === 'now' && !canOccupy) return
-    if (next === 'gantt' && !canGantt) return
+    if ((next === 'gantt' || next === 'map') && !canGantt) return
     setView(next)
     // фильтры вида: «Недоступны» есть только на доске, «Просрочка» — только в графике
-    if (next === 'gantt' && chip === 'off') setChip('all')
-    if (next === 'now' && chip === 'overdue') setChip('all')
+    if (next !== 'now' && chip === 'off') setChip('all')
+    if (next !== 'gantt' && chip === 'overdue') setChip('all')
     try { localStorage.setItem(VIEW_STORAGE_KEY, next) } catch { /* приватный режим */ }
   }
 
@@ -619,14 +622,23 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
             </InfoTip>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {canOccupy && canGantt && (
+            {(canOccupy || canGantt) && (
               <div className="flex overflow-hidden rounded-lg border border-slate-200" role="group" aria-label="Вид планирования">
-                <button type="button" className={viewSegCls(showNow)} onClick={() => switchView('now')} title="Доска занятости: кто чем занят сейчас">
-                  Сейчас
-                </button>
-                <button type="button" className={viewSegCls(!showNow)} onClick={() => switchView('gantt')} title="График парка: Гант 3/7 дней">
-                  График
-                </button>
+                {canOccupy && (
+                  <button type="button" className={viewSegCls(showNow)} onClick={() => switchView('now')} title="Доска занятости: кто чем занят сейчас">
+                    Сейчас
+                  </button>
+                )}
+                {canGantt && (
+                  <button type="button" className={viewSegCls(view === 'gantt')} onClick={() => switchView('gantt')} title="График парка: Гант 3/7 дней">
+                    График
+                  </button>
+                )}
+                {canGantt && (
+                  <button type="button" className={viewSegCls(showMap)} onClick={() => switchView('map')} title="Только карта: машины парка цветом-индикатором, большие стрелки — курс к точке погрузки/выгрузки/новой загрузки; папки видов ТС подсвечивают свой парк">
+                    Карта
+                  </button>
+                )}
               </div>
             )}
             <label className="relative">
@@ -658,7 +670,9 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
         </CardContent>
       </Card>
 
-      {/* Общие плитки-счётчики: одна лента на оба вида (7 вместо прежних 16) */}
+      {/* Общие плитки-счётчики: одна лента на активные виды (на карте «Планирования» —
+          только карта, без плиток: машину видит её цвет-индикатор) */}
+      {view !== 'map' && (
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-7" role="group" aria-label="Сводка планирования">
         <KpiTile value={counts.on_trip} label="В работе" dot="bg-emerald-500" hint="Составы на линии: активные рейсы из «Заявок»"
           active={chip === 'on_trip'} onClick={() => setChip(chip === 'on_trip' ? 'all' : 'on_trip')} />
@@ -676,9 +690,12 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
         <KpiTile value={repairCount} label="Ремонт" dot="bg-red-500" hint="Тягачи и прицепы с флагом ремонта в «Справочниках» — в назначение не попадают, пока флаг не снят"
           onClick={canOccupy ? () => { if (!showNow) switchView('now') } : undefined} />
       </div>
+      )}
 
-      {/* Доска выбранного вида: «Сейчас» — занятость, «График» — Гант */}
-      {showNow ? (
+      {/* Доска выбранного вида: «Сейчас» — занятость, «График» — Гант, «Карта» — только карта */}
+      {showMap ? (
+        <FleetMapPanel state={state} query={query} />
+      ) : showNow ? (
         <OccupancyBoard
           state={state}
           nowTick={nowTick}

@@ -225,16 +225,34 @@ async function backfillOwnTransportPerms(): Promise<void> {
   for (const t of templates) {
     if (t.contour !== 'logist' && t.contour !== 'admin') continue
     const keys = new Set(t.perms.map((p) => p.key))
-    if (['own:process', 'own:assign', 'own:plan', 'own:atisu', 'own:directory'].some((k) => keys.has(k))) continue
+    if (['own:process', 'own:assign', 'own:orderEdit', 'own:plan', 'own:atisu', 'own:directory'].some((k) => keys.has(k))) continue
     const lead = ['request:publish', 'request:delete', 'trip:close', 'own:assign'].some((k) => keys.has(k))
     const line = ['draft:create', 'draft:edit', 'docs:upload'].some((k) => keys.has(k))
     const add: PermKey[] = lead
-      ? ['own:process', 'own:assign', 'own:plan', 'own:atisu', 'own:directory']
+      ? ['own:process', 'own:assign', 'own:orderEdit', 'own:plan', 'own:atisu', 'own:directory']
       : line
         ? ['own:process', 'own:plan', 'own:directory']
         : []
     for (const key of add) rows.push({ templateId: t.id, key })
   }
+  if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
+}
+
+/**
+ * Право «Редактирование заказов» (own:orderEdit): новые правки полей заказа и
+ * переназначение рейса/состава. Выдаётся существующим должностям контуров
+ * логиста и администрации, у которых уже есть назначение собственного
+ * состава (own:assign) — кто назначал составы, тот может и переназначить.
+ * Идемпотентно.
+ */
+async function backfillOrderEditPerm(): Promise<void> {
+  const templates = await db.accessTemplate.findMany({
+    where: { contour: { in: ['logist', 'admin'] } },
+    select: { id: true, perms: { where: { key: { in: ['own:assign', 'own:orderEdit'] } }, select: { key: true } } },
+  })
+  const rows = templates
+    .filter((t) => t.perms.some((p) => p.key === 'own:assign') && !t.perms.some((p) => p.key === 'own:orderEdit'))
+    .map((t) => ({ templateId: t.id, key: 'own:orderEdit' }))
   if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
 }
 
@@ -379,6 +397,7 @@ export async function ensureAccess(): Promise<void> {
     await backfillSectionPerms()
     await backfillDriverAppPerm()
     await backfillOwnTransportPerms()
+    await backfillOrderEditPerm()
     await backfillOwnRegistryPerm()
     await backfillAiPerms()
     await backfillLlmPerm()

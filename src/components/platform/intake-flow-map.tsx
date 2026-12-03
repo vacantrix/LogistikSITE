@@ -19,8 +19,10 @@
  * Размер кружка — по числу рейсов (больше число — больше кружок, меньше —
  * меньше; lib/pin-scale.ts); в городе с несколькими ролями кружки
  * раскладываются в ряд по своим размерам. Заявки из 1С грузятся на заводе
- * АЭМЗ (Абинск) — мигает ОДНА точка заявки (выгрузка): погрузка «не на
- * заводе» — редкий случай с второй точкой. Ручные заявки — обе точки.
+ * АЭМЗ (Абинск) — мигает ОДНА СИНЯЯ точка заявки (выгрузка): погрузка «не
+ * на заводе» — редкий случай со второй точкой. Ручные заявки — обе точки.
+ * Подсветка выбранной карточки — всегда СИНЯЯ (FLOW_SELECT), цвет слоя —
+ * свой: выбор не перекрашивает роли, он «дышит» поверх них (glow 15%).
  *
  * Скорость карты: вид не сбрасывается фильтрами, календарём и областью
  * (подгонка один раз), затемнение слоя прошлых заказов идёт CSS-переменной —
@@ -55,6 +57,7 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 const FLOW_RED = '#dc2626' // куда поехали со своим проданным металлом (заказчик)
 const FLOW_YELLOW = '#eab308' // погрузка коммерческим транспортом
 const FLOW_GREEN = '#16a34a' // выгрузка коммерческого транспорта
+const FLOW_SELECT = '#2563eb' // мигающая точка выбранной заявки — синяя (как выбранный заказ в «Заказах»)
 
 /** Роли точек — короткие подписи для значков (title) и легенды */
 const ROLE_HINT = {
@@ -420,11 +423,11 @@ export default function IntakeFlowWorkspace({
       })
     })
 
-    // мигающие точки выбранной заявки. Заявки из 1С грузятся на заводе
-    // АЭМЗ (Абинск) — подсвечивается ОДНА точка (выгрузка): погрузка уже
-    // на карте значком «АЭ». Погрузка «не на заводе» — редкий случай,
-    // тогда появляется и жёлтая точка. Ручные заявки показывают обе точки:
-    // логист заполняет обе
+    // мигающие точки выбранной заявки — обе СИНИЕ (цвет выбора карточки,
+    // не цвет роли слоя): заявка из 1С грузится на заводе АЭМЗ — погрузка
+    // уже на карте значком «АЭ», подсвечивается ОДНА точка (выгрузка);
+    // погрузка «не на заводе» — редкий случай со второй синей точкой.
+    // Ручные заявки показывают обе точки
     if (selected) {
       const from1C = is1CSource(selected)
       const from = resolvePoint(selected.fromPoint)
@@ -435,14 +438,14 @@ export default function IntakeFlowWorkspace({
           lat: from.lat,
           lng: from.lng,
           label: selected.fromPoint,
-          color: FLOW_YELLOW,
+          color: FLOW_SELECT,
           count: from.point?.yellow ?? 0,
           icon: from.point && from.point.yellow > 0 ? undefined : '•',
           blink: true,
           title: selected.fromPoint,
           subtitle: from1C ? 'редкий случай: погрузка не на заводе' : 'точка погрузки выбранной заявки',
           rows: requestRows(selected),
-          note: 'жёлтый мигающий маркер — погрузка этой заявки',
+          note: 'синий мигающий маркер — погрузка этой заявки',
         })
       }
       if (to) {
@@ -451,7 +454,7 @@ export default function IntakeFlowWorkspace({
           lat: to.lat,
           lng: to.lng,
           label: selected.toPoint,
-          color: FLOW_GREEN,
+          color: FLOW_SELECT,
           count: to.point?.green ?? 0,
           icon: to.point && to.point.green > 0 ? undefined : '•',
           blink: true,
@@ -460,7 +463,7 @@ export default function IntakeFlowWorkspace({
           rows: requestRows(selected),
           note: from1C
             ? 'погрузка — завод АЭМЗ (Абинск): отдельной точки не требует'
-            : 'зелёный мигающий маркер — выгрузка этой заявки',
+            : 'синий мигающий маркер — выгрузка этой заявки',
         })
       }
     }
@@ -804,8 +807,8 @@ export default function IntakeFlowWorkspace({
                 завод АЭМЗ (Абинск)
               </span>
               <span className="flex items-center gap-2">
-                <Crosshair className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
-                точки выбранной заявки
+                <span className="intake-pin-blink h-3 w-3 shrink-0 rounded-full border-2 border-white" style={{ background: FLOW_SELECT }} aria-hidden />
+                точки выбранной заявки — мигают синим (яркость 15%)
               </span>
             </div>
           </div>
