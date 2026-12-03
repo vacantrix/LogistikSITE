@@ -31,7 +31,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
-import { CalendarDays, History, MapPin, Radar, RefreshCw } from 'lucide-react'
+import { CalendarDays, ClipboardList, History, MapPin, Radar, RefreshCw } from 'lucide-react'
 import { LoadingBlock, SectionHeader, useLiveTab, type TabProps } from '@/components/platform/common'
 import { useCan } from '@/components/platform/perms'
 import { Button } from '@/components/ui/button'
@@ -477,8 +477,18 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
         desc="Единая операционная картина парка: точки заказов (база АЭМЗ, выгрузки заказов в работе, заявки из 1С) плюс грузовые потоки — дуги город → город с толщиной по числу рейсов (пунктир — заявки и обратные плечи, ещё не работа), движение водителей с мобильного приложения и план из раздела «Планирование». Слои включаются тумблерами под сводкой; гиперссылки — переход в нужный блок."
       >
         <div className="flex flex-wrap items-center gap-2">
-          {/* гиперссылки в нужные блоки: карта ↔ планирование ↔ мониторинг —
-              согласованность карты и плана проверяется переходом в один клик */}
+          {/* гиперссылки в нужные блоки: карта ↔ планирование ↔ мониторинг ↔ заказы —
+              согласованность карты и реестра проверяется переходом в один клик */}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9"
+            onClick={() => onNavigate('own-requests')}
+            title="Открыть раздел «Заказы»: реестр и карта заказов парка — те же заказы списком (режим «Карта» — точки и дуги «что и куда пойдёт»)"
+          >
+            <ClipboardList className="mr-1 h-3.5 w-3.5" />
+            К заказам
+          </Button>
           <Button
             variant="outline"
             size="sm"

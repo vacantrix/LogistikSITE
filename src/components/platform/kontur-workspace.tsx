@@ -132,7 +132,16 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
   const onChanged = useCallback(() => setReloadKey((k) => k + 1), [])
 
   function openAlert(a: Alert) {
+    // Рейсовые алерты (нет подтверждения / документы): как чипы «Требует
+    // внимания» — заказы рейса подсвечиваются в реестре жёлтой вспышкой со
+    // прокруткой (карточка рейса — кнопка в строке, один клик дальше).
+    // Рейс не нашёлся (данные сменились) — прежний путь: карточка рейса.
     if ((a.kind === 'trip_ack' || a.kind === 'leg_docs' || a.kind === 'leg_docs_lost') && a.tripId) {
+      const trip = state?.trips.find((t) => t.id === a.tripId)
+      if (trip) {
+        openTripsProblem([trip])
+        return
+      }
       onNavigate('own-requests')
       setFocusTrip({ id: a.tripId, ts: Date.now() })
       return
@@ -146,7 +155,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
       onNavigate('own-backhaul')
       return
     }
-    if (a.kind === 'new_orders') onNavigate('own-requests')
+    // «Новые заказы: N» — как чип «новые заказы»: все новые заказы подсвечиваются
+    // строками в реестре (вспышка + прокрутка к первому), а не просто переход
+    if (a.kind === 'new_orders') openOrderRows(newOrders.map((o) => o.id))
   }
 
   function openAtiDeals() {
@@ -338,6 +349,7 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
               onFocusTripConsumed={() => setFocusTrip(null)}
               focusOrders={focusOrders}
               onFocusOrdersConsumed={() => setFocusOrders(null)}
+              onNavigateMap={() => onNavigate('map')}
             />
           )}
           {tab === 'own-atisu' && (
