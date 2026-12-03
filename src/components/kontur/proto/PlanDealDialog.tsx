@@ -11,11 +11,13 @@
  * везде одинаковое.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, CalendarClock, Loader2, Plus, Route, Truck } from 'lucide-react'
+import { ArrowRight, CalendarClock, Loader2, Package, Map as MapIcon, Plus, Route, Truck } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/kontur/ui/dialog'
 import { CallButton } from '@/components/kontur/proto/CallButton'
 import { Pill } from '@/components/kontur/proto/bits'
+import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from '@/components/kontur/proto/card-spread'
+import { DriverPhoto } from '@/components/platform/driver-photo'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { dealCandidates, fmtWhen, type DealCandidate } from '@/lib/kontur/planner'
@@ -126,65 +128,76 @@ export function PlanDealDialog({ deal, state, nowTick, onOpenChange, onDone }: {
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto p-5">
-        <div className="mx-auto max-w-2xl space-y-3">
-        {/* Условия груза */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          <span className="font-semibold text-slate-800">{deal.cargo}</span>
-          {deal.weightT != null && <span>{deal.weightT} т</span>}
-          {deal.km != null && <span>~{deal.km} км</span>}
-          {deal.rate != null && <span className="font-semibold text-slate-800">{deal.rate.toLocaleString('ru-RU')} ₽</span>}
-          <span>погрузка {deal.loadDateFrom ?? '—'}{deal.loadDateTo ? `–${deal.loadDateTo}` : ''}</span>
-          <span className="text-slate-400">· заявка в силе (документы обменяны)</span>
-        </div>
-
+        {/* Информация — «по экрану»: слева условия груза и блок водителя, справа —
+            карта направления и кандидаты с фото */}
+        <SpreadBody
+          aside={
+            <div className="space-y-3">
+              <SpreadSection title="Условия груза" icon={Package}>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+                  <span className="font-semibold text-slate-800">{deal.cargo}</span>
+                  {deal.weightT != null && <span>{deal.weightT} т</span>}
+                  {deal.km != null && <span>~{deal.km} км</span>}
+                  {deal.rate != null && <span className="font-semibold text-slate-800">{deal.rate.toLocaleString('ru-RU')} ₽</span>}
+                  <span>погрузка {deal.loadDateFrom ?? '—'}{deal.loadDateTo ? `–${deal.loadDateTo}` : ''}</span>
+                  <span className="text-slate-400">· заявка в силе (документы обменяны)</span>
+                </div>
+              </SpreadSection>
+              <DriverPanel
+                driverId={null}
+                fullName="Водитель не назначен"
+                emptyTitle="Водитель не назначен"
+                emptyNote="Назначьте кандидата из списка справа — фото появится в карточке заказа и рейса"
+              />
+            </div>
+          }
+        >
+        <SpreadMain>
         {/* Направление груза на карте: точки погрузки и выгрузки + дуга —
             согласуется с «Картой заказов»: дуга станет грузовым потоком */}
         {dealPoints.length > 0 && (
+        <SpreadSection title="Направление на карте" icon={MapIcon} span={2}>
           <PointsMiniMap
             points={dealPoints}
             flows={dealPoints.length === 2 ? [{ id: 'f-deal', fromId: 'p-from', toId: 'p-to', color: '#059669', count: 1, dashed: true, title: `${deal.from} → ${deal.to}` }] : []}
             height={220}
             missing={dealMissing}
           />
+        </SpreadSection>
         )}
 
         {/* Кандидаты */}
         {comps.length === 0 && trips.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-200 px-4 py-6 text-center text-sm text-slate-500">
-            Подходящего состава нет: свободных водителей и техники под вес груза не осталось,
-            а рейсы в работе не успевают к окну погрузки.
-          </div>
+          <SpreadSection title="Кандидаты" icon={Truck} span={3}>
+            <div className="text-center text-sm text-slate-500">
+              Подходящего состава нет: свободных водителей и техники под вес груза не осталось,
+              а рейсы в работе не успевают к окну погрузки.
+            </div>
+          </SpreadSection>
         ) : (
-          <div className="space-y-4">
+          <>
             {comps.length > 0 && (
-              <section aria-label="Свободный состав">
-                <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                  <Truck className="h-3.5 w-3.5" aria-hidden />
-                  Свободный состав · новый рейс
-                </div>
+              <SpreadSection title="Свободный состав · новый рейс" icon={Truck} span={2}>
                 <div className="space-y-1.5">
                   {comps.map((c) => (
                     <CandRow key={`c-${c.driverId}`} c={c} nowTick={nowTick} busyKey={busyKey} onPlan={() => void plan(c)} />
                   ))}
                 </div>
-              </section>
+              </SpreadSection>
             )}
             {trips.length > 0 && (
-              <section aria-label="Рейсы в работе">
-                <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                  <Route className="h-3.5 w-3.5" aria-hidden />
-                  Рейсы в работе · груз плечом (обратка)
-                </div>
+              <SpreadSection title="Рейсы в работе · груз плечом (обратка)" icon={Route} span={2}>
                 <div className="space-y-1.5">
                   {trips.map((c) => (
                     <CandRow key={`t-${c.tripId}`} c={c} nowTick={nowTick} busyKey={busyKey} onPlan={() => void plan(c)} />
                   ))}
                 </div>
-              </section>
+              </SpreadSection>
             )}
-          </div>
+          </>
         )}
-        </div>
+        </SpreadMain>
+        </SpreadBody>
         </div>
       </DialogContent>
     </Dialog>
@@ -201,14 +214,17 @@ function CandRow({ c, nowTick, busyKey, onPlan }: {
   return (
     <div className="rounded-lg border border-slate-200 px-3 py-2 transition-colors hover:border-slate-300">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <div className="min-w-0 flex-1 basis-64">
-          <div className="flex items-baseline gap-2">
-            <span className="truncate text-sm font-semibold text-slate-900">{c.driverName}</span>
-            {c.phone && <CallButton phone={c.phone} name={c.driverName} driverId={c.driverId} withLabel={false} className="h-6 w-6 p-0" />}
-          </div>
-          <div className="truncate text-xs text-slate-500">
-            {c.vehicleLabel}
-            {c.trailerPlate ? ` + ${c.trailerPlate}` : ''}
+        <div className="flex min-w-0 flex-1 basis-64 items-start gap-2.5">
+          <DriverPhoto driverId={c.driverId} fullName={c.driverName} size="sm" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-2">
+              <span className="truncate text-sm font-semibold text-slate-900">{c.driverName}</span>
+              {c.phone && <CallButton phone={c.phone} name={c.driverName} driverId={c.driverId} withLabel={false} className="h-6 w-6 p-0" />}
+            </div>
+            <div className="truncate text-xs text-slate-500">
+              {c.vehicleLabel}
+              {c.trailerPlate ? ` + ${c.trailerPlate}` : ''}
+            </div>
           </div>
         </div>
         <div className="min-w-0 flex-1 basis-56 text-xs text-slate-600">

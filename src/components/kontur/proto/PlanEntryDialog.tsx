@@ -11,12 +11,13 @@
  * строки состава — день и состав подставляются сами.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { CalendarPlus, Loader2 } from 'lucide-react'
+import { CalendarClock, CalendarPlus, Loader2, MapPin, Truck } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/kontur/ui/dialog'
 import { Input } from '@/components/kontur/ui/input'
 import { Label } from '@/components/kontur/ui/label'
 import { Textarea } from '@/components/kontur/ui/textarea'
+import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
 import { authFetch } from '@/lib/kontur/session-token'
 import { useToast } from '@/hooks/use-toast'
 import type { StateResponse } from '@/lib/kontur/client-types'
@@ -193,81 +194,95 @@ export function PlanEntryDialog({ open, initialDate, initialDriverId, state, onO
           </DialogTitle>
         </DialogHeader>
 
-        <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
-        <div className="w-full max-w-lg grid gap-3">
-          <div className="grid gap-1.5">
-            <Label htmlFor="pe-driver">Состав (водитель)</Label>
-            <select id="pe-driver" value={driverId} onChange={(e) => setDriverId(e.target.value)} className={SELECT_CLS}>
-              {driverOptions.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.fullName} — {d.sub}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-[1fr_120px] gap-3">
+        <div className="flex-1 overflow-y-auto p-5">
+        {/* Раскладка «по экрану»: слева блок выбранного водителя с фото,
+            справа — состав/время, что запланировать, карта и примечание */}
+        <SpreadBody
+          aside={
+            <DriverPanel
+              driverId={driverId || null}
+              fullName={selDriver?.fullName ?? 'Водитель не выбран'}
+              emptyTitle="Состав не выбран"
+              emptyNote="Выберите состав в секции «Состав и время» — фото появится здесь"
+            >
+              {selDriver && <div className="text-xs leading-relaxed text-slate-500">{selDriver.sub}</div>}
+            </DriverPanel>
+          }
+        >
+        <SpreadMain>
+          <SpreadSection title="Состав и время" icon={Truck}>
             <div className="grid gap-1.5">
-              <Label htmlFor="pe-date">Дата (любая)</Label>
-              <Input id="pe-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-9" />
+              <Label htmlFor="pe-driver">Состав (водитель)</Label>
+              <select id="pe-driver" value={driverId} onChange={(e) => setDriverId(e.target.value)} className={SELECT_CLS}>
+                {driverOptions.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.fullName} — {d.sub}
+                  </option>
+                ))}
+              </select>
             </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="pe-time">Время</Label>
-              <Input id="pe-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} className="h-9" />
-            </div>
-          </div>
-          <p className="-mt-1.5 text-[11px] text-slate-400">Время не обязательно — запись останется «в течение дня».</p>
-
-          <div className="grid gap-1.5">
-            <Label htmlFor="pe-kind">Что запланировать</Label>
-            <select id="pe-kind" value={kind} onChange={(e) => setKind(e.target.value)} className={SELECT_CLS}>
-              {KIND_OPTIONS.map((k) => (
-                <option key={k.value} value={k.value}>
-                  {k.label} — {k.hint}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {kind === 'return' && (
-            <div className="grid gap-1.5">
-              <Label>Пункт</Label>
-              <div className="flex h-9 items-center rounded-lg border border-slate-200 bg-slate-50 px-2 text-sm text-slate-600">
-                Абинск (АЭМЗ) — база парка
+            <div className="grid grid-cols-[1fr_120px] gap-3">
+              <div className="grid gap-1.5">
+                <Label htmlFor="pe-date">Дата (любая)</Label>
+                <Input id="pe-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-9" />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="pe-time">Время</Label>
+                <Input id="pe-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} className="h-9" />
               </div>
             </div>
-          )}
-          {needPoint && (
+            <p className="text-[11px] text-slate-400">Время не обязательно — запись останется «в течение дня».</p>
+          </SpreadSection>
+
+          <SpreadSection title="Что запланировать" icon={CalendarClock}>
             <div className="grid gap-1.5">
-              <Label htmlFor="pe-point">{kind === 'load' ? 'Пункт погрузки' : 'Пункт выгрузки'}</Label>
-              <Input
-                id="pe-point"
-                value={point}
-                onChange={(e) => setPoint(e.target.value)}
-                placeholder="Например: Новороссийск"
-                className="h-9"
-              />
-              {point.trim() && (
-                <p className={`text-[11px] ${planMap.resolved ? 'text-emerald-600' : 'text-amber-600'}`}>
-                  {planMap.resolved
-                    ? `Город распознан: ${planMap.resolved} — точка появится и в разделе «Карта заказов»`
-                    : 'Город не распознан по справочнику — на карте не показан; запись всё равно сохранится'}
-                </p>
-              )}
+              <Label htmlFor="pe-kind">Запись</Label>
+              <select id="pe-kind" value={kind} onChange={(e) => setKind(e.target.value)} className={SELECT_CLS}>
+                {KIND_OPTIONS.map((k) => (
+                  <option key={k.value} value={k.value}>
+                    {k.label} — {k.hint}
+                  </option>
+                ))}
+              </select>
             </div>
-          )}
+            {kind === 'return' && (
+              <div className="grid gap-1.5">
+                <Label>Пункт</Label>
+                <div className="flex h-9 items-center rounded-lg border border-slate-200 bg-slate-50 px-2 text-sm text-slate-600">
+                  Абинск (АЭМЗ) — база парка
+                </div>
+              </div>
+            )}
+            {needPoint && (
+              <div className="grid gap-1.5">
+                <Label htmlFor="pe-point">{kind === 'load' ? 'Пункт погрузки' : 'Пункт выгрузки'}</Label>
+                <Input
+                  id="pe-point"
+                  value={point}
+                  onChange={(e) => setPoint(e.target.value)}
+                  placeholder="Например: Новороссийск"
+                  className="h-9"
+                />
+                {point.trim() && (
+                  <p className={`text-[11px] ${planMap.resolved ? 'text-emerald-600' : 'text-amber-600'}`}>
+                    {planMap.resolved
+                      ? `Город распознан: ${planMap.resolved} — точка появится и в разделе «Карта заказов»`
+                      : 'Город не распознан по справочнику — на карте не показан; запись всё равно сохранится'}
+                  </p>
+                )}
+              </div>
+            )}
+          </SpreadSection>
 
           {/* Мини-карта: где встанет запись плана (точка + база АЭМЗ) —
               наглядно при вводе, согласовано с «Картой заказов» */}
           {(needPoint || kind === 'return') && (
-            <div className="grid gap-1.5">
-              <Label>Точка на карте</Label>
-              <PointsMiniMap points={planMap.points} flows={planMap.flows} height={180} missing={planMap.missing} />
-            </div>
+            <SpreadSection title="Точка на карте" icon={MapPin} span={2}>
+              <PointsMiniMap points={planMap.points} flows={planMap.flows} height={200} missing={planMap.missing} />
+            </SpreadSection>
           )}
 
-          <div className="grid gap-1.5">
-            <Label htmlFor="pe-note">Примечание</Label>
+          <SpreadSection title="Примечание" span={2}>
             <Textarea
               id="pe-note"
               value={note}
@@ -275,8 +290,9 @@ export function PlanEntryDialog({ open, initialDate, initialDriverId, state, onO
               placeholder="Груз, заказчик, контакты, нюансы — что важно видеть в календаре"
               className="min-h-[64px] text-sm"
             />
-          </div>
-        </div>
+          </SpreadSection>
+        </SpreadMain>
+        </SpreadBody>
         </div>
 
         <div className="mt-1 flex flex-none border-t border-slate-200 bg-slate-50 p-4 justify-end gap-2">

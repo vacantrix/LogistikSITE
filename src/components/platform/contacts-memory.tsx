@@ -980,7 +980,9 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
             </DialogDescription>
           </DialogHeader>
           <div className="flex-1 overflow-y-auto p-5">
-          <div className="mx-auto grid max-w-lg gap-4">
+          {/* Поля — по экрану в две колонки (не в ряд подряд): короткие рядом,
+              широкие (тип, рейтинг, заметка) — на всю ширину */}
+          <div className="mx-auto grid w-full max-w-3xl gap-4 sm:grid-cols-2">
             <div className="grid gap-1.5">
               <Label htmlFor="contact-name">Имя *</Label>
               <Input
@@ -1001,7 +1003,7 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
                 placeholder="Организация"
               />
             </div>
-            <div className="grid gap-1.5">
+            <div className="grid gap-1.5 sm:col-span-2">
               <Label>Тип</Label>
               <div className="flex flex-wrap gap-2" role="group" aria-label="Тип контакта">
                 {(['carrier', 'shipper', 'driver', 'other'] as const).map((k) => (
@@ -1066,7 +1068,7 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
                 ))}
               </div>
             </div>
-            <div className="grid gap-1.5">
+            <div className="grid gap-1.5 sm:col-span-2">
               <Label htmlFor="contact-notes">Заметка</Label>
               <Textarea
                 id="contact-notes"
@@ -1099,8 +1101,10 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
             </DialogDescription>
           </DialogHeader>
           <div className="flex-1 overflow-y-auto p-5">
-          <div className="mx-auto grid max-w-lg gap-4">
-            <div className="grid gap-1.5">
+          {/* Поля — по экрану в две колонки: направление/статус/заметка —
+              на всю ширину, маршрут и груз — рядом */}
+          <div className="mx-auto grid w-full max-w-3xl gap-4 sm:grid-cols-2">
+            <div className="grid gap-1.5 sm:col-span-2">
               <Label>Направление</Label>
               <div className="flex flex-wrap gap-2" role="group" aria-label="Направление сделки">
                 <Chip active={dealForm.direction === 'load'} onClick={() => setDealForm((f) => ({ ...f, direction: 'load' }))}>
@@ -1154,7 +1158,7 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
                 />
               </div>
             </div>
-            <div className="grid gap-1.5">
+            <div className="grid gap-1.5 sm:col-span-2">
               <Label>Статус</Label>
               <div className="flex flex-wrap gap-2" role="group" aria-label="Статус сделки">
                 {(['talks', 'done', 'refuse', 'lost'] as const).map((s) => (
@@ -1164,7 +1168,7 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
                 ))}
               </div>
             </div>
-            <div className="grid gap-1.5">
+            <div className="grid gap-1.5 sm:col-span-2">
               <Label htmlFor="deal-notes">Заметка</Label>
               <Textarea
                 id="deal-notes"
