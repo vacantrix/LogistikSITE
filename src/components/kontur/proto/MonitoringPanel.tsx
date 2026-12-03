@@ -139,6 +139,7 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
 
   const refresh = useCallback(async () => {
     try {
+      // fetch — алиас apiFetch из base-path: префикс /kontur + токен сессии
       const res = await fetch('/api/monitor')
       if (res.ok) setData(await res.json())
     } catch {

@@ -9,8 +9,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { authFetch } from '@/lib/kontur/session-token'
 import { withBasePath } from '@/lib/kontur/base-path'
+import { useCan } from '@/components/platform/perms'
 import {
-  CalendarDays, Check, ClipboardList, Eye, Map as MapIcon, MapPin, Pin, Route,
+  CalendarDays, Check, ClipboardList, Eye, Map as MapIcon, MapPin, PenLine, Pin, Route,
   Smartphone, Sparkles, TriangleAlert, Truck, UserX, Warehouse,
 } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
@@ -32,6 +33,7 @@ import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK } from '@/lib/kontur/o
 import { DotWord, InfoTip, Pill, StatusChip } from './bits'
 import { TripView } from './TripView'
 import { OrdersMapMode } from './OrdersMapMode'
+import { EditOrderDialog } from './EditOrderDialog'
 import { CallButton } from './CallButton'
 import { DriverPhoto } from '@/components/platform/driver-photo'
 import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
@@ -260,6 +262,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
   onNavigateMap?: () => void
 }) {
   const { toast } = useToast()
+  const can = useCan()
 
   // ——— режим раздела: реестр (как «площадка заявок») или карта (как «АЭМЗ поток») —
   // табы-статусы, поиск и дата фильтруют заказы ОБОИХ режимов; подсветка целей
@@ -289,6 +292,9 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
   // ——— открытая карточка заявки и диалог планирования: оверлеи над реестром ———
   const [openCardId, setOpenCardId] = useState<string | null>(null)
   const [planOrder, setPlanOrder] = useState<Order | null>(null)
+  // ——— редактирование заказа: поля и переназначение рейса/состава (право own:orderEdit) ———
+  const canEditOrder = can('own:orderEdit')
+  const [editOrder, setEditOrder] = useState<Order | null>(null)
 
   // корректировка при смене входа (паттерн «adjust state during render», как в
   // page.tsx): чип пришёл — снимаем фильтры и закрываем оверлеи реестра (карточку
@@ -1082,8 +1088,16 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                 </SpreadBody>
                 </div>
 
-                {/* Действия по статусу заказа: из «Нового» — сразу назначение состава */}
+                {/* Действия по статусу заказа: из «Нового» — сразу назначение состава;
+                    правка полей и переназначение рейса/состава — по праву own:orderEdit
+                    (доступна на любой стадии: переназначения нужны и в рейсе) */}
                 <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4 gap-2">
+                  {canEditOrder && (
+                    <Button size="sm" variant="outline" onClick={() => { setEditOrder(o); setOpenCardId(null) }}
+                      title="Правка полей заказа и переназначение рейса/состава: смена водителя, тягача или прицепа">
+                      <PenLine className="h-3.5 w-3.5" />Редактировать
+                    </Button>
+                  )}
                   {d === 'new' && (
                     <Button size="sm" onClick={() => openPlan(o)}>
                       <Truck className="h-3.5 w-3.5" />Назначить состав
@@ -1269,6 +1283,15 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Редактирование заказа: поля + переназначение рейса/состава (право own:orderEdit) */}
+      <EditOrderDialog
+        open={!!editOrder}
+        order={editOrder}
+        state={state}
+        onOpenChange={(v) => { if (!v) setEditOrder(null) }}
+        onDone={onChanged}
+      />
     </div>
   )
 }
