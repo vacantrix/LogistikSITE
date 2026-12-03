@@ -137,7 +137,7 @@ export function PlanEntryDialog({ open, initialDate, initialDriverId, state, onO
           },
           {
             id: 'p-plan', lat: geo.lat, lng: geo.lng, label: geo.label,
-            color: '#d97706', icon: kind === 'load' ? 'П' : 'В',
+            color: kind === 'load' ? '#2563eb' : '#0d9488', icon: kind === 'load' ? 'П' : 'В',
             title: geo.label,
             subtitle: kind === 'load' ? 'запланированная погрузка' : 'запланированная выгрузка',
             rows: [`${point}${note.trim() ? ` — ${note.trim()}` : ''}`],
@@ -145,7 +145,9 @@ export function PlanEntryDialog({ open, initialDate, initialDriverId, state, onO
         ]
     return {
       points,
-      flows: atBase ? [] : [{ id: 'f-plan', fromId: 'p-base', toId: 'p-plan', color: '#d97706', count: 1, dashed: true, title: 'порожний перегон к пункту' }],
+      // порожний перегон — серый ПУНКТИР по доктрине палитры: «ещё не груз»,
+      // янтарь оставляем статусам «требует взгляда»
+      flows: atBase ? [] : [{ id: 'f-plan', fromId: 'p-base', toId: 'p-plan', color: '#64748b', count: 1, dashed: true, title: 'порожний перегон к пункту' }],
       missing: [] as string[],
       resolved: geo.label,
     }

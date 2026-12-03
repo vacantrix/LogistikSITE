@@ -14,9 +14,11 @@ import { InfoTip, Pill, StatusDot } from '@/components/platform/common'
 export { InfoTip, Pill }
 export { StatusDot as DotWord }
 
-// Лестница статусов плеча (B5.1): точка и слово
+// Лестница статусов плеча (B5.1): точка и слово. Цвет — по доктрине
+// (lib/palette.ts): assigned = blue «по плану» (не slate, не amber —
+// назначение уже план, ожидание подтверждения отдельно, ACK = amber)
 const STATUS_META: Record<string, { dot: string; tone?: 'warning' | 'danger' }> = {
-  assigned: { dot: 'bg-slate-400' },
+  assigned: { dot: 'bg-blue-600' },
   en_route_to_loading: { dot: 'bg-sky-500' },
   at_loading: { dot: 'bg-blue-500' },
   loaded: { dot: 'bg-blue-600' },
