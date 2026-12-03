@@ -349,10 +349,12 @@ export default function ZoneMapView({
       // слой «прошлых заказов» затемняется ползунком яркости (CSS-переменная
       // контейнера) — маркеры при этом не перестраиваются
       (m.dim && !m.blink ? ';opacity:var(--zone-pin-dim,1)' : '')
-    // мигающая точка заявки: кружок + расходящееся кольцо того же цвета роли
+    // мигающая точка заявки: мягкая подсветка-сияние (базовая яркость 15%) +
+    // расходящееся кольцо того же цвета роли + пульсирующий кружок
     const html = m.blink
       ? `<div style="position:relative;display:flex;align-items:center;justify-content:center;` +
         `width:${size + 16}px;height:${size + 16}px">` +
+        `<span class="intake-pin-glow" style="background:${m.color}"></span>` +
         `<span class="intake-pin-ring" style="position:absolute;inset:0;border-radius:9999px;` +
         `border:3px solid ${m.color}"></span>` +
         `<span class="intake-pin-blink" style="${circleStyle}">${esc(label)}</span>` +

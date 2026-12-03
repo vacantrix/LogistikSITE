@@ -27,6 +27,8 @@ import {
 import {
   AttentionChip, ErrorBlock, LoadingBlock, Pill, SectionHeader, useLiveTab, type TabProps,
 } from '@/components/platform/common'
+import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from '@/components/kontur/proto/card-spread'
+import { DriverPhoto } from '@/components/platform/driver-photo'
 import { useCan } from '@/components/platform/perms'
 import { PointSelect } from '@/components/platform/point-autocomplete'
 import IntakeFlowWorkspace from '@/components/platform/intake-flow-map'
@@ -609,18 +611,39 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto p-5">
-        <div className="mx-auto max-w-2xl">
+        {/* Раскладка «по экрану»: слева — заявка и блок водителя, справа —
+            кандидаты с фото и «без назначения» */}
+        <SpreadBody
+          aside={
+            <div className="space-y-3">
+              <SpreadSection title={`Заявка №${target.number}`} icon={Inbox}>
+                <div className="text-xs leading-relaxed text-slate-600">
+                  {target.fromPoint} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {target.toPoint}
+                  <div className="mt-1">{target.cargo}{target.tonnage > 0 ? ` · ${target.tonnage} т` : ''}{target.truckType ? ` · ${target.truckType}` : ''}</div>
+                  <div className="mt-1 text-slate-400">погрузка {target.loadDate || '—'}{target.loadWindow ? ` · ${target.loadWindow}` : ''}</div>
+                </div>
+              </SpreadSection>
+              <DriverPanel
+                driverId={null}
+                fullName="Водитель не назначен"
+                emptyTitle="Водитель не назначен"
+                emptyNote="Назначьте кандидата из списка справа — фото появится в карточке заказа и рейса"
+              />
+            </div>
+          }
+        >
+        <SpreadMain>
         {!hasOwnAccess ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            Нет доступа к разделам собственного транспорта — распределить заявку в собственный парк
-            может только сотрудник с правами контура.
-          </div>
+          <SpreadSection title="Доступ" span={3}>
+            <div className="text-sm text-amber-800">
+              Нет доступа к разделам собственного транспорта — распределить заявку в собственный парк
+              может только сотрудник с правами контура.
+            </div>
+          </SpreadSection>
         ) : (
-          <div className="space-y-4">
+          <>
+            <SpreadSection title="Состав к окну погрузки" icon={Truck} span={3}>
             <div className="space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Состав к окну погрузки
-              </div>
               {state === null && !stateDenied && (
                 <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-3 text-sm text-slate-400">
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Загружаем план парка…
@@ -641,10 +664,13 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
               {candidates.map((c) => (
                 <div key={`${c.kind}-${c.driverId}`} className="rounded-lg border border-slate-200 px-3 py-2 transition-colors hover:border-slate-300">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <div className="min-w-0 flex-1 basis-64">
-                      <div className="truncate text-sm font-semibold text-slate-900">{c.driverName}</div>
-                      <div className="truncate text-xs text-slate-500">
-                        {c.vehicleLabel}{c.trailerPlate ? ` + ${c.trailerPlate}` : ''}
+                    <div className="flex min-w-0 flex-1 basis-64 items-start gap-2.5">
+                      <DriverPhoto driverId={c.driverId} fullName={c.driverName} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-semibold text-slate-900">{c.driverName}</div>
+                        <div className="truncate text-xs text-slate-500">
+                          {c.vehicleLabel}{c.trailerPlate ? ` + ${c.trailerPlate}` : ''}
+                        </div>
                       </div>
                     </div>
                     <div className="min-w-0 flex-1 basis-56 text-xs text-slate-600">
@@ -688,20 +714,22 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
                 </div>
               ))}
             </div>
+            </SpreadSection>
 
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-              <div className="text-sm font-medium text-slate-800">Без назначения</div>
-              <div className="mt-0.5 text-xs leading-relaxed text-slate-500">
+            <SpreadSection title="Без назначения" span={3}>
+              <div className="text-sm font-medium text-slate-800">Создать заказ без состава</div>
+              <div className="text-xs leading-relaxed text-slate-500">
                 Заказ появится в «Заказах» со статусом «новый» — состав назначите там,
                 когда решите, кого из парка отправить по заявке.
               </div>
-              <Button size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => onConfirm(target, {})}>
+              <Button size="sm" variant="outline" className="mt-1" disabled={busy} onClick={() => onConfirm(target, {})}>
                 Создать заказ без назначения
               </Button>
-            </div>
-          </div>
+            </SpreadSection>
+          </>
         )}
-        </div>
+        </SpreadMain>
+        </SpreadBody>
         </div>
       </DialogContent>
     </Dialog>

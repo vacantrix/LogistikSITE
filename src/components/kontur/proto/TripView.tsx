@@ -14,7 +14,7 @@ import type { StateResponse, TripDetail } from '@/lib/kontur/client-types'
 import { fmtDateTime } from '@/lib/kontur/client-types'
 import { StatusChip, TimelineItem, DotWord, Pill } from './bits'
 import { CallButton } from './CallButton'
-import { DriverPhoto } from '@/components/platform/driver-photo'
+import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { BASE_CITY } from '@/lib/zone-map-data'
@@ -218,28 +218,36 @@ export function TripView({
           </Button>
         </div>
       )}
-      {/* Шапка карточки: фото водителя из «Справочников» + состав + статусы */}
+      {/* Шапка карточки — раскладка «по экрану»: слева блок водителя с фото
+          паспорта (клик — приблизить), справа состав, статусы и действия */}
       <Card className="border-slate-200 shadow-sm">
-        <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <DriverPhoto driverId={driver?.id} fullName={driver?.fullName ?? '—'} />
-              <div className="space-y-1">
-                <CardTitle className="text-lg">Рейс {trip.id.slice(0, 8)}</CardTitle>
-                <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
-                  <span>
-                    {driver?.fullName} · {vehicle?.brand} ({vehicle?.plate}){trailer ? ` · прицеп ${trailer.plate}` : ''}
-                  </span>
-                  {driver?.phone && (
+        <CardContent className="p-4">
+          <SpreadBody
+            aside={
+              <DriverPanel driverId={driver?.id ?? null} fullName={driver?.fullName ?? 'Водитель не назначен'}>
+                {driver?.phone && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                    <span className="tabular-nums">{driver.phone}</span>
                     <CallButton
                       phone={driver.phone}
                       name={driver.fullName}
                       driverId={driver.id}
                       orderId={legs.find((l) => l.orderId)?.orderId ?? undefined}
+                      withLabel={false}
+                      className="h-6 w-6 p-0"
                     />
-                  )}
+                  </div>
+                )}
+                <div className="font-mono text-xs text-slate-600">
+                  {vehicle?.brand} ({vehicle?.plate}){trailer ? ` · прицеп ${trailer.plate}` : ''}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+              </DriverPanel>
+            }
+          >
+            <SpreadMain>
+              <SpreadSection title="Рейс" icon={Route}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-sm font-bold text-slate-900">Рейс {trip.id.slice(0, 8)}</span>
                   <DotWord
                     dot={trip.status === 'active' ? 'bg-emerald-500' : trip.status === 'completed' ? 'bg-emerald-600' : trip.status === 'cancelled' ? 'bg-red-500' : 'bg-slate-400'}
                     tone={trip.status === 'cancelled' ? 'danger' : undefined}
@@ -250,21 +258,24 @@ export function TripView({
                     {ACK_LABELS[trip.ackStatus]}
                   </DotWord>
                 </div>
-              </div>
-            </div>
-            <div className="flex flex-col gap-2">
-              <Button size="sm" variant="outline" onClick={() => { setTargetLegId(legs[0]?.id || ''); setCorrectionOpen(true) }}>
-                <Wrench className="h-4 w-4 mr-1" />Корректировать статус
-              </Button>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => legs[0] && cancelCorrection(legs[0].id)}>
-                <Undo2 className="h-4 w-4 mr-1" />Отменить последнюю корректировку
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => setCompositionOpen(true)}>
-                <ArrowLeftRight className="h-4 w-4 mr-1" />Заменить состав
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
+              </SpreadSection>
+              <SpreadSection title="Действия" className="md:col-span-2 2xl:col-span-2">
+                {/* Действия — строкой, не колонкой: информация по экрану */}
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={() => { setTargetLegId(legs[0]?.id || ''); setCorrectionOpen(true) }}>
+                    <Wrench className="h-4 w-4 mr-1" />Корректировать статус
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => legs[0] && cancelCorrection(legs[0].id)}>
+                    <Undo2 className="h-4 w-4 mr-1" />Отменить последнюю корректировку
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setCompositionOpen(true)}>
+                    <ArrowLeftRight className="h-4 w-4 mr-1" />Заменить состав
+                  </Button>
+                </div>
+              </SpreadSection>
+            </SpreadMain>
+          </SpreadBody>
+        </CardContent>
       </Card>
 
       {/* Маршрут рейса на карте: точки плечей (погрузка «П», выгрузка «В», база «АЭ»)
@@ -317,44 +328,53 @@ export function TripView({
                 {leg.kmPlan ? ` · план ${leg.kmPlan} км` : ''}
               </div>
             </CardHeader>
-            <CardContent className="space-y-4">
+          <CardContent className="space-y-4">
               <RouteEditor
                 key={`${leg.id}-${leg.routeLink ?? ''}-${leg.routeWaypoints ?? ''}`}
                 tripId={trip.id}
                 leg={leg}
                 onSaved={() => { load(); onChanged() }}
               />
-              <div className="text-xs font-medium text-slate-500 uppercase">Таймлайн событий</div>
-              <div className="max-h-96 overflow-y-auto pr-2">
-                {(eventsByLeg.get(leg.id) || []).slice().reverse().map((ev) => (
-                  <TimelineItem key={ev.id} ev={ev} drivers={state.drivers} />
-                ))}
-              </div>
-              {legFiles.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-slate-500 uppercase">Документы</div>
-                  {legFiles.map((f) => (
-                    <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2 transition-colors hover:bg-slate-50">
-                      <div className="flex flex-wrap items-center gap-2 text-sm">
-                        {f.state === 'confirmed' ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : f.state === 'lost' ? <FileWarning className="h-4 w-4 text-red-600" /> : <Camera className="h-4 w-4 text-amber-600" />}
-                        <span className="font-mono text-xs">{f.kind}:{f.clientId.slice(0, 14)}…</span>
-                        <Pill className={f.state === 'confirmed' ? 'bg-slate-100 text-slate-600' : f.state === 'lost' ? 'bg-slate-100 text-slate-700' : 'bg-slate-100 text-slate-600'}>
-                          {f.state === 'confirmed' ? 'доставлен' : f.state === 'lost' ? 'утрачен' : 'загружен, ждёт подтверждения'}
-                        </Pill>
-                        {f.lateArrival && <Pill className="bg-slate-100 text-slate-600">поздние данные</Pill>}
-                      </div>
-                      <div className="flex gap-2">
-                        {f.state === 'uploaded' && (
-                          <>
-                            <Button size="sm" variant="outline" onClick={() => fileAction('confirm', [f.clientId])}>Подтвердить доставку</Button>
-                            <Button size="sm" variant="destructive" onClick={() => fileAction('lost', undefined, f.clientId)}>Файл утерян</Button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+              {/* Таймлайн и документы — рядом, «по экрану», не в ряд подряд */}
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div>
+                  <div className="mb-2 text-xs font-medium text-slate-500 uppercase">Таймлайн событий</div>
+                  <div className="max-h-80 overflow-y-auto pr-2">
+                    {(eventsByLeg.get(leg.id) || []).slice().reverse().map((ev) => (
+                      <TimelineItem key={ev.id} ev={ev} drivers={state.drivers} />
+                    ))}
+                  </div>
                 </div>
-              )}
+                <div>
+                  <div className="mb-2 text-xs font-medium text-slate-500 uppercase">Документы</div>
+                  {legFiles.length > 0 ? (
+                    <div className="space-y-2">
+                      {legFiles.map((f) => (
+                        <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2 transition-colors hover:bg-slate-50">
+                          <div className="flex flex-wrap items-center gap-2 text-sm">
+                            {f.state === 'confirmed' ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : f.state === 'lost' ? <FileWarning className="h-4 w-4 text-red-600" /> : <Camera className="h-4 w-4 text-amber-600" />}
+                            <span className="font-mono text-xs">{f.kind}:{f.clientId.slice(0, 14)}…</span>
+                            <Pill className={f.state === 'confirmed' ? 'bg-slate-100 text-slate-600' : f.state === 'lost' ? 'bg-slate-100 text-slate-700' : 'bg-slate-100 text-slate-600'}>
+                              {f.state === 'confirmed' ? 'доставлен' : f.state === 'lost' ? 'утрачен' : 'загружен, ждёт подтверждения'}
+                            </Pill>
+                            {f.lateArrival && <Pill className="bg-slate-100 text-slate-600">поздние данные</Pill>}
+                          </div>
+                          <div className="flex gap-2">
+                            {f.state === 'uploaded' && (
+                              <>
+                                <Button size="sm" variant="outline" onClick={() => fileAction('confirm', [f.clientId])}>Подтвердить доставку</Button>
+                                <Button size="sm" variant="destructive" onClick={() => fileAction('lost', undefined, f.clientId)}>Файл утерян</Button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-sm text-slate-400">Документов по плечу пока нет</div>
+                  )}
+                </div>
+              </div>
             </CardContent>
           </Card>
         )

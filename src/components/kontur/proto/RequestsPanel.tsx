@@ -16,7 +16,6 @@ import {
 import { Button } from '@/components/kontur/ui/button'
 import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/kontur/ui/dialog'
-import { Label } from '@/components/kontur/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/kontur/ui/select'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -35,6 +34,7 @@ import { TripView } from './TripView'
 import { OrdersMapMode } from './OrdersMapMode'
 import { CallButton } from './CallButton'
 import { DriverPhoto } from '@/components/platform/driver-photo'
+import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { BASE_CITY } from '@/lib/zone-map-data'
@@ -175,7 +175,9 @@ function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disab
   return (
     <div className="rounded-lg border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          <DriverPhoto driverId={cand.driver.id} fullName={cand.driver.fullName} size="sm" />
+          <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <Pill className="bg-slate-100 text-slate-700">
               <span className={`h-2 w-2 rounded-full ${gm.dot}`} aria-hidden />
@@ -198,6 +200,7 @@ function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disab
               {cand.usual.trailerPlate ? ` · прицеп ${cand.usual.trailerPlate}` : ''}
             </div>
           )}
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {onPin && (
@@ -835,7 +838,36 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                 </DialogHeader>
 
                 <div className="flex-1 overflow-y-auto p-5">
-                <div className="mx-auto max-w-2xl space-y-3">
+                {/* Информация — «по экрану», не в ряд: слева блок водителя с фото
+                    паспорта (клик — приблизить), справа секции раскиданы сеткой */}
+                <SpreadBody
+                  aside={
+                    <DriverPanel
+                      driverId={link?.trip.driver?.id ?? null}
+                      fullName={link?.trip.driver?.fullName ?? 'Состав не назначен'}
+                      emptyTitle="Состав не назначен"
+                      emptyNote="Клик по кандидату подбора или «Назначить состав» — фото водителя появится здесь"
+                    >
+                      {link?.trip.driver && (
+                        <div className="space-y-1.5">
+                          {link.trip.driver.phone && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                              <Smartphone className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+                              <span className="tabular-nums">{link.trip.driver.phone}</span>
+                              <CallButton phone={link.trip.driver.phone} name={link.trip.driver.fullName} driverId={link.trip.driver.id} orderId={o.id} withLabel={false} className="h-6 w-6 p-0" />
+                            </div>
+                          )}
+                          <div className="font-mono text-xs text-slate-600">
+                            {link.trip.vehicle?.brand} ({link.trip.vehicle?.plate})
+                            {link.trip.trailer ? ` · прицеп ${link.trip.trailer.plate}` : ''}
+                          </div>
+                        </div>
+                      )}
+                    </DriverPanel>
+                  }
+                >
+                <SpreadMain>
+                <SpreadSection title="Маршрут" icon={Warehouse}>
                 {/* Маршрут: погрузка → выгрузка, построение маршрута на карте */}
                 <div className="space-y-1.5">
                   <div className="flex items-start gap-2 text-sm">
@@ -871,24 +903,20 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   )}
                 </div>
 
-                {/* Карта маршрута заказа: точки погрузки и выгрузки + дуга —
-                    в карточке там, где логически место карте */}
+                </SpreadSection>
                 {orderMapPoints.length > 0 && (
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                      <MapPin className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                      Маршрут на карте
-                    </div>
+                <SpreadSection title="Маршрут на карте" icon={MapIcon} span={2}>
                     <PointsMiniMap
                       points={orderMapPoints}
                       flows={fromId && toId ? [{ id: 'f-order', fromId, toId, color: '#2563eb', count: 1, title: `${o.loadPoint || 'база АЭМЗ'} → ${o.unloadPoint}` }] : []}
                       height={240}
                       missing={orderMapMissing}
                     />
-                  </div>
+                </SpreadSection>
                 )}
 
                 {/* Поля заказа (загруженный документ) */}
+                <SpreadSection title="Заказ — документ" icon={ClipboardList} span={2}>
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                   <FieldCard label="Заказчик">
                     <div className="truncate" title={o.customer}>{o.customer}</div>
@@ -915,11 +943,11 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                     <div className="mt-0.5 text-[11px] font-normal text-slate-500">создан {fmtCreated(o.createdAt)}</div>
                   </FieldCard>
                 </div>
+                </SpreadSection>
 
                 {/* Строки рейса (если переданы документом) */}
                 {extra?.lines?.length ? (
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <div className="mb-1.5 text-xs font-medium text-slate-500">Строки рейса (машина)</div>
+                <SpreadSection title="Строки рейса (машина)" icon={CalendarDays}>
                     <ul className="space-y-1 text-xs text-slate-700">
                       {extra.lines.map((l, i) => (
                         <li key={i} className="flex flex-wrap items-baseline gap-x-2">
@@ -929,14 +957,14 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                         </li>
                       ))}
                     </ul>
-                  </div>
+                </SpreadSection>
                 ) : null}
 
                 {/* Рейс: карточка связанного рейса (до назначения состава блока нет —
-                    действие подскажет кнопка в подвале и умный подбор) */}
+                    действие подскажет кнопка в подвале и умный подбор);
+                    водитель с фото — в левой панели раскладки */}
                 {link && (
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <div className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">Рейс</div>
+                <SpreadSection title="Рейс" icon={Route} span={3}>
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center gap-2 text-sm">
                         <DotWord dot={link.trip.status === 'active' ? 'bg-emerald-500' : link.trip.status === 'completed' ? 'bg-emerald-600' : link.trip.status === 'cancelled' ? 'bg-red-500' : 'bg-slate-400'} tone={link.trip.status === 'cancelled' ? 'danger' : undefined}>
@@ -945,24 +973,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                         <DotWord dot={link.trip.ackStatus === 'pending' ? 'bg-amber-500' : 'bg-emerald-500'} tone={link.trip.ackStatus === 'pending' ? 'warning' : undefined}>
                           <UserX className="h-3 w-3" aria-hidden />{ACK_LABELS[link.trip.ackStatus]}
                         </DotWord>
-                      </div>
-                      <div className="text-sm">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <DriverPhoto driverId={link.trip.driver?.id} fullName={link.trip.driver?.fullName ?? '—'} size="sm" />
-                          <span className="font-medium text-slate-800">{link.trip.driver?.fullName}</span>
-                          {link.trip.driver?.phone && (
-                            <CallButton
-                              phone={link.trip.driver.phone}
-                              name={link.trip.driver.fullName}
-                              driverId={link.trip.driver.id}
-                              orderId={o.id}
-                            />
-                          )}
-                        </div>
-                        <div className="font-mono text-xs text-slate-600">
-                          {link.trip.vehicle?.brand} ({link.trip.vehicle?.plate})
-                          {link.trip.trailer ? ` · прицеп ${link.trip.trailer.plate}` : ''}
-                        </div>
                       </div>
                       <div className="space-y-1.5">
                         {link.trip.legs.map((leg) => (
@@ -980,17 +990,13 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                         ))}
                       </div>
                     </div>
-                  </div>
+                </SpreadSection>
                 )}
 
                 {/* Умный подбор: кто и какой рейс подойдёт под заказ */}
                 {d === 'new' && (
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <div className="mb-2 flex flex-wrap items-center gap-2">
-                      <Sparkles className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
-                      <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                        Умный подбор — кто и какой рейс подойдёт
-                      </span>
+                <SpreadSection title="Умный подбор — кто и какой рейс подойдёт" icon={Sparkles} span={3}>
+                    <div className="flex flex-wrap items-center gap-2">
                       <InfoTip label="Как считается подбор">
                         Подбор по дате и времени погрузки (успевает ли к окну), географии (порожний пробег от точки
                         освобождения до пункта погрузки), весу груза из строк рейса против ёмкости тягача, срокам ВУ
@@ -1069,10 +1075,11 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                       </div>
                     )}
                     {!match && !matchLoading && <div className="text-xs text-slate-400">Подбор сейчас недоступен — обновите карточку</div>}
-                  </div>
+                </SpreadSection>
                 )}
 
-                </div>
+                </SpreadMain>
+                </SpreadBody>
                 </div>
 
                 {/* Действия по статусу заказа: из «Нового» — сразу назначение состава */}
@@ -1101,15 +1108,33 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
             <DialogTitle>Назначение состава</DialogTitle>
           </DialogHeader>
           <div className="flex-1 overflow-y-auto p-5">
-          <div className="mx-auto max-w-2xl space-y-4">
+          {/* Раскладка «по экрану»: слева — блок выбранного водителя с фото
+              паспорта, справа — заказ и выбор техники */}
+          <SpreadBody
+            aside={
+              <DriverPanel
+                driverId={planDriver || null}
+                fullName={state.drivers.find((d) => d.id === planDriver)?.fullName ?? 'Водитель не выбран'}
+                emptyTitle="Водитель не выбран"
+                emptyNote="Выберите водителя в секции «Водитель» — его фото появится здесь"
+              >
+                {planDriver && planVehicle && (() => {
+                  const v = state.vehicles.find((x) => x.id === planVehicle)
+                  return v ? <div className="font-mono text-xs text-slate-600">{v.brand} ({v.plate})</div> : null
+                })()}
+              </DriverPanel>
+            }
+          >
+          <SpreadMain>
+            <SpreadSection title="Заказ" icon={ClipboardList} span={3}>
             {planOrder && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
                 <span className="font-mono text-xs font-semibold">{planOrder.number}</span> · {planOrder.customer} · {planOrder.product}
                 <div className="mt-1 text-xs text-slate-500">{planOrder.loadPoint} → {planOrder.unloadPoint}</div>
               </div>
             )}
-            <div className="space-y-2">
-              <Label>Тягач</Label>
+            </SpreadSection>
+            <SpreadSection title="Тягач" icon={Truck}>
               <Select value={planVehicle} onValueChange={setPlanVehicle}>
                 <SelectTrigger><SelectValue placeholder="Выберите ТС" /></SelectTrigger>
                 <SelectContent>
@@ -1123,9 +1148,8 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   })}
                 </SelectContent>
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Прицеп</Label>
+            </SpreadSection>
+            <SpreadSection title="Прицеп">
               <Select value={planTrailer} onValueChange={setPlanTrailer}>
                 <SelectTrigger><SelectValue placeholder="Без прицепа" /></SelectTrigger>
                 <SelectContent>
@@ -1139,9 +1163,8 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   })}
                 </SelectContent>
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Водитель</Label>
+            </SpreadSection>
+            <SpreadSection title="Водитель" icon={UserX}>
               <Select value={planDriver} onValueChange={pickPlanDriver}>
                 <SelectTrigger><SelectValue placeholder="Выберите водителя" /></SelectTrigger>
                 <SelectContent>
@@ -1155,8 +1178,9 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                   })}
                 </SelectContent>
               </Select>
-            </div>
+            </SpreadSection>
 
+            <SpreadSection title="Закрепление состава за водителем" span={3}>
             {/* Закрепление состава за водителем: подстановка и управление */}
             {planDriver && (() => {
               const v = planBinding?.vehicle
@@ -1235,7 +1259,9 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                 </div>
               )
             })()}
-          </div>
+            </SpreadSection>
+          </SpreadMain>
+          </SpreadBody>
           </div>
           <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
             <Button variant="outline" onClick={() => setPlanOrder(null)}>Отмена</Button>

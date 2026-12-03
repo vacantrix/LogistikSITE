@@ -4,12 +4,13 @@
  * «Заказы» — режим «Карта» (контур собственного транспорта).
  *
  * Устроено по принципу раздела «АЭМЗ поток»: слева — компактные карточки
- * заказов (клик — раскрывается и мигает на карте), справа — карта с точками
- * и дугами. Смысл режима — «что и куда пойдёт»: погрузка на заводе (база
- * АЭМЗ — зелёный значок) → выгрузка у заказчика (бирюзовый кружок, размер —
- * по числу заказов в город), дуга — поток; сплошная — работа парка
- * (запланирован/в рейсе), пунктир янтарный — новые заказы, которым состав
- * ещё не назначен (куда пойдёт — предполагается).
+ * заказов (клик — раскрывается, погрузка мигает на карте СИНИМ — «откуда
+ * отправляем»), справа — карта с точками и дугами. Смысл режима — «что и куда
+ * пойдёт»: погрузка на заводе (база АЭМЗ — зелёный значок) → выгрузка у
+ * заказчика (бирюзовый кружок, размер — по числу заказов в город), дуга —
+ * поток; сплошная — работа парка (запланирован/в рейсе), пунктир янтарный —
+ * новые заказы, которым состав ещё не назначен (куда пойдёт — предполагается).
+ * Подсветка выбранного заказа мягкая: базовая яркость 15% (см. globals.css).
  *
  * Точки и дуги агрегируются по городам: больше заказов — крупнее кружок и
  * толще дуга (та же шкала pinSize, что в «Карте заказов» и «АЭМЗ потоке»).
@@ -160,19 +161,20 @@ export function OrdersMapMode({
         rows: samples,
       })
     }
-    // мигающие точки выбранного заказа — как заявки в «АЭМЗ потоке»
+    // мигающие точки выбранного заказа — как заявки в «АЭМЗ потоке».
+    // Погрузка («откуда отправляем») — всегда СИНЯЯ, в том числе на заводе:
+    // клик по карточке подсвечивает точку отправки синим, выгрузка — бирюзовая
     if (selected) {
       const l = geoOf.loads.get(selected.id)
       const u = geoOf.unloads.get(selected.id)
       if (l) {
-        const isBase = l.lat === BASE_CITY.lat && l.lng === BASE_CITY.lng
         out.push({
           id: 'sel-load', lat: l.lat, lng: l.lng, label: l.label,
-          color: isBase ? C_BASE : C_LOAD, count: 1, blink: true,
+          color: C_LOAD, count: 1, blink: true,
           title: selected.loadPoint ?? l.label,
           subtitle: 'погрузка выбранного заказа',
           rows: [`заказ ${selected.number}`, selected.customer ?? ''],
-          note: 'мигающая точка — погрузка этого заказа',
+          note: 'синяя мигающая точка — «откуда отправляем»: погрузка этого заказа',
         })
       }
       if (u) {
@@ -300,6 +302,9 @@ export function OrdersMapMode({
             <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />выгрузка — размер по числу заказов</span>
             <span className="inline-flex items-center gap-1"><span className="h-0.5 w-4 rounded" style={{ background: C_WORK }} aria-hidden />работа парка</span>
             <span className="inline-flex items-center gap-1"><span className="h-0.5 w-4 rounded border-b border-dashed" style={{ borderColor: C_NEW }} aria-hidden />новые — куда пойдёт</span>
+            <span className="inline-flex items-center gap-1" title="Клик по карточке слева — точка погрузки мигает синим, выгрузка — бирюзовым; подсветка мягкая, 15% яркости">
+              <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранный заказ — мигает синим
+            </span>
             <span className="ml-auto flex items-center gap-2">
               {unresolvable > 0 && (
                 <span className="text-slate-400" title={cities.miss.join('; ')}>без координат: {unresolvable}</span>
