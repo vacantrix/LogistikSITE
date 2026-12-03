@@ -60,7 +60,7 @@ export function fmtFrees(d: Date, nowTick: number): string {
   return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
 }
 
-export function OccupancyBoard({ state, nowTick, busy, free, off, counts, week, query, filter, onFilterChange, onOpenTrip, onMarkOpen, onPatchDriverStatus, waitingColumn }: {
+export function OccupancyBoard({ state, nowTick, busy, free, off, counts, week, query, filter, onFilterChange, onOpenTrip, onMarkOpen, onPatchDriverStatus, waitingColumn = null, highlightDriverId = null, onSelectVehicle }: {
   state: StateResponse
   nowTick: number
   /** строки занятости считает PlanningPanel (общий движок с графиком) */
@@ -80,8 +80,13 @@ export function OccupancyBoard({ state, nowTick, busy, free, off, counts, week, 
   onMarkOpen: (driver: Driver | null) => void
   /** снять отметку недоступности («В строй») */
   onPatchDriverStatus: (id: string, status: string, statusComment: string, name: string) => void
-  /** общая колонка «Ждёт планирования» (+ обратки) — рендерит PlanningPanel */
-  waitingColumn: ReactNode
+  /** общая колонка «Ждёт планирования» (+ обратки) — рендерит PlanningPanel;
+   *  в консоли живёт в пуле слева — здесь может отсутствовать */
+  waitingColumn?: ReactNode
+  /** водитель выбранной в консоли машины: строка подсвечена кольцом выбора */
+  highlightDriverId?: string | null
+  /** клик по строке занятости — выбор машины в консоли (лента ↔ пул ↔ карта) */
+  onSelectVehicle?: (vehicleId: string) => void
 }) {
   const bindingByDriver = useMemo(() => new Map(state.bindings.map((b) => [b.driverId, b])), [state.bindings])
   const repairVehicles = useMemo(() => state.vehicles.filter((v) => v.isRepair), [state.vehicles])
@@ -162,7 +167,8 @@ export function OccupancyBoard({ state, nowTick, busy, free, off, counts, week, 
               maxH="max-h-96"
             >
               {busyVisible.filter((r) => r.kind === 'on_trip').map((r) => (
-                <OnTripRow key={r.trip.id} row={r} nowTick={nowTick} onOpenTrip={onOpenTrip} />
+                <OnTripRow key={r.trip.id} row={r} nowTick={nowTick} onOpenTrip={onOpenTrip}
+                  hi={highlightDriverId === r.trip.driverId} onSelectVehicle={onSelectVehicle} />
               ))}
             </Group>
           )}
@@ -177,7 +183,8 @@ export function OccupancyBoard({ state, nowTick, busy, free, off, counts, week, 
               maxH="max-h-72"
             >
               {busyVisible.filter((r) => r.kind === 'assigned').map((r) => (
-                <AssignedRow key={r.trip.id} row={r} nowTick={nowTick} onOpenTrip={onOpenTrip} />
+                <AssignedRow key={r.trip.id} row={r} nowTick={nowTick} onOpenTrip={onOpenTrip}
+                  hi={highlightDriverId === r.trip.driverId} onSelectVehicle={onSelectVehicle} />
               ))}
             </Group>
           )}
@@ -199,8 +206,11 @@ export function OccupancyBoard({ state, nowTick, busy, free, off, counts, week, 
               {freeVisible.map((d) => {
                 const b = bindingByDriver.get(d.id)
                 const rr = repairReason(d.id)
+                const hi = highlightDriverId === d.id
                 return (
-                  <div key={d.id} className="flex items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-slate-50">
+                  <div key={d.id} className={`flex items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-slate-50 ${hi ? 'bg-blue-50/80 ring-2 ring-inset ring-blue-400' : ''}`}
+                    onClick={() => { if (b?.vehicleId && onSelectVehicle) onSelectVehicle(b.vehicleId) }}
+                    title={b?.vehicleId ? 'Клик — выбрать машину: карта мигает синим, карточка в инспекторе' : undefined}>
                     <span className="h-2 w-2 shrink-0 rounded-full bg-slate-400" aria-hidden />
                     <span className="w-56 shrink-0 truncate text-sm font-medium text-slate-800" title={d.fullName}>{d.fullName}</span>
                     <span className={`min-w-0 flex-1 truncate text-xs ${rr ? 'text-red-600' : 'text-slate-500'}`} title={rr ?? (b ? `Закреплён: ${b.vehicle?.brand} · ${b.vehicle?.plate}${b.trailer ? ` + ${b.trailer.plate}` : ''}` : 'Состав не закреплён — подберёт умный подбор')}>
@@ -285,7 +295,8 @@ export function OccupancyBoard({ state, nowTick, busy, free, off, counts, week, 
         </CardContent>
       </Card>
 
-      {/* Правая колонка: общая «Ждёт планирования» + недельная готовность + техника */}
+      {/* Правая колонка: общая «Ждёт планирования» + недельная готовность + техника.
+          В консоли «Ждёт планирования» живёт в пуле слева — здесь остаётся готовность/техника */}
       <div className="space-y-4">
         {waitingColumn}
 
@@ -394,10 +405,12 @@ function Group({ icon, dot, title, count, hint, maxH, action, children }: {
 }
 
 /** Строка «На линии»: водитель, состав, текущее плечо, груз, момент освобождения, действия */
-function OnTripRow({ row, nowTick, onOpenTrip }: { row: BusyRow; nowTick: number; onOpenTrip: (tripId: string) => void }) {
+function OnTripRow({ row, nowTick, onOpenTrip, hi = false, onSelectVehicle }: { row: BusyRow; nowTick: number; onOpenTrip: (tripId: string) => void; hi?: boolean; onSelectVehicle?: (vehicleId: string) => void }) {
   const { trip, curLeg } = row
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-100 px-3 py-2 transition-colors hover:border-slate-200">
+    <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-100 px-3 py-2 transition-colors hover:border-slate-200 ${hi ? 'bg-blue-50/80 ring-2 ring-inset ring-blue-400' : ''}`}
+      onClick={() => { if (onSelectVehicle) onSelectVehicle(trip.vehicleId) }}
+      title="Клик — выбрать машину: синее кольцо выбора в пуле, мигание на карте, карточка в инспекторе">
       <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-hidden />
       <div className="min-w-0 flex-1 basis-56">
         <div className="flex items-baseline gap-2">
@@ -437,11 +450,13 @@ function OnTripRow({ row, nowTick, onOpenTrip }: { row: BusyRow; nowTick: number
 }
 
 /** Строка «Назначены»: рейс составлен, выезд по плану */
-function AssignedRow({ row, nowTick, onOpenTrip }: { row: BusyRow; nowTick: number; onOpenTrip: (tripId: string) => void }) {
+function AssignedRow({ row, nowTick, onOpenTrip, hi = false, onSelectVehicle }: { row: BusyRow; nowTick: number; onOpenTrip: (tripId: string) => void; hi?: boolean; onSelectVehicle?: (vehicleId: string) => void }) {
   const { trip, curLeg } = row
   const load = curLeg?.loadDatePlan ? new Date(curLeg.loadDatePlan) : null
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-blue-100 bg-blue-50/40 px-3 py-2">
+    <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-blue-100 bg-blue-50/40 px-3 py-2 ${hi ? 'ring-2 ring-inset ring-blue-400' : ''}`}
+      onClick={() => { if (onSelectVehicle) onSelectVehicle(trip.vehicleId) }}
+      title="Клик — выбрать машину: синее кольцо выбора в пуле, мигание на карте, карточка в инспекторе">
       <span className="h-2 w-2 shrink-0 rounded-full bg-blue-600" aria-hidden />
       <div className="min-w-0 flex-1 basis-56">
         <div className="truncate text-sm font-medium text-slate-900">{trip.driver?.fullName ?? '—'}</div>

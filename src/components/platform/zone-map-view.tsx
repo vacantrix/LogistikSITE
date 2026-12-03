@@ -117,6 +117,9 @@ export interface DriverPin {
   /** БОЛЬШАЯ стрелка курса (карта парка «Планирования»): заметнее обычной,
      вынесена дальше от значка и подсвечена сиянием цвета состояния */
   bigArrow?: boolean
+  /** ВЫБРАННАЯ машина консоли планирования: инвариант доктрины — пульсирующее
+     *  синее кольцо + сияние 15–25% (blue #2563eb = выбор), сверх цвета задания */
+  blink?: boolean
   /** пройденный трек — линия движения позади машины */
   track?: [number, number][]
   title: string
@@ -152,6 +155,9 @@ export interface ZoneMapViewProps {
   zoomPosition?: 'topleft' | 'topright' | 'bottomleft' | 'bottomright'
   /** активный инструмент рисования области: 'circle' | 'polygon' | null */
   drawMode?: 'circle' | 'polygon' | null
+  /** клик по значку машины (консоль планирования: выбор машины связывает
+   *  пул ↔ карту ↔ инспектор ↔ ленту); id — DriverPin.id родителя */
+  onDriverClick?: (id: string) => void
   /** нарисованная область — показывается рамкой на карте (маркеры фильтрует родитель) */
   area?: MapArea | null
   /** область готова (или снята Esc'ом) — родитель сохраняет и фильтрует слой */
@@ -201,7 +207,7 @@ const AREA_STYLE = { color: '#0f172a', weight: 2, dashArray: '6 6', fillColor: '
 
 export default function ZoneMapView({
   markers, flows, drivers, dim = 1, maxBounds, minZoom, fitOnce = false, cluster = false,
-  drawMode = null, area = null, onAreaChange, zoomPosition = 'topleft',
+  drawMode = null, area = null, onAreaChange, onDriverClick, zoomPosition = 'topleft',
 }: ZoneMapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -225,15 +231,17 @@ export default function ZoneMapView({
   // перестройки геометрии, позиция/курс водителей — с перестройкой
   const flowsRef = useRef(flows)
   const driversRef = useRef(drivers)
-  // колбэк области тоже читается по требованию — эффект рисования живёт,
-  // пока активен инструмент
+  // колбэк области и клик по машине тоже читаются по требованию — эффекты
+  // рисования живут, пока активен инструмент/карта
   const onAreaChangeRef = useRef(onAreaChange)
+  const onDriverClickRef = useRef(onDriverClick)
   useEffect(() => {
     markersRef.current = markers
     clusterRef.current = cluster
     flowsRef.current = flows
     driversRef.current = drivers
     onAreaChangeRef.current = onAreaChange
+    onDriverClickRef.current = onDriverClick
   })
 
   // стабильная подпись набора маркеров: без изменений маркеры не перерисовываются.
@@ -251,7 +259,7 @@ export default function ZoneMapView({
     .map((f) => `${f.id}:${f.count}:${f.color}:${f.dashed ? 1 : 0}:${f.from[0].toFixed(4)}:${f.from[1].toFixed(4)}:${f.to[0].toFixed(4)}:${f.to[1].toFixed(4)}`)
     .join('|')
   const driversSignature = (drivers ?? [])
-    .map((d) => `${d.id}:${d.color}:${Math.round(d.headingDeg ?? 0)}:${d.lat.toFixed(4)}:${d.lng.toFixed(4)}:${d.track?.length ?? 0}`)
+    .map((d) => `${d.id}:${d.color}:${d.blink ? 1 : 0}:${Math.round(d.headingDeg ?? 0)}:${d.lat.toFixed(4)}:${d.lng.toFixed(4)}:${d.track?.length ?? 0}`)
     .join('|')
 
   // ——— потоки и водители —————————————————————————————————————————
@@ -303,7 +311,9 @@ export default function ZoneMapView({
 
   /** Машина водителя: значок цвета статуса + стрелка курса на ободе + трек позади.
    *  bigArrow — заметная большая стрелка (карта парка): вынесена за значок
-   *  и «дышит» пульсом цвета состояния */
+   *  и «дышит» пульсом цвета состояния. blink — ВЫБРАННАЯ машина консоли
+   *  планирования: инвариант доктрины — синее кольцо с пульсом и сияние
+   *  15–25% (blue #2563eb = выбор) сверх цвета задания. */
   const drawDriver = useCallback((d: DriverPin, layer: L.LayerGroup) => {
     const size = 30
     const heading = d.headingDeg != null ? Math.round(d.headingDeg) : null
@@ -315,10 +325,15 @@ export default function ZoneMapView({
       heading == null ? '' : d.bigArrow
         ? `<span style="position:absolute;left:50%;top:50%;width:0;height:0;filter:drop-shadow(0 1px 2px rgba(15,23,42,.45));border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:20px solid ${d.color};transform:translate(-50%,-50%) rotate(${heading}deg) translateY(-32px)"></span>`
         : `<span style="position:absolute;left:50%;top:50%;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid ${d.color};transform:translate(-50%,-50%) rotate(${heading}deg) translateY(-19px)"></span>`
+    // синее кольцо выбора — ДО значка (под ним), сияние — ещё глубже
+    const selectHtml = d.blink
+      ? `<span class="intake-pin-glow" style="background:#2563eb"></span>` +
+        `<span class="intake-pin-blink" style="position:absolute;inset:-7px;border-radius:9999px;border:3px solid #2563eb"></span>`
+      : ''
     const html =
       `<div style="position:relative;display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px">` +
-      arrowHtml +
-      `<span style="display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:9999px;background:${d.color};border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45)">${truck}</span>` +
+      arrowHtml + selectHtml +
+      `<span class="${d.blink ? 'intake-pin-blink' : ''}" style="display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:9999px;background:${d.color};border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45)">${truck}</span>` +
       `</div>`
     const icon = L.divIcon({
       className: 'zone-driver-pin',
@@ -327,8 +342,10 @@ export default function ZoneMapView({
       iconAnchor: [size / 2, size / 2],
       popupAnchor: [0, -size / 2 - 2],
     })
-    const marker = L.marker([d.lat, d.lng], { icon, title: d.label, keyboard: false, zIndexOffset: 500 }).addTo(layer)
+    const marker = L.marker([d.lat, d.lng], { icon, title: d.label, keyboard: false, zIndexOffset: d.blink ? 900 : 500 }).addTo(layer)
     marker.bindPopup(popupHtml(d), { maxWidth: 320 })
+    // клик по машине — выбор в консоли планирования (пул ↔ карта ↔ инспектор)
+    marker.on('click', () => onDriverClickRef.current?.(d.id))
   }, [])
 
   // перестроение потоков и водителей — по подписям (геометрия/цвет/позиция)

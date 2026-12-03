@@ -1,35 +1,33 @@
 'use client'
 
 /**
- * Раздел «Планирование» — единый экран работы парка АЭМЗ с двумя видами одной доски:
+ * Раздел «Планирование» — КОНСОЛЬ ПЛАНИРОВАНИЯ: один экран, панели скрываются.
  *
- *   «Сейчас» — вертикальный срез «кто чем занят» (бывший раздел «Занятость»):
- *   статусы водителей выводятся из данных платформы, звонки, отметки
- *   недоступности, «Готовность · 7 дней», «Техника». Вид доступен по праву
- *   section:ownOccupancy (право прежнего раздела сохранено).
+ * Компоновка (этап 1):
+ *   ПУЛ слева — весь парк одним списком (на линии / назначены / свободны /
+ *   недоступны / ремонт) + «Ждут обратную загрузку» + «Ждёт планирования»
+ *   (сделки ATI.SU + заказы без рейса). КАРТА в центре — машины-индикаторы
+ *   с большими стрелками курса (FleetMapPanel). ИНСПЕКТОР справа — карточка
+ *   выбранного со связями машина ↔ заказ ↔ обратка. ЛЕНТА ЗАНЯТОСТИ снизу —
+ *   «Сейчас» (доска) или «График» (Гант), переключается внутри ленты.
  *
- *   «График» — горизонтальный срез «во времени»: доска Ганта 3/7 дней, рейсы
- *   полосами от погрузки до возврата на базу, ручной план логиста (✓/↺/×),
- *   планирование кликом по дорожке, «+» в шапке дня, «Ждут состава».
+ * ПРЕСЕТЫ (запоминаются в браузере): «Только карта» — всё скрыто, как прежний
+ * вид «Карта»; «Диспетчер» — пул + карта + лента «Сейчас»; «Планировщик» — всё
+ * открыто, лента «График». Каждая панель включается/выключается и отдельно —
+ * пресет становится «Своё».
  *
- * Общее у видов: один поиск (водитель/госномер/маршрут), общие фильтры-чипы
- * и одна лента KPI-плиток (7 плиток вместо прежних 16) — клик по плитке
- * фильтрует текущий вид, а «Недоступны»/«Просрочено» сами переключают вид.
- * Одна общая колонка «Ждёт планирования»: заказы + сделки ATI.SU + грузы
- * в плане + обратки. Вид запоминается в браузере (localStorage).
+ * СВЯЗАННОЕ ВЫДЕЛЕНИЕ машина ↔ заказ ↔ обратка: клик по машине (пул, карта,
+ * строка ленты, дорожка графика) — синее кольцо выбора в пуле и на карте
+ * (инвариант доктрины палитры), карточка в инспекторе, подсветка строки в
+ * ленте; у машины — переходы к её заказу и сделке ATI, у груза — «В план».
  *
- * СИСТЕМА ПРОСРОЧКИ (вид «График»): событие, чей срок прошёл, а факт не закрыт,
- * ПУЛЬСИРУЕТ И СВЕТИТСЯ КРАСНЫМ — погрузка/выгрузка рейса без факта, план
- * логиста без отметки «выполнено», груз без состава с истёкшим окном.
- * Закрытое событие становится СЕРЫМ — «прошло и всё в порядке».
- *
- * Расчёт времён — общий движок src/lib/kontur/planner.ts, поэтому «Заказы»,
- * доска «Сейчас» и график сходятся в одну картину и никогда не расходятся.
+ * Права: вид «Сейчас» ленты — section:ownOccupancy, «График» и карта —
+ * section:ownPlanning. Расчёт времён — общий движок src/lib/kontur/planner.ts.
  */
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import {
-  CalendarClock, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, ClipboardList, FileCheck2,
-  Hourglass, Inbox, ListChecks, Map as MapIcon, Plus, RefreshCw, RotateCcw, Search, X,
+  CalendarClock, CalendarDays, CalendarPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileCheck2,
+  Inbox, ListChecks, Map as MapIcon, MapPin, Plus, RefreshCw, RotateCcw, Rows3, Search, Truck, X,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Button } from '@/components/kontur/ui/button'
@@ -48,6 +46,7 @@ import { useToast } from '@/hooks/use-toast'
 import type { AtiDealDto, Driver, StateResponse } from '@/lib/kontur/client-types'
 import { OccupancyBoard, OFF_META, type BusyRow, type PlanChip, type WeekDay } from '@/components/kontur/proto/OccupancyPanel'
 import { FleetMapPanel } from '@/components/kontur/proto/FleetMapPanel'
+import { PlanConsolePool, PlanInspector, selectionMarkers, type PlanSel } from '@/components/kontur/proto/PlanConsole'
 
 const DAY_MS = 86400000
 const HOUR_MS = 3600000
@@ -149,10 +148,23 @@ const MANUAL_KIND_LABEL: Record<string, string> = {
   note: 'Заметка',
 }
 
-/** Вид раздела: «Сейчас» (доска занятости), «График» (Гант) или «Карта» (только карта
- *  парка — машины-индикаторы с большими стрелками). Запоминается в браузере */
-type PlanView = 'now' | 'gantt' | 'map'
-const VIEW_STORAGE_KEY = 'aemz.plan.view'
+/** Вид ленты занятости: доска «Сейчас» или Гант «График» */
+type RibbonView = 'now' | 'gantt'
+
+/** Пресет компоновки консоли; custom — ручное переключение панелей */
+type PresetId = 'map' | 'dispatcher' | 'planner' | 'custom'
+
+/** Состояние панелей консоли — запоминается в браузере */
+type ConsoleLayout = { preset: PresetId; pool: boolean; inspector: boolean; ribbon: boolean; ribbonView: RibbonView }
+const CONSOLE_KEY = 'aemz.plan.console.v1'
+
+/** Пресеты: «Только карта» (всё скрыто — прежний вид «Карта»), «Диспетчер»
+ *  (пул + карта + лента «Сейчас»), «Планировщик» (всё открыто, лента «График») */
+const PRESETS: Record<'map' | 'dispatcher' | 'planner', Omit<ConsoleLayout, 'preset'>> = {
+  map: { pool: false, inspector: false, ribbon: false, ribbonView: 'gantt' },
+  dispatcher: { pool: true, inspector: false, ribbon: true, ribbonView: 'now' },
+  planner: { pool: true, inspector: true, ribbon: true, ribbonView: 'gantt' },
+}
 
 // ——— модель строки графика ———
 
@@ -174,6 +186,8 @@ type Manual = { id: string; ms: number; time: string | null; label: string; titl
 
 type Lane = {
   driverId: string
+  /** машина дорожки — связанное выделение консоли (клик по строке) */
+  vehicleId: string
   name: string
   sub: string
   status: 'on_trip' | 'assigned' | 'free'
@@ -212,12 +226,14 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
   const canOccupy = can('section:ownOccupancy')
   const canGantt = can('section:ownPlanning')
   const [nowTick, setNowTick] = useState(() => Date.now())
-  // общий поиск раздела: фильтрует и доску «Сейчас», и дорожки графика
+  // общий поиск раздела: фильтрует пул, карту, дорожки ленты
   const [query, setQuery] = useState('')
   // общий фильтр-чип раздела
   const [chip, setChip] = useState<PlanChip>('all')
-  // вид доски: «Сейчас» или «График» (запоминается; без права ownOccupancy — только «График»)
-  const [view, setView] = useState<PlanView>('now')
+  // компоновка консоли: пресет + открытые панели + вид ленты (запоминается)
+  const [layout, setLayout] = useState<ConsoleLayout>(() => ({ preset: 'dispatcher', ...PRESETS.dispatcher }))
+  // связанное выделение консоли: машина ↔ заказ ↔ обратка (инвариант выбора — синий)
+  const [sel, setSel] = useState<PlanSel>(null)
 
   // ——— диалог «Отметить недоступность» (общая база со «Справочниками») ———
   const [markOpen, setMarkOpen] = useState(false)
@@ -239,24 +255,25 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
     return () => clearInterval(t)
   }, [])
 
-  // вид запоминается: восстанавливаем выбор браузера (внешняя система — один раз)
+  // компоновка запоминается: восстанавливаем выбор браузера (один раз при входе)
   useEffect(() => {
-    if (!canOccupy && canGantt) {
-      setView('gantt')
-      return
-    }
-    let saved: string | null = null
-    try { saved = localStorage.getItem(VIEW_STORAGE_KEY) } catch { /* приватный режим */ }
-    if (saved === 'now' || saved === 'gantt' || saved === 'map') setView(saved)
+    let saved: Partial<ConsoleLayout> | null = null
+    try { saved = JSON.parse(localStorage.getItem(CONSOLE_KEY) ?? 'null') } catch { /* приватный режим */ }
+    const base: ConsoleLayout = saved && typeof saved.pool === 'boolean'
+      ? { preset: saved.preset ?? 'custom', pool: !!saved.pool, inspector: !!saved.inspector, ribbon: !!saved.ribbon, ribbonView: saved.ribbonView === 'gantt' ? 'gantt' : 'now' }
+      : { preset: 'dispatcher', ...PRESETS.dispatcher }
+    // права: «Сейчас» — ownOccupancy, «График» — ownPlanning
+    if (!canOccupy && base.ribbonView === 'now') base.ribbonView = 'gantt'
+    if (!canGantt && base.ribbonView === 'gantt') base.ribbonView = 'now'
+    setLayout(base)
   }, [])
 
-  // права загрузились/изменились: вид должен оставаться разрешённым —
+  // права загрузились/изменились: вид ленты должен оставаться разрешённым —
   // корректировка при смене входа (до коммита, без каскада эффектов)
   const [permSnap, setPermSnap] = useState({ canOccupy, canGantt })
   if (permSnap.canOccupy !== canOccupy || permSnap.canGantt !== canGantt) {
     setPermSnap({ canOccupy, canGantt })
-    if (!canOccupy && canGantt) setView('gantt')
-    else if (!canGantt && canOccupy) setView('now')
+    setLayout((l) => ({ ...l, ribbonView: !canOccupy && canGantt ? 'gantt' : !canGantt && canOccupy ? 'now' : l.ribbonView }))
   }
 
   // единый план с «Заказами», ATI.SU и доской занятости: один движок (src/lib/kontur/planner.ts)
@@ -365,17 +382,45 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
   const repairCount = state.vehicles.filter((v) => v.isRepair).length + state.trailers.filter((t) => t.isRepair).length
   const backhaulRows = plan.rows.filter((r) => r.awaitingBackhaul)
 
-  const showNow = canOccupy && view === 'now'
-  const showMap = canGantt && view === 'map'
+  // карта — ЦЕНТР консоли (право ownPlanning); без права консоль живёт на ленте и пуле
+  const showMap = canGantt
+  // плитки-счётчики прячутся в соло-виде карты (пресет «Только карта»), иначе — всегда
+  const showTiles = layout.pool || layout.inspector || layout.ribbon
 
-  function switchView(next: PlanView) {
-    if (next === 'now' && !canOccupy) return
-    if ((next === 'gantt' || next === 'map') && !canGantt) return
-    setView(next)
-    // фильтры вида: «Недоступны» есть только на доске, «Просрочка» — только в графике
-    if (next !== 'now' && chip === 'off') setChip('all')
-    if (next !== 'gantt' && chip === 'overdue') setChip('all')
-    try { localStorage.setItem(VIEW_STORAGE_KEY, next) } catch { /* приватный режим */ }
+  // ——— компоновка консоли: пресет / отдельная панель / лента ———
+
+  function setLayoutAndPersist(next: ConsoleLayout) {
+    setLayout(next)
+    try { localStorage.setItem(CONSOLE_KEY, JSON.stringify(next)) } catch { /* приватный режим */ }
+  }
+
+  /** применить пресет: «Только карта» / «Диспетчер» / «Планировщик» */
+  function applyPreset(id: 'map' | 'dispatcher' | 'planner') {
+    const next: ConsoleLayout = { preset: id, ...PRESETS[id] }
+    if (!canOccupy && next.ribbonView === 'now') next.ribbonView = 'gantt'
+    if (!canGantt && next.ribbonView === 'gantt') next.ribbonView = 'now'
+    setLayoutAndPersist(next)
+  }
+
+  /** включить/выключить одну панель (любое ручное переключение = пресет «Своё») */
+  function togglePanel(key: 'pool' | 'inspector' | 'ribbon') {
+    setLayoutAndPersist({ ...layout, [key]: !layout[key], preset: 'custom' })
+  }
+
+  /** открыть ленту на нужном виде (плитки «Недоступны»/«Просрочено»/«Ремонт» ведут сюда) */
+  function ensureRibbon(v: RibbonView) {
+    const view: RibbonView = !canOccupy && v === 'now' ? 'gantt' : !canGantt && v === 'gantt' ? 'now' : v
+    setLayoutAndPersist({ ...layout, ribbon: true, ribbonView: view, preset: 'custom' })
+    // фильтр должен быть валиден для открываемого вида ленты
+    if (view !== 'now' && chip === 'off') setChip('all')
+    if (view !== 'gantt' && chip === 'overdue') setChip('all')
+  }
+
+  /** СВЯЗАННОЕ ВЫДЕЛЕНИЕ: выбрать машину/заказ/груз — карточка в инспекторе,
+   *  синее кольцо в пуле, мигание на карте, подсветка строки в ленте */
+  function handleSelect(next: PlanSel) {
+    setSel(next)
+    if (next && !layout.inspector) setLayoutAndPersist({ ...layout, inspector: true, preset: 'custom' })
   }
 
   // ——— отметка недоступности / возврат в строй (общая база со «Справочниками») ———
@@ -439,7 +484,8 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
     }
   }
 
-  // ——— общая колонка «Ждёт планирования»: сделки ATI.SU + заказы + грузы в плане + обратки ———
+  // ——— общая колонка «Ждёт планирования» (в консоли живёт в ПУЛЕ слева):
+  //  сделки ATI.SU + заказы + грузы в плане; клик по строке — ВЫБОР сущности ———
   const waitingColumn = (
     <div className="space-y-4">
       <Card className="rounded-xl border-slate-200 shadow-sm">
@@ -476,9 +522,12 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
                 return (
                   <div key={w.deal.id} className="rounded-lg border border-slate-100 px-2.5 py-2">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="text-xs font-semibold text-slate-900">
+                      <button type="button"
+                        className="cursor-pointer text-xs font-semibold text-slate-900 underline decoration-dotted decoration-slate-300 underline-offset-2 transition-colors hover:text-blue-700"
+                        onClick={() => handleSelect({ kind: 'deal', id: w.deal.id })}
+                        title={`${w.deal.from} → ${w.deal.to} — выбрать: карточка в инспекторе, точки маршрута мигают на карте`}>
                         {w.deal.from} → {w.deal.to}
-                      </span>
+                      </button>
                       <Pill className={full ? 'bg-violet-100 text-violet-700' : 'bg-amber-100 text-amber-700'} title={full ? 'Документы обменяны — заявка в силе' : 'Предварительное согласование — дождитесь обмена документами'}>
                         {full ? 'ATI.SU · в силе' : 'ATI.SU · док-ты не обменяны'}
                       </Pill>
@@ -509,9 +558,12 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
               {plan.waitingOrders.map((w) => (
                 <div key={w.order.id} className="rounded-lg border border-slate-100 px-2.5 py-2">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="text-xs font-semibold text-slate-900">
+                    <button type="button"
+                      className="cursor-pointer text-xs font-semibold text-slate-900 underline decoration-dotted decoration-slate-300 underline-offset-2 transition-colors hover:text-blue-700"
+                      onClick={() => handleSelect({ kind: 'order', id: w.order.id })}
+                      title={`${w.order.loadPoint.split(',')[0]} → ${w.order.unloadPoint.split(',')[0]} — выбрать: карточка в инспекторе, точки маршрута мигают на карте`}>
                       {w.order.loadPoint.split(',')[0]} → {w.order.unloadPoint.split(',')[0]}
-                    </span>
+                    </button>
                     <Pill className="bg-slate-100 text-slate-600">заказ {w.order.number}</Pill>
                     <span className="ml-auto shrink-0 text-[10px] text-slate-400">{fmtWhen(w.loadAt, nowTick)}</span>
                   </div>
@@ -540,9 +592,12 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
               )}
               {plan.plannedDeals.map((w) => (
                 <div key={w.deal.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-violet-100 bg-violet-50/40 px-2.5 py-1.5">
-                  <span className="text-xs font-semibold text-slate-900">
+                  <button type="button"
+                    className="cursor-pointer text-xs font-semibold text-slate-900 underline decoration-dotted decoration-slate-300 underline-offset-2 transition-colors hover:text-blue-700"
+                    onClick={() => handleSelect({ kind: 'deal', id: w.deal.id })}
+                    title={`${w.deal.from} → ${w.deal.to} — выбрать: карточка в инспекторе, точки маршрута мигают на карте`}>
                     {w.deal.from} → {w.deal.to}
-                  </span>
+                  </button>
                   <span className="min-w-0 flex-1 truncate text-[11px] text-slate-500">{w.driverName ? shortName(w.driverName) : '—'}</span>
                   {w.tripId && (
                     <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => onOpenTrip(w.tripId!)} title="Карточка рейса в «Заказах»">
@@ -565,82 +620,82 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
           )}
         </CardContent>
       </Card>
-
-      {/* Напоминание про возвраты, ждущие обратки (общее для обоих видов) */}
-      {backhaulRows.length > 0 && (
-        <Card className="rounded-xl border-slate-200 shadow-sm">
-          <CardContent className="space-y-1.5 p-4">
-            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-              <Hourglass className="h-4 w-4 text-amber-500" aria-hidden />
-              Ждут обратную загрузку
-              <Pill className="bg-amber-100 text-amber-700">{backhaulRows.length}</Pill>
-              <InfoTip label="Что здесь">
-                Составы, которые после выгрузки остаются в пункте разгрузки без обратного
-                груза: ищите обратку на бирже ATI.SU или догрузку из «Заявок» — до возврата
-                на базу порожняком.
-              </InfoTip>
-            </div>
-            {backhaulRows.map((r) => (
-              <div key={r.driverId} className="flex items-center gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-slate-50">
-                <span className="w-32 shrink-0 truncate text-xs font-medium text-slate-800" title={r.driverName}>
-                  {shortName(r.driverName)}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-[11px] text-slate-400">
-                  {r.vehicleLabel.split(' · ')[1] ?? r.vehicleLabel} · после выгрузки в {r.events.filter((e) => e.kind === 'unload').slice(-1)[0]?.toPoint ?? '—'}
-                </span>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
     </div>
   )
 
   const viewSegCls = (active: boolean) =>
     `h-8 px-3 text-xs font-medium transition-colors ${active ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`
 
+  const panelToggleCls = (on: boolean) =>
+    `inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+      on ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-400 hover:border-slate-300 hover:text-slate-600'
+    }`
+
+  // ——— производные связанного выделения: карта ↔ лента ———
+  const selVehicleId = sel?.kind === 'vehicle' ? sel.id : null
+  const selDriverId = sel?.kind === 'driver'
+    ? sel.id
+    : sel?.kind === 'vehicle'
+      ? (plan.rows.find((r) => r.vehicleId === sel.id)?.driverId ?? state.bindings.find((b) => b.vehicleId === sel.id)?.driverId ?? null)
+      : null
+  const selMarkers = useMemo(() => selectionMarkers(sel, state), [sel, state])
+
   return (
     <div className="space-y-4">
-      {/* Общая шапка раздела: заголовок, обновление, вид, поиск */}
+      {/* Шапка консоли: заголовок · пресеты компоновки · тогглы панелей · поиск */}
       <Card className="rounded-xl border-slate-200 shadow-sm">
         <CardContent className="flex flex-wrap items-center justify-between gap-3 p-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <CalendarDays className="h-4 w-4 text-slate-400" aria-hidden />
             <span className="text-sm font-bold text-slate-900">Планирование · парк АЭМЗ</span>
-            <Pill className="bg-slate-100 text-slate-600" title="Момент пересчёта доски и графика">
+            <Pill className="bg-slate-100 text-slate-600" title="Момент пересчёта консоли">
               обновлено {new Date(nowTick).toLocaleTimeString('ru-RU')}
             </Pill>
-            <InfoTip label="Один экран: «Сейчас» и «График»">
-              Раздел объединяет доску занятости (бывшая «Занятость») и график парка.
-              Вид «Сейчас» — кто чем занят: статусы выводятся из уже заведённых данных
-              («на линии», «назначен», «свободен», «недоступен»), звонки и отметки
-              недоступности. Вид «График» — Гант 3/7 дней: рейсы полосами от погрузки
-              до возврата, ручной план логиста, красный пульс — просрочка.
-              Поиск, фильтры и плитки общие: клик по плитке фильтрует текущий вид,
-              а «Недоступны» и «Просрочено» сами переключают вид. Увидели свободного
-              водителя — переключились на график и запланировали работу в два клика.
+            <InfoTip label="Консоль планирования">
+              Один экран, панели скрываются под задачу: ПУЛ слева (весь парк +
+              «Ждёт планирования»), КАРТА в центре, ИНСПЕКТОР справа и ЛЕНТА
+              занятости снизу («Сейчас» или «График»). Пресеты: «Только карта» —
+              всё скрыто; «Диспетчер» — пул + карта + доска «Сейчас»;
+              «Планировщик» — всё открыто, лента «График». Каждая панель
+              включается и по одной — пресет становится «Своё».
+              Клик по машине (пул, карта, лента) связывает экраны: синее кольцо
+              выбора, мигание на карте, карточка в инспекторе со связями
+              машина ↔ заказ ↔ обратка.
             </InfoTip>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {(canOccupy || canGantt) && (
-              <div className="flex overflow-hidden rounded-lg border border-slate-200" role="group" aria-label="Вид планирования">
-                {canOccupy && (
-                  <button type="button" className={viewSegCls(showNow)} onClick={() => switchView('now')} title="Доска занятости: кто чем занят сейчас">
-                    Сейчас
-                  </button>
-                )}
-                {canGantt && (
-                  <button type="button" className={viewSegCls(view === 'gantt')} onClick={() => switchView('gantt')} title="График парка: Гант 3/7 дней">
-                    График
-                  </button>
-                )}
-                {canGantt && (
-                  <button type="button" className={viewSegCls(showMap)} onClick={() => switchView('map')} title="Только карта: машины парка цветом-индикатором, большие стрелки — курс к точке погрузки/выгрузки/новой загрузки; папки видов ТС подсвечивают свой парк">
-                    Карта
-                  </button>
-                )}
-              </div>
-            )}
+            {/* пресеты компоновки — быстрый способ собрать экран под задачу */}
+            <div className="flex overflow-hidden rounded-lg border border-slate-200" role="group" aria-label="Пресет компоновки">
+              {canGantt && (
+                <button type="button" className={viewSegCls(layout.preset === 'map')} onClick={() => applyPreset('map')}
+                  title="Только карта: все панели скрыты — прежний вид «Карта» (машины-индикаторы, большие стрелки курса)">
+                  Только карта
+                </button>
+              )}
+              <button type="button" className={viewSegCls(layout.preset === 'dispatcher')} onClick={() => applyPreset('dispatcher')}
+                title="Диспетчер: пул + карта + лента «Сейчас» — кто чем занят и где машины">
+                Диспетчер
+              </button>
+              <button type="button" className={viewSegCls(layout.preset === 'planner')} onClick={() => applyPreset('planner')}
+                title="Планировщик: всё открыто — пул + карта + инспектор + лента «График»">
+                Планировщик
+              </button>
+            </div>
+            {/* панели по одной: пул / инспектор / лента (карта — центр консоли, всегда) */}
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Панели консоли">
+              <button type="button" className={panelToggleCls(layout.pool)} onClick={() => togglePanel('pool')} aria-pressed={layout.pool}
+                title="ПУЛ слева: весь парк по группам + «Ждут обратную загрузку» + «Ждёт планирования»">
+                <Truck className="h-3.5 w-3.5" aria-hidden />Пул
+              </button>
+              <button type="button" className={panelToggleCls(layout.inspector)} onClick={() => togglePanel('inspector')} aria-pressed={layout.inspector}
+                title="Инспектор справа: карточка выбранного (машина/заказ/груз ATI) со связями">
+                <MapPin className="h-3.5 w-3.5" aria-hidden />Инспектор
+              </button>
+              <button type="button" className={panelToggleCls(layout.ribbon)} onClick={() => togglePanel('ribbon')} aria-pressed={layout.ribbon}
+                title="Лента занятости снизу: «Сейчас» (доска) или «График» (Гант)">
+                <Rows3 className="h-3.5 w-3.5" aria-hidden />Лента
+              </button>
+            </div>
             <label className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
@@ -670,9 +725,9 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
         </CardContent>
       </Card>
 
-      {/* Общие плитки-счётчики: одна лента на активные виды (на карте «Планирования» —
-          только карта, без плиток: машину видит её цвет-индикатор) */}
-      {view !== 'map' && (
+      {/* Общие плитки-счётчики: показываются, пока открыта хоть одна панель
+          (в соло-виде «Только карта» их нет — машину видит её цвет-индикатор) */}
+      {showTiles && (
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-7" role="group" aria-label="Сводка планирования">
         <KpiTile value={counts.on_trip} label="В работе" dot="bg-emerald-500" hint="Составы на линии: активные рейсы из «Заявок»"
           active={chip === 'on_trip'} onClick={() => setChip(chip === 'on_trip' ? 'all' : 'on_trip')} />
@@ -680,54 +735,141 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
           active={chip === 'assigned'} onClick={() => setChip(chip === 'assigned' ? 'all' : 'assigned')} />
         <KpiTile value={counts.free} label="Свободны" dot="bg-slate-400" hint="В строю и без рейса — резерв для планирования (в графике — «на базе»)"
           active={chip === 'free'} onClick={() => setChip(chip === 'free' ? 'all' : 'free')} />
-        <KpiTile value={counts.off} label="Недоступны" dot="bg-amber-500" hint="Отметки больничный/отпуск/отгул из справочника и водители на сломанной технике"
-          active={showNow && chip === 'off'}
-          onClick={canOccupy ? () => { if (!showNow) switchView('now'); setChip('off') } : undefined} />
+        <KpiTile value={counts.off} label="Недоступны" dot="bg-amber-500" hint="Отметки больничный/отпуск/отгул из справочника и водители на сломанной технике. Клик открывает ленту «Сейчас» с этим фильтром"
+          active={chip === 'off'}
+          onClick={canOccupy ? () => { ensureRibbon('now'); setChip('off') } : undefined} />
         <KpiTile value={overdueTotal} label="Просрочено" dot="bg-red-500" hint="События, чей срок прошёл, а факт не закрыт: погрузки/выгрузки рейсов, планы логиста, грузы без состава. В графике пульсируют красным"
-          active={!showNow && chip === 'overdue'}
-          onClick={() => { if (showNow) switchView('gantt'); setChip('overdue') }} />
-        <KpiTile value={waitingCount} label="Ждут планирования" dot="bg-violet-500" hint="Согласованные грузы ATI.SU без состава и новые заказы без рейса — колонка «Ждёт планирования»" />
-        <KpiTile value={repairCount} label="Ремонт" dot="bg-red-500" hint="Тягачи и прицепы с флагом ремонта в «Справочниках» — в назначение не попадают, пока флаг не снят"
-          onClick={canOccupy ? () => { if (!showNow) switchView('now') } : undefined} />
+          active={chip === 'overdue'}
+          onClick={() => { ensureRibbon('gantt'); setChip('overdue') }} />
+        <KpiTile value={waitingCount} label="Ждут планирования" dot="bg-violet-500" hint="Согласованные грузы ATI.SU без состава и новые заказы без рейса — колонка в пуле. Клик открывает пул"
+          onClick={() => { if (!layout.pool) togglePanel('pool') }} />
+        <KpiTile value={repairCount} label="Ремонт" dot="bg-red-500" hint="Тягачи и прицепы с флагом ремонта в «Справочниках» — в назначение не попадают, пока флаг не снят. Клик открывает ленту «Сейчас»"
+          onClick={canOccupy ? () => { ensureRibbon('now') } : undefined} />
       </div>
       )}
 
-      {/* Доска выбранного вида: «Сейчас» — занятость, «График» — Гант, «Карта» — только карта */}
-      {showMap ? (
-        <FleetMapPanel state={state} query={query} />
-      ) : showNow ? (
-        <OccupancyBoard
-          state={state}
-          nowTick={nowTick}
-          busy={busy}
-          free={free}
-          off={off}
-          counts={counts}
-          week={week}
-          query={query}
-          filter={chip}
-          onFilterChange={setChip}
-          onOpenTrip={onOpenTrip}
-          onMarkOpen={openMark}
-          onPatchDriverStatus={(id, status, comment, name) => void patchDriverStatus(id, status, comment, name)}
-          waitingColumn={waitingColumn}
-        />
-      ) : (
-        <GanttBoard
-          state={state}
-          plan={plan}
-          nowTick={nowTick}
-          query={query}
-          filter={chip}
-          onFilterChange={setChip}
-          onChanged={onChanged}
-          onOpenTrip={onOpenTrip}
-          onOpenAtiDeals={onOpenAtiDeals}
-          onFindOrder={onFindOrder}
-          onPlanDeal={(d) => setPlanDeal(d)}
-          onOpenEntry={openEntry}
-          waitingColumn={waitingColumn}
-        />
+      {/* РАБОЧАЯ ОБЛАСТЬ консоли: ПУЛ слева · КАРТА в центре · ИНСПЕКТОР справа */}
+      <div className="flex flex-col gap-4 xl:flex-row">
+        {layout.pool && (
+          <div className={`w-full shrink-0 xl:w-[336px] xl:max-h-[calc(70vh+10rem)] xl:overflow-y-auto ${THIN_SCROLL}`}>
+            <PlanConsolePool
+              state={state}
+              busy={busy}
+              free={free}
+              off={off}
+              plan={plan}
+              backhaulRows={backhaulRows}
+              waitingColumn={waitingColumn}
+              nowTick={nowTick}
+              sel={sel}
+              onSelect={handleSelect}
+              onOpenAtiDeals={onOpenAtiDeals}
+            />
+          </div>
+        )}
+
+        <div className="min-w-0 flex-1">
+          {showMap ? (
+            <FleetMapPanel
+              state={state}
+              query={query}
+              highlightVehicleId={selVehicleId}
+              onSelectVehicle={(id) => handleSelect({ kind: 'vehicle', id })}
+              extraMarkers={selMarkers}
+              heightClass={layout.pool || layout.inspector ? 'h-[70vh] min-h-[460px]' : 'h-[78vh] min-h-[560px]'}
+            />
+          ) : (
+            <div className="rounded-lg border border-dashed border-slate-200 px-4 py-6 text-center text-xs text-slate-400">
+              Карта парка — по праву «Планирование»; консоль работает на ленте и пуле
+            </div>
+          )}
+        </div>
+
+        {layout.inspector && (
+          <div className="w-full shrink-0 xl:w-[352px]">
+            <PlanInspector
+              state={state}
+              plan={plan}
+              busy={busy}
+              nowTick={nowTick}
+              sel={sel}
+              onSelect={handleSelect}
+              onOpenTrip={onOpenTrip}
+              onOpenAtiDeals={onOpenAtiDeals}
+              onFindOrder={onFindOrder}
+              onPlanDeal={(d) => setPlanDeal(d)}
+              onUnplan={(id, label) => void unplan(id, label)}
+              unplanBusy={unplanBusy}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* ЛЕНТА ЗАНЯТОСТИ: «Сейчас» (доска) или «График» (Гант) */}
+      {layout.ribbon && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Rows3 className="h-4 w-4 text-slate-400" aria-hidden />
+            <span className="text-sm font-bold text-slate-900">Лента занятости</span>
+            <div className="flex overflow-hidden rounded-lg border border-slate-200" role="group" aria-label="Вид ленты занятости">
+              {canOccupy && (
+                <button type="button" className={viewSegCls(layout.ribbonView === 'now')} onClick={() => ensureRibbon('now')}
+                  title="Кто чем занят сейчас: доска занятости (бывшая «Занятость»)">
+                  Сейчас
+                </button>
+              )}
+              {canGantt && (
+                <button type="button" className={viewSegCls(layout.ribbonView === 'gantt')} onClick={() => ensureRibbon('gantt')}
+                  title="График парка: Гант 3/7 дней, планирование кликом по дорожке">
+                  График
+                </button>
+              )}
+            </div>
+            <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-400 hover:text-slate-700" onClick={() => togglePanel('ribbon')}
+              title="Скрыть ленту — останутся пул, карта и инспектор">
+              <ChevronDown className="h-4 w-4" aria-hidden />Скрыть
+            </Button>
+          </div>
+
+          {layout.ribbonView === 'now' && canOccupy ? (
+            <OccupancyBoard
+              state={state}
+              nowTick={nowTick}
+              busy={busy}
+              free={free}
+              off={off}
+              counts={counts}
+              week={week}
+              query={query}
+              filter={chip}
+              onFilterChange={setChip}
+              onOpenTrip={onOpenTrip}
+              onMarkOpen={openMark}
+              onPatchDriverStatus={(id, status, comment, name) => void patchDriverStatus(id, status, comment, name)}
+              waitingColumn={null}
+              highlightDriverId={selDriverId}
+              onSelectVehicle={(id) => handleSelect({ kind: 'vehicle', id })}
+            />
+          ) : canGantt ? (
+            <GanttBoard
+              state={state}
+              plan={plan}
+              nowTick={nowTick}
+              query={query}
+              filter={chip}
+              onFilterChange={setChip}
+              onChanged={onChanged}
+              onOpenTrip={onOpenTrip}
+              onOpenAtiDeals={onOpenAtiDeals}
+              onFindOrder={onFindOrder}
+              onPlanDeal={(d) => setPlanDeal(d)}
+              onOpenEntry={openEntry}
+              waitingColumn={null}
+              highlightDriverId={selDriverId}
+              onSelectVehicle={(id) => handleSelect({ kind: 'vehicle', id })}
+            />
+          ) : null}
+        </div>
       )}
 
       {/* Диалог «Запланировать работу» — ручной план на любую дату (график) */}
@@ -822,7 +964,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
  * Планирование на любую дату: клик по свободному месту строки (день подставляется
  * сам, состав уже выбран), «+» в шапке дня или кнопка «Запланировать».
  */
-function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onChanged, onOpenTrip, onOpenAtiDeals, onFindOrder, onPlanDeal, onOpenEntry, waitingColumn }: {
+function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onChanged, onOpenTrip, onOpenAtiDeals, onFindOrder, onPlanDeal, onOpenEntry, waitingColumn = null, highlightDriverId = null, onSelectVehicle }: {
   state: StateResponse
   plan: PlanResult
   nowTick: number
@@ -837,7 +979,12 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
   onPlanDeal: (deal: AtiDealDto) => void
   /** открыть диалог «Запланировать работу» на дату (и составу) */
   onOpenEntry: (iso: string, driverId?: string) => void
-  waitingColumn: ReactNode
+  /** в консоли колонка живёт в пуле слева — здесь может отсутствовать */
+  waitingColumn?: ReactNode
+  /** водитель выбранной в консоли машины: строка дорожки подсвечена */
+  highlightDriverId?: string | null
+  /** клик по строке дорожки — выбор машины в консоли (лента ↔ пул ↔ карта) */
+  onSelectVehicle?: (vehicleId: string) => void
 }) {
   const { toast } = useToast()
   const [span, setSpan] = useState<3 | 7>(3)
@@ -987,6 +1134,7 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
       }
       return {
         driverId: r.driverId,
+        vehicleId: r.vehicleId,
         name: r.driverName,
         sub: r.vehicleLabel,
         status: r.status,
@@ -1282,7 +1430,12 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
                   </div>
                 )}
                 {shownLanes.map((l) => (
-                  <div key={l.driverId} className="flex h-[52px] flex-col justify-center gap-0.5 border-b border-slate-100 px-2">
+                  <div key={l.driverId}
+                    className={`flex h-[52px] cursor-pointer flex-col justify-center gap-0.5 border-b border-slate-100 px-2 transition-colors ${
+                      l.driverId === highlightDriverId ? 'bg-blue-50/80 ring-2 ring-inset ring-blue-400' : 'hover:bg-slate-50'
+                    }`}
+                    onClick={() => { if (onSelectVehicle) onSelectVehicle(l.vehicleId) }}
+                    title={`${l.name} · ${l.sub} — клик выбирает машину: синее кольцо в пуле, мигание на карте, карточка в инспекторе`}>
                     <div className="flex min-w-0 items-center gap-1.5">
                       {l.overdueCount > 0 ? (
                         <span className="relative flex h-2 w-2 shrink-0" title="Есть просроченные события">
@@ -1501,8 +1654,9 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
       </Card>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        {/* Общая колонка «Ждёт планирования» (сделки ATI.SU + заказы + в плане + обратки) */}
-        <div className="xl:col-span-2">{waitingColumn}</div>
+        {/* Общая колонка «Ждёт планирования» — в консоли живёт в пуле слева;
+            здесь показывается, только если передана (соло-вызов графика) */}
+        {waitingColumn && <div className="xl:col-span-2">{waitingColumn}</div>}
 
         {/* Правая колонка: ручной план логиста */}
         <div className="space-y-4">

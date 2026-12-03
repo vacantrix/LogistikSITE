@@ -115,9 +115,17 @@ function saveFolders(list: FleetFolder[]): void {
 
 // ——— панель вида ———
 
-export function FleetMapPanel({ state, query = '' }: {
+export function FleetMapPanel({ state, query = '', highlightVehicleId = null, onSelectVehicle, extraMarkers = [], heightClass = 'h-[78vh] min-h-[560px]' }: {
   state: StateResponse
   query?: string
+  /** выбранная в консоли машина: синее пульсирующее кольцо выбора на карте */
+  highlightVehicleId?: string | null
+  /** клик по машине на карте — выбор в консоли (пул ↔ карта ↔ инспектор) */
+  onSelectVehicle?: (vehicleId: string) => void
+  /** внешние маркеры консоли (мигающие точки выбранного заказа/груза ATI) */
+  extraMarkers?: ZoneMarker[]
+  /** высота контейнера карты — консоль уменьшает, соло-вид оставляет большим */
+  heightClass?: string
 }) {
   // телеметрия «Мониторинга» — позиции машин; без права/связи работает fallback
   const [monitorRows, setMonitorRows] = useState<MonitorRow[] | null>(null)
@@ -180,12 +188,13 @@ export function FleetMapPanel({ state, query = '' }: {
     color: v.match ? MISSION_META[v.mission].color : GREY,
     headingDeg: v.match ? v.heading : null,
     bigArrow: v.match && !!v.target,
+    blink: v.vehicle.id === highlightVehicleId,
     track: v.match ? (v.track ?? undefined) : undefined,
     title: `${v.vehicle.brand} (${v.vehicle.plate})`,
     subtitle: `${v.match ? MISSION_META[v.mission].label : 'вид вне выбранной папки'} · ${v.typeLabel}`,
     rows: v.rows,
     note: v.match ? (v.target ? `стрелка курса: ${MISSION_META[v.mission].arrow}` : 'свободна — на базе АЭМЗ') : 'серый значок: вид не в выбранной папке',
-  })), [shown])
+  })), [shown, highlightVehicleId])
 
   const flows = useMemo<ZoneFlow[]>(() => shown.filter((v) => v.match && v.target && v.mission !== 'free' && v.mission !== 'repair').map((v) => ({
     id: `goal-${v.vehicle.id}`,
@@ -237,6 +246,10 @@ export function FleetMapPanel({ state, query = '' }: {
     return out
   }, [shown])
 
+  // внешние маркеры консоли (выбранный заказ/груз ATI мигают точками П/В) —
+  // идут ПЕРВЫМИ: сияние выбора читается поверх собственных точек-целей
+  const allMarkers = useMemo<ZoneMarker[]>(() => [...extraMarkers, ...markers], [extraMarkers, markers])
+
   const counts = useMemo(() => ({
     to_load: shown.filter((v) => v.match && v.mission === 'to_load').length,
     to_unload: shown.filter((v) => v.match && v.mission === 'to_unload').length,
@@ -251,13 +264,13 @@ export function FleetMapPanel({ state, query = '' }: {
   }
 
   return (
-    <div className="relative h-[78vh] min-h-[560px] overflow-hidden rounded-lg border border-slate-200 bg-white">
+    <div className={`relative ${heightClass} overflow-hidden rounded-lg border border-slate-200 bg-white`}>
       {/* зум — внизу слева: слева сверху живёт плавающая панель парка */}
-      <ZoneMapView markers={markers} flows={flows} drivers={drivers} minZoom={4} fitOnce zoomPosition="bottomleft" />
+      <ZoneMapView markers={allMarkers} flows={flows} drivers={drivers} minZoom={4} fitOnce zoomPosition="bottomleft" onDriverClick={onSelectVehicle} />
 
       {/* ——— плавающая панель: папки видов ТС (машины подсвечиваются выбором).
           Тело панели прокручивается — длинная легенда не вылезает за карту */}
-      <div className="absolute left-2.5 top-2.5 z-[800] flex max-h-[calc(78vh-20px)] w-[268px] flex-col rounded-lg border border-slate-200 bg-white/95 shadow-md backdrop-blur">
+      <div className="absolute left-2.5 top-2.5 z-[800] flex max-h-[calc(100%-20px)] w-[268px] flex-col rounded-lg border border-slate-200 bg-white/95 shadow-md backdrop-blur">
         <button type="button" className="flex w-full items-center gap-1.5 px-2.5 py-2 text-left text-[11px] font-semibold text-slate-700"
           onClick={() => setPanelOpen((v) => !v)} aria-expanded={panelOpen}>
           <Layers className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
