@@ -133,14 +133,16 @@ export const LADDER_TO_MONITOR: Record<string, string> = {
 }
 
 // Цвета статусов мониторинга для точки-маркера (стиль DotWord: цвет несёт точка).
-// Семантика согласована с остальными разделами: sky — выезд, blue — погрузка,
-// violet — рейс/ATI.SU, cyan — у выгрузки, emerald — успех, teal — возврат на базу,
-// amber — требует внимания, red — поломка, slate — служебные состояния.
+// Семантика согласована с остальными разделами и цветовой доктриной
+// (lib/palette.ts): sky — выезд, blue — план/погрузка (assigned = по плану,
+// НЕ amber — «назначен» не тревога; ожидание подтверждения — ACK pending),
+// violet — рейс/ATI.SU, cyan — у выгрузки, emerald — успех, teal — возврат
+// на базу, amber — требует внимания, red — поломка, slate — служебные.
 export const MONITOR_STATUS_DOT: Record<string, string> = {
   not_installed: 'bg-slate-300',
   offline: 'bg-slate-400',
   idle: 'bg-slate-500',
-  assigned: 'bg-amber-500',
+  assigned: 'bg-blue-600',
   en_route_loading: 'bg-sky-500',
   at_loading: 'bg-blue-500',
   loaded: 'bg-blue-600',

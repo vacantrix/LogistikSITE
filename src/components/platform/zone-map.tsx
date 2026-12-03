@@ -1,33 +1,33 @@
 'use client'
 
 /**
- * «Карта заказов» — раздел контура собственного транспорта: где парк
- * берёт погрузки, наглядно.
- *
- * На карте ТОЧКИ и СЛОИ:
+ * «Карта заказов» — аналитическая карта контура собственного транспорта:
+ * где парк берёт погрузки и куда катается. Точки и слои:
  *  — база АЭМЗ (Абинск): с этих погрузок парк возвращается в Краснодарский
  *    край и далее в Абинск;
- *  — заказы собственного парка в работе (точки выгрузки актуальных заказов);
- *  — заявки «АЭМЗ потока» из 1С, ждущие распределения (точки погрузки);
+ *  — заказы собственного парка в работе (точки выгрузки актуальных заказов —
+ *    бирюзовые, как на карте раздела «Заказы»);
+ *  — заявки «АЭМЗ потока» из 1С, ждущие распределения (точки погрузки —
+ *    фиолетовые, цвет потока);
  *  — ГРУЗОВЫЕ ПОТОКИ (интеграция с «Планированием»): дуги город → город по
  *    заказам в работе, обратным плечам ATI.SU и заявкам из 1С — видно, куда и
  *    сколько катается парк; толщина дуги — по числу рейсов, пунктир —
  *    потенциальный поток (ещё не работа парка);
- *  — ДВИЖЕНИЕ ВОДИТЕЛЕЙ из мобильного приложения (/api/monitor): машины —
- *    значки цвета статуса со стрелкой курса и треком движения, обновление
- *    живьём (пульс платформы и шина WS);
  *  — ПЛАН логиста из раздела «Планирование» (plan-entries): точки записей —
- *    погрузки/выгрузки/возвраты, чтобы карта и план были согласованы;
+ *    погрузки/выгрузки/возвраты (цвет по роли: П — синий, В — бирюзовый,
+ *    возврат — изумрудный), чтобы карта и план были согласованы;
  *  — «старые заказы» (кнопка): временный перенос истории погрузок из
  *    выгрузки 1С (06.01–06.02.2026), сгруппированной по городам и зонам —
  *    федеральным округам. Маркеры истории красятся зонами: видно, куда и
  *    что катается парк.
+ *  Движение машин вживую НЕ дублируется на этой карте — оно живёт в
+ *  «Мониторинге» (детальные карточки, треки) и в «Планировании» → «Карта»
+ *  (машины-индикаторы с курсом); здесь — аналитика «что и куда пойдёт».
  *  Гиперссылки «К планированию» и «Мониторинг» — переход в нужный блок.
  *
  * Данные: /api/state (контур собственного транспорта — доступ по правам
- * section:own*), /api/monitor (движение водителей — section:ownMonitor) и
- * /api/intake (заявки из 1С — section:intake). Без права слой молча не
- * строится, раздел остаётся полезным остальным.
+ * section:own*) и /api/intake (заявки из 1С — section:intake). Без права слой
+ * молча не строится, раздел остаётся полезным остальным.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
@@ -41,14 +41,12 @@ import { api } from '@/lib/api'
 import { authFetch } from '@/lib/kontur/session-token'
 import { orderDisplayStatus, tripLinksByOrder } from '@/lib/kontur/order-display'
 import { pointInfo } from '@/lib/points'
-import { MONITOR_STATUSES } from '@/lib/kontur/constants'
 import type { StateResponse } from '@/lib/kontur/client-types'
-import type { MonitorRow } from '@/components/kontur/proto/MonitoringPanel'
 import type { IntakeDTO } from '@/lib/types'
 import type { PermKey } from '@/lib/perm-catalog'
 import { BASE_CITY, OLD_ORDERS, ZONES, cityPointOf, oldOrdersByCity, type CityPoint } from '@/lib/zone-map-data'
 import { pinSize } from '@/lib/pin-scale'
-import type { DriverPin, ZoneMarker, ZoneFlow } from '@/components/platform/zone-map-view'
+import type { ZoneMarker, ZoneFlow } from '@/components/platform/zone-map-view'
 
 /** Карта Leaflet работает только в браузере — без SSR (как «Карта доставки») */
 const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'), {
@@ -71,41 +69,27 @@ function pluralRu(n: number, forms: [string, string, string]): string {
   return forms[2]
 }
 
-const COLOR_BASE = '#059669' // база АЭМЗ — изумрудный
-const COLOR_ORDER = '#2563eb' // заказы парка — синий
-const COLOR_INTAKE = '#8b5cf6' // заявки из 1С — фиолетовый (цвет АЭМЗ потока)
-const COLOR_DEAL = '#059669' // обратные плечи ATI.SU — изумрудный
-const COLOR_PLAN = '#d97706' // план логиста (из «Планирования») — янтарный
+const COLOR_BASE = '#059669' // база АЭМЗ — изумрудный (роль «дом»)
+const COLOR_ORDER = '#2563eb' // дуги потоков заказов парка — синие (источник: работа парка)
+const COLOR_UNLOAD = '#0d9488' // точки выгрузки заказов — бирюзовые (роль В, как на карте «Заказов»)
+const COLOR_INTAKE = '#8b5cf6' // заявки из 1С — фиолетовые (цвет АЭМЗ потока)
+const COLOR_DEAL = '#059669' // обратные плечи ATI.SU — изумрудные
 
-/** Источники грузовых потоков: цвет дуги и пунктир для потенциальных */
+/** Источники грузовых потоков: цвет дуги и пунктир для потенциальных.
+ *  Дуги — потоки (источник), точки — роли (П/В/АЭ): оси доктрины палитры. */
 const FLOW_KIND_META: Record<string, { label: string; color: string; dashed?: boolean }> = {
   order: { label: 'заказы парка', color: COLOR_ORDER },
   deal: { label: 'обратные плечи ATI.SU', color: COLOR_DEAL, dashed: true },
   intake: { label: 'заявки из 1С', color: COLOR_INTAKE, dashed: true },
 }
 
-/** Цвет значка водителя по статусу движения (телеметрия мобильного приложения) */
-const DRIVER_STATUS_COLOR: Record<string, string> = {
-  en_route: '#0284c7', // едет (гружёный пробег)
-  en_route_loading: '#d97706', // едет на погрузку
-  at_loading: '#b45309', // на погрузке
-  loaded: '#0369a1', // погрузилась
-  near_unload: '#059669', // скоро завершит рейс
-  at_unload: '#0d9488', // на выгрузке
-  waiting_backhaul: '#7c3aed', // ждёт обратку
-  breakdown: '#dc2626', // поломка
-  rest: '#64748b', // отдых
-  repair: '#64748b', // ремонт
-  offline: '#94a3b8', // нет связи
-  idle: '#94a3b8', // простой
-  assigned: '#475569', // назначен на рейс
-}
-
-/** Цвет маркера плана по виду записи «Планирования» */
+/** Цвет маркера плана по роли записи «Планирования» (доктрина палитры):
+ *  погрузка — синий (П), выгрузка — бирюзовый (В), возврат — изумрудный
+ *  (дом АЭМЗ), заметка — серый нейтрал */
 const PLAN_KIND_META: Record<string, { label: string; color: string }> = {
   load: { label: 'Погрузка', color: COLOR_ORDER },
-  unload: { label: 'Выгрузка', color: COLOR_DEAL },
-  return: { label: 'Возврат на АЭМЗ', color: COLOR_INTAKE },
+  unload: { label: 'Выгрузка', color: COLOR_UNLOAD },
+  return: { label: 'Возврат на АЭМЗ', color: COLOR_BASE },
   note: { label: 'Заметка', color: '#64748b' },
 }
 
@@ -151,12 +135,10 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
   const [stateDenied, setStateDenied] = useState(false)
   const [intake, setIntake] = useState<IntakeDTO[] | null>(null)
   const [intakeDenied, setIntakeDenied] = useState(false)
-  // движение водителей из мобильного приложения (раздел «Мониторинг»)
-  const [monitor, setMonitor] = useState<MonitorRow[] | null>(null)
   const [showOld, setShowOld] = useState(false)
-  // слои карты: грузовые потоки, водители, план — по умолчанию включены
+  // слои карты: грузовые потоки и план — по умолчанию включены (движение машин
+  // вживую — в «Мониторинге» и «Планировании → Карта», здесь его не дублируем)
   const [showFlows, setShowFlows] = useState(true)
-  const [showDrivers, setShowDrivers] = useState(true)
   const [showPlan, setShowPlan] = useState(true)
   const [loading, setLoading] = useState(true)
 
@@ -183,24 +165,9 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
         } catch { setIntakeDenied(true) }
       })())
     }
-    // движение водителей из мобильного приложения — тем же тактом, что и заказы:
-    // позиции машин на карте живые (пульс + шина WS); без права — слой не строится
-    if (canMonitor) {
-      jobs.push((async () => {
-        try {
-          const res = await authFetch('/api/monitor')
-          if (!res.ok) {
-            setMonitor(null)
-            return
-          }
-          const json = (await res.json()) as { rows?: MonitorRow[] }
-          setMonitor(Array.isArray(json?.rows) ? json.rows : [])
-        } catch { setMonitor(null) }
-      })())
-    }
     await Promise.all(jobs)
     setLoading(false)
-  }, [canState, canIntake, canMonitor])
+  }, [canState, canIntake])
 
   useEffect(() => { void Promise.resolve().then(() => { void load() }) }, [load])
   useLiveTab(load, liveTick)
@@ -333,37 +300,6 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
     })
   }, [state, intake])
 
-  // ——— движение водителей (мобильное приложение): машины с курсом и треком ———
-  const driverPins = useMemo<DriverPin[]>(() => {
-    if (!monitor) return []
-    return monitor
-      .filter((r) => !!r.point)
-      .map((r) => {
-        const [lat, lng] = r.point as [number, number]
-        const statusLabel = MONITOR_STATUSES[r.status] ?? r.status
-        const rows = [
-          r.vehicle ? `${r.vehicle.brand} ${r.vehicle.plate}` : 'машина не назначена',
-          r.order ? `заказ №${r.order.number} · ${r.order.customer}` : null,
-          r.cargo?.desc ?? null,
-          r.kmLeft != null ? `осталось ${Math.round(r.kmLeft)} км${r.etaMin != null ? ` · ETA ~${Math.round(r.etaMin)} мин` : ''}` : null,
-          r.speedKmh != null ? `${Math.round(r.speedKmh)} км/ч` : null,
-          r.lastSeenAt ? `связь: ${new Date(r.lastSeenAt).toLocaleString('ru-RU')}` : null,
-        ].filter((s): s is string => !!s)
-        return {
-          id: `driver-${r.driverId}`,
-          lat, lng,
-          label: r.fullName,
-          color: DRIVER_STATUS_COLOR[r.status] ?? '#475569',
-          headingDeg: r.headingDeg,
-          track: (r.track ?? []) as [number, number][],
-          title: r.fullName,
-          subtitle: `${statusLabel}${r.speedKmh != null ? ` · ${Math.round(r.speedKmh)} км/ч` : ''}`,
-          rows,
-          note: 'движение из мобильного приложения водителя (телеметрия); подробнее — раздел «Мониторинг»',
-        }
-      })
-  }, [monitor])
-
   // ——— план логиста из «Планирования»: точки записей календаря на карте ———
   type PlanAgg = CityAgg & { kinds: Map<string, number> }
   const planLayer = useMemo<{ points: PlanAgg[]; total: number }>(() => {
@@ -402,7 +338,7 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
     }]
     for (const p of orderLayer.points) {
       list.push({
-        id: p.key, lat: p.lat, lng: p.lng, label: p.label, color: COLOR_ORDER, count: p.count,
+        id: p.key, lat: p.lat, lng: p.lng, label: p.label, color: COLOR_UNLOAD, count: p.count,
         title: p.label,
         subtitle: `заказы парка · ${p.count} ${pluralRu(p.count, ['выгрузка', 'выгрузки', 'выгрузок'])}`,
         rows: p.rows,
@@ -438,8 +374,8 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
       }
     }
     // слой «План» — записи календаря «Планирования» на карте: точки записей,
-    // цвет — по доминирующему виду (погрузка/выгрузка/возврат); янтарный кружок
-    // в городе плана читается рядом с синими точками заказов
+    // цвет — по доминирующей роли (П — синий / В — бирюзовый / возврат — изумрудный),
+    // рядом с точками заказов читается однозначно: роли точек не спорят
     if (showPlan) {
       for (const p of planLayer.points) {
         let dominantKind = 'note'
@@ -474,7 +410,7 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
         eyebrow="Собственный транспорт"
         tone="emerald"
         title="Карта заказов"
-        desc="Единая операционная картина парка: точки заказов (база АЭМЗ, выгрузки заказов в работе, заявки из 1С) плюс грузовые потоки — дуги город → город с толщиной по числу рейсов (пунктир — заявки и обратные плечи, ещё не работа), движение водителей с мобильного приложения и план из раздела «Планирование». Слои включаются тумблерами под сводкой; гиперссылки — переход в нужный блок."
+        desc="Единая операционная картина парка: точки заказов (база АЭМЗ, бирюзовые выгрузки заказов в работе, фиолетовые заявки из 1С) плюс грузовые потоки — дуги город → город с толщиной по числу рейсов (пунктир — заявки и обратные плечи, ещё не работа) и план из раздела «Планирование». Движение машин вживую — в «Мониторинге» и «Планировании → Карта». Слои включаются тумблерами под сводкой; гиперссылки — переход в нужный блок."
       >
         <div className="flex flex-wrap items-center gap-2">
           {/* гиперссылки в нужные блоки: карта ↔ планирование ↔ мониторинг ↔ заказы —
@@ -540,8 +476,8 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
             база АЭМЗ
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ background: COLOR_ORDER }} aria-hidden />
-            заказы парка: {orderLayer.points.length} {pluralRu(orderLayer.points.length, ['город', 'города', 'городов'])}
+            <span className="h-2.5 w-2.5 rounded-full" style={{ background: COLOR_UNLOAD }} aria-hidden />
+            выгрузки заказов парка: {orderLayer.points.length} {pluralRu(orderLayer.points.length, ['город', 'города', 'городов'])}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full" style={{ background: COLOR_INTAKE }} aria-hidden />
@@ -564,7 +500,7 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
             обратные плечи ATI.SU
           </span>
         </CardContent>
-        {/* тумблеры слоёв: потоки, водители, план — карта настраивается под задачу */}
+        {/* тумблеры слоёв: потоки и план — карта настраивается под задачу */}
         <CardContent className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
           <span className="text-xs font-semibold text-slate-700">Слои:</span>
           <Button
@@ -580,24 +516,12 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
             <Badge variant="outline" className="ml-1 h-5 border-slate-200 bg-white/80 px-1.5 text-[11px] text-slate-600">{flows.length}</Badge>
           </Button>
           <Button
-            variant={showDrivers ? 'default' : 'outline'}
-            size="sm"
-            className="h-8"
-            onClick={() => setShowDrivers((v) => !v)}
-            aria-pressed={showDrivers}
-            title="Движение водителей из мобильного приложения: значки машин с курсом и треком, обновление живьём"
-          >
-            <Radar className="mr-1 h-3.5 w-3.5" aria-hidden />
-            Водители (приложение)
-            <Badge variant="outline" className="ml-1 h-5 border-slate-200 bg-white/80 px-1.5 text-[11px] text-slate-600">{driverPins.length}</Badge>
-          </Button>
-          <Button
             variant={showPlan ? 'default' : 'outline'}
             size="sm"
             className="h-8"
             onClick={() => setShowPlan((v) => !v)}
             aria-pressed={showPlan}
-            title="План логиста из раздела «Планирование»: точки записей календаря — погрузки, выгрузки, возвраты"
+            title="План логиста из раздела «Планирование»: точки записей календаря — погрузки (синие), выгрузки (бирюзовые), возвраты (изумрудные)"
           >
             <CalendarDays className="mr-1 h-3.5 w-3.5" aria-hidden />
             План
@@ -609,12 +533,11 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
       {/* карта */}
       <div className="h-[560px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         {loading ? (
-          <LoadingBlock label="Собираем заказы, потоки и движение на карту…" />
+          <LoadingBlock label="Собираем заказы, потоки и план на карту…" />
         ) : (
           <ZoneMapView
             markers={markers}
             flows={showFlows ? flows : []}
-            drivers={showDrivers ? driverPins : []}
           />
         )}
       </div>
@@ -629,11 +552,12 @@ export default function ZoneMapTab({ liveTick, onNavigate }: TabProps) {
       <p className="px-1 text-[11px] leading-relaxed text-slate-400">
         Точки из 1С сгруппированы по городам: кружок показывает число погрузок и масштабируется по нему
         (больше погрузок — больше кружок), цвет — зону (федеральный округ). Возврат — с погрузок в Краснодарский
-        край и далее на базу АЭМЗ в Абинск. Грузовые потоки — дуги город → город: сплошные синие — заказы парка
-        в работе, пунктир фиолетовый — заявки из 1С (ещё ждут распределения), пунктир изумрудный — обратные
-        плечи ATI.SU; толщина дуги — по числу рейсов. Машины водителей — телеметрия мобильного приложения:
-        стрелка на значке — курс, пунктирная линия — пройденный трек, цвет — статус (в движении, погрузка,
-        поломка). Слой «План» — записи раздела «Планирование» на карте. Слой «старые
+        край и далее на базу АЭМЗ в Абинск. Точки заказов парка — бирюзовые (роль «выгрузка», как на карте
+        раздела «Заказы»), заявки из 1С — фиолетовые (цвет АЭМЗ потока), записи плана — синие (погрузка),
+        бирюзовые (выгрузка) и изумрудные (возврат на базу). Грузовые потоки — дуги город → город: сплошные
+        синие — заказы парка в работе, пунктир фиолетовый — заявки из 1С (ещё ждут распределения), пунктир
+        изумрудный — обратные плечи ATI.SU; толщина дуги — по числу рейсов. Движение машин вживую — в
+        «Мониторинге» (карточки, треки) и «Планировании → Карта» (машины-индикаторы с курсом). Слой «старые
         заказы» — временный перенос истории (06.01–06.02.2026, {oldLoadsTotal} {pluralRu(oldLoadsTotal, ['погрузка', 'погрузки', 'погрузок'])});
         когда заработает интеграция с 1С, историю заменят живые заказы из системы.
       </p>

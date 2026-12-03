@@ -34,6 +34,7 @@ import { fmtDateTime } from '@/lib/kontur/client-types'
 import { bearingDeg, haversineKm, interpolate, progressOnSegment, type LatLng } from '@/lib/kontur/geo'
 import { DotWord, InfoTip, Pill, StatusChip } from './bits'
 import { KpiTile } from '@/components/platform/common'
+import { MONITOR_STATUS_HEX } from '@/lib/palette'
 import { DriverPhoto } from '@/components/platform/driver-photo'
 import { CallButton } from './CallButton'
 import {
@@ -1376,16 +1377,10 @@ function MonitorMap({ rows, selectedId, pickMode, onPick, follow, centerReq, gen
 // Утилиты отображения
 // ---------------------------------------------------------------------------
 
-// Цвета статусов мониторинга для карты (hex — маркеры Leaflet вне Tailwind);
-// дублируют MONITOR_STATUS_DOT из constants.ts — тот же словарь, в hex для Leaflet
-const MONITOR_HEX: Record<string, string> = {
-  not_installed: '#cbd5e1', offline: '#94a3b8', idle: '#64748b',
-  assigned: '#f59e0b', en_route_loading: '#0ea5e9', at_loading: '#3b82f6',
-  loaded: '#2563eb', en_route: '#8b5cf6', near_unload: '#06b6d4',
-  at_unload: '#0891b2', unloaded: '#10b981', trip_completed: '#059669',
-  empty_return: '#0d9488', waiting_backhaul: '#8b5cf6',
-  breakdown: '#ef4444', repair: '#f87171', rest: '#fbbf24',
-}
+// Цвета статусов мониторинга для карты — единая цветовая доктрина платформы
+// (lib/palette.ts): словарь один и для маркеров этой карты, и для слоёв
+// движения на других картах; локальные HEX-таблицы в компонентах запрещены
+const MONITOR_HEX: Record<string, string> = MONITOR_STATUS_HEX
 
 const TRUCK_SVG =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>'
