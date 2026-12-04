@@ -24,6 +24,12 @@
  * просчитывает матрицу «ждущие машины × грузы в силе» и жадно назначает
  * лучшие пары — по одному предложению на машину, с экономикой полного
  * цикла (+₽ против порожняка, ₽/км) и переносом в черновик одним кликом.
+ *
+ * ЭТАП 4 — ПЕРЕНАЗНАЧЕНИЕ РЕЙСОВ НА ГАНТЕ: полосу рейса можно ПЕРЕТАЩИТЬ
+ * на дорожку другого состава — рейс отмечается в том же черновике
+ * (kind: 'reassign_trip'), на графике появляется пунктирная рамка-призрак,
+ * база не меняется до «Применить». Панель черновика показывает ОБА вида
+ * операций: обратки и переназначения.
  */
 import { useMemo, useState, type ReactNode } from 'react'
 import { CalendarClock, FileCheck2, Hourglass, Inbox, Link2, MapPin, PenLine, Route as RouteIcon, Sparkles, Truck, Undo2, UserCheck, UserX, Wand2 } from 'lucide-react'
@@ -48,11 +54,11 @@ export type PlanSel =
   | { kind: 'deal'; id: string }
   | null
 
-// ——— черновик плеча возврата (этап 2): кандидат — не применён ———
+// ——— черновик консоли (этапы 2/4): незакрытые операции до «Применить» ———
 
-/** Незакрытая операция черновика: обратка ATI.SU плечом к рейсу машины.
- *  Не меняет базу — до нажатия «Применить»; на карте — пунктиром (потенциал). */
-export type DraftOp = {
+/** Обратка ATI.SU плечом к рейсу машины (этап 2). Не меняет базу — до
+ *  нажатия «Применить»; на карте — пунктиром (потенциал). */
+export type ReturnDraftOp = {
   key: string
   kind: 'return_deal'
   tripId: string
@@ -61,6 +67,25 @@ export type DraftOp = {
   dealId: string
   label: string // «Краснодар → Москва» — для списка черновика
 }
+
+/** Переназначение рейса на ДРУГОЙ состав (этап 4, драг на Ганте):
+ *  рейс тот же, водитель/тягач/прицеп меняются; подтверждение водителя
+ *  сбрасывается. На графике — пунктирная рамка-призрак в дорожке цели. */
+export type ReassignDraftOp = {
+  key: string
+  kind: 'reassign_trip'
+  tripId: string
+  label: string // маршрут рейса «Краснодар → Москва» — для списка черновика
+  fromDriverId: string
+  fromPlate: string
+  toDriverId: string
+  toDriverName: string
+  toVehicleId: string
+  toPlate: string
+  warn: string | null // «рейс в работе — подтверждение сбросится»
+}
+
+export type DraftOp = ReturnDraftOp | ReassignDraftOp
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 
@@ -147,7 +172,10 @@ export function PlanConsolePool({
   const [proposals, setProposals] = useState<BackhaulProposal[] | null>(null)
   const [computedAt, setComputedAt] = useState<number | null>(null)
   const taken = useMemo(
-    () => ({ vehicleIds: new Set(draft.map((op) => op.vehicleId)), dealIds: new Set(draft.map((op) => op.dealId)) }),
+    () => ({
+      vehicleIds: new Set(draft.filter((op) => op.kind === 'return_deal').map((op) => op.vehicleId)),
+      dealIds: new Set(draft.filter((op) => op.kind === 'return_deal').map((op) => op.dealId)),
+    }),
     [draft],
   )
   const liveProposals = useMemo(
@@ -563,7 +591,7 @@ export function PlanInspector({
         {sel?.kind === 'deal' && <DealCard deal={dealsById.get(sel.id) ?? null} plan={plan} state={state} nowTick={nowTick}
           onOpenAtiDeals={onOpenAtiDeals} onPlanDeal={onPlanDeal} onUnplan={onUnplan} unplanBusy={unplanBusy} />}
 
-        {/* ЧЕРНОВИК ПЛЕЧА ВОЗВРАТА (этап 2): операции всех машин консоли */}
+        {/* ЧЕРНОВИК КОНСОЛИ (этапы 2/4): операции всех машин — обратки + переназначения */}
         {draft.length > 0 && (
           <DraftBar draft={draft} canPlan={canPlan} applyBusy={applyBusy}
             onApply={onApplyDraft} onRemove={onRemoveDraft} onReset={onResetDraft}
@@ -574,7 +602,7 @@ export function PlanInspector({
   )
 }
 
-// ——— панель ЧЕРНОВИКА плеча возврата: операции всех машин консоли (этап 2) ———
+// ——— панель ЧЕРНОВИКА консоли (этапы 2/4): обратки + переназначения рейсов ———
 
 function DraftBar({ draft, canPlan, applyBusy, onApply, onRemove, onReset, onSelect }: {
   draft: DraftOp[]
@@ -585,29 +613,53 @@ function DraftBar({ draft, canPlan, applyBusy, onApply, onRemove, onReset, onSel
   onReset: () => void
   onSelect: (vehicleId: string) => void
 }) {
+  const returns = draft.filter((op): op is ReturnDraftOp => op.kind === 'return_deal')
+  const moves = draft.filter((op): op is ReassignDraftOp => op.kind === 'reassign_trip')
   return (
-    <section className="space-y-1.5 rounded-lg border border-sky-200 bg-sky-50/50 px-2.5 py-2" aria-label="Черновик плеча возврата">
+    <section className="space-y-1.5 rounded-lg border border-sky-200 bg-sky-50/50 px-2.5 py-2" aria-label="Черновик консоли">
       <div className="flex items-center gap-1.5">
         <PenLine className="h-3.5 w-3.5 shrink-0 text-sky-600" aria-hidden />
-        <span className="text-[11px] font-bold text-slate-700">Черновик плеч возврата</span>
+        <span className="text-[11px] font-bold text-slate-700">Черновик консоли</span>
         <span className="rounded-full bg-sky-100 px-1.5 text-[10px] font-bold tabular-nums text-sky-700">{draft.length}</span>
         <InfoTip label="Черновик консоли">
-          Обратки, отмеченные в карточках машин. Пока не применены — на карте
-          видны ПУНКТИРОМ (потенциал), база не меняется. «Применить» создаёт
-          плечи возврата и пишет в журнал «было → стало» — право «Планирование
-          собственного парка».
+          Незакрытые операции планирования: обратки ATI.SU, отмеченные в карточках
+          машин и кнопкой «Предложить возвраты» (этапы 2–3), и переназначения
+          рейсов на другой состав — полосу рейса перетаскивают на дорожку
+          другого состава в графике (этап 4). Пока не применены — обратки видны
+          на карте ПУНКТИРОМ, переназначения — пунктирной рамкой в графике,
+          база не меняется. «Применить» создаёт плечи возврата, переносит
+          рейсы на новые составы и пишет в журнал «было → стало» — право
+          «Планирование собственного парка».
         </InfoTip>
       </div>
       <div className={`space-y-0.5 overflow-y-auto ${THIN_SCROLL} max-h-32`}>
-        {draft.map((op) => (
+        {/* обратки (этапы 2–3) */}
+        {returns.map((op) => (
           <div key={op.key} className="flex min-w-0 items-center gap-1.5 rounded-md border border-sky-100 bg-white px-2 py-1">
             <button type="button" className="min-w-0 flex-1 truncate text-left text-[11px] font-semibold text-slate-700 hover:text-blue-700"
               onClick={() => onSelect(op.vehicleId)}
-              title={`${op.plate} · ${op.label} — карточка машины в инспекторе`}>
+              title={`${op.plate} · ${op.label} — карточка машины в инспекторе`}
+            >
               {op.plate} · <span className="text-slate-900">{op.label}</span>
             </button>
             <button type="button" className="h-5 w-5 shrink-0 rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               onClick={() => onRemove(op.key)} title="Убрать из черновика">
+              ×
+            </button>
+          </div>
+        ))}
+        {/* переназначения рейсов (этап 4 — драг на Ганте) */}
+        {moves.map((op) => (
+          <div key={op.key} className="flex min-w-0 items-center gap-1.5 rounded-md border border-sky-100 bg-white px-2 py-1">
+            <button type="button" className="min-w-0 flex-1 truncate text-left text-[11px] font-semibold text-slate-700 hover:text-blue-700"
+              onClick={() => onSelect(op.toVehicleId)}
+              title={`${op.label}: ${op.fromPlate} → ${op.toPlate} · ${op.toDriverName} — рейс переносится на этот состав; карточка машины в инспекторе`}>
+              {op.fromPlate} <span className="text-slate-400">→</span> <span className="text-slate-900">{op.toPlate}</span>
+              <span className="text-slate-400"> · </span><span className="text-slate-900">{op.label}</span>
+              {op.warn && <span className="ml-1 shrink-0 text-[10px] font-medium text-amber-600" title="У рейса есть факт погрузки — подтверждение нового водителя начнётся заново">⚠ {op.warn}</span>}
+            </button>
+            <button type="button" className="h-5 w-5 shrink-0 rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              onClick={() => onRemove(op.key)} title="Убрать переназначение из черновика">
               ×
             </button>
           </div>
@@ -619,7 +671,7 @@ function DraftBar({ draft, canPlan, applyBusy, onApply, onRemove, onReset, onSel
           className="h-7 bg-slate-900 px-2.5 text-xs text-white hover:bg-slate-700"
           disabled={!canPlan || applyBusy}
           onClick={onApply}
-          title={canPlan ? 'Применить все операции черновика: плечи возврата создаются, журнал пишет «было → стало»' : 'Нет права «Планирование собственного парка» — его выдаёт администрация в «Профилях и доступах»'}
+          title={canPlan ? 'Применить все операции черновика: обратки становятся плечами, рейсы — переназначаются на новые составы; журнал пишет «было → стало»' : 'Нет права «Планирование собственного парка» — его выдаёт администрация в «Профилях и доступах»'}
         >
           <Undo2 className="mr-1 h-3 w-3" aria-hidden />
           {applyBusy ? 'Применяю…' : `Применить ${draft.length}`}
@@ -764,7 +816,7 @@ function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, order
           freesPoint={busyRow?.freesPoint ?? null}
           nowTick={nowTick}
           candidates={backhaulCandidates(busyRow?.freesPoint ?? null, busyRow?.freesAt?.getTime() ?? null, plan.waitingDeals, nowTick)}
-          draftOps={draft.filter((op) => op.vehicleId === vehicleId)}
+          draftOps={draft.filter((op): op is ReturnDraftOp => op.kind === 'return_deal' && op.vehicleId === vehicleId)}
           canPlan={canPlan}
           onAddDraft={onAddDraft}
           onRemoveDraft={onRemoveDraft}
@@ -799,7 +851,7 @@ function ReturnLegBlock({ planRow, vehicleId, freesAt, freesPoint, nowTick, cand
   freesPoint: string | null
   nowTick: number
   candidates: ReturnType<typeof backhaulCandidates>
-  draftOps: DraftOp[]
+  draftOps: ReturnDraftOp[]
   canPlan: boolean
   onAddDraft: (vehicleId: string, dealId: string, label: string) => void
   onRemoveDraft: (key: string) => void
@@ -1137,6 +1189,7 @@ export function draftPreview(draft: DraftOp[], busy: BusyRow[], state: StateResp
   const rowByVehicle = new Map(busy.map((r) => [r.trip.vehicleId, r]))
 
   for (const op of draft) {
+    if (op.kind !== 'return_deal') continue // этап 4: переназначения на карте не рисуются — их дом График
     const deal = dealById.get(op.dealId)
     if (!deal) continue
     const row = rowByVehicle.get(op.vehicleId)

@@ -23,8 +23,17 @@
  *
  * Права: вид «Сейчас» ленты — section:ownOccupancy, «График» и карта —
  * section:ownPlanning. Расчёт времён — общий движок src/lib/kontur/planner.ts.
+ *
+ * ЭТАП 4 — ГАНТ С ДРАГ-ПЕРЕНАЗНАЧЕНИЕМ: полосу рейса в графике можно
+ * ПЕРЕТАЩИТЬ на дорожку другого состава — рейс отмечается черновиком
+ * (kind: 'reassign_trip'), в дорожке цели появляется пунктирная рамка-призрак,
+ * полосы рейса в дорожке источника гаснут. База не меняется до «Применить»
+ * (та же доктрина черновика этапа 2): применение переносит рейс на новый
+ * состав (водитель/тягач/прицеп), сбрасывает подтверждение и пишет в журнал
+ * «было → стало». Прицел дорожки подсвечивает, примет ли она рейс: синее
+ * кольцо — примет, красное — нет тягача / водитель недоступен / состав занят.
  */
-import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import {
   CalendarClock, CalendarDays, CalendarPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileCheck2,
   Inbox, ListChecks, Map as MapIcon, MapPin, Plus, RefreshCw, RotateCcw, Rows3, Search, Truck, X,
@@ -46,7 +55,7 @@ import { useToast } from '@/hooks/use-toast'
 import type { AtiDealDto, Driver, StateResponse } from '@/lib/kontur/client-types'
 import { OccupancyBoard, OFF_META, type BusyRow, type PlanChip, type WeekDay } from '@/components/kontur/proto/OccupancyPanel'
 import { FleetMapPanel } from '@/components/kontur/proto/FleetMapPanel'
-import { PlanConsolePool, PlanInspector, selectionMarkers, draftPreview, type PlanSel, type DraftOp } from '@/components/kontur/proto/PlanConsole'
+import { PlanConsolePool, PlanInspector, selectionMarkers, draftPreview, type PlanSel, type DraftOp, type ReassignDraftOp } from '@/components/kontur/proto/PlanConsole'
 
 const DAY_MS = 86400000
 const HOUR_MS = 3600000
@@ -497,8 +506,8 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
     const row = busy.find((r) => r.trip.vehicleId === vehicleId)
     const vehicle = vehicleById.get(vehicleId)
     if (!row || !vehicle) return
-    if (draft.some((op) => op.dealId === dealId)) return // одна обратка — одна запись
-    if (draft.some((op) => op.vehicleId === vehicleId)) {
+    if (draft.some((op) => op.kind === 'return_deal' && op.dealId === dealId)) return // одна обратка — одна запись
+    if (draft.some((op) => op.kind === 'return_deal' && op.vehicleId === vehicleId)) {
       toast({ title: 'У машины уже есть обратка в черновике', description: 'Сначала уберите её из черновика — вторая обратка рейсу не нужна' })
       return
     }
@@ -512,13 +521,58 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
     setDraft((cur) => cur.filter((op) => op.key !== key))
   }
 
-  /** черновик не должен переживать чужие изменения: сделка ушла из «ждёт состава»
-   *  или рейс закрылся — операция тихо снимается, консоль показывает только реальное */
+  // ——— ЭТАП 4: перенос рейса на другой состав — драг полосы на Ганте ———
+
+  /** Дроп на дорожку графика: рейс отмечается черновиком ПЕРЕНАЗНАЧЕНИЯ —
+   *  база не меняется до «Применить» (доктрина черновика этапа 2).
+   *  Предварительные проверки сделаны в Ганте (подсветка цели), здесь — страховка. */
+  function addReassignDraft(tripId: string, fromDriverId: string, toDriverId: string) {
+    const trip = state.trips.find((t) => t.id === tripId)
+    if (!trip || (trip.status !== 'active' && trip.status !== 'draft')) return
+    const toRow = plan.rows.find((r) => r.driverId === toDriverId)
+    const fromRow = plan.rows.find((r) => r.driverId === fromDriverId)
+    if (!toRow || !toRow.vehicleId || !fromRow) return
+    // уже отмечено туда же — тихо выходим
+    if (draft.some((op) => op.kind === 'reassign_trip' && op.tripId === tripId && op.toDriverId === toDriverId)) return
+    // тягач уже получает другой рейс из черновика — один рейс на состав
+    if (draft.some((op) => op.kind === 'reassign_trip' && op.tripId !== tripId && op.toVehicleId === toRow.vehicleId)) {
+      toast({ title: 'Тягач уже получает рейс из черновика', description: 'Уберите прежний перенос из черновика — один рейс на состав' })
+      return
+    }
+    const legs = [...trip.legs].sort((a, b) => a.seq - b.seq)
+    const label = legs.length
+      ? `${legs[0].loadPoint.split(',')[0]} → ${legs[legs.length - 1].unloadPoint.split(',')[0]}`
+      : 'рейс без плеч'
+    // рейс уже в работе (есть факт погрузки) — новый состав подтверждает заново
+    const warn = legs.some((l) => l.loadDateFact) ? 'рейс в работе — подтверждение сбросится' : null
+    const fromPlate = fromRow.vehicleLabel.split(' · ')[1] ?? trip.vehicle?.plate ?? '—'
+    const toPlate = toRow.vehicleLabel.split(' · ')[1] ?? '—'
+    setDraft((cur) => [
+      // прежнее решение по этому рейсу заменяется новым
+      ...cur.filter((op) => op.kind !== 'reassign_trip' || op.tripId !== tripId),
+      { key: `mv:${tripId}`, kind: 'reassign_trip', tripId, label, fromDriverId, fromPlate, toDriverId, toDriverName: toRow.driverName, toVehicleId: toRow.vehicleId, toPlate, warn },
+    ])
+    // черновик живёт в инспекторе — открываем его, если скрыт
+    if (!layout.inspector) setLayoutAndPersist({ ...layout, inspector: true, preset: 'custom' })
+    toast({
+      title: 'Перенос отмечен в черновике',
+      description: `${label}: ${fromPlate} → ${toPlate} · ${toRow.driverName}. «Применить» — панель черновика в инспекторе`,
+    })
+  }
+
+  /** черновик не должен переживать чужие изменения: сделка ушла из «ждёт состава»,
+   *  рейс закрылся, целевой состав занялся работой — операция тихо снимается,
+   *  консоль показывает только реальное (этап 4: цель переназначения —
+   *  водитель из свободных, иначе перенос уже невыполним) */
   const liveDraft = useMemo(() => {
     const waitingIds = new Set(plan.waitingDeals.map((w) => w.deal.id))
     const openTrips = new Set(busy.map((r) => r.trip.id))
-    return draft.filter((op) => waitingIds.has(op.dealId) && openTrips.has(op.tripId))
-  }, [draft, plan.waitingDeals, busy])
+    const freeDriverIds = new Set(plan.rows.filter((r) => r.status === 'free').map((r) => r.driverId))
+    return draft.filter((op) =>
+      op.kind === 'return_deal'
+        ? waitingIds.has(op.dealId) && openTrips.has(op.tripId)
+        : openTrips.has(op.tripId) && freeDriverIds.has(op.toDriverId))
+  }, [draft, plan.waitingDeals, plan.rows, busy])
 
   /** «Применить»: плечи возврата создаются, журнал пишет «было → стало» (own:plan) */
   async function applyDraft() {
@@ -528,14 +582,19 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
       const res = await authFetch('/api/plan-draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ops: liveDraft.map((op) => ({ kind: op.kind, tripId: op.tripId, dealId: op.dealId })) }),
+        body: JSON.stringify({
+          ops: liveDraft.map((op) =>
+            op.kind === 'return_deal'
+              ? { kind: op.kind, tripId: op.tripId, dealId: op.dealId }
+              : { kind: op.kind, tripId: op.tripId, driverId: op.toDriverId, vehicleId: op.toVehicleId }),
+        }),
       })
       const json = await res.json().catch(() => null)
       if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
       // журнал «было → стало» — в тост, чтобы логист видел смену плана сразу
       const lines = (json?.journal ?? []) as { vehicle: string; was: string; became: string }[]
       toast({
-        title: `Плечи возврата применены — ${json?.applied ?? lines.length}`,
+        title: `Черновик применён — ${json?.applied ?? lines.length}`,
         description: lines.map((l) => `${l.vehicle}: было — ${l.was}; стало — ${l.became}`).join(' | ') || json?.message || '',
       })
       setDraft([])
@@ -895,7 +954,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
               )}
               {canGantt && (
                 <button type="button" className={viewSegCls(layout.ribbonView === 'gantt')} onClick={() => ensureRibbon('gantt')}
-                  title="График парка: Гант 3/7 дней, планирование кликом по дорожке">
+                  title="График парка: Гант 3/7 дней, планирование кликом по дорожке, перенос рейса — перетащите полосу на дорожку другого состава (черновик → «Применить»)">
                   График
                 </button>
               )}
@@ -942,6 +1001,8 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
               waitingColumn={null}
               highlightDriverId={selDriverId}
               onSelectVehicle={(id) => handleSelect({ kind: 'vehicle', id })}
+              draft={liveDraft}
+              onAddReassignDraft={addReassignDraft}
             />
           ) : null}
         </div>
@@ -1039,7 +1100,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
  * Планирование на любую дату: клик по свободному месту строки (день подставляется
  * сам, состав уже выбран), «+» в шапке дня или кнопка «Запланировать».
  */
-function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onChanged, onOpenTrip, onOpenAtiDeals, onFindOrder, onPlanDeal, onOpenEntry, waitingColumn = null, highlightDriverId = null, onSelectVehicle }: {
+function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onChanged, onOpenTrip, onOpenAtiDeals, onFindOrder, onPlanDeal, onOpenEntry, waitingColumn = null, highlightDriverId = null, onSelectVehicle, draft, onAddReassignDraft }: {
   state: StateResponse
   plan: PlanResult
   nowTick: number
@@ -1060,12 +1121,21 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
   highlightDriverId?: string | null
   /** клик по строке дорожки — выбор машины в консоли (лента ↔ пул ↔ карта) */
   onSelectVehicle?: (vehicleId: string) => void
+  /** ЭТАП 4: черновик консоли — переназначения рисуются призраками на дорожках */
+  draft: DraftOp[]
+  /** ЭТАП 4: дроп полосы рейса на дорожку — отметить переназначение черновиком */
+  onAddReassignDraft: (tripId: string, fromDriverId: string, toDriverId: string) => void
 }) {
   const { toast } = useToast()
   const [span, setSpan] = useState<3 | 7>(3)
   const [startIso, setStartIso] = useState(() => isoDate(new Date()))
   const [removeBusy, setRemoveBusy] = useState<string | null>(null)
   const [closeBusy, setCloseBusy] = useState<string | null>(null)
+
+  // ——— ЭТАП 4: драг рейса — перенос на дорожку другого состава ———
+  // перетаскиваемый рейс + дорожка под курсором (подсветка «примет/не примет»)
+  const [drag, setDrag] = useState<{ tripId: string; fromDriverId: string } | null>(null)
+  const [overDriverId, setOverDriverId] = useState<string | null>(null)
 
   // окно графика: startIso 00:00 → +span дней (парсим локально, без UTC-сдвига)
   const startMs = useMemo(() => {
@@ -1190,7 +1260,7 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
           end,
           ms: e.start,
           label: text,
-          title: `${e.title}${e.fact ? ' · факт' : ''} · клик — карточка рейса`,
+          title: `${e.title}${e.fact ? ' · факт' : ''} · клик — карточка рейса · перетащить на другую дорожку — переназначить состав`,
           tripId: e.tripId,
           state,
           showLabel: text !== '',
@@ -1284,6 +1354,69 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
     }
     return list
   }, [plan, startMs, winMs, winEnd, laneW, nowTick, onOpenAtiDeals, onFindOrder, onPlanDeal])
+
+  // ——— ЭТАП 4: призраки переназначений из черновика ———
+  // полосы переносимого рейса пересчитываются в дорожку ЦЕЛИ пунктирной
+  // рамкой (потенциал, доктрина палитры), в дорожке источника — гаснут
+  const moves = useMemo(() => {
+    const out: { op: ReassignDraftOp; segs: Seg[] }[] = []
+    for (const op of draft) {
+      if (op.kind !== 'reassign_trip') continue
+      const srcLane = lanes.find((l) => l.driverId === op.fromDriverId)
+      const segs = (srcLane?.segs ?? []).filter((s) => s.tripId === op.tripId)
+      if (segs.length > 0) out.push({ op, segs })
+    }
+    return out
+  }, [draft, lanes])
+  const movesByTarget = useMemo(() => {
+    const m = new Map<string, { op: ReassignDraftOp; segs: Seg[] }[]>()
+    for (const mv of moves) {
+      const arr = m.get(mv.op.toDriverId) ?? []
+      arr.push(mv)
+      m.set(mv.op.toDriverId, arr)
+    }
+    return m
+  }, [moves])
+  const movedOutTripIds = useMemo(() => new Set(moves.map((mv) => mv.op.tripId)), [moves])
+
+  /** примет ли дорожка рейс: синее кольцо — да; красное — причина отказа */
+  function laneDropState(l: Lane): 'none' | 'ok' | 'no-vehicle' | 'off' | 'busy' {
+    if (!drag || l.driverId === drag.fromDriverId) return 'none'
+    if (!l.vehicleId) return 'no-vehicle'
+    const veh = state.vehicles.find((v) => v.id === l.vehicleId)
+    if (!veh || veh.isRepair || veh.ownershipType !== 'OWNED') return 'no-vehicle'
+    const drv = state.drivers.find((d) => d.id === l.driverId)
+    if (!drv || drv.status !== 'active') return 'off'
+    // тягач/водитель в другом рейсе (кроме переносимого) — состав занят
+    const busyOther = state.trips.some(
+      (t) => (t.status === 'active' || t.status === 'draft') && t.id !== drag.tripId
+        && (t.driverId === l.driverId || t.vehicleId === l.vehicleId),
+    )
+    if (busyOther) return 'busy'
+    // тягач уже получает другой рейс из черновика
+    const inDraft = draft.some((op) => op.kind === 'reassign_trip' && op.tripId !== drag.tripId && op.toVehicleId === l.vehicleId)
+    return inDraft ? 'busy' : 'ok'
+  }
+
+  /** дроп рейса на дорожку: проверки + отметка черновиком (база не меняется) */
+  function dropOnLane(l: Lane) {
+    if (!drag) return
+    const why = laneDropState(l)
+    if (why === 'none') return
+    if (why === 'no-vehicle') {
+      toast({ title: 'Здесь нет тягача', description: 'Состав без закреплённой техники — рейс переназначить некуда' })
+      return
+    }
+    if (why === 'off') {
+      toast({ title: 'Водитель недоступен', description: 'Отметка справочника (больничный/отпуск) — выберите другой состав' })
+      return
+    }
+    if (why === 'busy') {
+      toast({ title: 'Состав уже занят', description: 'Тягач или водитель в другом рейсе (или ждёт рейс из черновика) — сначала освободите' })
+      return
+    }
+    onAddReassignDraft(drag.tripId, drag.fromDriverId, l.driverId)
+  }
 
   /** позиция по времени, в % ширины дорожки */
   const xPct = (ms: number) => `${((ms - startMs) / winMs) * 100}%`
@@ -1417,6 +1550,7 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
               <span className="inline-flex items-center gap-1"><span className="h-3 w-2.5 rounded-[3px] border border-dashed border-blue-400 bg-blue-50" aria-hidden />план логиста</span>
               <span className="inline-flex items-center gap-1"><span className="h-3 w-2.5 rounded-[3px] bg-red-500 anim-overdue" aria-hidden />просрочка</span>
               <span className="inline-flex items-center gap-1"><span className="h-3 w-2.5 rounded-[3px] bg-slate-300" aria-hidden />прошло · закрыто</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2 w-4 rounded-full border-2 border-dashed border-sky-500/70 bg-sky-100/60" aria-hidden />переназначение · черновик (этап 4)</span>
             </span>
           </div>
 
@@ -1603,34 +1737,68 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
                   </div>
                 )}
 
-                {/* дорожки составов */}
-                {shownLanes.map((l) => (
+                {/* дорожки составов — ЭТАП 4: они же дроп-зоны переназначения */}
+                {shownLanes.map((l) => {
+                  // драг рейса: подсветка дорожки под курсором — примет/не примет
+                  const ds = laneDropState(l)
+                  const hovered = !!drag && overDriverId === l.driverId && ds !== 'none'
+                  const dropRing = hovered
+                    ? ds === 'ok'
+                      ? 'bg-blue-50/70 ring-2 ring-inset ring-blue-400'
+                      : 'bg-red-50/60 ring-2 ring-inset ring-red-300'
+                    : ''
+                  /** драг-свойства полосы рейса: захват и сброс */
+                  const segDrag = (tripId: string | undefined) => ({
+                    draggable: !!tripId,
+                    onDragStart: tripId
+                      ? (e: ReactDragEvent<HTMLButtonElement>) => {
+                          e.dataTransfer.effectAllowed = 'move'
+                          e.dataTransfer.setData('text/plain', tripId)
+                          setDrag({ tripId, fromDriverId: l.driverId })
+                        }
+                      : undefined,
+                    onDragEnd: () => { setDrag(null); setOverDriverId(null) },
+                  })
+                  return (
                   <div
                     key={l.driverId}
-                    className={`relative z-10 h-[52px] cursor-pointer border-b border-slate-100 transition-colors ${
-                      l.overdueCount > 0
+                    className={`relative z-10 h-[52px] border-b border-slate-100 transition-colors ${drag ? 'cursor-default' : 'cursor-pointer'} ${
+                      dropRing ||
+                      (l.overdueCount > 0
                         ? 'bg-red-50/30 hover:bg-red-50/60'
                         : l.status === 'free'
                           ? 'bg-emerald-50/40 hover:bg-emerald-50/80'
-                          : 'hover:bg-slate-50/70'
+                          : 'hover:bg-slate-50/70')
                     }`}
-                    title={`${l.name} · ${l.sub}. Клик по свободному месту — запланировать работу на этот день`}
+                    title={`${l.name} · ${l.sub}. Клик по свободному месту — запланировать работу на этот день${
+                      ds === 'ok' ? ' · сюда можно перетащить рейс другой дорожки' : ''
+                    }`}
                     onClick={(e) => laneClick(e, l)}
+                    onDragOver={(e) => {
+                      if (drag && l.driverId !== drag.fromDriverId) {
+                        e.preventDefault()
+                        if (overDriverId !== l.driverId) setOverDriverId(l.driverId)
+                      }
+                    }}
+                    onDragLeave={() => { if (overDriverId === l.driverId) setOverDriverId(null) }}
+                    onDrop={(e) => { e.preventDefault(); setOverDriverId(null); dropOnLane(l) }}
                   >
                     {l.status === 'free' && l.segs.length === 0 && l.manuals.length === 0 && (
                       <span className="pointer-events-none absolute inset-y-0 left-2 flex items-center whitespace-nowrap text-[10px] font-medium text-emerald-700/60">
                         свободен — клик запланирует работу
                       </span>
                     )}
-                    {l.segs.map((sg) =>
-                      sg.kind === 'load' || sg.kind === 'unload' ? (
+                    {l.segs.map((sg) => {
+                      const dim = sg.tripId && movedOutTripIds.has(sg.tripId) ? ' opacity-40 grayscale-[40%]' : ''
+                      return sg.kind === 'load' || sg.kind === 'unload' ? (
                         <Fragment key={sg.key}>
                           <button
                             type="button"
+                            {...segDrag(sg.tripId)}
                             onClick={(e) => { e.stopPropagation(); if (sg.tripId) onOpenTrip(sg.tripId) }}
                             title={sg.title}
                             aria-label={sg.title}
-                            className={`absolute top-1/2 z-10 -translate-y-1/2 transition-transform hover:z-20 hover:scale-110 ${segCls(sg.kind, sg.state)}`}
+                            className={`absolute top-1/2 z-10 -translate-y-1/2 transition-transform hover:z-20 hover:scale-110 ${sg.tripId ? 'cursor-grab active:cursor-grabbing' : ''}${dim} ${segCls(sg.kind, sg.state)}`}
                             style={{ left: xPct(sg.start), width: wPct(sg.start, sg.end) }}
                           />
                           {sg.timeLabel != null && (
@@ -1648,10 +1816,11 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
                         <button
                           key={sg.key}
                           type="button"
+                          {...segDrag(sg.tripId)}
                           onClick={(e) => { e.stopPropagation(); if (sg.tripId) onOpenTrip(sg.tripId) }}
                           title={sg.title}
                           aria-label={sg.title}
-                          className={`absolute top-1/2 z-0 -translate-y-1/2 text-left ${segCls(sg.kind, sg.state)}`}
+                          className={`absolute top-1/2 z-0 -translate-y-1/2 text-left ${sg.tripId ? 'cursor-grab active:cursor-grabbing' : ''}${dim} ${segCls(sg.kind, sg.state)}`}
                           style={{ left: xPct(sg.start), width: wPct(sg.start, sg.end) }}
                         >
                           {sg.showLabel && (
@@ -1664,8 +1833,35 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
                             </span>
                           )}
                         </button>
-                      ),
-                    )}
+                      )
+                    })}
+                    {/* ЭТАП 4: призраки переназначенных рейсов — пунктирная рамка sky
+                        (потенциал): рейс «переехал» на эту дорожку в черновике */}
+                    {movesByTarget.get(l.driverId)?.map(({ op, segs }) => (
+                      <Fragment key={`mv-${op.key}`}>
+                        {segs.map((s) => (
+                          <div
+                            key={`mv-${op.key}-${s.key}`}
+                            className={`pointer-events-none absolute top-1/2 z-[5] -translate-y-1/2 border-2 border-dashed border-sky-500/70 bg-sky-100/60 ${
+                              s.kind === 'load' || s.kind === 'unload' ? 'h-6 min-w-[12px] rounded-[5px]'
+                              : s.kind === 'deadhead' ? 'h-4 rounded-full'
+                              : 'h-5 rounded-full'
+                            }`}
+                            style={{ left: xPct(s.start), width: wPct(s.start, s.end) }}
+                            title={`${op.label}: ${op.fromPlate} → ${op.toPlate} · ${op.toDriverName} — черновик переназначения; применит панель черновика в инспекторе (право «Планирование собственного парка»)`}
+                          >
+                            {(s.kind === 'runOrder' || s.kind === 'runAti') && s.showLabel && (
+                              <span className="flex h-full items-center overflow-hidden px-2 text-[10px] font-medium leading-none text-sky-700">
+                                <span className="truncate">{s.label}</span>
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                        <span className="pointer-events-none absolute left-2 top-0.5 z-[6] whitespace-nowrap rounded border border-dashed border-sky-400 bg-white/90 px-1 text-[9px] font-bold leading-3 text-sky-700">
+                          ← {op.fromPlate} · черновик
+                        </span>
+                      </Fragment>
+                    ))}
                     {/* ручной план логиста: индиго-пунктир / красный пульс / серое «выполнено» */}
                     {l.manuals.map((m) => (
                       <div
@@ -1712,7 +1908,8 @@ function GanttBoard({ state, plan, nowTick, query, filter, onFilterChange, onCha
                       </div>
                     ))}
                   </div>
-                ))}
+                  )
+                })}
 
                 {/* линия «сейчас» */}
                 {showNowLine && (

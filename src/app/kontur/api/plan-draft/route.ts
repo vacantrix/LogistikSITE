@@ -9,23 +9,35 @@ import { pushNoteToDriverApp } from '@/lib/kontur/driver-bridge'
 
 export const dynamic = 'force-dynamic'
 
-// Этап 2 консоли планирования: ПЛЕЧО ВОЗВРАТА через ЧЕРНОВИК.
+// Черновик консоли планирования — операции ДО «Применить», база не меняется.
 //
-// Логист собирает план обраток прямо в инспекторе консоли: кандидатам из
-// «Ждёт планирования» он нажимает «В черновик» — дуги-плечи показываются
-// на карте ПУНКТИРОМ (потенциал, доктрина палитры), ничего не меняется в
-// базе. Кнопка «Применить» присылает сюда список операций и выполняет их
-// одну за другой:
+// ЭТАП 2 — ПЛЕЧО ВОЗВРАТА: логист отмечает кандидатам из «Ждёт планирования»
+// «В черновик» — дуги-плечи показываются на карте ПУНКТИРОМ (потенциал,
+// доктрина палитры). Применение создаёт плечо возврата ATI.SU и пишет в
+// единый журнал платформы запись «было → стало»: было — порожний возврат
+// на АЭМЗ, стало — обратка с грузом.
 //
-//   POST /api/kontur/plan-draft { ops: [{ kind:'return_deal', tripId, dealId }] }
+// ЭТАП 4 — ПЕРЕНАЗНАЧЕНИЕ РЕЙСА (драг полосы на Ганте): рейс тот же,
+// состав меняется — водитель/тягач/прицеп (прицеп — из закрепления нового
+// водителя). Подтверждение назначения сбрасывается: новый состав подтверждает
+// заново (SLA 30 минут), старому и новому водителям уходят уведомления.
+// В журнале: было — прежний состав, стало — новый.
+//
+//   POST /api/kontur/plan-draft { ops: [
+//     { kind: 'return_deal',   tripId, dealId },
+//     { kind: 'reassign_trip', tripId, driverId, vehicleId },
+//   ] }
 //
 // Право — own:plan (планирование собственного парка), НЕ own:atisu:
-// это действие планировщика, а не работы с биржей. Каждое применённое
-// плечо пишет в единый журнал платформы запись «было → стало»: было —
-// порожний возврат на АЭМЗ, стало — обратка ATI.SU с грузом.
+// это действия планировщика, а не работы с биржей.
 
-type Op = { kind?: string; tripId?: string; dealId?: string }
+type ReturnOp = { kind: 'return_deal'; tripId: string; dealId: string }
+type ReassignOp = { kind: 'reassign_trip'; tripId: string; driverId: string; vehicleId: string }
+type Op = { kind?: string; tripId?: string; dealId?: string; driverId?: string; vehicleId?: string }
 type Body = { ops?: Op[] }
+
+/** строка журнала «было → стало» — в ответ и тост консоли */
+type JournalLine = { tripId: string; dealId?: string; vehicle: string; driver: string; was: string; became: string }
 
 /** Момент/пункт, где состав закончит возить основной груз (для «было») */
 function tripTail(tripLegs: { seq: number; status: string; unloadPoint: string }[]): { seq: number; status: string; unloadPoint: string } | null {
@@ -34,30 +46,140 @@ function tripTail(tripLegs: { seq: number; status: string; unloadPoint: string }
   return last ?? null
 }
 
+/** Занят ли элемент состава в ДРУГОМ активном/черновом рейсе */
+async function busyElsewhere(kind: 'driverId' | 'vehicleId' | 'trailerId', id: string, exceptTripId: string): Promise<boolean> {
+  return !!(await db.trip.findFirst({
+    where: { status: { in: ['active', 'draft'] }, [kind]: id, NOT: { id: exceptTripId } },
+  }))
+}
+
 export async function POST(req: Request) {
   const auth = await requireKonturPerm('own:plan')
   if (auth instanceof NextResponse) return auth
 
   const body = (await req.json().catch(() => null)) as Body | null
-  const ops = (body?.ops ?? []).filter((o) => o?.kind === 'return_deal' && o.tripId && o.dealId) as { kind: 'return_deal'; tripId: string; dealId: string }[]
+  const ops = (body?.ops ?? []).filter((o): o is ReturnOp | ReassignOp =>
+    (o?.kind === 'return_deal' && !!o.tripId && !!o.dealId)
+    || (o?.kind === 'reassign_trip' && !!o.tripId && !!o.driverId && !!o.vehicleId))
   if (ops.length === 0) {
-    return NextResponse.json({ error: { code: 'VALIDATION', message: 'Черновик пуст — отметьте плечи возврата' } }, { status: 400 })
+    return NextResponse.json({ error: { code: 'VALIDATION', message: 'Черновик пуст — отметьте обратки или переназначения' } }, { status: 400 })
   }
-  // дубликаты не нужны: одна машина + одна сделка
-  const seen = new Set<string>()
+  // дубликаты не нужны: одна обратка на рейс, один перенос на рейс
+  const seenReturn = new Set<string>()
+  const seenMove = new Set<string>()
   for (const o of ops) {
-    const key = `${o.tripId}:${o.dealId}`
-    if (seen.has(key)) {
-      return NextResponse.json({ error: { code: 'VALIDATION', message: 'В черновике есть повторы — одна сделка на рейс' } }, { status: 400 })
+    if (o.kind === 'return_deal') {
+      const key = `${o.tripId}:${o.dealId}`
+      if (seenReturn.has(key)) {
+        return NextResponse.json({ error: { code: 'VALIDATION', message: 'В черновике есть повторы — одна сделка на рейс' } }, { status: 400 })
+      }
+      seenReturn.add(key)
+    } else {
+      if (seenMove.has(o.tripId)) {
+        return NextResponse.json({ error: { code: 'VALIDATION', message: 'Рейс отмечен переназначением дважды' } }, { status: 400 })
+      }
+      seenMove.add(o.tripId)
     }
-    seen.add(key)
   }
 
   const actor = shortName(auth.user.fullName)
   const actorRole = auth.user.role === 'admin' ? 'admin' : 'logist'
-  const journal: { tripId: string; dealId: string; vehicle: string; driver: string; was: string; became: string }[] = []
+  const journal: JournalLine[] = []
 
   for (const op of ops) {
+    // ——— ЭТАП 4: переназначение рейса на другой состав (драг на Ганте) ———
+    if (op.kind === 'reassign_trip') {
+      const trip = await db.trip.findUnique({ where: { id: op.tripId } })
+      if (!trip || (trip.status !== 'active' && trip.status !== 'draft')) {
+        return NextResponse.json({ error: { code: 'CONFLICT', message: `Рейс ${op.tripId.slice(0, 8)} не найден или уже завершён — обновите консоль` } }, { status: 409 })
+      }
+      const driver = await db.driver.findUnique({ where: { id: op.driverId } })
+      if (!driver || driver.status !== 'active') {
+        return NextResponse.json({ error: { code: 'VALIDATION', message: `Водитель рейса ${trip.id.slice(0, 8)} недоступен — состав не примет рейс` } }, { status: 400 })
+      }
+      const vehicle = await db.vehicle.findUnique({ where: { id: op.vehicleId } })
+      if (!vehicle || vehicle.ownershipType !== 'OWNED' || vehicle.isRepair) {
+        return NextResponse.json({ error: { code: 'VALIDATION', message: `Тягач ${op.vehicleId.slice(0, 8)} недоступен (ремонт/не свой)` } }, { status: 400 })
+      }
+      if (await busyElsewhere('driverId', driver.id, trip.id)) {
+        return NextResponse.json({ error: { code: 'CONFLICT', message: `${driver.fullName} уже в другом рейсе — обновите консоль` } }, { status: 409 })
+      }
+      if (await busyElsewhere('vehicleId', vehicle.id, trip.id)) {
+        return NextResponse.json({ error: { code: 'CONFLICT', message: `Тягач ${vehicle.plate} уже в другом рейсе — обновите консоль` } }, { status: 409 })
+      }
+      // прицеп — из закрепления нового водителя: состав = водитель + его техника
+      const binding = await db.vehicleBinding.findUnique({ where: { driverId: driver.id } })
+      const trailerId = binding?.trailerId ?? null
+      let trailer: Awaited<ReturnType<typeof db.trailer.findUnique>> = null
+      if (trailerId) {
+        trailer = await db.trailer.findUnique({ where: { id: trailerId } })
+        if (!trailer || trailer.ownershipType !== 'OWNED' || trailer.isRepair) {
+          return NextResponse.json({ error: { code: 'VALIDATION', message: 'Прицеп закрепления недоступен (ремонт/не свой)' } }, { status: 400 })
+        }
+        if (await busyElsewhere('trailerId', trailer.id, trip.id)) {
+          return NextResponse.json({ error: { code: 'CONFLICT', message: `Прицеп ${trailer.plate} уже в другом рейсе` } }, { status: 409 })
+        }
+      }
+
+      const [oldDriver, oldVehicle, oldTrailer] = await Promise.all([
+        db.driver.findUnique({ where: { id: trip.driverId } }),
+        db.vehicle.findUnique({ where: { id: trip.vehicleId } }),
+        trip.trailerId ? db.trailer.findUnique({ where: { id: trip.trailerId } }) : null,
+      ])
+      const was = `${oldDriver?.fullName ?? '—'} · ${oldVehicle?.brand ?? '—'} (${oldVehicle?.plate ?? '—'})${oldTrailer ? ` · прицеп ${oldTrailer.plate}` : ''}`
+      const became = `${driver.fullName} · ${vehicle.brand} (${vehicle.plate})${trailer ? ` · прицеп ${trailer.plate}` : ''}`
+
+      // маршрут и состояние рейса — для журнала и уведомления
+      const legs = await db.leg.findMany({ where: { tripId: trip.id }, orderBy: { seq: 'asc' } })
+      const route = legs.length
+        ? `${legs[0].loadPoint.split(',')[0]} → ${legs[legs.length - 1].unloadPoint.split(',')[0]}`
+        : 'рейс без плеч'
+      const started = legs.some((l) => l.loadDateFact)
+
+      await db.trip.update({
+        where: { id: trip.id },
+        // подтверждение сбрасывается: новый состав подтверждает назначение заново (SLA 30 мин)
+        data: { driverId: driver.id, vehicleId: vehicle.id, trailerId, ackStatus: 'pending', ackAt: null },
+      })
+      await db.tripEvent.create({
+        data: {
+          tripId: trip.id,
+          type: 'reassigned',
+          actorId: actor,
+          payload: JSON.stringify({ was, became, via: 'plan-draft' }),
+        },
+      })
+      // ЖУРНАЛ «было → стало»: смена состава рейса — в единый журнал платформы
+      await audit({
+        actorRole,
+        actorName: actor,
+        object: 'trip',
+        objectId: trip.id,
+        field: 'composition',
+        was,
+        became,
+        comment: `Переназначение состава рейса из черновика консоли (Гант): ${route}${started ? ' · рейс уже в работе — подтверждение нового состава сброшено' : ''}`,
+      })
+
+      // уведомления: новый состав узнаёт о рейсе, прежний — о передаче
+      await pushNoteToDriverApp(
+        driver.id,
+        `Вам переназначен рейс: ${route}${legs[0]?.cargoDesc ? ` · ${legs[0].cargoDesc}` : ''} — подтвердите назначение в приложении`,
+        'info',
+      ).catch(() => null)
+      if (oldDriver && oldDriver.id !== driver.id) {
+        await pushNoteToDriverApp(
+          oldDriver.id,
+          `Рейс ${route} передан другому составу (${driver.fullName})`,
+          'info',
+        ).catch(() => null)
+      }
+
+      journal.push({ tripId: trip.id, vehicle: `${vehicle.brand} (${vehicle.plate})`, driver: driver.fullName, was, became })
+      continue
+    }
+
+    // ——— ЭТАП 2: плечо возврата (обратка ATI.SU) ———
     const trip = await db.trip.findUnique({ where: { id: op.tripId } })
     if (!trip || (trip.status !== 'active' && trip.status !== 'draft')) {
       return NextResponse.json({ error: { code: 'CONFLICT', message: `Рейс ${op.tripId.slice(0, 8)} не найден или уже завершён — обновите консоль` } }, { status: 409 })
@@ -172,6 +294,6 @@ export async function POST(req: Request) {
     journal,
     message: journal.length === 1
       ? `${journal[0].vehicle}: ${journal[0].was} → ${journal[0].became}`
-      : `Применено плечей возврата: ${journal.length}. Журнал «было → стало» — в «Журнале платформы»`,
+      : `Применено операций черновика: ${journal.length}. Журнал «было → стало» — в «Журнале платформы»`,
   })
 }
