@@ -17,6 +17,10 @@ import { apiCallLine, logTech } from '@/lib/tech-log'
  *    перевозчик, сами попадают в «Мои заявки» (контур собственного транспорта) —
  *    без ручного внесения; период таймера — ATI_ORDERS_SYNC_SEC (по умолчанию 60 с,
  *    0 — выкл.), сам интервал съёма и выключатель — в настройках автоприёма;
+ *  — фоновый съём грузов с закрытых площадок ATI.SU (бесплатный канал): грузи
+ *    площадок, где состоит фирма, приходят в раздел ATI.SU → «Площадки»; период
+ *    таймера — ATI_BOARDS_SYNC_SEC (по умолчанию 60 с, 0 — выкл.), сам интервал
+ *    и выключатель — в настройках канала (по умолчанию выключен);
  *  — фоновая сверка ЭТрН с Диадоком (если интеграция настроена).
  *    Подписи перевозчика (Т2/Т4), УИД ГИС ЭПД и ошибки приходят без участия логиста;
  *    период — DIADOC_SYNC_INTERVAL_SEC (по умолчанию 180 с, 0 — только по кнопке).
@@ -41,6 +45,7 @@ export async function register(): Promise<void> {
     __diadocSyncTimer?: ReturnType<typeof setInterval>
     __auctionSweepTimer?: ReturnType<typeof setInterval>
     __atiOrdersTimer?: ReturnType<typeof setInterval>
+    __atiBoardsTimer?: ReturnType<typeof setInterval>
   }
   const sweepSec = Number(process.env.AUCTION_SWEEP_SEC ?? 30)
   if (g.__auctionSweepTimer) clearInterval(g.__auctionSweepTimer)
@@ -64,6 +69,17 @@ export async function register(): Promise<void> {
         .then(({ autoTick }) => autoTick())
         .catch((e) => console.error('[ati-orders-sync] сбой автоприёма заявок ATI.SU', e))
     }, atiOrdersSec * 1000)
+  }
+  // грузы с закрытых площадок (бесплатно): тик смотрит настройки сам (вкл/выкл,
+  // интервал); период таймера выше интервала съёма не нужен — по умолчанию 60 с
+  const atiBoardsSec = Number(process.env.ATI_BOARDS_SYNC_SEC ?? 60)
+  if (g.__atiBoardsTimer) clearInterval(g.__atiBoardsTimer)
+  if (Number.isFinite(atiBoardsSec) && atiBoardsSec > 0) {
+    g.__atiBoardsTimer = setInterval(() => {
+      void import('@/lib/kontur/atisu/boards')
+        .then(({ boardsTick }) => boardsTick())
+        .catch((e) => console.error('[ati-boards-sync] сбой съёма грузов с площадок', e))
+    }, atiBoardsSec * 1000)
   }
   const { diadocConfig, diadocEnabled } = await import('@/lib/diadoc/config')
   const interval = diadocConfig().syncIntervalSec

@@ -1,12 +1,14 @@
 /**
- * Скоринг обраток ATI.SU (этап 3 консоли «Планирование»).
+ * Скоринг обраток ATI.SU (библиотека экономики обраток).
  *
  * Этап 2 отмечал кандидатов-обраток вручную и сортировал их по порожняку —
  * «ближе подъехать». Деньги не учитывались: обратка с нулевым порожняком,
  * но ставкой ниже себестоимости тихо съедала доход рейса. Этот модуль —
- * общий расчёт для кнопки «Предложить возвраты» и списка кандидатов
- * в инспекторе: каждая пара «машина, ждущая обратку × груз ATI.SU в силе»
- * получает экономику полного цикла и ранжируется ПО ДЕНЬГАМ.
+ * общий расчёт для списка кандидатов в инспекторе консоли «Планирование»
+ * (scoreBackhaul) и матрицы «машина × груз» (proposeBackhauls — библиотечная
+ * функция, из UI автоподбор снят: грузы для обраток ищутся на бирже ATI.SU
+ * переходом, см. ati-link.ts): каждая пара «машина, ждущая обратку ×
+ * груз ATI.SU в силе» получает экономику полного цикла.
  *
  * Модель (оценка — та же география, что весь расчёт консоли, км по центрам
  * городов; км самого плеча — из сделки, если биржа его знает):
@@ -63,7 +65,8 @@ export type BackhaulScore = {
 }
 
 /** Пара «машина, ждущая обратку × груз ATI.SU» с экономикой — строка
- *  предложений кнопки «Предложить возвраты» */
+ *  предложений (библиотечная функция; в UI автоподбор заменён переходом
+ *  на биржу ATI.SU — ati-link.ts) */
 export type BackhaulProposal = BackhaulScore & {
   vehicleId: string
   plate: string
@@ -92,11 +95,12 @@ export function scoreBackhaul(
   deal: DealBrief,
   loadAt: number | null,
   now: number,
+  basePoint: string = BASE_POINT,
 ): BackhaulScore {
   const deadheadKm = freesPoint ? kmBetween(freesPoint, deal.from) : null
   const dealKm = deal.km ?? kmBetween(deal.from, deal.to)
-  const returnKm = kmBetween(deal.to, BASE_POINT)
-  const homeKm = freesPoint ? kmBetween(freesPoint, BASE_POINT) : null
+  const returnKm = kmBetween(deal.to, basePoint)
+  const homeKm = freesPoint ? kmBetween(freesPoint, basePoint) : null
 
   // прибытие на погрузку обратки: освобождение + ход порожняком
   const driveMs = deadheadKm != null ? Math.max(PLAN.MIN_DRIVE_H, deadheadKm / PLAN.AVG_SPEED_KMH) * H : null
@@ -129,7 +133,9 @@ function rowFreesPoint(row: PlanResult['rows'][number]): string | null {
   return unload?.toPoint ?? null
 }
 
-/** Пары «ждущая машина × груз в силе», ранжированные по чистому доходу.
+/** Матрица «ждущая машина × груз в силе», ранжированная по чистому доходу —
+ *  библиотечная функция (из UI больше не вызывается: грузы для обраток ищутся
+ *  на бирже ATI.SU переходом; экономика пар используется в инспекторе).
  *
  *  Жадное назначение: все окупающиеся и успевающие пары сортируются по
  *  netRub ↓ (при равенстве — порожняк ↑), каждая машина получает одну лучшую
@@ -143,6 +149,7 @@ export function proposeBackhauls(
   vehicles: { id: string; plate: string }[],
   now: number,
   taken: { vehicleIds?: Set<string>; dealIds?: Set<string> } = {},
+  basePoint: string = BASE_POINT,
 ): BackhaulProposal[] {
   const plateById = new Map(vehicles.map((v) => [v.id, v.plate]))
   const waitingRows = plan.rows.filter((r) => r.awaitingBackhaul && r.tripId)
@@ -155,7 +162,7 @@ export function proposeBackhauls(
     const freesPoint = rowFreesPoint(row)
     const freesAt = row.freesAt
     for (const w of eligible) {
-      const score = scoreBackhaul(freesPoint, freesAt, w.deal, w.loadAt, now)
+      const score = scoreBackhaul(freesPoint, freesAt, w.deal, w.loadAt, now, basePoint)
       if (!score.feasible) continue
       if (score.netRub == null || score.netRub <= 0) continue
       pairs.push({ row, w, score })

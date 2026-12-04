@@ -63,7 +63,7 @@ function pseudoDealOf(r: IntakeDTO): AtiDealDto {
   }
 }
 
-export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
+export default function IntakeTab({ role, onNavigate, liveTick }: TabProps) {
   const { toast } = useToast()
   const can = useCan()
 
@@ -71,6 +71,9 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
   const [rows, setRows] = useState<IntakeDTO[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  // закреплённая точка профиля — якорь потока: карта, «до точки N км» в карточках,
+  // предзаполнение точки погрузки при создании заявки (по умолчанию завод АЭМЗ)
+  const [basePoint, setBasePoint] = useState<string | null>(null)
 
   // ——— состояние собственного парка для подсказок планирования ———
   const [state, setState] = useState<StateResponse | null>(null)
@@ -89,6 +92,7 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
     try {
       const d = await api.listIntake()
       setRows(d.intake)
+      setBasePoint(d.basePoint ?? null)
       setError(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Неизвестная ошибка')
@@ -159,6 +163,24 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
       await load({ silent: true })
     } catch (e) {
       toast({ title: 'Не получилось принять демо-заявку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy(null)
+    }
+  }, [load, toast])
+
+  // ——— взять заявку за своим профилем: изоляция логистов ———
+  // (кнопка только у логиста: администрация видит все заявки и так)
+  const claimIntakeRequest = useCallback(async (r: IntakeDTO) => {
+    setBusy(`claim-${r.id}`)
+    try {
+      await api.claimIntake(r.id)
+      toast({
+        title: 'Заявка закреплена за вами',
+        description: `№${r.number}: ${r.fromPoint} → ${r.toPoint}. Профили заявок закрыты — чужие логисты её больше не видят.`,
+      })
+      await load({ silent: true })
+    } catch (e) {
+      toast({ title: 'Не получилось взять заявку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
     } finally {
       setBusy(null)
     }
@@ -265,14 +287,17 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
           onRouteOwn={setOwnTarget}
           onNavigate={onNavigate}
           flashPending={flashPending}
+          anchorPoint={basePoint}
+          onClaim={role === 'logist' ? (r) => void claimIntakeRequest(r) : undefined}
         />
       )}
 
-      {/* ——— создание заявки вручную ——— */}
+      {/* ——— создание заявки вручную: точка погрузки предзаполняется закреплённой точкой профиля ——— */}
       <CreateIntakeDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
         busy={busy === 'create'}
+        basePoint={basePoint}
         onDone={() => { setCreateOpen(false); void load({ silent: true }) }}
       />
 
@@ -302,10 +327,12 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
 // ——— диалог создания заявки потока (поля — отдельным компонентом внутри
 // DialogContent: Radix монтирует контент только при открытии, поля сбрасываются сами) ———
 
-function CreateIntakeDialog({ open, onOpenChange, busy, onDone }: {
+function CreateIntakeDialog({ open, onOpenChange, busy, basePoint, onDone }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   busy: boolean
+  /** закреплённая точка профиля — предзаполнение точки погрузки */
+  basePoint: string | null
   onDone: () => void
 }) {
   return (
@@ -323,7 +350,7 @@ function CreateIntakeDialog({ open, onOpenChange, busy, onDone }: {
         </DialogHeader>
         <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
           <div className="w-full max-w-xl">
-        <CreateIntakeFields busy={busy} onClose={() => onOpenChange(false)} onDone={onDone} />
+        <CreateIntakeFields busy={busy} basePoint={basePoint} onClose={() => onOpenChange(false)} onDone={onDone} />
           </div>
         </div>
       </DialogContent>
@@ -331,14 +358,15 @@ function CreateIntakeDialog({ open, onOpenChange, busy, onDone }: {
   )
 }
 
-function CreateIntakeFields({ busy, onClose, onDone }: { busy: boolean; onClose: () => void; onDone: () => void }) {
+function CreateIntakeFields({ busy, basePoint, onClose, onDone }: { busy: boolean; basePoint: string | null; onClose: () => void; onDone: () => void }) {
   const { toast } = useToast()
   const [number, setNumber] = useState('')
   const [customer, setCustomer] = useState('')
   const [cargo, setCargo] = useState('')
   const [tonnage, setTonnage] = useState('')
   const [truckType, setTruckType] = useState<string>('Тент')
-  const [fromPoint, setFromPoint] = useState('')
+  // точка погрузки — закреплённая точка профиля (завод АЭМЗ, если не задана)
+  const [fromPoint, setFromPoint] = useState(() => basePoint || '')
   const [toPoint, setToPoint] = useState('')
   const [loadDate, setLoadDate] = useState('')
   const [loadWindow, setLoadWindow] = useState('')
@@ -590,7 +618,7 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
 }) {
   const candidates = useMemo(() => {
     if (!target || !state) return []
-    return dealCandidates(pseudoDealOf(target), state, nowTick)
+    return dealCandidates(pseudoDealOf(target), state, nowTick, state.basePoint)
   }, [target, state, nowTick])
 
   if (!target) return null

@@ -16,8 +16,17 @@ import { cityGeo, cityLabel, haversineKm } from '@/lib/kontur/geo'
 import { tripFrees } from '@/lib/kontur/availability'
 import type { AtiDealDto, Leg, Order, StateResponse, Trip } from '@/lib/kontur/client-types'
 
-// База парка АЭМЗ (Абинск) — точка возврата составов
+// База парка АЭМЗ (Абинск) — точка возврата составов по умолчанию.
+// У каждого логиста может быть своя закреплённая точка профиля (Profile.pinnedPoint,
+// меню аккаунта): расчёты (возвраты составов, «до точки N км» в заявках) ведутся
+// к ней — buildPlan/dealCandidates/scoreBackhaul принимают basePoint с этим умолчанием.
 export const BASE_POINT = 'Абинск (АЭМЗ)'
+
+/** Рабочая база расчёта: закреплённая точка профиля или база АЭМЗ */
+export function effectiveBase(pinned?: string | null): string {
+  const p = pinned?.trim()
+  return p && p.length > 0 ? p : BASE_POINT
+}
 
 // Нормативы планирования (эмпирика локальных плеч, как в умном подборе)
 export const PLAN = {
@@ -157,7 +166,7 @@ function legSource(leg: Leg, dealIds: Set<string>): PlanSource {
 
 type TripChain = { events: PlanEvent[]; returnAt: number | null; awaitingBackhaul: boolean }
 
-function buildTripChain(trip: Trip, dealIds: Set<string>, now: number): TripChain {
+function buildTripChain(trip: Trip, dealIds: Set<string>, now: number, basePoint = BASE_POINT): TripChain {
   const events: PlanEvent[] = []
   const legs = [...trip.legs].sort((a, b) => a.seq - b.seq)
   const open = legs.filter(isLegOpen)
@@ -166,7 +175,7 @@ function buildTripChain(trip: Trip, dealIds: Set<string>, now: number): TripChai
 
   // старт: сейчас; предыдущий пункт — выгрузка последнего закрытого плеча или база
   let cursor = now
-  let prevPoint = lastDone ? lastDone.unloadPoint : BASE_POINT
+  let prevPoint = lastDone ? lastDone.unloadPoint : basePoint
 
   const push = (
     kind: PlanEventKind,
@@ -262,11 +271,11 @@ function buildTripChain(trip: Trip, dealIds: Set<string>, now: number): TripChai
     return { events, returnAt: now, awaitingBackhaul: false }
   }
 
-  // возврат на базу АЭМЗ — если рейс не ждёт обратную загрузку
+  // возврат на базу (закреплённая точка профиля или АЭМЗ) — если рейс не ждёт обратку
   if (trip.waitingReturn) {
     return { events, returnAt: null, awaitingBackhaul: true }
   }
-  const homeKm = kmBetween(prevPoint, BASE_POINT)
+  const homeKm = kmBetween(prevPoint, basePoint)
   if (homeKm != null && homeKm > 1) {
     const dur = (homeKm / PLAN.AVG_SPEED_KMH + PLAN.RETURN_BUF_H) * H
     push(
@@ -276,10 +285,10 @@ function buildTripChain(trip: Trip, dealIds: Set<string>, now: number): TripChai
       homeKm,
       null,
       'base',
-      `возврат на базу · ${cityLabel(BASE_POINT)}`,
+      `возврат на базу · ${cityLabel(basePoint)}`,
       ' · после закрытия документов',
       prevPoint,
-      BASE_POINT,
+      basePoint,
     )
     return { events, returnAt: cursor + dur, awaitingBackhaul: false }
   }
@@ -290,7 +299,7 @@ function buildTripChain(trip: Trip, dealIds: Set<string>, now: number): TripChai
 
 export type PlannerInput = Pick<StateResponse, 'trips' | 'orders' | 'drivers' | 'vehicles' | 'trailers' | 'bindings' | 'deals'>
 
-export function buildPlan(state: PlannerInput, now: Date | number): PlanResult {
+export function buildPlan(state: PlannerInput, now: Date | number, basePoint = BASE_POINT): PlanResult {
   const nowMs = now instanceof Date ? now.getTime() : now
   const dealIds = new Set(state.deals.map((d) => d.id))
 
@@ -308,7 +317,7 @@ export function buildPlan(state: PlannerInput, now: Date | number): PlanResult {
   const rows: PlanRow[] = []
   for (const trip of state.trips) {
     if (trip.status !== 'active' && trip.status !== 'draft') continue
-    const chain = buildTripChain(trip, dealIds, nowMs)
+    const chain = buildTripChain(trip, dealIds, nowMs, basePoint)
     const frees = tripFrees(trip.legs, new Date(nowMs))
     rows.push({
       driverId: trip.driverId,
@@ -440,13 +449,13 @@ export type DealCandidate = {
 }
 
 /** Кандидаты под сделку ATI.SU: свободный состав + рейсы, освобождающиеся к окну погрузки */
-export function dealCandidates(deal: AtiDealDto, state: PlannerInput, now: Date | number): DealCandidate[] {
+export function dealCandidates(deal: AtiDealDto, state: PlannerInput, now: Date | number, basePoint = BASE_POINT): DealCandidate[] {
   const nowMs = now instanceof Date ? now.getTime() : now
   const weightT = deal.weightT ?? 20
   const loadAt = parseDealDate(deal.loadDateFrom)
   const loadAtMs = loadAt ? loadAt.getTime() : null
 
-  const plan = buildPlan(state, nowMs)
+  const plan = buildPlan(state, nowMs, basePoint)
   const busyDriverIds = new Set(plan.rows.filter((r) => r.status !== 'free').map((r) => r.driverId))
   const busyVehicleIds = new Set(plan.rows.filter((r) => r.status !== 'free').map((r) => r.vehicleId))
   const bindingByDriver = new Map(state.bindings.map((b) => [b.driverId, b]))
@@ -473,7 +482,7 @@ export function dealCandidates(deal: AtiDealDto, state: PlannerInput, now: Date 
     if (!veh) continue
     if (veh.capacityT != null && veh.capacityT < weightT) continue
     if (veh.capacityT != null) reasons.push({ kind: 'plus', text: `Ёмкость ${Math.round(veh.capacityT)} т ≥ ${Math.round(weightT)} т груза` })
-    reasons.push({ kind: 'plus', text: 'Свободен на базе АЭМЗ — выезд по плану к погрузке' })
+    reasons.push({ kind: 'plus', text: `Свободен на базе ${cityLabel(basePoint)} — выезд по плану к погрузке` })
     if (loadAtMs != null && loadAtMs - nowMs < 12 * H) {
       reasons.push({ kind: 'warn', text: `Окно погрузки уже близко (${fmtWhen(loadAtMs, nowMs)}) — уточните готовность водителя` })
     }
@@ -488,8 +497,8 @@ export function dealCandidates(deal: AtiDealDto, state: PlannerInput, now: Date 
       trailerPlate: b?.trailer?.plate ?? null,
       tripId: null,
       freesAt: null,
-      freesPoint: BASE_POINT,
-      deadheadKm: kmBetween(BASE_POINT, deal.from),
+      freesPoint: basePoint,
+      deadheadKm: kmBetween(basePoint, deal.from),
       reasons,
     })
   }

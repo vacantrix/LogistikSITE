@@ -47,7 +47,7 @@ export function PlanDealDialog({ deal, state, nowTick, onOpenChange, onDone }: {
   }, [deal])
 
   const candidates = useMemo<DealCandidate[]>(
-    () => (deal ? dealCandidates(deal, state, nowTick) : []),
+    () => (deal ? dealCandidates(deal, state, nowTick, state.basePoint) : []),
     [deal, state, nowTick],
   )
   const comps = candidates.filter((c) => c.kind === 'composition')

@@ -79,7 +79,7 @@ export async function atisuTokenInfo(): Promise<AtiTokenInfo> {
   const envExpires = process.env.ATISU_TOKEN_EXPIRES ?? null
   const expiresAt =
     active.source === 'env' ? envExpires : active.expiresAt ? active.expiresAt.toISOString() : null
-  const days = expiresAt ? Math.ceil((new Date(expiresAt + 'T23:59:59+03:00').getTime() - Date.now()) / 86400000) : null
+  const days = expiresAt ? Math.ceil((new Date(`${expiresAt.slice(0, 10)}T23:59:59+03:00`).getTime() - Date.now()) / 86400000) : null
   const clientId = process.env.ATISU_CLIENT_ID ?? null
   return {
     configured: active.token.length > 0,

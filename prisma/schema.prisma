@@ -143,6 +143,11 @@ model Profile {
   director    String   @default("") // руководитель (подписант документов)
   contactName String   @default("") // контактное лицо по заявкам и обращениям
   note        String   @default("") // примечание (реквизиты договора, банковские детали и пр.)
+  // Закреплённая точка профиля (пусто — база АЭМЗ «Абинск (АЭМЗ)»): точка,
+  // к которой платформа считает пробег — возвраты составов в «Планировании",
+  // «до точки N км» в заявках ATI.SU и якорь карты «АЭМЗ потока». Выбор
+  // пользователя, закрепление за профилем: у каждого логиста своя.
+  pinnedPoint String   @default("")
   updatedAt   DateTime @updatedAt
 }
 
@@ -968,6 +973,11 @@ model IntakeRequest {
   targetId    String?
   /** откуда пришла заявка: manual — введена логистом, demo — демо-приём «из 1С», api — внешний вызов */
   source      String    @default("manual")
+  // изоляция профилей логистов: заявка ведёт один логист (ownerId — id
+  // учётной записи, ownerName — подпись); null — новая, ждёт распределения,
+  // общая очередь. Логист видит свои и новые; чужие — нет; админ — все.
+  ownerId     String?
+  ownerName   String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
