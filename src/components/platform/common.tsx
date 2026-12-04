@@ -376,36 +376,79 @@ export function KpiTile({ value, label, dot, icon, hint, active = false, onClick
 }
 
 /**
- * Чип-переход из ленты «Требует внимания»: рамка, значок, текст и жирный счётчик;
- * клик ведёт к проблеме. Единый вид лент внимания обоих контуров — «Площадка
- * заявок» и «Собственный транспорт».
+ * Чип-ЗНАЧОК ленты «Требует внимания»: цветной кружок/квадрат с белой
+ * фигуркой и жирным счётчиком рядом — БЕЗ текста. Слово чипа (что это и
+ * что сделает клик) появляется при наведении подсказкой и остаётся в
+ * aria-label; цифра остаётся на виду — она и есть суть ленты. Клик ведёт
+ * к проблеме. Единый вид лент внимания обоих контуров — «Площадка заявок»,
+ * «Собственный транспорт», ATI.SU и «Поток заявок».
  */
-export function AttentionChip({ icon, label, count, trailing, onClick, title }: {
-  icon?: ReactNode
+export function AttentionChip({ dot, icon: Figure, shape = 'circle', label, count, trailing, onClick, title }: {
+  /** заливка значка — класс bg-* из доктрины палитры */
+  dot: string
+  /** фигурка внутри значка — белая */
+  icon: ComponentType<{ className?: string }>
+  /** форма: circle — кружок, square — квадратик со скруглением */
+  shape?: 'circle' | 'square'
+  /** слово чипа — подсказка при наведении и aria-label */
   label: ReactNode
-  /** счётчик после текста: «новые заявки — 3» (жирный) */
+  /** счётчик после значка (жирный): «5» */
   count?: ReactNode
   /** значок справа (например, стрелка перехода) */
   trailing?: ReactNode
   onClick?: () => void
+  /** пояснение к клику — строкой в подсказке */
   title?: string
 }) {
-  const cls = 'inline-flex max-w-full items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50'
-  const inner = (
+  const shapeCls = shape === 'square' ? 'rounded-[4px]' : 'rounded-full'
+  const labelStr = typeof label === 'string' ? label : undefined
+  const countStr = typeof count === 'number' || typeof count === 'string' ? String(count) : undefined
+  const aria = [labelStr, countStr].filter(Boolean).join(' — ') || undefined
+  const body = (
     <>
-      {icon}
-      <span className="min-w-0 truncate">{label}</span>
-      {count != null && (
-        <>
-          {'\u2009'}—{'\u2009'}
-          <b className="shrink-0 font-bold tabular-nums">{count}</b>
-        </>
-      )}
+      <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center ${shapeCls} ${dot} text-white`} aria-hidden>
+        <Figure className="h-3 w-3" />
+      </span>
+      {count != null && <b className="shrink-0 text-xs font-bold tabular-nums text-slate-800">{count}</b>}
       {trailing}
     </>
   )
-  if (!onClick) return <span className={cls} title={title}>{inner}</span>
-  return <button type="button" onClick={onClick} title={title} className={cls}>{inner}</button>
+  const tip = (
+    <TooltipContent side="top">
+      <span className="flex flex-col items-start gap-0.5">
+        <span className="font-medium">
+          {label}
+          {count != null ? <> — {count}</> : null}
+        </span>
+        {title && <span className="font-normal text-slate-400">{title}</span>}
+      </span>
+    </TooltipContent>
+  )
+  if (!onClick) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span role="img" aria-label={aria} className="inline-flex cursor-default items-center gap-1.5">{body}</span>
+        </TooltipTrigger>
+        {tip}
+      </Tooltip>
+    )
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={onClick}
+          aria-label={aria}
+          className="inline-flex items-center gap-1.5 rounded-full p-1 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+        >
+          {body}
+        </button>
+      </TooltipTrigger>
+      {tip}
+    </Tooltip>
+  )
 }
 
 /** Пилюля-метка события/флага: мягкая заливка без рамки — как бейджи уведомлений.

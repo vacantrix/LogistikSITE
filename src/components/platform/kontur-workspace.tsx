@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
   ArrowRight, BookUser, Camera, CameraOff, CircleAlert, Inbox, MapPin, RefreshCw, RotateCcw, Search, Smartphone, Timer, UserX,
+  type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/hooks/use-toast'
@@ -55,21 +56,26 @@ const TITLES_DESC: Partial<Record<TabKey, string>> = {
   'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Заказы». Рабочие действия — в «Заказах» и «Планировании».',
 }
 
-const ALERT_ICONS: Record<Alert['kind'], ReactNode> = {
-  trip_ack: <UserX className="h-3.5 w-3.5" />,
-  leg_docs: <Camera className="h-3.5 w-3.5" />,
-  leg_docs_lost: <CameraOff className="h-3.5 w-3.5" />,
-  device_skew: <Timer className="h-3.5 w-3.5" />,
-  device_legacy: <Smartphone className="h-3.5 w-3.5" />,
-  new_orders: <Inbox className="h-3.5 w-3.5" />,
-  return_needed: <MapPin className="h-3.5 w-3.5" />,
+// Значки алертов — цвет и форма по смыслу (доктрина палитры): ожидание
+// подтверждения — amber, документы — orange, утрата фото — красный, часы
+// устройства — rose, старое приложение — серый, новые заказы — sky,
+// возврат на базу — emerald. Фигурка белая, слово — в подсказке значка
+const ALERT_META: Record<Alert['kind'], { dot: string; icon: LucideIcon; shape: 'circle' | 'square' }> = {
+  trip_ack: { dot: 'bg-amber-500', icon: UserX, shape: 'circle' },
+  leg_docs: { dot: 'bg-orange-500', icon: Camera, shape: 'square' },
+  leg_docs_lost: { dot: 'bg-red-500', icon: CameraOff, shape: 'circle' },
+  device_skew: { dot: 'bg-rose-500', icon: Timer, shape: 'circle' },
+  device_legacy: { dot: 'bg-slate-400', icon: Smartphone, shape: 'circle' },
+  new_orders: { dot: 'bg-sky-500', icon: Inbox, shape: 'square' },
+  return_needed: { dot: 'bg-emerald-600', icon: MapPin, shape: 'circle' },
 }
 
 function AlertButton({ a, onGo }: { a: Alert; onGo: (a: Alert) => void }) {
-  // значок без покраски — единый вид ленты внимания, как в «Площадке заявок»
+  // значок-кружок/квадрат с цветом и фигуркой — единый вид ленты внимания
+  const meta = ALERT_META[a.kind] ?? { dot: 'bg-slate-400', icon: CircleAlert, shape: 'circle' as const }
   return (
     <AttentionChip
-      icon={ALERT_ICONS[a.kind] ?? <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+      dot={meta.dot} icon={meta.icon} shape={meta.shape}
       label={a.text}
       trailing={<ArrowRight className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />}
       onClick={() => onGo(a)}
@@ -265,28 +271,28 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
           <span className="mr-1 text-xs font-medium text-amber-700">Требует внимания:</span>
           {newOrders.length > 0 && (
             <AttentionChip
-              icon={<Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="новые заказы" count={newOrders.length}
+              dot="bg-sky-500" icon={Inbox} shape="square" label="новые заказы" count={newOrders.length}
               title="Подсветить ВСЕ новые заказы — каждая строка вспыхнет в реестре"
               onClick={() => openOrderRows(newOrders.map((o) => o.id))}
             />
           )}
           {ackPending.length > 0 && (
             <AttentionChip
-              icon={<UserX className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="не подтверждено" count={ackPending.length}
+              dot="bg-amber-500" icon={UserX} shape="circle" label="не подтверждено" count={ackPending.length}
               title="Подсветить заказы всех рейсов без подтверждения водителя"
               onClick={() => openTripsProblem(ackPending)}
             />
           )}
           {docsPending.length > 0 && (
             <AttentionChip
-              icon={<Camera className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="фото ожидается" count={docsPending.length}
+              dot="bg-orange-500" icon={Camera} shape="square" label="фото ожидается" count={docsPending.length}
               title="Подсветить заказы всех рейсов с недоставленными фото ТТН"
               onClick={() => openTripsProblem(docsPending)}
             />
           )}
           {docsLost.length > 0 && (
             <AttentionChip
-              icon={<CameraOff className="h-3.5 w-3.5 shrink-0" aria-hidden />} label="фото утрачено" count={docsLost.length}
+              dot="bg-red-500" icon={CameraOff} shape="circle" label="фото утрачено" count={docsLost.length}
               title="Подсветить заказы всех рейсов с утраченным фото"
               onClick={() => openTripsProblem(docsLost)}
             />

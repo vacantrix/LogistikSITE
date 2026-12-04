@@ -833,7 +833,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
   }
   const attention = useMemo(() => {
     if (!isStaff || !requests) return []
-    const items: { key: string; icon: LucideIcon; label: string; count?: number; onClick: () => void; title?: string }[] = []
+    const items: { key: string; icon: LucideIcon; dot: string; shape: 'circle' | 'square'; label: string; count?: number; onClick: () => void; title?: string }[] = []
     const published = requests.filter((r) => r.status === 'PUBLISHED')
     const closingSoon = published.filter((r) => {
       if (!r.deadline || now === null) return false
@@ -842,7 +842,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
     })
     if (closingSoon.length > 0) {
       items.push({
-        key: 'closing', icon: Clock,
+        key: 'closing', icon: Clock, dot: 'bg-rose-500', shape: 'circle',
         label: 'Закрываются в ближайший час', count: closingSoon.length,
         onClick: () => attendTo(closingSoon.map((r) => r.id)),
       })
@@ -850,7 +850,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
     const noBids = published.filter((r) => r.bids.every((b) => b.withdrawn))
     if (noBids.length > 0) {
       items.push({
-        key: 'nobids', icon: TrendingUp,
+        key: 'nobids', icon: TrendingUp, dot: 'bg-orange-500', shape: 'square',
         label: 'Без ставок, стоит поднять цену', count: noBids.length,
         onClick: () => attendTo(noBids.map((r) => r.id)),
       })
@@ -858,21 +858,24 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
     const draftList = requests.filter((r) => r.status === 'DRAFT')
     if (draftList.length > 0) {
       items.push({
-        key: 'drafts', icon: FilePen, label: 'В черновиках', count: draftList.length,
+        key: 'drafts', icon: FilePen, dot: 'bg-slate-400', shape: 'circle',
+        label: 'В черновиках', count: draftList.length,
         onClick: () => onNavigate('drafts', { filters: { focus: draftList.map((r) => r.id).join(',') } }),
       })
     }
     const atLogist = requests.filter((r) => r.status === 'AT_LOGIST')
     if (atLogist.length > 0) {
       items.push({
-        key: 'verify', icon: ScanSearch, label: 'На сверке', count: atLogist.length,
+        key: 'verify', icon: ScanSearch, dot: 'bg-blue-600', shape: 'square',
+        label: 'На сверке', count: atLogist.length,
         onClick: () => onNavigate('verify', { filters: { focus: atLogist.map((r) => r.id).join(',') } }),
       })
     }
     const needFix = requests.filter((r) => r.status === 'DOCS_REVIEW')
     if (needFix.length > 0) {
       items.push({
-        key: 'fix', icon: Undo2, label: 'У агента на исправлении', count: needFix.length,
+        key: 'fix', icon: Undo2, dot: 'bg-amber-500', shape: 'circle',
+        label: 'У агента на исправлении', count: needFix.length,
         onClick: () => onNavigate('verify', { filters: { focus: needFix.map((r) => r.id).join(',') } }),
       })
     }
@@ -905,7 +908,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
               {attention.map((a) => (
                 <AttentionChip
                   key={a.key}
-                  icon={<a.icon className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                  dot={a.dot} icon={a.icon} shape={a.shape}
                   label={a.label}
                   count={a.count}
                   onClick={a.onClick}
