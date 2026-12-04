@@ -81,7 +81,7 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
     return () => clearInterval(t)
   }, [])
 
-  const hasOwnAccess = (['section:ownRequests', 'section:ownPlanning', 'section:ownOccupancy', 'section:ownRegistry', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownMonitor'] as PermKey[])
+  const hasOwnAccess = (['section:ownRequests', 'section:ownPlanning', 'section:ownOccupancy', 'section:ownRegistry', 'section:ownAtisu', 'section:ownMonitor'] as PermKey[])
     .some((k) => can(k))
 
   const load = useCallback(async (opts?: { silent?: boolean }) => {

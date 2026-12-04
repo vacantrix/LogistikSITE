@@ -46,7 +46,7 @@ import { useToast } from '@/hooks/use-toast'
 import type { AtiDealDto, Driver, StateResponse } from '@/lib/kontur/client-types'
 import { OccupancyBoard, OFF_META, type BusyRow, type PlanChip, type WeekDay } from '@/components/kontur/proto/OccupancyPanel'
 import { FleetMapPanel } from '@/components/kontur/proto/FleetMapPanel'
-import { PlanConsolePool, PlanInspector, selectionMarkers, type PlanSel } from '@/components/kontur/proto/PlanConsole'
+import { PlanConsolePool, PlanInspector, selectionMarkers, draftPreview, type PlanSel, type DraftOp } from '@/components/kontur/proto/PlanConsole'
 
 const DAY_MS = 86400000
 const HOUR_MS = 3600000
@@ -248,6 +248,10 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
   const [entryDate, setEntryDate] = useState(() => isoDate(new Date()))
   const [entryDriverId, setEntryDriverId] = useState<string | null>(null)
   const [unplanBusy, setUnplanBusy] = useState<string | null>(null)
+  // ——— ЧЕРНОВИК ПЛЕЧА ВОЗВРАТА (этап 2): операции до «Применить» ———
+  const [draft, setDraft] = useState<DraftOp[]>([])
+  const [applyBusy, setApplyBusy] = useState(false)
+  const canPlan = can('own:plan')
 
   // тик каждую минуту: моменты «освободится», «обновлено» и линия «сейчас» не протухают
   useEffect(() => {
@@ -484,6 +488,65 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
     }
   }
 
+  // ——— ЧЕРНОВИК ПЛЕЧА ВОЗВРАТА (этап 2) ———
+
+  /** «В черновик» из карточки машины: обратка запоминается, не меняя базу.
+   *  Машина берётся из выделения консоли (карточка открыта в инспекторе). */
+  function addDraft(dealId: string, label: string) {
+    if (sel?.kind !== 'vehicle') return
+    const row = busy.find((r) => r.trip.vehicleId === sel.id)
+    const vehicle = vehicleById.get(sel.id)
+    if (!row || !vehicle) return
+    if (draft.some((op) => op.dealId === dealId)) return // одна обратка — одна запись
+    if (draft.some((op) => op.vehicleId === sel.id)) {
+      toast({ title: 'У машины уже есть обратка в черновике', description: 'Сначала уберите её из черновика — вторая обратка рейсу не нужна' })
+      return
+    }
+    setDraft((cur) => [
+      ...cur,
+      { key: `${sel.id}:${dealId}`, kind: 'return_deal', tripId: row.trip.id, vehicleId: sel.id, plate: vehicle.plate, dealId, label },
+    ])
+  }
+
+  function removeDraft(key: string) {
+    setDraft((cur) => cur.filter((op) => op.key !== key))
+  }
+
+  /** черновик не должен переживать чужие изменения: сделка ушла из «ждёт состава»
+   *  или рейс закрылся — операция тихо снимается, консоль показывает только реальное */
+  const liveDraft = useMemo(() => {
+    const waitingIds = new Set(plan.waitingDeals.map((w) => w.deal.id))
+    const openTrips = new Set(busy.map((r) => r.trip.id))
+    return draft.filter((op) => waitingIds.has(op.dealId) && openTrips.has(op.tripId))
+  }, [draft, plan.waitingDeals, busy])
+
+  /** «Применить»: плечи возврата создаются, журнал пишет «было → стало» (own:plan) */
+  async function applyDraft() {
+    if (liveDraft.length === 0) return
+    setApplyBusy(true)
+    try {
+      const res = await authFetch('/api/plan-draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ops: liveDraft.map((op) => ({ kind: op.kind, tripId: op.tripId, dealId: op.dealId })) }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+      // журнал «было → стало» — в тост, чтобы логист видел смену плана сразу
+      const lines = (json?.journal ?? []) as { vehicle: string; was: string; became: string }[]
+      toast({
+        title: `Плечи возврата применены — ${json?.applied ?? lines.length}`,
+        description: lines.map((l) => `${l.vehicle}: было — ${l.was}; стало — ${l.became}`).join(' | ') || json?.message || '',
+      })
+      setDraft([])
+      onChanged()
+    } catch (e) {
+      toast({ title: 'Не удалось применить черновик', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setApplyBusy(false)
+    }
+  }
+
   // ——— общая колонка «Ждёт планирования» (в консоли живёт в ПУЛЕ слева):
   //  сделки ATI.SU + заказы + грузы в плане; клик по строке — ВЫБОР сущности ———
   const waitingColumn = (
@@ -639,6 +702,8 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
       ? (plan.rows.find((r) => r.vehicleId === sel.id)?.driverId ?? state.bindings.find((b) => b.vehicleId === sel.id)?.driverId ?? null)
       : null
   const selMarkers = useMemo(() => selectionMarkers(sel, state), [sel, state])
+  // превью черновика на карте: пунктирные дуги-плечи + точки П/В (потенциал)
+  const draftView = useMemo(() => draftPreview(liveDraft, busy, state), [liveDraft, busy, state])
 
   return (
     <div className="space-y-4">
@@ -775,7 +840,8 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
               query={query}
               highlightVehicleId={selVehicleId}
               onSelectVehicle={(id) => handleSelect({ kind: 'vehicle', id })}
-              extraMarkers={selMarkers}
+              extraMarkers={[...draftView.markers, ...selMarkers]}
+              extraFlows={draftView.flows}
               heightClass={layout.pool || layout.inspector ? 'h-[70vh] min-h-[460px]' : 'h-[78vh] min-h-[560px]'}
             />
           ) : (
@@ -800,6 +866,13 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
               onPlanDeal={(d) => setPlanDeal(d)}
               onUnplan={(id, label) => void unplan(id, label)}
               unplanBusy={unplanBusy}
+              draft={liveDraft}
+              canPlan={canPlan}
+              applyBusy={applyBusy}
+              onApplyDraft={() => void applyDraft()}
+              onAddDraft={addDraft}
+              onRemoveDraft={removeDraft}
+              onResetDraft={() => setDraft([])}
             />
           </div>
         )}

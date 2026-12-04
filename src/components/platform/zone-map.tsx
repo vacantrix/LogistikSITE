@@ -56,7 +56,7 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 
 /** доступ к контуру собственного транспорта — тем же списком, что /api/state */
 const OWN_PERMS: PermKey[] = [
-  'section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy',
+  'section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory',
 ]
 

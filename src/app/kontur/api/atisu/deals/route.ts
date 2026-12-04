@@ -71,12 +71,17 @@ async function listDeals() {
 // Отмена назначенных плеч сделки (каскад при отмене/снятии с плана):
 // открытые плечи с dealId закрываются, черновой рейс без открытых плеч — тоже.
 // Так «Занятость» и «Планирование» не показывают работу по несостоявшейся сделке.
+// Живой рейс, у которого после отмены обратного плеча груза назад нет, снова
+// помечается waitingReturn: машина возвращается в «Ждут обратную загрузку»
+// консоли планирования — цикл обратки замкнут (снял → снова ищи обратку).
 async function cancelPlannedLegs(dealId: string, comment: string) {
   const legs = await db.leg.findMany({
     where: { dealId, status: { notIn: ['completed', 'cancelled'] } },
   })
   const cancelledTrips: string[] = []
+  const touchedTrips = new Set<string>()
   for (const leg of legs) {
+    touchedTrips.add(leg.tripId)
     await db.leg.update({
       where: { id: leg.id },
       data: { status: 'cancelled', version: { increment: 1 } },
@@ -94,6 +99,18 @@ async function cancelPlannedLegs(dealId: string, comment: string) {
         data: { tripId: trip.id, type: 'cancelled', payload: JSON.stringify({ reason: comment }) },
       })
       cancelledTrips.push(trip.id)
+    }
+  }
+  // живой рейс остался без обратного плеча — снова ждёт обратную загрузку
+  for (const tripId of touchedTrips) {
+    if (cancelledTrips.includes(tripId)) continue
+    const trip = await db.trip.findUnique({ where: { id: tripId } })
+    if (!trip || (trip.status !== 'active' && trip.status !== 'draft')) continue
+    const openLegs = await db.leg.findMany({ where: { tripId, status: { notIn: ['completed', 'cancelled'] } } })
+    const hasOpenMain = openLegs.some((l) => l.type !== 'return')
+    const hasOpenReturn = openLegs.some((l) => l.type === 'return')
+    if (hasOpenMain && !hasOpenReturn && !trip.waitingReturn) {
+      await db.trip.update({ where: { id: tripId }, data: { waitingReturn: true } })
     }
   }
   return { legs: legs.map((l) => l.id), cancelledTrips }

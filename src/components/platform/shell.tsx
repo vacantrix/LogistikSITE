@@ -24,7 +24,7 @@
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
   Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
-  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapIcon, MessagesSquare, MoreHorizontal, Phone, Radar, Repeat2, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
+  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapIcon, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users,
 } from 'lucide-react'
 import {
@@ -89,7 +89,6 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // и отсюда логист проверяет по сделкам, катались ли машины. Вёрстка вкладки
   // прежняя — раздел рендерится напрямую в page.tsx (не внутри KonturWorkspace)
   { key: 'contacts', label: 'Память контактов', roles: ['logist', 'admin'], group: 'own' },
-  { key: 'own-backhaul', label: 'Обратные рейсы', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-planning', label: 'Планирование', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-monitor', label: 'Мониторинг', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-registry', label: 'Реестр рейсов и заказов', roles: ['logist', 'admin'], group: 'own' },
@@ -144,7 +143,6 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   favorites: { Icon: Star, short: 'Избранное' },
   'own-requests': { Icon: ClipboardList, short: 'Заказы' },
   'own-atisu': { Icon: Gavel, short: 'ATI.SU' },
-  'own-backhaul': { Icon: Repeat2, short: 'Обратные' },
   'own-planning': { Icon: CalendarDays, short: 'Планирование' },
   'own-monitor': { Icon: Radar, short: 'Мониторинг' },
   'own-registry': { Icon: Files, short: 'Реестр' },
@@ -172,7 +170,6 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   edo: 'ЭДО', // Подписать ЭДО
   journal: 'Журнал', // Журнал событий
   contacts: 'Контакты', // Память контактов
-  'own-backhaul': 'Обратные', // Обратные рейсы
   'ati-token': 'Токен ATI.SU', // Токен ATI.SU
 }
 
@@ -339,11 +336,10 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   'admin-db': 'section:adminDb',
   'own-requests': 'section:ownRequests',
   'own-atisu': 'section:ownAtisu',
-  'own-backhaul': 'section:ownBackhaul',
   'own-planning': ['section:ownPlanning', 'section:ownOccupancy'],
   'own-monitor': 'section:ownMonitor',
   'own-registry': 'section:ownRegistry',
-  map: ['section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy', 'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory'],
+  map: ['section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy', 'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory'],
   'driver-app': 'section:driverApp',
   'ati-token': 'section:atiToken',
 }

@@ -115,7 +115,7 @@ function saveFolders(list: FleetFolder[]): void {
 
 // ——— панель вида ———
 
-export function FleetMapPanel({ state, query = '', highlightVehicleId = null, onSelectVehicle, extraMarkers = [], heightClass = 'h-[78vh] min-h-[560px]' }: {
+export function FleetMapPanel({ state, query = '', highlightVehicleId = null, onSelectVehicle, extraMarkers = [], extraFlows = [], heightClass = 'h-[78vh] min-h-[560px]' }: {
   state: StateResponse
   query?: string
   /** выбранная в консоли машина: синее пульсирующее кольцо выбора на карте */
@@ -124,6 +124,8 @@ export function FleetMapPanel({ state, query = '', highlightVehicleId = null, on
   onSelectVehicle?: (vehicleId: string) => void
   /** внешние маркеры консоли (мигающие точки выбранного заказа/груза ATI) */
   extraMarkers?: ZoneMarker[]
+  /** внешние дуги консоли: превью черновика плеча возврата — ПУНКТИРОМ (потенциал) */
+  extraFlows?: ZoneFlow[]
   /** высота контейнера карты — консоль уменьшает, соло-вид оставляет большим */
   heightClass?: string
 }) {
@@ -196,19 +198,23 @@ export function FleetMapPanel({ state, query = '', highlightVehicleId = null, on
     note: v.match ? (v.target ? `стрелка курса: ${MISSION_META[v.mission].arrow}` : 'свободна — на базе АЭМЗ') : 'серый значок: вид не в выбранной папке',
   })), [shown, highlightVehicleId])
 
-  const flows = useMemo<ZoneFlow[]>(() => shown.filter((v) => v.match && v.target && v.mission !== 'free' && v.mission !== 'repair').map((v) => ({
-    id: `goal-${v.vehicle.id}`,
-    from: [v.position[0], v.position[1]],
-    to: [v.target!.geo[0], v.target!.geo[1]],
-    color: MISSION_META[v.mission].color,
-    count: 2, // дуга заметная
-    dashed: v.mission === 'to_new_load',
-    arrowScale: 2, // БОЛЬШИЕ стрелки — курс машины к точке
-    title: `${v.vehicle.plate} → ${v.target!.label}`,
-    subtitle: MISSION_META[v.mission].label,
-    rows: v.rows,
-    note: `дуга с большой стрелкой: ${MISSION_META[v.mission].arrow}`,
-  })), [shown])
+  const flows = useMemo<ZoneFlow[]>(() => [
+    // дуги черновика консоли — ПЕРВЫМИ: потенциал читается под заданиями машин
+    ...extraFlows,
+    ...shown.filter((v) => v.match && v.target && v.mission !== 'free' && v.mission !== 'repair').map((v): ZoneFlow => ({
+      id: `goal-${v.vehicle.id}`,
+      from: [v.position[0], v.position[1]] as [number, number],
+      to: [v.target!.geo[0], v.target!.geo[1]] as [number, number],
+      color: MISSION_META[v.mission].color,
+      count: 2, // дуга заметная
+      dashed: v.mission === 'to_new_load',
+      arrowScale: 2, // БОЛЬШИЕ стрелки — курс машины к точке
+      title: `${v.vehicle.plate} → ${v.target!.label}`,
+      subtitle: MISSION_META[v.mission].label,
+      rows: v.rows,
+      note: `дуга с большой стрелкой: ${MISSION_META[v.mission].arrow}`,
+    })),
+  ], [shown, extraFlows])
 
   const markers = useMemo<ZoneMarker[]>(() => {
     const out: ZoneMarker[] = []
@@ -246,8 +252,8 @@ export function FleetMapPanel({ state, query = '', highlightVehicleId = null, on
     return out
   }, [shown])
 
-  // внешние маркеры консоли (выбранный заказ/груз ATI мигают точками П/В) —
-  // идут ПЕРВЫМИ: сияние выбора читается поверх собственных точек-целей
+  // внешние маркеры консоли (черновик обраток П/В + выбранный заказ/груз ATI
+  // мигают точками) — идут ПЕРВЫМИ: сияние выбора читается поверх собственных точек-целей
   const allMarkers = useMemo<ZoneMarker[]>(() => [...extraMarkers, ...markers], [extraMarkers, markers])
 
   const counts = useMemo(() => ({

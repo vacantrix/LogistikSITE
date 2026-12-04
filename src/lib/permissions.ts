@@ -341,23 +341,19 @@ async function backfillArchivePerms(): Promise<void> {
 }
 
 /**
- * Новые разделы «Обратные рейсы» (логист + администрация) и «Токен ATI.SU»
- * (администрация). Существующие должности уже хранят свои section:*, поэтому
- * новые права выдаём адресно: кто видел «ATI.SU» — тому «Обратные рейсы»;
- * кто из администрации управлял разделами «Функций» — тому «Токен ATI.SU».
+ * Раздел «Обратные рейсы» удалён (функции — в консоли «Планирования» и ATI.SU):
+ * право section:ownBackhaul ушло из каталога, остатки в БД фильтруются при
+ * чтении. Бэкфилл больше не выдаёт его — только «Токен ATI.SU».
  * Идемпотентно.
  */
 async function backfillAtiBackhaulPerms(): Promise<void> {
   const templates = await db.accessTemplate.findMany({
     where: { contour: { in: ['logist', 'admin'] } },
-    select: { id: true, contour: true, perms: { where: { key: { in: ['section:ownAtisu', 'section:ownBackhaul', 'section:atiToken', 'section:llm', 'section:adminUsers', 'section:adminDb'] } }, select: { key: true } } },
+    select: { id: true, contour: true, perms: { where: { key: { in: ['section:ownAtisu', 'section:atiToken', 'section:llm', 'section:adminUsers', 'section:adminDb'] } }, select: { key: true } } },
   })
   const rows: { templateId: string; key: PermKey }[] = []
   for (const t of templates) {
     const has = new Set(t.perms.map((p) => p.key))
-    if (has.has('section:ownAtisu') && !has.has('section:ownBackhaul')) {
-      rows.push({ templateId: t.id, key: 'section:ownBackhaul' })
-    }
     if (
       t.contour === 'admin' && !has.has('section:atiToken') &&
       (has.has('section:llm') || has.has('section:adminUsers') || has.has('section:adminDb'))

@@ -12,21 +12,23 @@
  *
  * ИНСПЕКТОР (правая колонка) — карточка выбранного с СВЯЗЯМИ: у машины —
  * текущее плечо с переходами «к заказу»/«сделка ATI», момент освобождения
- * и возврата на базу, кнопка «Найти обратку»; у заказа/груза ATI — маршрут,
- * деньги и действия «В план»/«Снять». Машина ↔ заказ ↔ обратка — один клик
- * в любом направлении, без смены раздела.
+ * и возврата на базу, ПЛЕЧО ВОЗВРАТА (этап 2): кандидаты-обратки с кнопкой
+ * «В черновик» и панель черновика с «Применить» (право own:plan, журнал
+ * «было → стало»); у заказа/груза ATI — маршрут, деньги и действия
+ * «В план»/«Снять». Машина ↔ заказ ↔ обратка — один клик в любом
+ * направлении, без смены раздела.
  */
 import { useMemo, type ReactNode } from 'react'
-import { CalendarClock, FileCheck2, Hourglass, Inbox, Link2, MapPin, Route as RouteIcon, Truck, UserCheck, UserX } from 'lucide-react'
+import { CalendarClock, FileCheck2, Hourglass, Inbox, Link2, MapPin, PenLine, Route as RouteIcon, Truck, Undo2, UserCheck, UserX } from 'lucide-react'
 import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Button } from '@/components/kontur/ui/button'
 import { InfoTip, Pill, StatusChip } from '@/components/kontur/proto/bits'
 import { CallButton } from '@/components/kontur/proto/CallButton'
 import { fmtFrees, OFF_META, type BusyRow } from '@/components/kontur/proto/OccupancyPanel'
-import { fmtWhen, type PlanResult } from '@/lib/kontur/planner'
-import { HEX_SELECT, HEX_UNLOAD, HEX_POTENTIAL } from '@/lib/palette'
+import { fmtWhen, kmBetween, type PlanResult, type PlanRow } from '@/lib/kontur/planner'
+import { HEX_SELECT, HEX_UNLOAD, HEX_POTENTIAL, HEX_EMPTY } from '@/lib/palette'
 import { cityGeo } from '@/lib/kontur/geo'
-import type { ZoneMarker } from '@/components/platform/zone-map-view'
+import type { ZoneFlow, ZoneMarker } from '@/components/platform/zone-map-view'
 import type { AtiDealDto, Driver, Order, StateResponse, Vehicle } from '@/lib/kontur/client-types'
 
 // ——— выделение консоли: одна сущность, подсвеченная во всех панелях ———
@@ -38,11 +40,47 @@ export type PlanSel =
   | { kind: 'deal'; id: string }
   | null
 
+// ——— черновик плеча возврата (этап 2): кандидат — не применён ———
+
+/** Незакрытая операция черновика: обратка ATI.SU плечом к рейсу машины.
+ *  Не меняет базу — до нажатия «Применить»; на карте — пунктиром (потенциал). */
+export type DraftOp = {
+  key: string
+  kind: 'return_deal'
+  tripId: string
+  vehicleId: string
+  plate: string
+  dealId: string
+  label: string // «Краснодар → Москва» — для списка черновика
+}
+
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 
 function shortName(full: string): string {
   const [fam, im, ot] = full.split(' ')
   return ot ? `${fam} ${im?.[0] ?? ''}.${ot[0]}.` : im ? `${fam} ${im[0]}.` : fam
+}
+
+/** Кандидаты плеча возврата для машины, ждущей обратку: сделки ATI.SU в силе
+ *  без состава, отсортированные по порожняку от места освобождения. */
+function backhaulCandidates(
+  freesPoint: string | null,
+  waitingDeals: PlanResult['waitingDeals'],
+): { dealId: string; from: string; to: string; cargo: string; rate: number | null; km: number | null; loadAt: number | null; deadheadKm: number | null }[] {
+  return waitingDeals
+    .filter((w) => w.deal.stage === 'full')
+    .map((w) => ({
+      dealId: w.deal.id,
+      from: w.deal.from,
+      to: w.deal.to,
+      cargo: w.deal.cargo,
+      rate: w.deal.rate ?? null,
+      km: w.deal.km ?? null,
+      loadAt: w.loadAt,
+      deadheadKm: freesPoint ? kmBetween(freesPoint, w.deal.from) : null,
+    }))
+    .sort((a, b) => (a.deadheadKm ?? 999) - (b.deadheadKm ?? 999) || (a.loadAt ?? Infinity) - (b.loadAt ?? Infinity))
+    .slice(0, 4)
 }
 
 /** статус машины в пуле/инспекторе: те же слова, что на доске и в графике */
@@ -272,6 +310,7 @@ function lastUnloadPoint(plan: PlanResult, driverId: string): string {
 
 export function PlanInspector({
   state, plan, busy, nowTick, sel, onSelect, onOpenTrip, onOpenAtiDeals, onFindOrder, onPlanDeal, onUnplan, unplanBusy,
+  draft, canPlan, applyBusy, onApplyDraft, onAddDraft, onRemoveDraft, onResetDraft,
 }: {
   state: StateResponse
   plan: PlanResult
@@ -287,6 +326,15 @@ export function PlanInspector({
   /** снять груз ATI.SU с плана (плечо отменится, состав освободится) */
   onUnplan: (dealId: string, label: string) => void
   unplanBusy: string | null
+  // ——— черновик плеча возврата (этап 2) ———
+  draft: DraftOp[]
+  /** право own:plan — «Применить» доступно только с ним */
+  canPlan: boolean
+  applyBusy: boolean
+  onApplyDraft: () => void
+  onAddDraft: (dealId: string, label: string) => void
+  onRemoveDraft: (key: string) => void
+  onResetDraft: () => void
 }) {
   const vehicleById = useMemo(() => new Map(state.vehicles.map((v) => [v.id, v])), [state.vehicles])
   const ordersById = useMemo(() => new Map(state.orders.map((o) => [o.id, o])), [state.orders])
@@ -322,20 +370,87 @@ export function PlanInspector({
 
         {sel?.kind === 'vehicle' && <VehicleCard state={state} plan={plan} busy={busy} nowTick={nowTick} vehicleId={sel.id}
           vehicleById={vehicleById} ordersById={ordersById} dealsById={dealsById}
-          onSelect={onSelect} onOpenTrip={onOpenTrip} onOpenAtiDeals={onOpenAtiDeals} />}
+          onSelect={onSelect} onOpenTrip={onOpenTrip} onOpenAtiDeals={onOpenAtiDeals}
+          draft={draft} canPlan={canPlan} onAddDraft={onAddDraft} onRemoveDraft={onRemoveDraft} />}
         {sel?.kind === 'driver' && <DriverCard state={state} driverId={sel.id} onSelect={onSelect} />}
         {sel?.kind === 'order' && <OrderCard state={state} order={ordersById.get(sel.id) ?? null} plan={plan} nowTick={nowTick}
           onSelect={onSelect} onOpenTrip={onOpenTrip} onFindOrder={onFindOrder} />}
         {sel?.kind === 'deal' && <DealCard deal={dealsById.get(sel.id) ?? null} plan={plan} state={state} nowTick={nowTick}
           onOpenAtiDeals={onOpenAtiDeals} onPlanDeal={onPlanDeal} onUnplan={onUnplan} unplanBusy={unplanBusy} />}
+
+        {/* ЧЕРНОВИК ПЛЕЧА ВОЗВРАТА (этап 2): операции всех машин консоли */}
+        {draft.length > 0 && (
+          <DraftBar draft={draft} canPlan={canPlan} applyBusy={applyBusy}
+            onApply={onApplyDraft} onRemove={onRemoveDraft} onReset={onResetDraft}
+            onSelect={(vehicleId) => onSelect({ kind: 'vehicle', id: vehicleId })} />
+        )}
       </CardContent>
     </Card>
   )
 }
 
+// ——— панель ЧЕРНОВИКА плеча возврата: операции всех машин консоли (этап 2) ———
+
+function DraftBar({ draft, canPlan, applyBusy, onApply, onRemove, onReset, onSelect }: {
+  draft: DraftOp[]
+  canPlan: boolean
+  applyBusy: boolean
+  onApply: () => void
+  onRemove: (key: string) => void
+  onReset: () => void
+  onSelect: (vehicleId: string) => void
+}) {
+  return (
+    <section className="space-y-1.5 rounded-lg border border-sky-200 bg-sky-50/50 px-2.5 py-2" aria-label="Черновик плеча возврата">
+      <div className="flex items-center gap-1.5">
+        <PenLine className="h-3.5 w-3.5 shrink-0 text-sky-600" aria-hidden />
+        <span className="text-[11px] font-bold text-slate-700">Черновик плеч возврата</span>
+        <span className="rounded-full bg-sky-100 px-1.5 text-[10px] font-bold tabular-nums text-sky-700">{draft.length}</span>
+        <InfoTip label="Черновик консоли">
+          Обратки, отмеченные в карточках машин. Пока не применены — на карте
+          видны ПУНКТИРОМ (потенциал), база не меняется. «Применить» создаёт
+          плечи возврата и пишет в журнал «было → стало» — право «Планирование
+          собственного парка».
+        </InfoTip>
+      </div>
+      <div className={`space-y-0.5 overflow-y-auto ${THIN_SCROLL} max-h-32`}>
+        {draft.map((op) => (
+          <div key={op.key} className="flex min-w-0 items-center gap-1.5 rounded-md border border-sky-100 bg-white px-2 py-1">
+            <button type="button" className="min-w-0 flex-1 truncate text-left text-[11px] font-semibold text-slate-700 hover:text-blue-700"
+              onClick={() => onSelect(op.vehicleId)}
+              title={`${op.plate} · ${op.label} — карточка машины в инспекторе`}>
+              {op.plate} · <span className="text-slate-900">{op.label}</span>
+            </button>
+            <button type="button" className="h-5 w-5 shrink-0 rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              onClick={() => onRemove(op.key)} title="Убрать из черновика">
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Button
+          size="sm"
+          className="h-7 bg-slate-900 px-2.5 text-xs text-white hover:bg-slate-700"
+          disabled={!canPlan || applyBusy}
+          onClick={onApply}
+          title={canPlan ? 'Применить все операции черновика: плечи возврата создаются, журнал пишет «было → стало»' : 'Нет права «Планирование собственного парка» — его выдаёт администрация в «Профилях и доступах»'}
+        >
+          <Undo2 className="mr-1 h-3 w-3" aria-hidden />
+          {applyBusy ? 'Применяю…' : `Применить ${draft.length}`}
+        </Button>
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-400 hover:text-slate-700" onClick={onReset}
+          title="Очистить черновик без применения">
+          Сбросить
+        </Button>
+      </div>
+    </section>
+  )
+}
+
 // ——— карточка машины: состав, задание, связи, освобождение/возврат ———
 
-function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, ordersById, dealsById, onSelect, onOpenTrip, onOpenAtiDeals }: {
+function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, ordersById, dealsById, onSelect, onOpenTrip, onOpenAtiDeals, draft, canPlan, onAddDraft, onRemoveDraft }: {
   state: StateResponse
   plan: PlanResult
   busy: BusyRow[]
@@ -347,6 +462,10 @@ function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, order
   onSelect: (sel: PlanSel) => void
   onOpenTrip: (tripId: string) => void
   onOpenAtiDeals: () => void
+  draft: DraftOp[]
+  canPlan: boolean
+  onAddDraft: (dealId: string, label: string) => void
+  onRemoveDraft: (key: string) => void
 }) {
   const vehicle = vehicleById.get(vehicleId)
   if (!vehicle) {
@@ -451,6 +570,22 @@ function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, order
         </div>
       )}
 
+      {/* ПЛЕЧО ВОЗВРАТА (этап 2): текущий возврат + кандидаты-обратки в черновик */}
+      {trip && (
+        <ReturnLegBlock
+          planRow={planRow}
+          freesAt={busyRow?.freesAt ?? null}
+          freesPoint={busyRow?.freesPoint ?? null}
+          nowTick={nowTick}
+          candidates={backhaulCandidates(busyRow?.freesPoint ?? null, plan.waitingDeals)}
+          draftOps={draft.filter((op) => op.vehicleId === vehicleId)}
+          canPlan={canPlan}
+          onAddDraft={onAddDraft}
+          onRemoveDraft={onRemoveDraft}
+          onSelectDeal={(dealId) => onSelect({ kind: 'deal', id: dealId })}
+        />
+      )}
+
       {/* действия */}
       <div className="flex flex-wrap gap-1.5">
         {trip && (
@@ -465,6 +600,111 @@ function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, order
           </Button>
         )}
       </div>
+    </div>
+  )
+}
+
+// ——— ПЛЕЧО ВОЗВРАТА (этап 2): текущий план возврата + кандидаты в черновик ———
+
+function ReturnLegBlock({ planRow, freesAt, freesPoint, nowTick, candidates, draftOps, canPlan, onAddDraft, onRemoveDraft, onSelectDeal }: {
+  planRow: PlanRow | null
+  freesAt: number | Date | null
+  freesPoint: string | null
+  nowTick: number
+  candidates: ReturnType<typeof backhaulCandidates>
+  draftOps: DraftOp[]
+  canPlan: boolean
+  onAddDraft: (dealId: string, label: string) => void
+  onRemoveDraft: (key: string) => void
+  onSelectDeal: (dealId: string) => void
+}) {
+  const freesMs = freesAt ? (freesAt instanceof Date ? freesAt.getTime() : freesAt) : null
+  const waiting = planRow?.awaitingBackhaul ?? false
+  const hasReturn = draftOps.length > 0 // в черновике уже есть обратка для этой машины
+  const city = freesPoint?.split(',')[0] ?? null
+
+  return (
+    <div className="space-y-1.5 rounded-lg border border-slate-100 px-2.5 py-2">
+      <div className="flex items-center gap-1.5">
+        <Link2 className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+        <span className="text-[11px] font-bold text-slate-700">Плечо возврата</span>
+        <InfoTip label="Плечо возврата">
+          {waiting
+            ? 'Машина после выгрузки остаётся без обратного груза. Кандидаты — сделки ATI.SU в силе без состава: сортировка по порожняку от места выгрузки. «В черновик» отмечает обратку: на карте она появится пунктиром, база не меняется. «Применить» (в панели черновика) создаст плечо и запишет в журнал «было → стало».'
+            : 'План возврата уже есть: машина вернётся на базу АЭМЗ порожняком по расчёту консоли (нормативы движения и запас на документы). Сменить его можно, только сняв существующее обратное плечо.'}
+        </InfoTip>
+      </div>
+
+      {waiting ? (
+        <>
+          <div className="text-[11px] text-slate-500">
+            {city ? (
+              <>после выгрузки в <span className="font-semibold text-slate-700">{city}</span>{freesMs ? ` · ${fmtWhen(freesMs, nowTick)}` : ''} — ждёт обратку</>
+            ) : (
+              'состав ждёт обратную загрузку'
+            )}
+          </div>
+          {candidates.length === 0 ? (
+            <div className="text-[11px] text-slate-400">Согласованных грузов ATI.SU без состава нет — искать обратку на бирже</div>
+          ) : (
+            <div className="space-y-1">
+              {candidates.map((c) => {
+                const inDraft = draftOps.some((op) => op.dealId === c.dealId)
+                const noDead = c.deadheadKm != null && c.deadheadKm <= 1
+                return (
+                  <div key={c.dealId} className="rounded-md border border-slate-100 px-2 py-1.5 transition-colors hover:border-sky-200">
+                    <div className="flex min-w-0 items-center gap-x-2 gap-y-0.5">
+                      <button type="button"
+                        className="cursor-pointer text-xs font-semibold text-slate-900 underline decoration-dotted decoration-slate-300 underline-offset-2 transition-colors hover:text-blue-700"
+                        onClick={() => onSelectDeal(c.dealId)}
+                        title={`${c.from} → ${c.to} — карточка сделки в инспекторе, точки маршрута мигают на карте`}>
+                        {c.from} → {c.to}
+                      </button>
+                      {noDead ? (
+                        <Pill className="bg-emerald-50 text-emerald-700" title="Выгружается там же, где погрузка обратки">без порожняка</Pill>
+                      ) : c.deadheadKm != null ? (
+                        <Pill className="bg-slate-100 text-slate-500" title="Порожний пробег до погрузки обратки">{c.deadheadKm} км порожняком</Pill>
+                      ) : null}
+                      <span className="ml-auto shrink-0 text-[10px] tabular-nums text-slate-400">{fmtWhen(c.loadAt, nowTick)}</span>
+                    </div>
+                    <div className="mt-0.5 flex min-w-0 items-center gap-x-2 text-[11px] text-slate-500">
+                      <span className="min-w-0 truncate">{c.cargo}{c.km != null ? ` · ${c.km} км` : ''}</span>
+                      {c.rate != null && <span className="shrink-0 font-medium text-slate-700">{c.rate.toLocaleString('ru-RU')} ₽</span>}
+                      {inDraft ? (
+                        <button type="button" className="ml-auto shrink-0 rounded text-[11px] font-semibold text-sky-700 hover:text-sky-900"
+                          onClick={() => onRemoveDraft(draftOps.find((op) => op.dealId === c.dealId)!.key)}
+                          title="Убрать обратку из черновика">
+                          в черновике ×
+                        </button>
+                      ) : (
+                        <button type="button"
+                          className="ml-auto shrink-0 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700 transition-colors hover:bg-sky-100"
+                          onClick={() => onAddDraft(c.dealId, `${c.from} → ${c.to}`)}
+                          title={canPlan
+                            ? 'Отметить обратку черновиком: на карте — пунктиром, база не меняется; «Применить» — в панели черновика'
+                            : 'Черновик собирается без права, но «Применить» потребует права «Планирование собственного парка»'}>
+                          В черновик
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+              <div className="text-[10px] text-slate-400">Кандидаты — сделки ATI.SU «в силе» без состава, по порожняку от выгрузки</div>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="text-[11px] text-slate-500">
+          {planRow?.returnAt ? (
+            <>возврат на базу АЭМЗ порожняком · ~{fmtWhen(planRow.returnAt, nowTick)}</>
+          ) : hasReturn ? (
+            'обратка в черновике — примените панелью ниже'
+          ) : (
+            'возврат по плану закрывающегося рейса'
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -685,4 +925,84 @@ function pushPoint(out: ZoneMarker[], id: string, point: string, icon: string, c
     rows: [sub1, sub2].filter(Boolean) as string[],
     note: 'точка маршрута выбранного заказа/груза — клик по строке пула или инспектору',
   })
+}
+
+// ——— превью ЧЕРНОВИКА на карте (этап 2): пунктир = потенциал, база не меняется ———
+
+/** Дуги и точки черновика плеч возврата: порожняк до погрузки обратки — серый
+ *  пунктир, само плечо — пунктир sky (погрузка коммерческих), точки П/В.
+ *  Всё НЕ мигает и рисуется только до «Применить» — после него плечо становится
+ *  настоящим и его рисует карта парка как задание машины. */
+export function draftPreview(draft: DraftOp[], busy: BusyRow[], state: StateResponse): { markers: ZoneMarker[]; flows: ZoneFlow[] } {
+  const markers: ZoneMarker[] = []
+  const flows: ZoneFlow[] = []
+  const dealById = new Map(state.deals.map((d) => [d.id, d]))
+  const rowByVehicle = new Map(busy.map((r) => [r.trip.vehicleId, r]))
+
+  for (const op of draft) {
+    const deal = dealById.get(op.dealId)
+    if (!deal) continue
+    const row = rowByVehicle.get(op.vehicleId)
+    const freeGeo = row?.freesPoint ? cityGeo(row.freesPoint) : null
+    const fromGeo = cityGeo(deal.from)
+    const toGeo = cityGeo(deal.to)
+    const dealTitle = `${op.plate} · черновик обратки ${deal.from} → ${deal.to}`
+
+    // порожняк: место выгрузки машины → погрузка обратки (серый пунктир)
+    if (freeGeo && fromGeo && row?.freesPoint && row.freesPoint.split(',')[0] !== deal.from.split(',')[0]) {
+      flows.push({
+        id: `draft-${op.key}-dh`,
+        from: [freeGeo[0], freeGeo[1]],
+        to: [fromGeo[0], fromGeo[1]],
+        color: HEX_EMPTY,
+        count: 1,
+        dashed: true,
+        title: `${op.plate} · порожняк к обратке: ${row.freesPoint.split(',')[0]} → ${deal.from.split(',')[0]}`,
+        subtitle: 'черновик — не применено',
+        rows: [`после выгрузки ~${row.freesAt ? fmtFrees(row.freesAt, Date.now()) : '—'}`],
+        note: 'пунктир — потенциальный порожний пробег до погрузки обратки',
+      })
+    }
+    // плечо обратки: погрузка → выгрузка (sky пунктир)
+    if (fromGeo && toGeo) {
+      flows.push({
+        id: `draft-${op.key}-leg`,
+        from: [fromGeo[0], fromGeo[1]],
+        to: [toGeo[0], toGeo[1]],
+        color: HEX_POTENTIAL,
+        count: 2,
+        dashed: true,
+        title: dealTitle,
+        subtitle: 'черновик — не применено',
+        rows: [
+          deal.cargo,
+          ...(deal.weightT != null ? [`вес ${deal.weightT} т`] : []),
+          ...(deal.rate != null ? [`${deal.rate.toLocaleString('ru-RU')} ₽`] : []),
+        ],
+        note: 'пунктир sky — обратка в черновике; после «Применить» дуга станет заданием машины',
+      })
+    }
+    // точки П/В обратки (ось 3: погрузка коммерческих sky, выгрузка teal)
+    if (fromGeo) {
+      markers.push({
+        id: `draft-${op.key}-f`, lat: fromGeo[0], lng: fromGeo[1], label: deal.from.split(',')[0],
+        color: HEX_POTENTIAL, count: 1, icon: 'П', dx: -16,
+        title: `Погрузка обратки (черновик) · ${deal.from.split(',')[0]}`,
+        subtitle: `${op.plate} · ${deal.cargo}`,
+        rows: ['не применено — точка станет плечом после «Применить»'],
+        note: 'sky — погрузка коммерческих; пунктир-дуга = потенциал',
+      })
+    }
+    if (toGeo) {
+      markers.push({
+        id: `draft-${op.key}-t`, lat: toGeo[0], lng: toGeo[1], label: deal.to.split(',')[0],
+        color: HEX_UNLOAD, count: 1, icon: 'В', dx: 16,
+        title: `Выгрузка обратки (черновик) · ${deal.to.split(',')[0]}`,
+        subtitle: `${op.plate} · ${deal.cargo}`,
+        rows: ['не применено — точка станет плечом после «Применить»'],
+        note: 'teal — выгрузка; после неё возврат на АЭМЗ по расчёту консоли',
+      })
+    }
+  }
+  return { markers, flows }
 }

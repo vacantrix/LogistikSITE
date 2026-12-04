@@ -75,7 +75,7 @@ export type PermKey =
   | 'section:llm'
   | 'section:ownRequests'
   | 'section:ownAtisu'
-  | 'section:ownBackhaul'
+
   | 'section:ownOccupancy'
   | 'section:ownPlanning'
   | 'section:ownMonitor'
@@ -182,7 +182,6 @@ export const PERMS: PermItem[] = [
   { key: 'section:contacts', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Память контактов', hint: 'Вкладка «Память контактов»: с кем работали и какие сделки заключались' },
   { key: 'section:ownRequests', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Заказы', hint: 'Вкладка «Заказы» собственного транспорта: заказы из Excel и карточка рейса' },
   { key: 'section:ownAtisu', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'ATI.SU', hint: 'Вкладка «ATI.SU»: реестр заказов биржи — заказы, по которым грузовладелец принял встречное предложение, приходят вебхуком и API, дальше логист назначает водителя' },
-  { key: 'section:ownBackhaul', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Обратные рейсы', hint: 'Вкладка «Обратные рейсы»: рейсы, ждущие обратный маршрут ATI.SU, и назначенные обратные плечи — синхронизация работы логиста и водителя' },
   { key: 'section:ai', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'ИИ-помощник', hint: 'Вкладка «ИИ-помощник»: нейросеть-консультант по грузам и машинам ATI.SU; права жёстко ограничены (запись — только свой список и журнал)' },
   { key: 'section:ownOccupancy', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Занятость — вид «Сейчас»', hint: 'Вид «Сейчас» раздела «Планирование»: кто чем занят в моменте' },
   { key: 'section:ownPlanning', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Планирование — вид «График»', hint: 'Вид «График» раздела «Планирование»: доска Ганта погрузок, выгрузок и возвратов' },
@@ -267,7 +266,7 @@ export const LOGIST_VIEW_SECTIONS: PermKey[] = [
   'section:reports', 'section:journal', 'section:archive', 'section:edo', 'section:directory', 'section:support', 'section:contacts',
 ]
 export const OWN_VIEW_SECTIONS: PermKey[] = [
-  'section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy',
+  'section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory', 'section:ai',
 ]
 export const ADMIN_VIEW_SECTIONS: PermKey[] = [

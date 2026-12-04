@@ -28,8 +28,8 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 // Раздел «ATI.SU» — реестр заказов биржи. Заказы, по которым грузовладелец
 // принял встречное предложение АЭМЗ, приходят сюда сами: мгновенно вебхуком
 // биржи и фоновым съёмом из ATI.SU API (по умолчанию каждые 5 с). Дальше
-// логист назначает водителя — заказ уезжает в раздел «Обратные рейсы»,
-// чтобы синхронизировать работу логиста и водителя.
+// логист назначает водителя — заказ становится плечом рейса и виден в
+// консоли «Планирования» (пул + график) и «Мониторинге».
 //
 // Два режима — как у «Заказов» и «площадки заявок» привлечённого транспорта:
 // «Реестр» — таблица, «Карта» — по принципу «АЭМЗ поток»: слева карточки
@@ -71,14 +71,14 @@ function fmtDay(iso: string | null): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
 }
 
-export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenBackhaul, liveTick }: {
+export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveTick }: {
   state: StateResponse
   /** обновление состояния после действий (назначение, документы) */
   onChanged?: () => void
   /** переход к карточке рейса в «Заказах» */
   onOpenTrip?: (tripId: string) => void
-  /** переход в раздел «Обратные рейсы» — заказ после назначения уезжает туда */
-  onOpenBackhaul?: () => void
+  /** переход в консоль «Планирования» — назначенный заказ виден в её пуле и графике */
+  onOpenPlanning?: () => void
   /** общий «пульс» платформы + мгновенные события WS-шины: реестр живой */
   liveTick: number
 }) {
@@ -97,7 +97,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenBackhaul, liveT
     const t = setInterval(() => setNowTick(Date.now()), 60000)
     return () => clearInterval(t)
   }, [])
-  // после назначения показываем строку-подводку в «Обратные рейсы»
+  // после назначения показываем строку-подводку в консоль «Планирования»
   const [assignedHint, setAssignedHint] = useState<string | null>(null)
 
   const loadStatus = useCallback(async () => {
@@ -342,7 +342,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenBackhaul, liveT
           <InfoTip>
             Заказы биржи, по которым грузовладелец принял ваше встречное предложение, приходят сами:
             мгновенно вебхуком ATI.SU и съёмом из API (каждые 5 с). Дальше логист назначает водителя —
-            заказ уезжает в «Обратные рейсы». Токен и канал приёма — «Функции» → «Токен ATI.SU».
+            заказ становится плечом рейса и виден в консоли «Планирования». Токен и канал приёма — «Функции» → «Токен ATI.SU».
           </InfoTip>
           <div className="ml-auto flex items-center gap-2">
             {/* два режима: реестр (таблица) и карта — как у «Заказов» и площадки заявок */}
@@ -398,8 +398,8 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenBackhaul, liveT
       {assignedHint && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-sm text-emerald-900">
           <span>{assignedHint}</span>
-          <Button size="sm" variant="outline" className="h-8" onClick={() => onOpenBackhaul?.()}>
-            Открыть «Обратные рейсы»<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
+          <Button size="sm" variant="outline" className="h-8" onClick={() => onOpenPlanning?.()}>
+            Открыть «Планирование»<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
           </Button>
         </div>
       )}
@@ -607,7 +607,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenBackhaul, liveT
                           className="h-7 text-xs"
                           disabled={candidates.length === 0}
                           onClick={() => setPlanDeal(d)}
-                          title="Назначить водителя и состав — заказ уедет в «Обратные рейсы»"
+                          title="Назначить водителя и состав — заказ станет плечом рейса в «Планировании»"
                         >
                           <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />
                           Назначить водителя
@@ -680,7 +680,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenBackhaul, liveT
         <p className="px-1 text-[11px] leading-relaxed text-slate-400">
           Стадии: «Предварительное» — встречное принято, документы ещё не обменяны; после «Документов»
           заявка в силе — назначайте водителя. Назначенный заказ синхронизируется с «Планированием»,
-          «Мониторингом» и разделом «Обратные рейсы», водитель получает уведомление в приложении.
+          «Мониторингом» и драйвер-приложением, водитель получает уведомление.
         </p>
       )}
 
@@ -697,7 +697,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenBackhaul, liveT
           if (tripId) {
             const d = planDeal
             setAssignedHint(
-              `Назначено: ${d?.from} → ${d?.to}${d ? ` · ${d.cargo}` : ''}. Водитель получил уведомление — заказ синхронизируется в «Обратных рейсах».`,
+              `Назначено: ${d?.from} → ${d?.to}${d ? ` · ${d.cargo}` : ''}. Водитель получил уведомление — плечо видно в консоли «Планирования».`,
             )
           }
         }}

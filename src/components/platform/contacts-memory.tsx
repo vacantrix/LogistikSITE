@@ -165,7 +165,7 @@ const DIRECTION_LABEL: Record<string, string> = { load: 'Груз', truck: 'Ма
 
 /** доступ к контуру собственного транспорта — тем же списком, что «Карта заказов» */
 const OWN_PERMS: PermKey[] = [
-  'section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy',
+  'section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory',
 ]
 

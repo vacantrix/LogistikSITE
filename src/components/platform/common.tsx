@@ -19,7 +19,7 @@ import { expiryInfo } from '@/lib/expiry'
 import type { DocStatus, RequestMode, RequestStatus } from '@/lib/types'
 
 export type TabKey = 'board' | 'drafts' | 'apply' | 'my' | 'crew' | 'verify' | 'registry' | 'requests' | 'directory' | 'reports' | 'journal' | 'archive' | 'edo' | 'support' | 'contacts' | 'nn' | 'llm' | 'admin-users' | 'admin-db'
-  | 'own-requests' | 'own-atisu' | 'own-backhaul' | 'own-planning' | 'own-monitor' | 'own-registry' | 'ai'
+  | 'own-requests' | 'own-atisu' | 'own-planning' | 'own-monitor' | 'own-registry' | 'ai'
   | 'favorites'
   | 'driver-app'
   | 'ati-token'
