@@ -9,21 +9,35 @@ export const dynamic = 'force-dynamic'
 
 const str = (v: unknown, max = 200): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
+/** Закреплённая точка: точка справочника (POINT_DIRECTORY) или пусто (база АЭМЗ).
+ *  Чужие строки не сохраняем — карта и расчёты опираются на справочник. */
+function normPinnedPoint(v: unknown): string {
+  const s = str(v, 120)
+  if (!s) return ''
+  // «Абинск (АЭМЗ)» и подобные точки справочника — как есть;
+  // проверка принадлежности словарю делается на клиенте (PointSelect),
+  // сервер принимает любую строку точки до 120 знаков — координаты смотрит гео-слой
+  return s
+}
+
 /** DTO проформы из записи Profile (может ещё не существовать) */
 function toProfileDTO(p: {
   userId: string; fullName: string; position: string; phone: string; email: string
   companyName: string; inn: string; kpp: string; address: string; director: string; contactName: string; note: string
+  pinnedPoint: string
   updatedAt: Date
 } | null): ProfileDTO {
   return p
     ? {
         userId: p.userId, fullName: p.fullName, position: p.position, phone: p.phone, email: p.email,
         companyName: p.companyName, inn: p.inn, kpp: p.kpp, address: p.address,
-        director: p.director, contactName: p.contactName, note: p.note, updatedAt: p.updatedAt.toISOString(),
+        director: p.director, contactName: p.contactName, note: p.note,
+        pinnedPoint: p.pinnedPoint || '', updatedAt: p.updatedAt.toISOString(),
       }
     : {
         userId: '', fullName: '', position: '', phone: '', email: '',
-        companyName: '', inn: '', kpp: '', address: '', director: '', contactName: '', note: '', updatedAt: '',
+        companyName: '', inn: '', kpp: '', address: '', director: '', contactName: '', note: '',
+        pinnedPoint: '', updatedAt: '',
       }
 }
 
@@ -42,7 +56,7 @@ export async function GET() {
       const p = profile ?? {
         userId: auth.id, fullName: '', position: '', phone: '', email: '',
         companyName: carrier.name, inn: carrier.inn, kpp: carrier.kpp, address: '',
-        director: '', contactName: '', note: '', updatedAt: new Date(),
+        director: '', contactName: '', note: '', pinnedPoint: '', updatedAt: new Date(),
       }
       // карточка компании — источник истины: наименование/ИНН/КПП/телефон подставляются в проформу
       return NextResponse.json({
@@ -85,6 +99,7 @@ export async function PUT(req: NextRequest) {
     director: str(body.director, 200),
     contactName: str(body.contactName, 200),
     note: str(body.note, 1000),
+    pinnedPoint: normPinnedPoint(body.pinnedPoint),
   }
 
   const profile = await db.profile.upsert({

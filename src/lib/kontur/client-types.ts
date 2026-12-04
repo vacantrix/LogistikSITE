@@ -129,6 +129,9 @@ export type StateResponse = {
   planEntries: PlanEntryDto[]
   needsReview: NeedsReviewEvent[]
   alerts: Alert[]
+  /** закреплённая точка профиля (пусто — база АЭМЗ): к ней платформа считает
+   * возвраты составов и «до точки N км» в заявках ATI.SU и «АЭМЗ потоке» */
+  basePoint?: string
 }
 export type TripDetail = {
   trip: Trip; legs: Leg[]; statusEvents: StatusEventDto[]; tripEvents: TripEventDto[]
@@ -195,8 +198,11 @@ export type AtiDealDto = {
   contactPhone: string | null
   stage: 'preliminary' | 'full'
   status: 'active' | 'cancelled'
-  /** откуда заявка попала на платформу: manual | auto | webhook | demo */
-  source?: 'manual' | 'auto' | 'webhook' | 'demo'
+  /** откуда заявка попала на платформу: manual | auto | webhook | demo | board (с площадки) */
+  source?: 'manual' | 'auto' | 'webhook' | 'demo' | 'board'
+  /** логист, который ведёт заявку (изоляция профилей); null — новая, общая очередь */
+  ownerId?: string | null
+  ownerName?: string | null
   comment: string | null
   cancelReason: string | null
   agreedAt: string
@@ -205,6 +211,56 @@ export type AtiDealDto = {
   createdAt: string
   updatedAt: string
 }
+
+// —— Груз с закрытой площадки ATI.SU (ответ /api/atisu/boards) ——
+// Предложение грузовладельца с площадки, где состоит фирма: пока не заявка —
+// логист видит его в разделе ATI.SU → «Площадки» и может взять в заявки
+// (claim) — тогда появится AtiDeal со значком «с площадки».
+export type AtiBoardLoadDto = {
+  id: string
+  loadId: string
+  atiId: number | null
+  cargoNumber: string | null
+  boardId: string | null
+  boardName: string | null
+  from: string
+  fromRegion: string | null
+  to: string
+  toRegion: string | null
+  km: number | null
+  bodies: string | null
+  cargo: string
+  weightT: number | null
+  volumeM3: number | null
+  loadDateFrom: string | null
+  loadDateTo: string | null
+  rate: number | null
+  perKm: number | null
+  payment: string | null
+  note: string | null
+  offerCount: number | null
+  seenAt: string
+  /** груз исчез из выдачи — снят с площадки (серая строка истории) */
+  removedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+// —— Состояние канала площадок (бесплатный съём грузов) ——
+export type BoardsSyncDto = {
+  enabled: boolean
+  intervalSec: number
+  lastSyncAt: string | null
+  lastOk: boolean
+  lastError: string | null
+  seen: number
+  removed: number
+  totalImported: number
+  balanceRub: number | null
+  charged: boolean
+}
+
+export type BoardInfoDto = { id: string; name: string; contentCount: number }
 
 export function fmtTime(iso?: string | null): string {
   if (!iso) return '—'

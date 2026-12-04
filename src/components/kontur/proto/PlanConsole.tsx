@@ -18,12 +18,15 @@
  * «В план»/«Снять». Машина ↔ заказ ↔ обратка — один клик в любом
  * направлении, без смены раздела.
  *
- * ЭТАП 3 — СКОРИНГ ВОЗВРАТОВ ATI (src/lib/kontur/backhaul.ts): кандидаты
- * ранжируются по ДЕНЬГАМ (чистый доход против возврата порожняком),
- * а не только по порожняку. Кнопка «Предложить возвраты» в пуле
- * просчитывает матрицу «ждущие машины × грузы в силе» и жадно назначает
- * лучшие пары — по одному предложению на машину, с экономикой полного
- * цикла (+₽ против порожняка, ₽/км) и переносом в черновик одним кликом.
+ * ЭТАП 3 — ПОИСК ОБРАТНЫХ НА БИРЖЕ ATI.SU (src/lib/kontur/atisu/ati-link.ts):
+ * автоподбор обраток через API заменён переходом на биржу: по API бесплатно
+ * доступны только грузы персональных площадок, а там лежат объявления самой
+ * АЭМЗ — алгоритм «сам себя хвалит». Кнопки «Искать на ATI.SU» открывают
+ * биржу грузов в новой вкладке и копируют города погрузки/разгрузки в буфер
+ * обмена (вход — своя учётная запись ATI.SU, у платформы её нет); логист
+ * вставляет город в поле «Загрузка» поиска на бирже — направление известно
+ * заранее из данных рейса. Кандидаты-сделки в инспекторе остаются: это
+ * согласованные перевозки АЭМЗ, а не биржевой подбор.
  *
  * ЭТАП 4 — ПЕРЕНАЗНАЧЕНИЕ РЕЙСОВ НА ГАНТЕ: полосу рейса можно ПЕРЕТАЩИТЬ
  * на дорожку другого состава — рейс отмечается в том же черновике
@@ -32,14 +35,15 @@
  * операций: обратки и переназначения.
  */
 import { useMemo, useState, type ReactNode } from 'react'
-import { CalendarClock, FileCheck2, Hourglass, Inbox, Link2, MapPin, PenLine, Route as RouteIcon, Sparkles, Truck, Undo2, UserCheck, UserX, Wand2 } from 'lucide-react'
+import { CalendarClock, FileCheck2, Hourglass, Inbox, Link2, MapPin, PenLine, Route as RouteIcon, Truck, Undo2, UserCheck, UserX } from 'lucide-react'
 import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Button } from '@/components/kontur/ui/button'
 import { InfoTip, Pill, StatusChip } from '@/components/kontur/proto/bits'
 import { CallButton } from '@/components/kontur/proto/CallButton'
 import { fmtFrees, OFF_META, type BusyRow } from '@/components/kontur/proto/OccupancyPanel'
-import { fmtWhen, type PlanResult, type PlanRow } from '@/lib/kontur/planner'
-import { proposeBackhauls, scoreBackhaul, BACKHAUL_COST_RUB_KM, type BackhaulProposal } from '@/lib/kontur/backhaul'
+import { BASE_POINT, fmtWhen, type PlanResult, type PlanRow } from '@/lib/kontur/planner'
+import { scoreBackhaul, BACKHAUL_COST_RUB_KM } from '@/lib/kontur/backhaul'
+import { openAtiBackhaulSearch, copyTextToClipboard, cityOfPoint } from '@/lib/kontur/atisu/ati-link'
 import { HEX_SELECT, HEX_UNLOAD, HEX_POTENTIAL, HEX_EMPTY } from '@/lib/palette'
 import { cityGeo } from '@/lib/kontur/geo'
 import type { ZoneFlow, ZoneMarker } from '@/components/platform/zone-map-view'
@@ -94,15 +98,16 @@ function shortName(full: string): string {
   return ot ? `${fam} ${im?.[0] ?? ''}.${ot[0]}.` : im ? `${fam} ${im[0]}.` : fam
 }
 
-/** Кандидаты плеча возврата для машины, ждущей обратку (этап 3: ранжирование
- *  ПО ДЕНЬГАМ — чистый доход против возврата порожняком, не только порожняк).
- *  Списка всегда ≤ 4: это выбор логисту в инспекторе, матрицу всех пар
- *  считает кнопка «Предложить возвраты». */
+/** Кандидаты плеча возврата для машины, ждущей обратку: согласованные
+ *  сделки ATI.SU без состава, ранжирование ПО ДЕНЬГАМ (чистый доход против
+ *  возврата порожняком, не только порожняк). Списка всегда ≤ 4 — это выбор
+ *  логисту в инспекторе; биржевые грузы ищутся на ATI.SU переходом. */
 function backhaulCandidates(
   freesPoint: string | null,
   freesAt: number | null,
   waitingDeals: PlanResult['waitingDeals'],
   nowTick: number,
+  basePoint?: string,
 ): {
   dealId: string; from: string; to: string; cargo: string; rate: number | null; km: number | null; loadAt: number | null
   deadheadKm: number | null; netRub: number | null; rubPerKm: number | null; note: string | null
@@ -110,7 +115,7 @@ function backhaulCandidates(
   return waitingDeals
     .filter((w) => w.deal.stage === 'full')
     .map((w) => {
-      const s = scoreBackhaul(freesPoint, freesAt, w.deal, w.loadAt, nowTick)
+      const s = scoreBackhaul(freesPoint, freesAt, w.deal, w.loadAt, nowTick, basePoint)
       return {
         dealId: w.deal.id, from: w.deal.from, to: w.deal.to, cargo: w.deal.cargo,
         rate: w.deal.rate ?? null, km: w.deal.km ?? null, loadAt: w.loadAt,
@@ -144,7 +149,7 @@ const rowCls = (selected: boolean) =>
 // ——————————————————————————————————————————————————————————————— ПУЛ ———
 
 export function PlanConsolePool({
-  state, busy, free, off, plan, backhaulRows, waitingColumn, nowTick, sel, onSelect, onOpenAtiDeals, draft, onAddDraft,
+  state, busy, free, off, plan, backhaulRows, waitingColumn, nowTick, sel, onSelect, onOpenAtiDeals,
 }: {
   state: StateResponse
   busy: BusyRow[]
@@ -159,34 +164,23 @@ export function PlanConsolePool({
   sel: PlanSel
   onSelect: (sel: PlanSel) => void
   onOpenAtiDeals: () => void
-  /** черновик плеча возврата — уже отмеченные машины/сделки исключаются из предложений (этап 3) */
-  draft: DraftOp[]
-  /** отметка обратки в черновик для ЛЮБОЙ машины из предложений (этап 3): (vehicleId, dealId, label) */
-  onAddDraft: (vehicleId: string, dealId: string, label: string) => void
 }) {
   const bindingByDriver = useMemo(() => new Map(state.bindings.map((b) => [b.driverId, b])), [state.bindings])
   const repairVehicles = useMemo(() => state.vehicles.filter((v) => v.isRepair), [state.vehicles])
 
-  // ЭТАП 3: предложения «Предложить возвраты» — считаются по нажатию (не на каждый тик),
-  // потом прячутся/пересчитываются; null — ещё не считали
-  const [proposals, setProposals] = useState<BackhaulProposal[] | null>(null)
-  const [computedAt, setComputedAt] = useState<number | null>(null)
-  const taken = useMemo(
-    () => ({
-      vehicleIds: new Set(draft.filter((op) => op.kind === 'return_deal').map((op) => op.vehicleId)),
-      dealIds: new Set(draft.filter((op) => op.kind === 'return_deal').map((op) => op.dealId)),
-    }),
-    [draft],
+  // ЭТАП 3: направление обратки для каждой ждущей машины — город выгрузки и
+  // база АЭМЗ для полей поиска на бирже (кнопка «Открыть поиск ATI.SU»)
+  const atiRows = useMemo(
+    () =>
+      backhaulRows.map((r) => ({
+        vehicleId: r.vehicleId,
+        plate: r.vehicleLabel.split(' · ')[1] ?? r.vehicleLabel,
+        driverName: r.driverName,
+        freesAt: r.freesAt,
+        city: cityOfPoint(lastUnloadPoint(plan, r.driverId)),
+      })),
+    [backhaulRows, plan],
   )
-  const liveProposals = useMemo(
-    () => proposals?.filter((p) => !taken.vehicleIds.has(p.vehicleId) && !taken.dealIds.has(p.dealId)) ?? null,
-    [proposals, taken],
-  )
-
-  function computeProposals() {
-    setProposals(proposeBackhauls(plan, state.vehicles, nowTick, taken))
-    setComputedAt(nowTick)
-  }
 
   const onTrip = busy.filter((r) => r.kind === 'on_trip')
   const assigned = busy.filter((r) => r.kind === 'assigned')
@@ -327,25 +321,19 @@ export function PlanConsolePool({
         )}
 
         {/* Ждут обратную загрузку — просят обратку до возврата порожняком.
-            ЭТАП 3: «Предложить возвраты» — скоринг по деньгам + жадное назначение */}
+            ЭТАП 3: «Открыть поиск ATI.SU» — биржа грузов, города в буфере обмена */}
         {backhaulRows.length > 0 && (
           <section className="space-y-1 rounded-lg border border-amber-100 bg-amber-50/40 p-1.5" aria-label="Ждут обратную загрузку">
             <div className="flex items-center gap-1.5 px-1">
               <Hourglass className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
               <span className="text-[11px] font-bold text-slate-700">Ждут обратную загрузку</span>
               <span className="rounded-full bg-amber-100 px-1.5 text-[10px] font-bold tabular-nums text-amber-700">{backhaulRows.length}</span>
-              <Button size="sm" variant="ghost"
-                className="ml-auto h-6 gap-1 rounded-md border border-amber-200 bg-white px-1.5 text-[10px] font-bold text-amber-700 hover:bg-amber-50"
-                onClick={computeProposals}
-                title="Просчитать матрицу «ждущие машины × грузы ATI.SU в силе»: ранжирование по чистому доходу против возврата порожняком (ставка − себестоимость км × доп. пробег), жадное назначение — одна обратка на машину, одна сделка — одному составу. Предлагаются только окупающиеся и успевающие к окну погрузки">
-                <Wand2 className="h-3 w-3" aria-hidden />
-                {computedAt != null ? 'Пересчитать' : 'Предложить возвраты'}
-              </Button>
               <InfoTip label="Что здесь">
                 Составы, которые после выгрузки остаются в пункте разгрузки без обратного груза.
-                Клик — машина в инспекторе с кнопкой «Найти обратку»; грузы с биржи ATI.SU —
-                в колонке «Ждёт планирования» ниже. «Предложить возвраты» — скоринг
-                обраток по деньгам (этап 3).
+                Клик — машина в инспекторе с кнопкой «Найти обратку на ATI.SU» (открывает биржу,
+                город погрузки — в буфере обмена). Ниже — панель «Обратки — на бирже ATI.SU»:
+                для каждой ждущей машины кнопка открывает поиск грузов на бирже и копирует
+                города погрузки/разгрузки для полей поиска на бирже.
               </InfoTip>
             </div>
             <div className={`space-y-0.5 overflow-y-auto ${THIN_SCROLL} max-h-40`}>
@@ -356,17 +344,8 @@ export function PlanConsolePool({
               ))}
             </div>
 
-            {/* ЭТАП 3: предложения по деньгам — результат кнопки, живёт до пересчёта */}
-            {liveProposals != null && (
-              <BackhaulProposals
-                proposals={liveProposals}
-                computedAt={computedAt}
-                awaitingCount={backhaulRows.length}
-                nowTick={nowTick}
-                onSelect={(sel) => onSelect(sel)}
-                onAddDraft={onAddDraft}
-              />
-            )}
+            {/* ЭТАП 3: переход на биржу ATI.SU — направление в буфере обмена */}
+            <AtiBackhaulSearchPanel rows={atiRows} onSelect={(sel) => onSelect(sel)} />
           </section>
         )}
 
@@ -382,127 +361,93 @@ function cityShort(point: string): string {
   return point.split(',')[0]
 }
 
-// ——— ЭТАП 3: панель «Возвраты по деньгам» — результат кнопки «Предложить возвраты» ———
+// ——— ЭТАП 3: панель «Обратки — на бирже ATI.SU» — переход с буфером обмена ———
 
-/** Строка предложения: машина → обратка с экономикой полного цикла */
-function BackhaulProposals({ proposals, computedAt, awaitingCount, nowTick, onSelect, onAddDraft }: {
-  proposals: BackhaulProposal[]
-  /** момент пересчёта (для подписи «посчитано в …») */
-  computedAt: number | null
-  /** сколько машин ждут обратку — контекст пустого списка */
-  awaitingCount: number
-  nowTick: number
-  onSelect: (sel: PlanSel) => void
-  onAddDraft: (vehicleId: string, dealId: string, label: string) => void
-}) {
-  const totalNet = proposals.reduce((acc, p) => acc + (p.netRub ?? 0), 0)
+/** Город, куда возвращается парк: «Абинск (АЭМЗ)» → «Абинск». */
+const BASE_CITY = cityOfPoint(BASE_POINT)
+
+/** Чип копирования города для поля поиска на бирже: клик — город в буфер,
+ *  галочка на полторы секунды подтверждает копирование. */
+function CopyChip({ city, field }: { city: string; field: string }) {
+  const [done, setDone] = useState(false)
   return (
-    <div className="space-y-1.5 rounded-md border border-amber-200 bg-white px-2 py-2" aria-label="Возвраты по деньгам">
+    <button type="button"
+      className={`shrink-0 rounded-full border px-2 py-px text-[10px] font-semibold transition-colors ${
+        done ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-white text-slate-600 hover:border-sky-200 hover:text-sky-700'
+      }`}
+      onClick={() => {
+        void copyTextToClipboard(city).then((ok) => {
+          if (ok) {
+            setDone(true)
+            window.setTimeout(() => setDone(false), 1500)
+          }
+        })
+      }}
+      title={`Скопировать «${city}» в буфер обмена — вставьте в поле «${field}» поиска на бирже ATI.SU`}>
+      {done ? '✓ скопировано' : city}
+    </button>
+  )
+}
+
+/** Панель «Обратки — на бирже ATI.SU»: по строке на каждую ждущую машину —
+ *  направление обратки (город выгрузки → база АЭМЗ) и кнопка открытия
+ *  поиска грузов на бирже: вкладка ATI.SU + город погрузки в буфере обмена. */
+function AtiBackhaulSearchPanel({ rows, onSelect }: {
+  rows: { vehicleId: string; plate: string; driverName: string | null; freesAt: number | null; city: string }[]
+  onSelect: (sel: PlanSel) => void
+}) {
+  return (
+    <div className="space-y-1.5 rounded-md border border-amber-200 bg-white px-2 py-2" aria-label="Обратки на бирже ATI.SU">
       <div className="flex items-center gap-1.5">
-        <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
-        <span className="text-[11px] font-bold text-slate-700">Возвраты по деньгам</span>
-        <span className="rounded-full bg-amber-100 px-1.5 text-[10px] font-bold tabular-nums text-amber-700">{proposals.length}</span>
-        {totalNet > 0 && (
-          <span className="ml-auto shrink-0 text-[10px] font-bold tabular-nums text-emerald-600">
-            +{Math.round(totalNet).toLocaleString('ru-RU')} ₽ парку
-          </span>
-        )}
-        <InfoTip label="Возвраты по деньгам">
-          Каждая пара «ждущая машина × груз ATI.SU в силе» просчитана по экономике
-          полного цикла: порожняк до погрузки обратки + плечо с грузом + возврат
-          на базу АЭМЗ, против прямой дороги порожняком до базы. Ранжирование по
-          ЧИСТОМУ ДОХОДУ: ставка − {BACKHAUL_COST_RUB_KM} ₽/км себестоимости ×
-          доп. пробег. Жадное назначение: самые доходные пары первые, одна
-          обратка на машину, одна сделка — одному составу. Не окупающиеся
-          (ставка ниже себестоимости доп. пробега) и не успевающие к окну
-          погрузки — не предлагаются. «→ черновик» отмечает пару: применится
-          панелью черновика в инспекторе.
+        <Link2 className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
+        <span className="text-[11px] font-bold text-slate-700">Обратки — на бирже ATI.SU</span>
+        <InfoTip label="Обратки на бирже">
+          Грузы для обратных рейсов ищем на бирже ATI.SU руками: по API доступны только
+          грузы персональных площадок, а там лежат объявления самой АЭМЗ — автоподбор
+          предлагал бы свои же грузы. Кнопка открывает биржу в новой вкладке (вход — ваша
+          учётная запись ATI.SU) и копирует город погрузки обратки в буфер обмена:
+          вставьте его в поле «Загрузка» поиска на бирже. Город выгрузки — чипом
+          рядом; по умолчанию это база АЭМЗ ({BASE_CITY}). Биржа не принимает
+          направление ссылкой, поэтому города передаются буфером обмена.
         </InfoTip>
       </div>
 
-      {proposals.length === 0 ? (
-        <div className="text-[11px] leading-relaxed text-slate-500">
-          {awaitingCount > 0 ? (
-            <>
-              Окупающихся обраток нет: согласованные грузы ATI.SU дешевле порожняка
-              (ставка не покрывает {BACKHAUL_COST_RUB_KM} ₽/км доп. пробега) или машина не успевает
-              к погрузке. Искать груз — «Найти обратку» на бирже ATI.SU.
-            </>
-          ) : (
-            <>Составов без обратного груза нет — предлагать нечего</>
-          )}
-        </div>
+      {rows.length === 0 ? (
+        <div className="text-[11px] leading-relaxed text-slate-500">Составов без обратного груза нет — искать нечего</div>
       ) : (
-        <>
-          <div className="space-y-1">
-            {proposals.map((p) => {
-              return (
-                <div key={`${p.vehicleId}:${p.dealId}`} className="rounded-md border border-slate-100 px-2 py-1.5 transition-colors hover:border-amber-200">
-                  <div className="flex min-w-0 items-center gap-x-2 gap-y-0.5">
-                    <button type="button"
-                      className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-700 hover:bg-blue-50 hover:text-blue-700"
-                      onClick={() => onSelect({ kind: 'vehicle', id: p.vehicleId })}
-                      title={`${p.plate}${p.driverName ? ` · ${shortName(p.driverName)}` : ''} — карточка машины в инспекторе: кандидаты-обратки, «В черновик», «Применить»`}>
-                      {p.plate}
-                    </button>
-                    <button type="button"
-                      className="cursor-pointer text-xs font-semibold text-slate-900 underline decoration-dotted decoration-slate-300 underline-offset-2 transition-colors hover:text-blue-700"
-                      onClick={() => onSelect({ kind: 'deal', id: p.dealId })}
-                      title={`${p.from} → ${p.to} — карточка сделки в инспекторе`}>
-                      {p.from} → {p.to}
-                    </button>
-                    {p.netRub != null && p.netRub > 0 && (
-                      <Pill className="bg-emerald-50 text-emerald-700" title={`Чистый доход против возврата порожняком: ставка ${p.rate?.toLocaleString('ru-RU') ?? '—'} ₽ − ${BACKHAUL_COST_RUB_KM} ₽/км × ${p.extraKm} км доп. пробега`}>
-                        +{Math.round(p.netRub).toLocaleString('ru-RU')} ₽
-                      </Pill>
-                    )}
-                  </div>
-                  <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-slate-500">
-                    {p.rubPerKm != null && (
-                      <span className="shrink-0" title="Удельная ставка полного цикла с обраткой: ставка ÷ весь пробег (порожняк + плечо + возврат на базу)">
-                        {p.rubPerKm.toFixed(0)} ₽/км
-                      </span>
-                    )}
-                    {p.deadheadKm != null && (
-                      <span className="shrink-0" title="Порожний пробег от выгрузки до погрузки обратки">{p.deadheadKm} км порожняк</span>
-                    )}
-                    {p.rate != null && (
-                      <span className="shrink-0 font-medium text-slate-700" title="Ставка сделки">
-                        {p.rate.toLocaleString('ru-RU')} ₽{p.dealKm != null ? ` · ${p.dealKm} км` : ''}
-                      </span>
-                    )}
-                    <span className="shrink-0" title="Окно погрузки обратки">погрузка {fmtWhen(p.loadAt, nowTick)}</span>
-                    <button type="button"
-                      className="ml-auto shrink-0 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 transition-colors hover:bg-amber-100"
-                      onClick={() => onAddDraft(p.vehicleId, p.dealId, `${p.from} → ${p.to}`)}
-                      title="Отметить пару в черновик: на карте — пунктиром; применит панель черновика в инспекторе (право «Планирование собственного парка»)">
-                      → черновик
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-          {proposals.length > 1 && (
-            <Button size="sm" variant="outline"
-              className="h-6 w-full gap-1 border-amber-200 bg-amber-50 text-[10px] font-bold text-amber-700 hover:bg-amber-100"
-              onClick={() => proposals.forEach((p) => onAddDraft(p.vehicleId, p.dealId, `${p.from} → ${p.to}`))}
-              title="Отметить все предложенные пары в черновик одним нажатием; применит панель черновика в инспекторе">
-              <Undo2 className="h-3 w-3" aria-hidden />
-              Все в черновик ({proposals.length})
-            </Button>
-          )}
-          {computedAt != null && (
-            <div className="text-[10px] text-slate-400">
-              посчитано {new Date(computedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} ·
-              оценка по прямым расстояниям, км плеча — из сделки · себестоимость {BACKHAUL_COST_RUB_KM} ₽/км
+        <div className="space-y-1">
+          {rows.map((r) => (
+            <div key={r.vehicleId} className="rounded-md border border-slate-100 px-2 py-1.5 transition-colors hover:border-amber-200">
+              <div className="flex min-w-0 items-center gap-x-2 gap-y-0.5">
+                <button type="button"
+                  className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                  onClick={() => onSelect({ kind: 'vehicle', id: r.vehicleId })}
+                  title={`${r.plate}${r.driverName ? ` · ${shortName(r.driverName)}` : ''} — карточка машины в инспекторе`}>
+                  {r.plate}
+                </button>
+                <span className="min-w-0 truncate text-[11px] text-slate-500">
+                  после выгрузки в <span className="font-semibold text-slate-700">{r.city || '—'}</span>
+                </span>
+                <button type="button"
+                  className="ml-auto shrink-0 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 transition-colors hover:bg-amber-100"
+                  onClick={() => void openAtiBackhaulSearch(r.city)}
+                  title={`Открыть поиск грузов на бирже ATI.SU: город «${r.city}» скопирован в буфер — вставьте в поле «Загрузка» на бирже`}>
+                  Открыть поиск ATI.SU
+                </button>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                <span className="text-[10px] text-slate-400">города для полей поиска:</span>
+                <CopyChip city={r.city || '—'} field="Загрузка" />
+                <CopyChip city={BASE_CITY} field="Разгрузка" />
+              </div>
             </div>
-          )}
-        </>
+          ))}
+        </div>
       )}
     </div>
   )
 }
+
 
 /** причина недоступности из техники: тягач/прицеп в ремонте (по закреплению) */
 function repairReasonFor(state: StateResponse, driverId: string): string | null {
@@ -583,7 +528,7 @@ export function PlanInspector({
 
         {sel?.kind === 'vehicle' && <VehicleCard state={state} plan={plan} busy={busy} nowTick={nowTick} vehicleId={sel.id}
           vehicleById={vehicleById} ordersById={ordersById} dealsById={dealsById}
-          onSelect={onSelect} onOpenTrip={onOpenTrip} onOpenAtiDeals={onOpenAtiDeals}
+          onSelect={onSelect} onOpenTrip={onOpenTrip}
           draft={draft} canPlan={canPlan} onAddDraft={onAddDraft} onRemoveDraft={onRemoveDraft} />}
         {sel?.kind === 'driver' && <DriverCard state={state} driverId={sel.id} onSelect={onSelect} />}
         {sel?.kind === 'order' && <OrderCard state={state} order={ordersById.get(sel.id) ?? null} plan={plan} nowTick={nowTick}
@@ -623,7 +568,7 @@ function DraftBar({ draft, canPlan, applyBusy, onApply, onRemove, onReset, onSel
         <span className="rounded-full bg-sky-100 px-1.5 text-[10px] font-bold tabular-nums text-sky-700">{draft.length}</span>
         <InfoTip label="Черновик консоли">
           Незакрытые операции планирования: обратки ATI.SU, отмеченные в карточках
-          машин и кнопкой «Предложить возвраты» (этапы 2–3), и переназначения
+          машин (кнопки «В черновик» у кандидатов-сделок), и переназначения
           рейсов на другой состав — полосу рейса перетаскивают на дорожку
           другого состава в графике (этап 4). Пока не применены — обратки видны
           на карте ПУНКТИРОМ, переназначения — пунктирной рамкой в графике,
@@ -687,7 +632,7 @@ function DraftBar({ draft, canPlan, applyBusy, onApply, onRemove, onReset, onSel
 
 // ——— карточка машины: состав, задание, связи, освобождение/возврат ———
 
-function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, ordersById, dealsById, onSelect, onOpenTrip, onOpenAtiDeals, draft, canPlan, onAddDraft, onRemoveDraft }: {
+function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, ordersById, dealsById, onSelect, onOpenTrip, draft, canPlan, onAddDraft, onRemoveDraft }: {
   state: StateResponse
   plan: PlanResult
   busy: BusyRow[]
@@ -698,7 +643,6 @@ function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, order
   dealsById: Map<string, AtiDealDto>
   onSelect: (sel: PlanSel) => void
   onOpenTrip: (tripId: string) => void
-  onOpenAtiDeals: () => void
   draft: DraftOp[]
   canPlan: boolean
   onAddDraft: (vehicleId: string, dealId: string, label: string) => void
@@ -815,7 +759,7 @@ function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, order
           freesAt={busyRow?.freesAt ?? null}
           freesPoint={busyRow?.freesPoint ?? null}
           nowTick={nowTick}
-          candidates={backhaulCandidates(busyRow?.freesPoint ?? null, busyRow?.freesAt?.getTime() ?? null, plan.waitingDeals, nowTick)}
+          candidates={backhaulCandidates(busyRow?.freesPoint ?? null, busyRow?.freesAt?.getTime() ?? null, plan.waitingDeals, nowTick, state.basePoint)}
           draftOps={draft.filter((op): op is ReturnDraftOp => op.kind === 'return_deal' && op.vehicleId === vehicleId)}
           canPlan={canPlan}
           onAddDraft={onAddDraft}
@@ -832,9 +776,13 @@ function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, order
           </Button>
         )}
         {planRow?.awaitingBackhaul && (
-          <Button size="sm" className="h-7 bg-slate-900 px-2.5 text-xs text-white hover:bg-slate-700" onClick={onOpenAtiDeals}
-            title="Искать обратный груз на бирже ATI.SU — раздел ATI.SU · Мои заявки">
-            <Link2 className="mr-1 h-3 w-3" aria-hidden />Найти обратку
+          <Button size="sm" className="h-7 bg-slate-900 px-2.5 text-xs text-white hover:bg-slate-700"
+            onClick={() => {
+              const fromCity = cityOfPoint(busyRow?.freesPoint ?? lastUnloadPoint(plan, planRow.driverId ?? ''))
+              void openAtiBackhaulSearch(fromCity)
+            }}
+            title="Открыть поиск грузов на бирже ATI.SU: город погрузки обратки (пункт выгрузки) копируется в буфер обмена — вставьте в поле «Загрузка» на бирже">
+            <Link2 className="mr-1 h-3 w-3" aria-hidden />Найти обратку на ATI.SU
           </Button>
         )}
       </div>
@@ -867,9 +815,17 @@ function ReturnLegBlock({ planRow, vehicleId, freesAt, freesPoint, nowTick, cand
       <div className="flex items-center gap-1.5">
         <Link2 className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
         <span className="text-[11px] font-bold text-slate-700">Плечо возврата</span>
+        {waiting && city && (
+          <button type="button"
+            className="ml-auto shrink-0 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 transition-colors hover:bg-amber-100"
+            onClick={() => void openAtiBackhaulSearch(city)}
+            title={`Открыть поиск грузов на бирже ATI.SU: город «${city}» скопируется в буфер обмена — вставьте в поле «Загрузка» на бирже`}>
+            Искать на бирже
+          </button>
+        )}
         <InfoTip label="Плечо возврата">
           {waiting
-            ? 'Машина после выгрузки остаётся без обратного груза. Кандидаты — сделки ATI.SU в силе без состава, ранжируются ПО ДЕНЬГАМ: «+₽ к доходу» — чистый доход обратки против возврата порожняком (ставка − себестоимость км × доп. пробег), «не окупает» — ставка ниже себестоимости. «В черновик» отмечает обратку: на карте она появится пунктиром, база не меняется. «Применить» (в панели черновика) создаст плечо и запишет в журнал «было → стало». Матрицу по всему парку считает кнопка «Предложить возвраты» в пуле слева.'
+            ? 'Машина после выгрузки остаётся без обратного груза. Кандидаты — сделки ATI.SU в силе без состава, ранжируются ПО ДЕНЬГАМ: «+₽ к доходу» — чистый доход обратки против возврата порожняком (ставка − себестоимость км × доп. пробег), «не окупает» — ставка ниже себестоимости. «В черновик» отмечает обратку: на карте она появится пунктиром, база не меняется. «Применить» (в панели черновика) создаст плечо и запишет в журнал «было → стало». Грузы чужих грузовладельцев — на бирже ATI.SU: кнопка «Искать на бирже» открывает поиск и копирует город погрузки в буфер обмена.'
             : 'План возврата уже есть: машина вернётся на базу АЭМЗ порожняком по расчёту консоли (нормативы движения и запас на документы). Сменить его можно, только сняв существующее обратное плечо.'}
         </InfoTip>
       </div>
@@ -884,7 +840,7 @@ function ReturnLegBlock({ planRow, vehicleId, freesAt, freesPoint, nowTick, cand
             )}
           </div>
           {candidates.length === 0 ? (
-            <div className="text-[11px] text-slate-400">Согласованных грузов ATI.SU без состава нет — искать обратку на бирже</div>
+            <div className="text-[11px] text-slate-400">Согласованных грузов ATI.SU без состава нет — кнопка «Искать на бирже» откроет поиск на ATI.SU с городом в буфере</div>
           ) : (
             <div className="space-y-1">
               {candidates.map((c) => {

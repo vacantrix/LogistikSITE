@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { db as kdb } from '@/lib/kontur/db'
+import { BASE_POINT } from '@/lib/kontur/planner'
 import { requireUser, type SessionUser } from '@/lib/auth'
 import { allowedFor, permDenied } from '@/lib/permissions'
 import { notifyLive } from '@/lib/notify'
@@ -27,14 +28,20 @@ const actorOf = (u: SessionUser) => ({ login: u.login, name: u.name, role: u.rol
 
 /** GET /api/intake — список заявок потока: сначала ждут распределения, затем распределённые.
  *  Для распределённых — номер целевого объекта (черновик Z-… или заказ), чтобы
- *  реестр сразу показывал, куда заявка ушла. */
+ *  реестр сразу показывал, куда заявка ушла.
+ *  Изоляция профилей: логист видит свои заявки и новые (без владельца);
+ *  чужие — закрыты; администрация — все. Плюс закреплённая точка профиля —
+ *  якорь потока (расчёт «до точки»), по умолчанию база АЭМЗ. */
 export async function GET() {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
   if (!(await allowedFor(auth, 'section:intake'))) {
     return NextResponse.json({ error: permDenied('section:intake') }, { status: 403 })
   }
-  const rows = await db.intakeRequest.findMany({ orderBy: [{ status: 'asc' }, { createdAt: 'desc' }] })
+  const allRows = await db.intakeRequest.findMany({ orderBy: [{ status: 'asc' }, { createdAt: 'desc' }] })
+  const rows = auth.role === 'logist'
+    ? allRows.filter((r) => r.ownerId == null || r.ownerId === auth.id)
+    : allRows
   // метки целевых объектов: черновики (Request) и заказы собственного парка (DispatchOrder)
   const attractedIds = rows.filter((r) => r.status === 'attracted' && r.targetId).map((r) => r.targetId!)
   const ownIds = rows.filter((r) => r.status === 'own' && r.targetId).map((r) => r.targetId!)
@@ -49,7 +56,19 @@ export async function GET() {
   const labelById = new Map<string, string>()
   for (const r of requestRows) labelById.set(r.id, r.number)
   for (const o of orderRows) labelById.set(o.id, o.number)
+
+  // закреплённая точка профиля — якорь «АЭМЗ потока»: к ней платформа считает
+  // расстояния заявок (по умолчанию — база АЭМЗ)
+  let basePoint = BASE_POINT
+  try {
+    const profile = await db.profile.findUnique({ where: { userId: auth.id }, select: { pinnedPoint: true } })
+    if (profile?.pinnedPoint) basePoint = profile.pinnedPoint
+  } catch {
+    // профиля нет — база АЭМЗ
+  }
+
   return NextResponse.json({
+    basePoint,
     intake: rows.map((r) => ({ ...r, targetNumber: r.targetId ? labelById.get(r.targetId) ?? null : null })),
   })
 }
@@ -80,7 +99,8 @@ function demoIntake(): { customer: string; cargo: string; tonnage: number; fromP
   }
 }
 
-/** POST /api/intake — завести заявку в поток: вручную (форма логиста) или демо-приёмом «из 1С» */
+/** POST /api/intake — завести заявку в поток: вручную (форма логиста) или демо-приёмом «из 1С»;
+ *  action:claim — взять нераспределённую заявку за своим профилем (изоляция логистов) */
 export async function POST(req: NextRequest) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
@@ -89,6 +109,31 @@ export async function POST(req: NextRequest) {
   }
   const body = await req.json().catch(() => null)
   if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Некорректный JSON' }, { status: 400 })
+
+  // ——— взять заявку потока за своим профилем ———
+  if (body.action === 'claim') {
+    const id = typeof body.id === 'string' ? body.id : null
+    if (!id) return NextResponse.json({ error: 'Укажите заявку' }, { status: 400 })
+    const row = await db.intakeRequest.findUnique({ where: { id } })
+    if (!row) return NextResponse.json({ error: 'Заявка потока не найдена' }, { status: 404 })
+    if (row.status !== 'pending') return NextResponse.json({ error: 'Заявка уже распределена' }, { status: 409 })
+    if (row.ownerId && row.ownerId !== auth.id) {
+      return NextResponse.json({ error: `Заявку уже ведёт ${row.ownerName ?? 'другой логист'}` }, { status: 409 })
+    }
+    if (row.ownerId === auth.id) return NextResponse.json({ intake: row })
+    const updated = await db.intakeRequest.update({
+      where: { id },
+      data: { ownerId: auth.id, ownerName: auth.name || auth.login },
+    })
+    await plog({
+      type: 'INTAKE_CLAIMED',
+      source: 'api/intake',
+      actor: actorOf(auth),
+      message: `Заявка №${row.number} ${row.fromPoint} → ${row.toPoint} закреплена за ${auth.name || auth.login}`,
+    })
+    notifyLive({ type: 'INTAKE_CREATED' })
+    return NextResponse.json({ intake: updated })
+  }
 
   const demo = body.demo === true
   // ручная заявка: поля проверяем; демо — генерируем сами
@@ -138,6 +183,10 @@ export async function POST(req: NextRequest) {
           comment,
           rate: data.rate ?? null,
           source: demo ? 'demo' : 'manual',
+          // входящая (демо «из 1С») заявка — общая очередь без владельца;
+          // ручная — сразу за создавшим логистом
+          ownerId: demo ? null : auth.id,
+          ownerName: demo ? null : auth.name || auth.login,
         },
       })
       notifyLive({ type: 'INTAKE_CREATED' })

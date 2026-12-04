@@ -24,7 +24,7 @@
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
   Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
-  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapIcon, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
+  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapIcon, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users,
 } from 'lucide-react'
 import {
@@ -40,6 +40,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 import { NotificationBell } from '@/components/platform/notification-bell'
 import { LogoMark } from '@/components/platform/logo-mark'
+import { PointSelect } from '@/components/platform/point-autocomplete'
 import { useCan } from '@/components/platform/perms'
 import type { PermKey } from '@/lib/perm-catalog'
 import { Pill, type RoleKind, type TabKey } from '@/components/platform/common'
@@ -509,14 +510,15 @@ function pillLines(profile: ProfileDTO | null, user: SessionUserDTO): { title: s
 const pillSub = (l: { position: string; company: string }, fallback: string): string =>
   [l.position, l.company].filter(Boolean).join(' · ') || fallback
 
-/** Редактируемые поля проформы — форма правки переехала из раздела «Профиль» в плашку */
+/** Редактируемые поля проформы — форма правки переехала из раздела «Профиль» в плашку.
+ *  pinnedPoint — закреплённая точка профиля (расчёты «до точки», якорь потока) */
 type ProfileDraft = Pick<ProfileDTO,
-  'fullName' | 'position' | 'phone' | 'email' | 'companyName' | 'inn' | 'kpp' | 'address' | 'director' | 'contactName' | 'note'>
+  'fullName' | 'position' | 'phone' | 'email' | 'companyName' | 'inn' | 'kpp' | 'address' | 'director' | 'contactName' | 'note' | 'pinnedPoint'>
 
 const toDraft = (p: ProfileDTO): ProfileDraft => ({
   fullName: p.fullName, position: p.position, phone: p.phone, email: p.email,
   companyName: p.companyName, inn: p.inn, kpp: p.kpp, address: p.address,
-  director: p.director, contactName: p.contactName, note: p.note,
+  director: p.director, contactName: p.contactName, note: p.note, pinnedPoint: p.pinnedPoint ?? '',
 })
 
 /** Поле формы правки профиля внутри плашки */
@@ -679,6 +681,20 @@ function AccountMenu({ user, profile, compact, canEditProfile, onLogout, onAddAc
               <EditField id="menu-position" label="Должность" value={draft.position} onChange={setField('position')} placeholder="Менеджер по логистике" />
               <EditField id="menu-phone" label="Телефон" value={draft.phone} onChange={setField('phone')} placeholder="+7 900 000-00-00" />
               <EditField id="menu-email" label="Рабочая почта" type="email" value={draft.email} onChange={setField('email')} placeholder="name@company.ru" />
+              {!isCarrier && (
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-normal text-slate-500" title="Точка, к которой платформа считает пробег: возвраты составов в «Планировании», «до точки N км» в заявках ATI.SU и якорь карты «АЭМЗ потока». По умолчанию — база АЭМЗ">
+                    Закреплённая точка
+                  </Label>
+                  <PointSelect
+                    id="menu-pinned-point"
+                    value={draft.pinnedPoint ?? ''}
+                    onChange={setField('pinnedPoint')}
+                    placeholder="АЭМЗ (Абинск) — по умолчанию"
+                    ariaLabel="Закреплённая точка профиля"
+                  />
+                </div>
+              )}
               {isCarrier && (
                 <>
                   <EditField id="menu-company" label="Наименование организации" value={draft.companyName} onChange={setField('companyName')} placeholder="ООО «Перевозчик»" />
@@ -745,6 +761,12 @@ function AccountMenu({ user, profile, compact, canEditProfile, onLogout, onAddAc
                   <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
                   <span className={`min-w-0 truncate ${email ? '' : 'text-slate-300'}`}>{email || 'Почта не указана'}</span>
                 </span>
+                {!isCarrier && (
+                  <span className="flex items-center gap-2 text-xs text-slate-600" title="Закреплённая точка профиля: к ней платформа считает пробег (возвраты составов, «до точки N км» в заявках, якорь «АЭМЗ потока»). Меняется правкой профиля">
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                    <span className="min-w-0 truncate">{(profile?.pinnedPoint ?? '').trim() || 'точка: АЭМЗ (Абинск) — по умолчанию'}</span>
+                  </span>
+                )}
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />

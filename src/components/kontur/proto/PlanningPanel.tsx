@@ -290,7 +290,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
   }
 
   // единый план с «Заказами», ATI.SU и доской занятости: один движок (src/lib/kontur/planner.ts)
-  const plan = useMemo(() => buildPlan(state, nowTick), [state, nowTick])
+  const plan = useMemo(() => buildPlan(state, nowTick, state.basePoint), [state, nowTick])
 
   // ——— разбор занятости из рейсов (данные вида «Сейчас» и плиток) ———
   const ordersById = useMemo(() => new Map(state.orders.map((o) => [o.id, o])), [state.orders])
@@ -888,8 +888,6 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
               sel={sel}
               onSelect={handleSelect}
               onOpenAtiDeals={onOpenAtiDeals}
-              draft={liveDraft}
-              onAddDraft={addDraft}
             />
           </div>
         )}

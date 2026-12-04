@@ -60,10 +60,14 @@ type LoadSnapshot = {
   carrier?: { firm?: string; rating?: number }
 }
 
-async function listDeals() {
+async function listDeals(userId: string, role: 'logist' | 'admin') {
   const rows = await db.atiDeal.findMany()
+  // ——— изоляция профилей логистов: заявка ведёт один логист ———
+  // логист видит свои заявки и новые (без владельца — общая очередь до первого
+  // действия); чужие заявки закрыты; администрация видит все
+  const visible = role === 'admin' ? rows : rows.filter((d) => d.ownerId == null || d.ownerId === userId)
   const stageOf = (d: (typeof rows)[number]) => (d.status === 'cancelled' ? 2 : d.stage === 'full' ? 1 : 0)
-  return rows
+  return visible
     .slice()
     .sort((a, b) => stageOf(a) - stageOf(b) || b.updatedAt.getTime() - a.updatedAt.getTime())
 }
@@ -127,7 +131,7 @@ export async function GET() {
       { status: 403 },
     )
   }
-  return NextResponse.json({ deals: await listDeals() })
+  return NextResponse.json({ deals: await listDeals(user.id, user.role), me: { id: user.id, role: user.role } })
 }
 
 export async function POST(req: Request) {
@@ -139,6 +143,55 @@ export async function POST(req: Request) {
   const denied = await denyUnless(user, 'own:atisu')
   if (denied) return denied
   const actor = shortName(user.fullName)
+  // локальная ссылка: TS не теряет не-null в замыканиях ниже
+  const me = user
+
+  // ——— изоляция профилей логистов: заявку ведёт один логист ———
+  // Логист действует только со своими заявками и новыми (без владельца):
+  // первое действие с новой заявкой забирает её себе — дальше чужой она закрыта.
+  // Администрация работает со всеми. null — доступ есть.
+  function dealForbidden(deal: { ownerId: string | null }): string | null {
+    if (me.role === 'admin') return null
+    if (deal.ownerId == null || deal.ownerId === me.id) return null
+    return 'Заявку ведёт другой логист — профили заявок закрыты'
+  }
+
+  async function claimDealIfNeeded(deal: { id: string; ownerId: string | null }): Promise<void> {
+    if (me.role === 'logist' && deal.ownerId == null) {
+      await db.atiDeal.update({
+        where: { id: deal.id },
+        data: { ownerId: me.id, ownerName: me.fullName },
+      })
+    }
+  }
+
+  // --- взять заявку себе: логист закрепляет новую заявку за профилем ---
+  if (body.action === 'claim') {
+    const { dealId } = body as { dealId?: string }
+    if (!dealId) {
+      return NextResponse.json({ error: { code: 'VALIDATION', message: 'Укажите заявку' } }, { status: 400 })
+    }
+    const deal = await db.atiDeal.findUnique({ where: { id: dealId } })
+    if (!deal) {
+      return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заявка не найдена' } }, { status: 404 })
+    }
+    if (deal.ownerId && deal.ownerId !== user.id) {
+      return NextResponse.json({ error: { code: 'CONFLICT', message: `Заявку уже ведёт ${deal.ownerName ?? 'другой логист'}` } }, { status: 409 })
+    }
+    if (deal.ownerId === user.id) {
+      return NextResponse.json({ ok: true, message: 'Заявка уже за вами' })
+    }
+    const updated = await db.atiDeal.update({
+      where: { id: dealId },
+      data: { ownerId: user.id, ownerName: user.fullName },
+    })
+    await audit({
+      actorRole: 'logist', actorName: actor, object: 'ati_deal', objectId: deal.id,
+      field: 'claimed', became: `${deal.from} → ${deal.to}`,
+      comment: 'Заявка закреплена за логистом (изоляция профилей)',
+    })
+    return NextResponse.json({ ok: true, deal: updated, message: `Заявка ${deal.from} → ${deal.to} закреплена за ${actor}` })
+  }
 
   // --- предварительное согласование: снимок груза уходит в заявку ---
   if (body.action === 'create') {
@@ -184,6 +237,8 @@ export async function POST(req: Request) {
       agreedAt: new Date(),
       createdById: user.id,
       createdByName: actor,
+      ownerId: user.id,
+      ownerName: user.fullName,
     }
 
     // раньше уже отменяли этот груз? — заводим заявку заново поверх (loadId уникален)
@@ -223,6 +278,9 @@ export async function POST(req: Request) {
     if (deal.stage === 'full') {
       return NextResponse.json({ error: { code: 'CONFLICT', message: 'Документы уже обменяны — заявка в силе' } }, { status: 409 })
     }
+    const closed = dealForbidden(deal)
+    if (closed) return NextResponse.json({ error: { code: 'FORBIDDEN', message: closed } }, { status: 403 })
+    await claimDealIfNeeded(deal)
     const updated = await db.atiDeal.update({ where: { id: dealId }, data: { stage: 'full', docsAt: new Date() } })
     await audit({
         actorRole: 'logist',
@@ -259,6 +317,9 @@ export async function POST(req: Request) {
     if (deal.stage !== 'full') {
       return NextResponse.json({ error: { code: 'CONFLICT', message: 'Сначала обменяйтесь документами — заявка должна вступить в силу' } }, { status: 409 })
     }
+    const closedPlan = dealForbidden(deal)
+    if (closedPlan) return NextResponse.json({ error: { code: 'FORBIDDEN', message: closedPlan } }, { status: 403 })
+    await claimDealIfNeeded(deal)
     const alreadyPlanned = await db.leg.findFirst({
       where: { dealId: deal.id, status: { notIn: ['completed', 'cancelled'] } },
     })
@@ -389,6 +450,8 @@ export async function POST(req: Request) {
     if (!deal) {
       return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заявка не найдена' } }, { status: 404 })
     }
+    const closedUnplan = dealForbidden(deal)
+    if (closedUnplan) return NextResponse.json({ error: { code: 'FORBIDDEN', message: closedUnplan } }, { status: 403 })
     const res = await cancelPlannedLegs(deal.id, 'Груз ATI.SU снят с состава')
     await audit({
         actorRole: 'logist', actorName: actor, object: 'ati_deal', objectId: deal.id,
@@ -411,6 +474,9 @@ export async function POST(req: Request) {
     if (deal.status === 'cancelled') {
       return NextResponse.json({ error: { code: 'CONFLICT', message: 'Заявка уже отменена' } }, { status: 409 })
     }
+    const closedCancel = dealForbidden(deal)
+    if (closedCancel) return NextResponse.json({ error: { code: 'FORBIDDEN', message: closedCancel } }, { status: 403 })
+    await claimDealIfNeeded(deal)
     const updated = await db.atiDeal.update({
       where: { id: dealId },
       data: { status: 'cancelled', cancelReason: typeof reason === 'string' && reason.trim() ? reason.trim() : null },
@@ -447,9 +513,11 @@ export async function POST(req: Request) {
     if (deal.status !== 'cancelled') {
       return NextResponse.json({ error: { code: 'CONFLICT', message: 'Заявка не отменена' } }, { status: 409 })
     }
+    const closedRestore = dealForbidden(deal)
+    if (closedRestore) return NextResponse.json({ error: { code: 'FORBIDDEN', message: closedRestore } }, { status: 403 })
     const updated = await db.atiDeal.update({
       where: { id: dealId },
-      data: { status: 'active', stage: 'preliminary', cancelReason: null, docsAt: null, agreedAt: new Date() },
+      data: { status: 'active', stage: 'preliminary', cancelReason: null, docsAt: null, agreedAt: new Date(), ownerId: user.id, ownerName: user.fullName },
     })
     await audit({
         actorRole: 'logist',
@@ -474,6 +542,9 @@ export async function POST(req: Request) {
     if (!deal) {
       return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заявка не найдена' } }, { status: 404 })
     }
+    const closedNote = dealForbidden(deal)
+    if (closedNote) return NextResponse.json({ error: { code: 'FORBIDDEN', message: closedNote } }, { status: 403 })
+    await claimDealIfNeeded(deal)
     const updated = await db.atiDeal.update({
       where: { id: dealId },
       data: { comment: typeof comment === 'string' && comment.trim() ? comment.trim() : null },

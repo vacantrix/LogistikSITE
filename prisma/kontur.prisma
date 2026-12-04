@@ -363,8 +363,15 @@ model AtiDeal {
   status        String    @default("active") // active / cancelled
   // откуда заявка попала на платформу: manual — логист согласовал руками в витрине;
   // auto — автоприём по расписанию из ATI.SU API; webhook — вебхук биржи (мгновенно);
-  // demo — демо-приём (проверка канала без ключа биржи)
+  // demo — демо-приём (проверка канала без ключа биржи); board — взята из грузов
+  // закрытых площадок (раздел ATI.SU → «Площадки»: логист увидел груз и взял в заявки)
   source        String    @default("manual")
+  // изоляция профилей логистов: заявку ведёт один логист (ownerId — id
+  // платформенной учётной записи, ownerName — подпись для реестра); null —
+  // новая нераспределённая (общая очередь до первого действия логиста).
+  // Логист видит свои заявки и новые; чужие — нет; администрация — все.
+  ownerId       String?
+  ownerName     String?
   comment       String? // условия договорённости (ставка, время, нюансы)
   cancelReason  String?
   agreedAt      DateTime  @default(now()) // момент предварительного согласования
@@ -374,6 +381,42 @@ model AtiDeal {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   @@map("DispatchAtiDeal")
+}
+
+// Грузы с закрытых площадок ATI.SU, доступных контакту — бесплатный поисковый
+// канал (GET /gw/search_loads/integration/v1/loads/search/by-boards, проверено
+// живым токеном: списаний нет, баланс не меняется). Хранится снимок груза на
+// момент последнего съёма; груз, исчезнувший из выдачи, помечается removedAt
+// («снят с площадки»), чтобы логист видел и историю. Взяв груз в заявки
+// (action claim), логист создаёт AtiDeal с source='board'.
+model AtiBoardLoad {
+  id           String    @id @default(uuid())
+  loadId       String    @unique // cargo_id из выдачи биржи
+  atiId        Int? // номер объявления на ATI.SU
+  cargoNumber  String? // № груза (OSX…)
+  boardId      String? // площадка, на которой висит груз
+  boardName    String? // её название (из списка площадок)
+  from         String
+  fromRegion   String?
+  to           String
+  toRegion     String?
+  km           Int?
+  bodies       String? // строка типов кузова для карточки
+  cargo        String
+  weightT      Float?
+  volumeM3     Float?
+  loadDateFrom String? // окно погрузки YYYY-MM-DD
+  loadDateTo   String?
+  rate         Float?
+  perKm        Float?
+  payment      String? // форма оплаты (with-bargaining …)
+  note         String?
+  offerCount   Int? // встречных предложений на груз
+  seenAt       DateTime // последний съём, где груз был в выдаче
+  removedAt    DateTime? // исчез из выдачи — снят с площадки
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  @@map("DispatchAtiBoardLoad")
 }
 
 // Автоприём заявок ATI.SU — состояние и настройки канала, которым заказы биржи
@@ -411,6 +454,21 @@ model AtiOrderSync {
   webhookError       String?
   webhookRegisteredAt DateTime?
   webhookLastActionAt DateTime? // action_date последнего сообщения (порядок событий)
+  // ——— грузы с закрытых площадок (бесплатный канал) ———
+  // Канал по умолчанию выключен: логист включает осознанно в разделе ATI.SU →
+  // «Площадки» — площадочных грузов много, платформа не наполняется без решения.
+  // Бесплатность страховкой: баланс проверяется до и после каждого съёма;
+  // если уменьшился (ATI начал списывать) — канал отключается сам и пишет ошибку.
+  boardsEnabled       Boolean   @default(false)
+  boardsIntervalSec   Int       @default(180)
+  boardsLastSyncAt    DateTime?
+  boardsLastOk        Boolean   @default(false)
+  boardsLastError     String?
+  boardsSeen          Int       @default(0) // грузов в последнем съёме
+  boardsRemoved       Int       @default(0)
+  boardsTotalImported Int       @default(0)
+  boardsBalanceRub    Float? // баланс после последнего съёма (проверка бесплатности)
+  boardsCharged       Boolean   @default(false) // обнаружено списание — канал отключён
   updatedAt     DateTime  @updatedAt
   @@map("DispatchAtiOrderSync")
 }

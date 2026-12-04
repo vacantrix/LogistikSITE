@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/kontur/db'
+import { db as platformDb } from '@/lib/db'
 import { seedDemo } from '@/lib/kontur/seed'
+import { BASE_POINT } from '@/lib/kontur/planner'
 import { CONSTANTS } from '@/lib/kontur/constants'
 import type { Alert } from '@/lib/kontur/client-types'
 import { getSessionUser } from '@/lib/kontur/auth'
@@ -171,6 +173,20 @@ export async function GET() {
     }
   }
 
+  // Закреплённая точка профиля (пусто — база АЭМЗ): точка, к которой платформа
+  // считает возвраты составов и «до точки N км» в заявках; выбор пользователя,
+  // закрепление за профилем («Профиль» в меню аккаунта)
+  let basePoint = BASE_POINT
+  try {
+    const profile = await platformDb.profile.findUnique({
+      where: { userId: user.id },
+      select: { pinnedPoint: true },
+    })
+    if (profile?.pinnedPoint) basePoint = profile.pinnedPoint
+  } catch {
+    // профиля нет — база АЭМЗ
+  }
+
   return NextResponse.json({
     trips: trips.map((t) => ({
       ...t,
@@ -192,5 +208,6 @@ export async function GET() {
       leg: reviewLegMap.get(e.legId) || null,
     })),
     alerts,
+    basePoint,
   })
 }

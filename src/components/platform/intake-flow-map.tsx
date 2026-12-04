@@ -38,7 +38,7 @@ import { useCallback, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import {
   ArrowRight, CalendarDays, CalendarRange, ChevronDown, Circle, Crosshair,
-  Factory, FilePen, Inbox, Info, Lasso, Sun, SunDim, Truck, X,
+  Factory, FilePen, Inbox, Info, Lasso, Sun, SunDim, Truck, UserRoundCheck, X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
@@ -50,6 +50,7 @@ import type { IntakeDTO } from '@/lib/types'
 import type { MapArea, ZoneMarker } from '@/components/platform/zone-map-view'
 import { pointInArea } from '@/lib/map-area'
 import { pinSize } from '@/lib/pin-scale'
+import { kmBetween } from '@/lib/kontur/planner'
 
 /** Карта Leaflet работает только в браузере — без SSR (как «Карта заказов») */
 const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'), {
@@ -153,7 +154,6 @@ function nearFactory(p: { lat: number; lng: number }): boolean {
   if (!FACTORY_POINT) return false
   return Math.abs(p.lat - FACTORY_POINT.lat) < 0.05 && Math.abs(p.lng - FACTORY_POINT.lng) < 0.05
 }
-
 /** Заявка пришла из 1С: демо-приём сейчас, API-интеграция потом */
 const is1CSource = (r: IntakeDTO): boolean => r.source === 'demo' || r.source === 'api'
 
@@ -196,17 +196,20 @@ interface RequestCardProps {
   expanded: boolean
   flash: boolean
   missing: string[]
+  /** закреплённая точка профиля — к ней считается «до точки N км» в карточке */
+  anchorLabel?: string
   onToggle: () => void
   onRouteAttracted: () => void
   onRouteOwn: () => void
+  /** взять заявку за своим профилем (изоляция логистов) */
+  onClaim?: () => void
   onNavigate: () => void
 }
 
 /** Карточка заявки: сверху маршрут и груз, внутри (по клику) — детали и действия.
  * Клик по карточке раскрывает её и выбирает заявку на карте (точки мигают). */
 function RequestCard({
-  r, index, pending, firstPending, selected, expanded, flash, missing,
-  onToggle, onRouteAttracted, onRouteOwn, onNavigate,
+  r, index, pending, firstPending, selected, expanded, flash, missing, anchorLabel, onToggle, onRouteAttracted, onRouteOwn, onClaim, onNavigate,
 }: RequestCardProps) {
   const status = STATUS_META[r.status] ?? { dot: 'bg-slate-400', label: r.status }
   return (
@@ -223,6 +226,11 @@ function RequestCard({
           <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-500" title="Источник заявки">
             {SOURCE_LABEL[r.source] ?? r.source}
           </span>
+          {pending && r.ownerName ? (
+            <span className="rounded-full bg-emerald-100 px-1.5 py-px text-[10px] font-bold text-emerald-700" title={`Заявку ведёт ${r.ownerName} — чужим логистам она не видна`}>
+              за {r.ownerName}
+            </span>
+          ) : null}
           {pending ? (
             <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
               <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />ждёт
@@ -256,6 +264,18 @@ function RequestCard({
             <dd className="text-slate-800">{r.customer}</dd>
             <dt className="text-slate-400">создана</dt>
             <dd>{fmtCreated(r.createdAt)}</dd>
+            {pending && r.ownerName && (
+              <>
+                <dt className="text-slate-400">ведёт</dt>
+                <dd>{r.ownerName} — профили заявок закрыты, чужим заявка не видна</dd>
+              </>
+            )}
+            {pending && anchorLabel && (
+              <>
+                <dt className="text-slate-400">до точки</dt>
+                <dd>{kmBetween(r.toPoint, anchorLabel) != null ? `${kmBetween(r.toPoint, anchorLabel)} км — выгрузка → закреплённая точка «${anchorLabel}»` : '—'}</dd>
+              </>
+            )}
             {!pending && (
               <>
                 <dt className="text-slate-400">ушла в</dt>
@@ -287,6 +307,15 @@ function RequestCard({
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             {pending ? (
               <>
+                {onClaim && !r.ownerId && (
+                  <Button
+                    size="sm" variant="outline" className="h-7 text-xs"
+                    onClick={onClaim}
+                    title="Взять заявку за своим профилем — чужие логисты её больше не увидят и не смогут распределить (изоляция профилей)"
+                  >
+                    <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />Взять себе
+                  </Button>
+                )}
                 <Button
                   size="sm" variant="outline" className="h-7 text-xs"
                   onClick={onRouteAttracted}
@@ -329,10 +358,15 @@ export interface IntakeFlowWorkspaceProps {
   onNavigate: (tab: 'drafts' | 'own-requests') => void
   /** чип «Требует распределения» подсвечивает все карточки, ждущие распределения */
   flashPending: boolean
+  /** закреплённая точка профиля — якорь потока (по умолчанию завод АЭМЗ):
+   *  значок на карте, «до точки N км» в карточках заявк */
+  anchorPoint?: string | null
+  /** взять нераспределённую заявку за своим профилем (логисты) */
+  onClaim?: (r: IntakeDTO) => void
 }
 
 export default function IntakeFlowWorkspace({
-  requests, selected, onSelect, onRouteAttracted, onRouteOwn, onNavigate, flashPending,
+  requests, selected, onSelect, onRouteAttracted, onRouteOwn, onNavigate, flashPending, anchorPoint, onClaim,
 }: IntakeFlowWorkspaceProps) {
   // фильтры «наших точек»: какие цвета показываются на карте
   const [show, setShow] = useState({ red: true, yellow: true, green: true })
@@ -350,6 +384,17 @@ export default function IntakeFlowWorkspace({
 
   const pending = useMemo(() => requests.filter((r) => r.status === 'pending'), [requests])
   const routed = useMemo(() => requests.filter((r) => r.status !== 'pending'), [requests])
+
+  // закреплённая точка профиля — якорь потока (по умолчанию завод АЭМЗ):
+  // значок и заметка на карте, «до точки N км» в карточках заявок. Выбор
+  // пользователя, закрепление за профилем — у каждого логиста свой якорь.
+  const anchorLabel = useMemo(() => {
+    const raw = (anchorPoint ?? '').trim()
+    if (!raw) return 'АЭМЗ (Абинск)'
+    const resolved = resolvePoint(raw)
+    return resolved?.point?.label ?? raw
+  }, [anchorPoint])
+  const anchorIsFactory = anchorLabel === 'АЭМЗ (Абинск)'
 
   // точки слоя за выбранный период: счётчики и карточки — по реальным рейсам
   // периода (календарь), а не по статичной выгрузке целиком
@@ -398,8 +443,8 @@ export default function IntakeFlowWorkspace({
     const out: ZoneMarker[] = []
     points.forEach((p, i) => {
       if (area && !pointInArea(p.lat, p.lng, area)) return
-      const isFactory = p.label === 'АЭМЗ (Абинск)'
-      // размер кружка роли: значок завода не мельче 34 px
+      const isFactory = p.label === anchorLabel
+      // размер кружка роли: значок якоря не мельче 34 px
       const roles: { key: string; count: number; color: string; name: string; size: number }[] = []
       if (show.red && p.red > 0) roles.push({ key: 'red', count: p.red, color: FLOW_RED, name: 'выгрузка металла у заказчика', size: pinSize(p.red) })
       if (show.yellow && p.yellow > 0) roles.push({ key: 'yellow', count: p.yellow, color: FLOW_YELLOW, name: 'погрузка коммерческим транспортом', size: pinSize(p.yellow) })
@@ -419,14 +464,16 @@ export default function IntakeFlowWorkspace({
           count: role.count,
           dx,
           dim: true,
-          icon: isFactory && role.key === 'green' ? 'АЭ' : undefined,
+          icon: isFactory && role.key === 'green' ? (anchorIsFactory ? 'АЭ' : '•') : undefined,
           title: p.label,
           subtitle: `${role.name}: ${role.count} ${pluralRu(role.count, ['рейс', 'рейса', 'рейсов'])}`,
           rows: p.samples.slice(0, 8),
           note: p.approx
             ? 'координаты приблизительные'
             : isFactory && role.key === 'green'
-              ? 'завод АЭМЗ: сюда возвращается коммерческая «обратка», отсюда уходит металл заказчикам'
+              ? anchorIsFactory
+                ? 'завод АЭМЗ: сюда возвращается коммерческая «обратка», отсюда уходит металл заказчикам'
+                : `закреплённая точка «${anchorLabel}» профиля: сюда возвращается коммерческая «обратка»`
               : undefined,
         })
       })
@@ -477,7 +524,7 @@ export default function IntakeFlowWorkspace({
       }
     }
     return out
-  }, [show.red, show.yellow, show.green, selected, points, area])
+  }, [show.red, show.yellow, show.green, selected, points, area, anchorLabel, anchorIsFactory])
 
   // точки выбранной заявки, которых не нашли на карте. Заявки из 1С
   // грузятся на заводе — точка погрузки на карте не нужна, ищем выгрузку;
@@ -550,6 +597,8 @@ export default function IntakeFlowWorkspace({
               onToggle={() => toggleCard(r)}
               onRouteAttracted={() => onRouteAttracted(r)}
               onRouteOwn={() => onRouteOwn(r)}
+              anchorLabel={anchorLabel}
+              onClaim={onClaim ? () => onClaim(r) : undefined}
               onNavigate={() => onNavigate('drafts')}
             />
           ))}
@@ -567,6 +616,7 @@ export default function IntakeFlowWorkspace({
               onToggle={() => toggleCard(r)}
               onRouteAttracted={() => onRouteAttracted(r)}
               onRouteOwn={() => onRouteOwn(r)}
+              anchorLabel={anchorLabel}
               onNavigate={() => onNavigate(r.status === 'attracted' ? 'drafts' : 'own-requests')}
             />
           ))}
