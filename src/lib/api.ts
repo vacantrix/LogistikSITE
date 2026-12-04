@@ -229,6 +229,9 @@ export const api = {
   /** Фото/документы записи справочника — для модального окна предосмотра (Task 54) */
   directoryPhotos: (kind: 'driver' | 'truck' | 'trailer', id: string) =>
     fetch(`/api/directory/photos?kind=${kind}&id=${id}`, withAuth({ cache: 'no-store' })).then(json<{ photos: DirectoryPhotoDTO[] }>),
+  /** Удалить скан из окна документов записи справочника (право directory:edit) */
+  deleteDirectoryPhoto: (kind: 'driver' | 'truck' | 'trailer', id: string, photoId: string) =>
+    fetch(`/api/directory/photos?kind=${kind}&id=${id}&photoId=${photoId}`, withAuth({ method: 'DELETE' })).then(json<{ ok: boolean }>),
   /** Единый список водителей с состоянием нейропроверки («Проверка документов» → «Водители») */
   driverVerifyList: () =>
     fetch('/api/drivers/verify', withAuth({ cache: 'no-store' })).then(json<{ drivers: DriverVerifyItemDTO[] }>),

@@ -20,7 +20,7 @@ import { useToast } from '@/hooks/use-toast'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { pinSize } from '@/lib/pin-scale'
 import { RF_BOUNDS, RF_MIN_ZOOM, inRf } from '@/lib/rf-bounds'
-import type { ZoneMarker, ZoneFlow } from '@/components/platform/zone-map-view'
+import type { ZoneMarker } from '@/components/platform/zone-map-view'
 import {
   ArrowRight, ExternalLink, FileSignature, KeyRound, Loader2, MapPin, RefreshCw, Search, Truck, UserRoundCheck, Users,
 } from 'lucide-react'
@@ -40,9 +40,10 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 // Устроен по принципам раздела «АЭМЗ поток»: слева карточки, справа карта на
 // весь экран, сверху чипы «Требует внимания» и фильтры (табы-статусы, поиск,
 // дата, роли-источники) — фильтры делят один набор: карточки и карта меняются
-// вместе. Клик по карточке — её точки мигают синим (погрузка) и бирюзовым
-// (выгрузка). Подгонка вида — один раз (fitOnce): фильтры не сбрасывают
-// панораму; на далёких зумах соседи кластеризуются.
+// вместе. Карта — ТОЛЬКО ТОЧКИ (дуг и стрелок нет): клик по карточке — её
+// точки мигают синим (погрузка) и бирюзовым (выгрузка). Подгонка вида — один
+// раз (fitOnce): фильтры не сбрасывают панораму; на далёких зумах соседи
+// кластеризуются.
 //
 // ДВА ИСТОЧНИКА — ДВА ЦВЕТА: заказы «от людей» (грузовладелец принял наше
 // встречное предложение — вебхук мгновенно + съём каждые 5 с; вручную) —
@@ -100,7 +101,7 @@ function isHumanSource(source?: string | null): boolean {
 // violet — семья ATI.SU; назначенное — зелёная работа) ———
 const C_HUMAN = '#0ea5e9' // заказы от людей (встречное/вручную) — sky
 const C_API = '#8b5cf6' // по API (с площадки) — violet
-const C_PLAN = '#059669' // назначен состав — зелёная работа (дуги)
+const C_PLAN = '#059669' // назначен состав — зелёная точка/чип «назначен»
 const C_LOAD = '#2563eb' // мигающая точка выбранной карточки: погрузка — синяя
 const C_UNLOAD = '#0d9488' // выгрузка выбранной — бирюзовая
 
@@ -467,10 +468,9 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
       .sort((a, b) => b.seenAt.localeCompare(a.seenAt))
   }, [liveLoads, claimedLoadIds, showApi, dateFilter, query])
 
-  // ——— карта: города с половинками «от людей»/«по API» + дуги; рамка РФ ———
+  // ——— карта: города с половинками «от людей»/«по API» — только ТОЧКИ; рамка РФ ———
   const atiMap = useMemo(() => {
     const markers: ZoneMarker[] = []
-    const flows: ZoneFlow[] = []
     // город → роли (погрузка/выгрузка); в каждой роли — счётчики двух родов
     type RoleAgg = { human: { n: number; samples: string[] }; api: { n: number; samples: string[] } }
     const byCity = new Map<string, {
@@ -513,12 +513,9 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
       byCity.set(g.label, cur)
     }
 
-    const addFlow = (from: string, to: string, color: string, dashed: boolean, title: string, subtitle: string, rows: string[]) => {
-      const gf = geoOf(from)
-      const gt = geoOf(to)
-      if (!gf || !gt || (gf.lat === gt.lat && gf.lng === gt.lng)) return
-      flows.push({ id: `flow-${title}-${flows.length}`, from: [gf.lat, gf.lng], to: [gt.lat, gt.lng], color, count: 1, dashed, title, subtitle, rows })
-    }
+    // Дуги «откуда → куда» больше не рисуются: карта ATI.SU — ТОЛЬКО ТОЧКИ
+    // (город погрузки и город выгрузки — кружки ролей с числами). Направление
+    // читается по карточкам слева; мигание выбранной заявки — как было.
 
     for (const d of visibleDeals) {
       if (d.status === 'cancelled') continue // отмена — история, карту не загромождает
@@ -527,25 +524,12 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
       const sample = `${shortId} · ${kind === 'human' ? 'от людей' : 'по API'} · ${SOURCE_LABEL[d.source ?? ''] ?? d.source ?? ''}`
       addCity('from', d.from, kind, sample)
       addCity('to', d.to, kind, sample)
-      const planned = plannedByDealId.get(d.id)
-      const color = planned ? C_PLAN : kind === 'human' ? C_HUMAN : C_API
-      addFlow(d.from, d.to, color, d.stage === 'preliminary', `${d.from} → ${d.to}`,
-        planned
-          ? `назначена: ${planned.driverName ?? '—'}`
-          : kind === 'human'
-            ? d.stage === 'full' ? 'от людей · в силе — ждёт водителя' : 'от людей · предварительная — документы не обменяны'
-            : 'по API · с площадки — встречное ещё не принято',
-        [d.cargo, ...(d.rate != null ? [`${d.rate.toLocaleString('ru-RU')} ₽`] : []), `грузовладелец: ${d.carrierFirm}`])
     }
     for (const l of visibleLoads) {
       const shortId = l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))
       const sample = `${shortId} · по API${l.boardName ? ` · «${l.boardName}»` : ''}`
       addCity('from', l.from, 'api', sample)
       addCity('to', l.to, 'api', sample)
-      const toBase = kmBetween(l.to, basePoint)
-      addFlow(l.from, l.to, C_API, true, `${l.from} → ${l.to}`,
-        `предложение с площадки${l.boardName ? ` «${l.boardName}»` : ''} — можно взять в заявки`,
-        [l.cargo, ...(l.rate != null ? [`${l.rate.toLocaleString('ru-RU')} ₽`] : []), ...(l.km != null ? [`~${l.km} км`] : []), ...(toBase != null ? [`до точки: ${toBase} км`] : [])])
     }
 
     // город → РЯД кружков ролей (погрузка/выгрузка раскладываются рядом по dx,
@@ -622,8 +606,8 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
         note: 'мигающая точка — выгрузка этого груза',
       })
     }
-    return { markers, flows, outOfRf: outOfRf.size, noGeo: noGeo.size }
-  }, [visibleDeals, visibleLoads, plannedByDealId, selectedId, basePoint])
+    return { markers, outOfRf: outOfRf.size, noGeo: noGeo.size }
+  }, [visibleDeals, visibleLoads, selectedId, basePoint])
 
   const candidates = useMemo<Trip[]>(
     () => [...state.trips].filter((t) => t.status === 'active' || t.status === 'draft'),
@@ -962,22 +946,26 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
                       onClick={() => setSelectedId(selected ? null : d.id)}
                       aria-expanded={selected}
                       title={selected ? 'Свернуть карточку и снять точки с карты' : 'Показать точки заявки на карте'}>
+                      {/* ОДНА строка маршрута: точки-источник, номер, «откуда → куда» и
+                          стадия сразу в ней — карточка не разворачивается в две строки */}
                       <div className="flex items-center gap-2">
                         <span className={`h-2 w-2 shrink-0 rounded-full ${d.status === 'cancelled' ? 'bg-slate-300' : isHumanSource(d.source) ? 'bg-sky-500' : 'bg-violet-500'}`} aria-hidden />
                         <span className="font-mono text-xs font-bold text-slate-900">{d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)}</span>
-                        <span className="truncate text-xs text-slate-500" title={d.carrierFirm}>{d.carrierFirm}</span>
-                        <span className={`ml-auto shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ${sourceBadgeClass(d.source)}`} title={d.source === 'board' ? 'Заявка началась с груза на закрытой площадке (по API)' : 'Заказ от людей: встречное/вручную'}>
-                          {isHumanSource(d.source) ? 'от людей' : 'по API'} · {SOURCE_LABEL[d.source ?? ''] ?? d.source ?? ''}
+                        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-800" title={`${d.from} → ${d.to} · ${d.carrierFirm}`}>
+                          {d.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {d.to}
                         </span>
-                      </div>
-                      <div className="mt-1 text-sm font-semibold leading-snug text-slate-900">
-                        {d.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {d.to}
+                        <span className="shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold text-slate-600" title={`Стадия: ${stage.label}`}>
+                          {stage.label}
+                        </span>
                       </div>
                       <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
                         <span className="max-w-full truncate">{d.cargo}</span>
                         {d.weightT != null && <span>{d.weightT} т</span>}
                         {d.rate != null && <span className="font-semibold text-slate-700">{d.rate.toLocaleString('ru-RU')} ₽</span>}
                         {toBase != null && <span title={`Расстояние выгрузки → закреплённая точка «${basePoint}»`}>до точки: {toBase} км</span>}
+                        <span className={`ml-auto shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ${sourceBadgeClass(d.source)}`} title={d.source === 'board' ? 'Заявка началась с груза на закрытой площадке (по API)' : 'Заказ от людей: встречное/вручную'}>
+                          {isHumanSource(d.source) ? 'от людей' : 'по API'}
+                        </span>
                       </div>
                     </button>
                     {selected && (
@@ -1058,15 +1046,16 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
                     onClick={() => setSelectedId(selected ? null : `load:${l.loadId}`)}
                     aria-expanded={selected}
                     title={selected ? 'Свернуть карточку и снять точки с карты' : 'Показать точки груза на карте'}>
+                    {/* ОДНА строка маршрута: источник-точка, номер и «откуда → куда» в ней же */}
                     <div className="flex items-center gap-2">
                       <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_API }} aria-hidden />
                       <span className="font-mono text-xs font-bold text-slate-900">{l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))}</span>
-                      <span className="rounded-full bg-violet-100 px-1.5 py-px text-[10px] font-bold text-violet-700" title="Груз с закрытой площадки — бесплатный канал по API">
-                        по API · с площадки
+                      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-800" title={`${l.from} → ${l.to}${l.boardName ? ` · площадка «${l.boardName}»` : ''}`}>
+                        {l.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {l.to}
                       </span>
-                    </div>
-                    <div className="mt-1 text-sm font-semibold leading-snug text-slate-900">
-                      {l.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {l.to}
+                      <span className="shrink-0 rounded-full bg-violet-100 px-1.5 py-px text-[10px] font-bold text-violet-700" title="Груз с закрытой площадки — бесплатный канал по API">
+                        с площадки
+                      </span>
                     </div>
                     <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
                       <span className="max-w-full truncate">{l.cargo}</span>
@@ -1128,7 +1117,6 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
                 принципы карты «АЭМЗ потока» */}
             <ZoneMapView
               markers={atiMap.markers}
-              flows={atiMap.flows}
               maxBounds={RF_BOUNDS}
               minZoom={RF_MIN_ZOOM}
               cluster
@@ -1146,7 +1134,6 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
               </span>
               половинки — числа каждого рода
             </span>
-            <span className="inline-flex items-center gap-1"><span className="h-0.5 w-4 rounded border-b border-dashed" style={{ borderColor: C_HUMAN }} aria-hidden />предварительная / с площадки</span>
             <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_PLAN }} aria-hidden />назначен состав</span>
             <span className="inline-flex items-center gap-1" title="Клик по карточке слева — точки мигают синим (погрузка) и бирюзовым (выгрузка)">
               <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранное — мигает синим

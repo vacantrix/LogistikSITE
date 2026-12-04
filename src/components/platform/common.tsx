@@ -32,6 +32,7 @@ export type TabKey = 'board' | 'drafts' | 'apply' | 'my' | 'crew' | 'verify' | '
   | 'driver-app'
   | 'ati-token'
   | 'intake'
+  | 'order-statuses'
   // «Карта заказов» (map) убрана: карты живут внутри рабочих разделов
 
 /** Роль пользователя: администрация, сотрудник АЭМЗ (логист) или перевозчик/экспедитор */

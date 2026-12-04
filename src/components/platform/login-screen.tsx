@@ -23,10 +23,10 @@ export const DEMO_ACCOUNTS: { login: string; name: string; role: 'admin' | 'logi
   { login: 'admin', name: 'Громова Елена Викторовна · администратор платформы', role: 'admin' },
   { login: 'logist1', name: 'Соколов Дмитрий Алексеевич · ведущий специалист', role: 'logist' },
   { login: 'logist2', name: 'Морозова Анна Сергеевна · специалист по логистике', role: 'logist' },
-  { login: 'carrier-a', name: 'Ковалёв Игорь Петрович · ООО «Перевозчик А»', role: 'carrier' },
-  { login: 'carrier-b', name: 'Богданов Сергей Михайлович · ООО «Перевозчик Б»', role: 'carrier' },
-  { login: 'carrier-v', name: 'Литвинов Артём Владимирович · ООО «Перевозчик В»', role: 'carrier' },
-  { login: 'carrier-g', name: 'Ткачёв Николай Андреевич · ООО «Перевозчик Г»', role: 'carrier' },
+  { login: 'carrier-a', name: 'Ковалёв Игорь Петрович · ООО «КубаньТрансЛогистик»', role: 'carrier' },
+  { login: 'carrier-b', name: 'Богданов Сергей Михайлович · ООО «ЮгАвтоПеревозки»', role: 'carrier' },
+  { login: 'carrier-v', name: 'Литвинов Артём Владимирович · ООО «Экспедитор-Юг»', role: 'carrier' },
+  { login: 'carrier-g', name: 'Ткачёв Николай Андреевич · ИП Фомин Аркадий Германович', role: 'carrier' },
 ]
 export const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD ?? ''
 

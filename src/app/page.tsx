@@ -20,6 +20,7 @@ import type { SessionUserDTO } from '@/lib/types'
 
 import BoardTab from '@/components/platform/board'
 import IntakeTab from '@/components/platform/intake'
+import OrderStatusesTab from '@/components/platform/order-statuses'
 import DraftsTab from '@/components/platform/drafts'
 import ApplyTab from '@/components/platform/apply'
 import MyRequestsTab from '@/components/platform/my-requests'
@@ -352,6 +353,7 @@ function PlatformView(props: {
         <>
           {tab === 'board' && <BoardTab {...tabProps} />}
           {tab === 'intake' && <IntakeTab {...tabProps} />}
+          {tab === 'order-statuses' && <OrderStatusesTab {...tabProps} />}
           {tab === 'drafts' && <DraftsTab {...tabProps} />}
           {tab === 'apply' && <ApplyTab {...tabProps} />}
           {tab === 'my' && <MyRequestsTab {...tabProps} />}

@@ -683,21 +683,24 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenCardId(o.id) } }}
                     >
                       <TableCell>
-                        <div className="font-mono text-xs font-semibold text-slate-900">{o.number}</div>
-                        <div className="truncate font-mono text-[10px] text-slate-400" title={o.externalId}>{o.externalId}</div>
+                        {/* заказ — ОДНОЙ строкой: номер · внешний идентификатор в title */}
+                        <div className="font-mono text-xs font-semibold text-slate-900" title={`Документ: ${o.externalId}`}>
+                          {o.number}
+                          <span className="ml-1.5 font-normal text-[10px] text-slate-400">{o.externalId}</span>
+                        </div>
                       </TableCell>
                       <TableCell className="text-slate-800">{o.customer}</TableCell>
                       <TableCell className="max-w-[240px]">
                         <div className="truncate text-sm text-slate-700" title={o.product}>{o.product}</div>
                       </TableCell>
                       <TableCell>
-                        <div className="flex items-center gap-1.5 text-xs text-slate-700" title={o.loadPoint}>
+                        {/* маршрут — ОДНОЙ строкой: погрузка → выгрузка */}
+                        <div className="flex items-center gap-1 text-xs text-slate-700">
                           <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-                          <span className="max-w-[170px] truncate">{o.loadPoint}</span>
-                        </div>
-                        <div className="flex items-center gap-1.5 text-xs text-slate-700" title={o.unloadPoint}>
+                          <span className="max-w-[140px] truncate" title={`Погрузка: ${o.loadPoint}`}>{o.loadPoint}</span>
+                          <span className="shrink-0 text-slate-400" aria-hidden>→</span>
                           <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-                          <span className="max-w-[170px] truncate">{o.unloadPoint}</span>
+                          <span className="max-w-[140px] truncate" title={`Выгрузка: ${o.unloadPoint}`}>{o.unloadPoint}</span>
                         </div>
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-slate-700">
@@ -707,31 +710,34 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                         </div>
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-slate-800">
-                        {o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽` : '—'}
-                        {o.kp && <div className="font-mono text-[10px] text-slate-400" title={`Спецификация/КП: ${o.kp}`}>{o.kp}</div>}
+                        <span className="inline-flex items-baseline gap-1.5">
+                          {o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽` : '—'}
+                          {o.kp && <span className="font-mono text-[10px] text-slate-400" title={`Спецификация/КП: ${o.kp}`}>{o.kp}</span>}
+                        </span>
                       </TableCell>
                       <TableCell>
                         {link ? (
-                          <div className="space-y-0.5">
-                            <div className="text-sm font-medium text-slate-800">{link.trip.driver?.fullName}</div>
-                            <div className="font-mono text-xs text-slate-600">
-                              {link.trip.vehicle?.plate}
-                              {link.trip.trailer ? ` · ${link.trip.trailer.plate}` : ''}
-                            </div>
+                          /* состав — ОДНОЙ строкой: водитель · тягач (прицеп) */
+                          <div className="truncate text-xs text-slate-800" title={`${link.trip.driver?.fullName ?? '—'} · ${link.trip.vehicle?.brand ?? ''} (${link.trip.vehicle?.plate ?? '—'})${link.trip.trailer ? ` · прицеп ${link.trip.trailer.plate}` : ''}`}>
+                            <span className="font-medium">{link.trip.driver?.fullName}</span>
+                            <span className="text-slate-500"> · {link.trip.vehicle?.plate}{link.trip.trailer ? ` · ${link.trip.trailer.plate}` : ''}</span>
                           </div>
                         ) : (
                           <span className="text-xs text-slate-400">— не назначен</span>
                         )}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
-                        {/* статус — ЗНАЧОК (слово — при наведении); под ним — живая деталь рейса */}
-                        <div className="flex flex-col items-start gap-0.5">
+                        {/* статус — ОДНА строка: значок-стадия + живая деталь рейса
+                            рядом (не второй строкой); слово — при наведении */}
+                        <div className="flex items-center gap-1.5">
                           <OrderStatusIcon status={d} />
                           {d === 'planned' && link && link.trip.ackStatus === 'pending' && (
-                            <span className="text-xs leading-tight text-slate-500">ожидает подтверждения</span>
+                            <span className="text-xs leading-tight text-amber-600" title="Водитель ещё не подтвердил назначение в приложении">подтв.</span>
                           )}
                           {d === 'in_trip' && link && (
-                            <span className="text-xs leading-tight text-slate-500">{STATUS_LABELS[link.leg.status] ?? link.leg.status}</span>
+                            <span className="text-xs leading-tight text-slate-500" title={`Стадия плеча: ${STATUS_LABELS[link.leg.status] ?? link.leg.status}`}>
+                              {STATUS_LABELS[link.leg.status] ?? link.leg.status}
+                            </span>
                           )}
                         </div>
                       </TableCell>
