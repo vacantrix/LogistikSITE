@@ -17,15 +17,23 @@
  * «было → стало»); у заказа/груза ATI — маршрут, деньги и действия
  * «В план»/«Снять». Машина ↔ заказ ↔ обратка — один клик в любом
  * направлении, без смены раздела.
+ *
+ * ЭТАП 3 — СКОРИНГ ВОЗВРАТОВ ATI (src/lib/kontur/backhaul.ts): кандидаты
+ * ранжируются по ДЕНЬГАМ (чистый доход против возврата порожняком),
+ * а не только по порожняку. Кнопка «Предложить возвраты» в пуле
+ * просчитывает матрицу «ждущие машины × грузы в силе» и жадно назначает
+ * лучшие пары — по одному предложению на машину, с экономикой полного
+ * цикла (+₽ против порожняка, ₽/км) и переносом в черновик одним кликом.
  */
-import { useMemo, type ReactNode } from 'react'
-import { CalendarClock, FileCheck2, Hourglass, Inbox, Link2, MapPin, PenLine, Route as RouteIcon, Truck, Undo2, UserCheck, UserX } from 'lucide-react'
+import { useMemo, useState, type ReactNode } from 'react'
+import { CalendarClock, FileCheck2, Hourglass, Inbox, Link2, MapPin, PenLine, Route as RouteIcon, Sparkles, Truck, Undo2, UserCheck, UserX, Wand2 } from 'lucide-react'
 import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Button } from '@/components/kontur/ui/button'
 import { InfoTip, Pill, StatusChip } from '@/components/kontur/proto/bits'
 import { CallButton } from '@/components/kontur/proto/CallButton'
 import { fmtFrees, OFF_META, type BusyRow } from '@/components/kontur/proto/OccupancyPanel'
-import { fmtWhen, kmBetween, type PlanResult, type PlanRow } from '@/lib/kontur/planner'
+import { fmtWhen, type PlanResult, type PlanRow } from '@/lib/kontur/planner'
+import { proposeBackhauls, scoreBackhaul, BACKHAUL_COST_RUB_KM, type BackhaulProposal } from '@/lib/kontur/backhaul'
 import { HEX_SELECT, HEX_UNLOAD, HEX_POTENTIAL, HEX_EMPTY } from '@/lib/palette'
 import { cityGeo } from '@/lib/kontur/geo'
 import type { ZoneFlow, ZoneMarker } from '@/components/platform/zone-map-view'
@@ -61,25 +69,37 @@ function shortName(full: string): string {
   return ot ? `${fam} ${im?.[0] ?? ''}.${ot[0]}.` : im ? `${fam} ${im[0]}.` : fam
 }
 
-/** Кандидаты плеча возврата для машины, ждущей обратку: сделки ATI.SU в силе
- *  без состава, отсортированные по порожняку от места освобождения. */
+/** Кандидаты плеча возврата для машины, ждущей обратку (этап 3: ранжирование
+ *  ПО ДЕНЬГАМ — чистый доход против возврата порожняком, не только порожняк).
+ *  Списка всегда ≤ 4: это выбор логисту в инспекторе, матрицу всех пар
+ *  считает кнопка «Предложить возвраты». */
 function backhaulCandidates(
   freesPoint: string | null,
+  freesAt: number | null,
   waitingDeals: PlanResult['waitingDeals'],
-): { dealId: string; from: string; to: string; cargo: string; rate: number | null; km: number | null; loadAt: number | null; deadheadKm: number | null }[] {
+  nowTick: number,
+): {
+  dealId: string; from: string; to: string; cargo: string; rate: number | null; km: number | null; loadAt: number | null
+  deadheadKm: number | null; netRub: number | null; rubPerKm: number | null; note: string | null
+}[] {
   return waitingDeals
     .filter((w) => w.deal.stage === 'full')
-    .map((w) => ({
-      dealId: w.deal.id,
-      from: w.deal.from,
-      to: w.deal.to,
-      cargo: w.deal.cargo,
-      rate: w.deal.rate ?? null,
-      km: w.deal.km ?? null,
-      loadAt: w.loadAt,
-      deadheadKm: freesPoint ? kmBetween(freesPoint, w.deal.from) : null,
-    }))
-    .sort((a, b) => (a.deadheadKm ?? 999) - (b.deadheadKm ?? 999) || (a.loadAt ?? Infinity) - (b.loadAt ?? Infinity))
+    .map((w) => {
+      const s = scoreBackhaul(freesPoint, freesAt, w.deal, w.loadAt, nowTick)
+      return {
+        dealId: w.deal.id, from: w.deal.from, to: w.deal.to, cargo: w.deal.cargo,
+        rate: w.deal.rate ?? null, km: w.deal.km ?? null, loadAt: w.loadAt,
+        deadheadKm: s.deadheadKm, netRub: s.netRub, rubPerKm: s.rubPerKm, note: s.note,
+      }
+    })
+    // деньги первыми: окупающиеся — по чистому доходу ↓; прочие — в конец по порожняку
+    .sort((a, b) => {
+      const an = a.netRub ?? -Infinity
+      const bn = b.netRub ?? -Infinity
+      if (an > 0 !== bn > 0) return an > 0 ? -1 : 1 // окупающиеся — выше неокупающихся
+      if (an !== bn) return bn - an
+      return (a.deadheadKm ?? 999) - (b.deadheadKm ?? 999) || (a.loadAt ?? Infinity) - (b.loadAt ?? Infinity)
+    })
     .slice(0, 4)
 }
 
@@ -99,7 +119,7 @@ const rowCls = (selected: boolean) =>
 // ——————————————————————————————————————————————————————————————— ПУЛ ———
 
 export function PlanConsolePool({
-  state, busy, free, off, plan, backhaulRows, waitingColumn, nowTick, sel, onSelect, onOpenAtiDeals,
+  state, busy, free, off, plan, backhaulRows, waitingColumn, nowTick, sel, onSelect, onOpenAtiDeals, draft, onAddDraft,
 }: {
   state: StateResponse
   busy: BusyRow[]
@@ -114,9 +134,31 @@ export function PlanConsolePool({
   sel: PlanSel
   onSelect: (sel: PlanSel) => void
   onOpenAtiDeals: () => void
+  /** черновик плеча возврата — уже отмеченные машины/сделки исключаются из предложений (этап 3) */
+  draft: DraftOp[]
+  /** отметка обратки в черновик для ЛЮБОЙ машины из предложений (этап 3): (vehicleId, dealId, label) */
+  onAddDraft: (vehicleId: string, dealId: string, label: string) => void
 }) {
   const bindingByDriver = useMemo(() => new Map(state.bindings.map((b) => [b.driverId, b])), [state.bindings])
   const repairVehicles = useMemo(() => state.vehicles.filter((v) => v.isRepair), [state.vehicles])
+
+  // ЭТАП 3: предложения «Предложить возвраты» — считаются по нажатию (не на каждый тик),
+  // потом прячутся/пересчитываются; null — ещё не считали
+  const [proposals, setProposals] = useState<BackhaulProposal[] | null>(null)
+  const [computedAt, setComputedAt] = useState<number | null>(null)
+  const taken = useMemo(
+    () => ({ vehicleIds: new Set(draft.map((op) => op.vehicleId)), dealIds: new Set(draft.map((op) => op.dealId)) }),
+    [draft],
+  )
+  const liveProposals = useMemo(
+    () => proposals?.filter((p) => !taken.vehicleIds.has(p.vehicleId) && !taken.dealIds.has(p.dealId)) ?? null,
+    [proposals, taken],
+  )
+
+  function computeProposals() {
+    setProposals(proposeBackhauls(plan, state.vehicles, nowTick, taken))
+    setComputedAt(nowTick)
+  }
 
   const onTrip = busy.filter((r) => r.kind === 'on_trip')
   const assigned = busy.filter((r) => r.kind === 'assigned')
@@ -256,17 +298,26 @@ export function PlanConsolePool({
           </PoolGroup>
         )}
 
-        {/* Ждут обратную загрузку — просят обратку до возврата порожняком */}
+        {/* Ждут обратную загрузку — просят обратку до возврата порожняком.
+            ЭТАП 3: «Предложить возвраты» — скоринг по деньгам + жадное назначение */}
         {backhaulRows.length > 0 && (
           <section className="space-y-1 rounded-lg border border-amber-100 bg-amber-50/40 p-1.5" aria-label="Ждут обратную загрузку">
             <div className="flex items-center gap-1.5 px-1">
               <Hourglass className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
               <span className="text-[11px] font-bold text-slate-700">Ждут обратную загрузку</span>
               <span className="rounded-full bg-amber-100 px-1.5 text-[10px] font-bold tabular-nums text-amber-700">{backhaulRows.length}</span>
+              <Button size="sm" variant="ghost"
+                className="ml-auto h-6 gap-1 rounded-md border border-amber-200 bg-white px-1.5 text-[10px] font-bold text-amber-700 hover:bg-amber-50"
+                onClick={computeProposals}
+                title="Просчитать матрицу «ждущие машины × грузы ATI.SU в силе»: ранжирование по чистому доходу против возврата порожняком (ставка − себестоимость км × доп. пробег), жадное назначение — одна обратка на машину, одна сделка — одному составу. Предлагаются только окупающиеся и успевающие к окну погрузки">
+                <Wand2 className="h-3 w-3" aria-hidden />
+                {computedAt != null ? 'Пересчитать' : 'Предложить возвраты'}
+              </Button>
               <InfoTip label="Что здесь">
                 Составы, которые после выгрузки остаются в пункте разгрузки без обратного груза.
                 Клик — машина в инспекторе с кнопкой «Найти обратку»; грузы с биржи ATI.SU —
-                в колонке «Ждёт планирования» ниже.
+                в колонке «Ждёт планирования» ниже. «Предложить возвраты» — скоринг
+                обраток по деньгам (этап 3).
               </InfoTip>
             </div>
             <div className={`space-y-0.5 overflow-y-auto ${THIN_SCROLL} max-h-40`}>
@@ -276,6 +327,18 @@ export function PlanConsolePool({
                   sub={`после выгрузки в ${cityShort(lastUnloadPoint(plan, r.driverId))}`} dot="bg-amber-500" />
               ))}
             </div>
+
+            {/* ЭТАП 3: предложения по деньгам — результат кнопки, живёт до пересчёта */}
+            {liveProposals != null && (
+              <BackhaulProposals
+                proposals={liveProposals}
+                computedAt={computedAt}
+                awaitingCount={backhaulRows.length}
+                nowTick={nowTick}
+                onSelect={(sel) => onSelect(sel)}
+                onAddDraft={onAddDraft}
+              />
+            )}
           </section>
         )}
 
@@ -289,6 +352,128 @@ export function PlanConsolePool({
 /** город из точки «Город, улица…» — первое слово до запятой, обрезанное */
 function cityShort(point: string): string {
   return point.split(',')[0]
+}
+
+// ——— ЭТАП 3: панель «Возвраты по деньгам» — результат кнопки «Предложить возвраты» ———
+
+/** Строка предложения: машина → обратка с экономикой полного цикла */
+function BackhaulProposals({ proposals, computedAt, awaitingCount, nowTick, onSelect, onAddDraft }: {
+  proposals: BackhaulProposal[]
+  /** момент пересчёта (для подписи «посчитано в …») */
+  computedAt: number | null
+  /** сколько машин ждут обратку — контекст пустого списка */
+  awaitingCount: number
+  nowTick: number
+  onSelect: (sel: PlanSel) => void
+  onAddDraft: (vehicleId: string, dealId: string, label: string) => void
+}) {
+  const totalNet = proposals.reduce((acc, p) => acc + (p.netRub ?? 0), 0)
+  return (
+    <div className="space-y-1.5 rounded-md border border-amber-200 bg-white px-2 py-2" aria-label="Возвраты по деньгам">
+      <div className="flex items-center gap-1.5">
+        <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
+        <span className="text-[11px] font-bold text-slate-700">Возвраты по деньгам</span>
+        <span className="rounded-full bg-amber-100 px-1.5 text-[10px] font-bold tabular-nums text-amber-700">{proposals.length}</span>
+        {totalNet > 0 && (
+          <span className="ml-auto shrink-0 text-[10px] font-bold tabular-nums text-emerald-600">
+            +{Math.round(totalNet).toLocaleString('ru-RU')} ₽ парку
+          </span>
+        )}
+        <InfoTip label="Возвраты по деньгам">
+          Каждая пара «ждущая машина × груз ATI.SU в силе» просчитана по экономике
+          полного цикла: порожняк до погрузки обратки + плечо с грузом + возврат
+          на базу АЭМЗ, против прямой дороги порожняком до базы. Ранжирование по
+          ЧИСТОМУ ДОХОДУ: ставка − {BACKHAUL_COST_RUB_KM} ₽/км себестоимости ×
+          доп. пробег. Жадное назначение: самые доходные пары первые, одна
+          обратка на машину, одна сделка — одному составу. Не окупающиеся
+          (ставка ниже себестоимости доп. пробега) и не успевающие к окну
+          погрузки — не предлагаются. «→ черновик» отмечает пару: применится
+          панелью черновика в инспекторе.
+        </InfoTip>
+      </div>
+
+      {proposals.length === 0 ? (
+        <div className="text-[11px] leading-relaxed text-slate-500">
+          {awaitingCount > 0 ? (
+            <>
+              Окупающихся обраток нет: согласованные грузы ATI.SU дешевле порожняка
+              (ставка не покрывает {BACKHAUL_COST_RUB_KM} ₽/км доп. пробега) или машина не успевает
+              к погрузке. Искать груз — «Найти обратку» на бирже ATI.SU.
+            </>
+          ) : (
+            <>Составов без обратного груза нет — предлагать нечего</>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="space-y-1">
+            {proposals.map((p) => {
+              return (
+                <div key={`${p.vehicleId}:${p.dealId}`} className="rounded-md border border-slate-100 px-2 py-1.5 transition-colors hover:border-amber-200">
+                  <div className="flex min-w-0 items-center gap-x-2 gap-y-0.5">
+                    <button type="button"
+                      className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                      onClick={() => onSelect({ kind: 'vehicle', id: p.vehicleId })}
+                      title={`${p.plate}${p.driverName ? ` · ${shortName(p.driverName)}` : ''} — карточка машины в инспекторе: кандидаты-обратки, «В черновик», «Применить»`}>
+                      {p.plate}
+                    </button>
+                    <button type="button"
+                      className="cursor-pointer text-xs font-semibold text-slate-900 underline decoration-dotted decoration-slate-300 underline-offset-2 transition-colors hover:text-blue-700"
+                      onClick={() => onSelect({ kind: 'deal', id: p.dealId })}
+                      title={`${p.from} → ${p.to} — карточка сделки в инспекторе`}>
+                      {p.from} → {p.to}
+                    </button>
+                    {p.netRub != null && p.netRub > 0 && (
+                      <Pill className="bg-emerald-50 text-emerald-700" title={`Чистый доход против возврата порожняком: ставка ${p.rate?.toLocaleString('ru-RU') ?? '—'} ₽ − ${BACKHAUL_COST_RUB_KM} ₽/км × ${p.extraKm} км доп. пробега`}>
+                        +{Math.round(p.netRub).toLocaleString('ru-RU')} ₽
+                      </Pill>
+                    )}
+                  </div>
+                  <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-slate-500">
+                    {p.rubPerKm != null && (
+                      <span className="shrink-0" title="Удельная ставка полного цикла с обраткой: ставка ÷ весь пробег (порожняк + плечо + возврат на базу)">
+                        {p.rubPerKm.toFixed(0)} ₽/км
+                      </span>
+                    )}
+                    {p.deadheadKm != null && (
+                      <span className="shrink-0" title="Порожний пробег от выгрузки до погрузки обратки">{p.deadheadKm} км порожняк</span>
+                    )}
+                    {p.rate != null && (
+                      <span className="shrink-0 font-medium text-slate-700" title="Ставка сделки">
+                        {p.rate.toLocaleString('ru-RU')} ₽{p.dealKm != null ? ` · ${p.dealKm} км` : ''}
+                      </span>
+                    )}
+                    <span className="shrink-0" title="Окно погрузки обратки">погрузка {fmtWhen(p.loadAt, nowTick)}</span>
+                    <button type="button"
+                      className="ml-auto shrink-0 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 transition-colors hover:bg-amber-100"
+                      onClick={() => onAddDraft(p.vehicleId, p.dealId, `${p.from} → ${p.to}`)}
+                      title="Отметить пару в черновик: на карте — пунктиром; применит панель черновика в инспекторе (право «Планирование собственного парка»)">
+                      → черновик
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          {proposals.length > 1 && (
+            <Button size="sm" variant="outline"
+              className="h-6 w-full gap-1 border-amber-200 bg-amber-50 text-[10px] font-bold text-amber-700 hover:bg-amber-100"
+              onClick={() => proposals.forEach((p) => onAddDraft(p.vehicleId, p.dealId, `${p.from} → ${p.to}`))}
+              title="Отметить все предложенные пары в черновик одним нажатием; применит панель черновика в инспекторе">
+              <Undo2 className="h-3 w-3" aria-hidden />
+              Все в черновик ({proposals.length})
+            </Button>
+          )}
+          {computedAt != null && (
+            <div className="text-[10px] text-slate-400">
+              посчитано {new Date(computedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} ·
+              оценка по прямым расстояниям, км плеча — из сделки · себестоимость {BACKHAUL_COST_RUB_KM} ₽/км
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
 }
 
 /** причина недоступности из техники: тягач/прицеп в ремонте (по закреплению) */
@@ -332,7 +517,7 @@ export function PlanInspector({
   canPlan: boolean
   applyBusy: boolean
   onApplyDraft: () => void
-  onAddDraft: (dealId: string, label: string) => void
+  onAddDraft: (vehicleId: string, dealId: string, label: string) => void
   onRemoveDraft: (key: string) => void
   onResetDraft: () => void
 }) {
@@ -464,7 +649,7 @@ function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, order
   onOpenAtiDeals: () => void
   draft: DraftOp[]
   canPlan: boolean
-  onAddDraft: (dealId: string, label: string) => void
+  onAddDraft: (vehicleId: string, dealId: string, label: string) => void
   onRemoveDraft: (key: string) => void
 }) {
   const vehicle = vehicleById.get(vehicleId)
@@ -570,14 +755,15 @@ function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, order
         </div>
       )}
 
-      {/* ПЛЕЧО ВОЗВРАТА (этап 2): текущий возврат + кандидаты-обратки в черновик */}
+      {/* ПЛЕЧО ВОЗВРАТА (этапы 2–3): текущий возврат + кандидаты-обратки в черновик */}
       {trip && (
         <ReturnLegBlock
           planRow={planRow}
+          vehicleId={vehicleId}
           freesAt={busyRow?.freesAt ?? null}
           freesPoint={busyRow?.freesPoint ?? null}
           nowTick={nowTick}
-          candidates={backhaulCandidates(busyRow?.freesPoint ?? null, plan.waitingDeals)}
+          candidates={backhaulCandidates(busyRow?.freesPoint ?? null, busyRow?.freesAt?.getTime() ?? null, plan.waitingDeals, nowTick)}
           draftOps={draft.filter((op) => op.vehicleId === vehicleId)}
           canPlan={canPlan}
           onAddDraft={onAddDraft}
@@ -606,15 +792,16 @@ function VehicleCard({ state, plan, busy, nowTick, vehicleId, vehicleById, order
 
 // ——— ПЛЕЧО ВОЗВРАТА (этап 2): текущий план возврата + кандидаты в черновик ———
 
-function ReturnLegBlock({ planRow, freesAt, freesPoint, nowTick, candidates, draftOps, canPlan, onAddDraft, onRemoveDraft, onSelectDeal }: {
+function ReturnLegBlock({ planRow, vehicleId, freesAt, freesPoint, nowTick, candidates, draftOps, canPlan, onAddDraft, onRemoveDraft, onSelectDeal }: {
   planRow: PlanRow | null
+  vehicleId: string
   freesAt: number | Date | null
   freesPoint: string | null
   nowTick: number
   candidates: ReturnType<typeof backhaulCandidates>
   draftOps: DraftOp[]
   canPlan: boolean
-  onAddDraft: (dealId: string, label: string) => void
+  onAddDraft: (vehicleId: string, dealId: string, label: string) => void
   onRemoveDraft: (key: string) => void
   onSelectDeal: (dealId: string) => void
 }) {
@@ -630,7 +817,7 @@ function ReturnLegBlock({ planRow, freesAt, freesPoint, nowTick, candidates, dra
         <span className="text-[11px] font-bold text-slate-700">Плечо возврата</span>
         <InfoTip label="Плечо возврата">
           {waiting
-            ? 'Машина после выгрузки остаётся без обратного груза. Кандидаты — сделки ATI.SU в силе без состава: сортировка по порожняку от места выгрузки. «В черновик» отмечает обратку: на карте она появится пунктиром, база не меняется. «Применить» (в панели черновика) создаст плечо и запишет в журнал «было → стало».'
+            ? 'Машина после выгрузки остаётся без обратного груза. Кандидаты — сделки ATI.SU в силе без состава, ранжируются ПО ДЕНЬГАМ: «+₽ к доходу» — чистый доход обратки против возврата порожняком (ставка − себестоимость км × доп. пробег), «не окупает» — ставка ниже себестоимости. «В черновик» отмечает обратку: на карте она появится пунктиром, база не меняется. «Применить» (в панели черновика) создаст плечо и запишет в журнал «было → стало». Матрицу по всему парку считает кнопка «Предложить возвраты» в пуле слева.'
             : 'План возврата уже есть: машина вернётся на базу АЭМЗ порожняком по расчёту консоли (нормативы движения и запас на документы). Сменить его можно, только сняв существующее обратное плечо.'}
         </InfoTip>
       </div>
@@ -660,6 +847,16 @@ function ReturnLegBlock({ planRow, freesAt, freesPoint, nowTick, candidates, dra
                         title={`${c.from} → ${c.to} — карточка сделки в инспекторе, точки маршрута мигают на карте`}>
                         {c.from} → {c.to}
                       </button>
+                      {c.netRub != null && c.netRub > 0 && (
+                        <Pill className="bg-emerald-50 text-emerald-700" title={`Чистый доход против возврата порожняком: ставка − ${BACKHAUL_COST_RUB_KM} ₽/км × доп. пробег (порожняк + плечо + возврат на базу — прямой порожняк до базы)`}>
+                          +{Math.round(c.netRub).toLocaleString('ru-RU')} ₽ к доходу
+                        </Pill>
+                      )}
+                      {c.netRub != null && c.netRub <= 0 && (
+                        <Pill className="bg-red-50 text-red-600" title={`Ставка не покрывает доп. пробег: чистый убыток ${Math.abs(Math.round(c.netRub)).toLocaleString('ru-RU')} ₽ против порожняка`}>
+                          {Math.round(c.netRub).toLocaleString('ru-RU')} ₽ — не окупает
+                        </Pill>
+                      )}
                       {noDead ? (
                         <Pill className="bg-emerald-50 text-emerald-700" title="Выгружается там же, где погрузка обратки">без порожняка</Pill>
                       ) : c.deadheadKm != null ? (
@@ -679,7 +876,7 @@ function ReturnLegBlock({ planRow, freesAt, freesPoint, nowTick, candidates, dra
                       ) : (
                         <button type="button"
                           className="ml-auto shrink-0 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700 transition-colors hover:bg-sky-100"
-                          onClick={() => onAddDraft(c.dealId, `${c.from} → ${c.to}`)}
+                          onClick={() => onAddDraft(vehicleId, c.dealId, `${c.from} → ${c.to}`)}
                           title={canPlan
                             ? 'Отметить обратку черновиком: на карте — пунктиром, база не меняется; «Применить» — в панели черновика'
                             : 'Черновик собирается без права, но «Применить» потребует права «Планирование собственного парка»'}>
@@ -690,7 +887,7 @@ function ReturnLegBlock({ planRow, freesAt, freesPoint, nowTick, candidates, dra
                   </div>
                 )
               })}
-              <div className="text-[10px] text-slate-400">Кандидаты — сделки ATI.SU «в силе» без состава, по порожняку от выгрузки</div>
+              <div className="text-[10px] text-slate-400">Кандидаты — сделки ATI.SU «в силе» без состава: окупающие порожняк — по чистому доходу, выше всех — самые денежные</div>
             </div>
           )}
         </>
