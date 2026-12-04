@@ -199,9 +199,6 @@ export interface IntakeDTO {
   /** номер целевого объекта (черновик Z-… или заказ) — только в списке GET /api/intake */
   targetNumber?: string | null
   source: string
-  /** логист, ведущий заявку (изоляция профилей); null — новая, общая очередь */
-  ownerId?: string | null
-  ownerName?: string | null
   createdAt: string
   updatedAt: string
 }

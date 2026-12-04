@@ -38,10 +38,12 @@ import { useCallback, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import {
   ArrowRight, CalendarDays, CalendarRange, ChevronDown, Circle, Crosshair,
-  Factory, FilePen, Inbox, Info, Lasso, Sun, SunDim, Truck, UserRoundCheck, X,
+  Factory, FilePen, Hourglass, Inbox, Info, Lasso, Sun, SunDim, Truck, X,
+  type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
+import { StatusIcon } from '@/components/platform/common'
 import {
   aggregateFlowPoints, flowRecordsInRange, FLOW_EXTRA_COORDS, FLOW_POINTS,
   FLOW_RANGE, isoToRu, type FlowDateRange, type FlowPoint,
@@ -88,10 +90,12 @@ const RF_MIN_ZOOM = 5
 /** Автоприглушение слоя прошлых заказов при выборе заявки */
 const AUTO_DIM = 0.35
 
-const STATUS_META: Record<string, { dot: string; label: string }> = {
-  pending: { dot: 'bg-amber-500', label: 'ждёт распределения' },
-  attracted: { dot: 'bg-blue-500', label: 'в черновиках привлечённого' },
-  own: { dot: 'bg-emerald-600', label: 'в заказах собственного парка' },
+/** Статус заявки потока — ЗНАЧОК в шапке карточки (слово — при наведении):
+ *  ждёт — песочные часы, ушла в привлечённый — документ, в собственный — машина */
+const STATUS_META: Record<string, { dot: string; icon: LucideIcon; label: string }> = {
+  pending: { dot: 'bg-amber-500', icon: Hourglass, label: 'ждёт распределения' },
+  attracted: { dot: 'bg-blue-500', icon: FilePen, label: 'в черновиках привлечённого' },
+  own: { dot: 'bg-emerald-600', icon: Truck, label: 'в заказах собственного парка' },
 }
 
 const SOURCE_LABEL: Record<string, string> = { manual: 'вручную', demo: 'демо из 1С', api: 'API' }
@@ -201,17 +205,17 @@ interface RequestCardProps {
   onToggle: () => void
   onRouteAttracted: () => void
   onRouteOwn: () => void
-  /** взять заявку за своим профилем (изоляция логистов) */
-  onClaim?: () => void
   onNavigate: () => void
 }
 
 /** Карточка заявки: сверху маршрут и груз, внутри (по клику) — детали и действия.
- * Клик по карточке раскрывает её и выбирает заявку на карте (точки мигают). */
+ * Клик по карточке раскрывает её и выбирает заявку на карте (точки мигают).
+ * Заявка потока — общая очередь на распределение: никаких закреплений за
+ * человеком в разделе нет (закреплённый человек = собственный транспорт). */
 function RequestCard({
-  r, index, pending, firstPending, selected, expanded, flash, missing, anchorLabel, onToggle, onRouteAttracted, onRouteOwn, onClaim, onNavigate,
+  r, index, pending, firstPending, selected, expanded, flash, missing, anchorLabel, onToggle, onRouteAttracted, onRouteOwn, onNavigate,
 }: RequestCardProps) {
-  const status = STATUS_META[r.status] ?? { dot: 'bg-slate-400', label: r.status }
+  const status = STATUS_META[r.status] ?? { dot: 'bg-slate-400', icon: Hourglass, label: r.status }
   return (
     <div
       id={firstPending ? 'intake-pending-first' : undefined}
@@ -226,19 +230,10 @@ function RequestCard({
           <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-500" title="Источник заявки">
             {SOURCE_LABEL[r.source] ?? r.source}
           </span>
-          {pending && r.ownerName ? (
-            <span className="rounded-full bg-emerald-100 px-1.5 py-px text-[10px] font-bold text-emerald-700" title={`Заявку ведёт ${r.ownerName} — чужим логистам она не видна`}>
-              за {r.ownerName}
-            </span>
-          ) : null}
           {pending ? (
-            <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />ждёт
-            </span>
+            <StatusIcon dot="bg-amber-500" icon={Hourglass} label="ждёт распределения" className="ml-auto" />
           ) : (
-            <span className="ml-auto inline-flex items-center gap-1 text-[10px] text-slate-500">
-              <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} aria-hidden />{status.label}
-            </span>
+            <StatusIcon dot={status.dot} icon={status.icon} label={status.label} className="ml-auto" />
           )}
           <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden />
         </div>
@@ -264,12 +259,6 @@ function RequestCard({
             <dd className="text-slate-800">{r.customer}</dd>
             <dt className="text-slate-400">создана</dt>
             <dd>{fmtCreated(r.createdAt)}</dd>
-            {pending && r.ownerName && (
-              <>
-                <dt className="text-slate-400">ведёт</dt>
-                <dd>{r.ownerName} — профили заявок закрыты, чужим заявка не видна</dd>
-              </>
-            )}
             {pending && anchorLabel && (
               <>
                 <dt className="text-slate-400">до точки</dt>
@@ -307,15 +296,6 @@ function RequestCard({
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             {pending ? (
               <>
-                {onClaim && !r.ownerId && (
-                  <Button
-                    size="sm" variant="outline" className="h-7 text-xs"
-                    onClick={onClaim}
-                    title="Взять заявку за своим профилем — чужие логисты её больше не увидят и не смогут распределить (изоляция профилей)"
-                  >
-                    <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />Взять себе
-                  </Button>
-                )}
                 <Button
                   size="sm" variant="outline" className="h-7 text-xs"
                   onClick={onRouteAttracted}
@@ -361,12 +341,10 @@ export interface IntakeFlowWorkspaceProps {
   /** закреплённая точка профиля — якорь потока (по умолчанию завод АЭМЗ):
    *  значок на карте, «до точки N км» в карточках заявк */
   anchorPoint?: string | null
-  /** взять нераспределённую заявку за своим профилем (логисты) */
-  onClaim?: (r: IntakeDTO) => void
 }
 
 export default function IntakeFlowWorkspace({
-  requests, selected, onSelect, onRouteAttracted, onRouteOwn, onNavigate, flashPending, anchorPoint, onClaim,
+  requests, selected, onSelect, onRouteAttracted, onRouteOwn, onNavigate, flashPending, anchorPoint,
 }: IntakeFlowWorkspaceProps) {
   // фильтры «наших точек»: какие цвета показываются на карте
   const [show, setShow] = useState({ red: true, yellow: true, green: true })
@@ -598,7 +576,6 @@ export default function IntakeFlowWorkspace({
               onRouteAttracted={() => onRouteAttracted(r)}
               onRouteOwn={() => onRouteOwn(r)}
               anchorLabel={anchorLabel}
-              onClaim={onClaim ? () => onClaim(r) : undefined}
               onNavigate={() => onNavigate('drafts')}
             />
           ))}

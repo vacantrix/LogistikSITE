@@ -25,12 +25,12 @@ import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useToast } from '@/hooks/use-toast'
 import {
-  TRIP_STATUS_LABELS, ACK_LABELS, MONITOR_STATUSES, ORDER_STATUS_META, STATUS_LABELS,
+  MONITOR_STATUSES, ORDER_STATUS_META, STATUS_LABELS,
   type OrderDisplayStatus,
 } from '@/lib/kontur/constants'
 import type { MatchCandidate, MatchResponse, Order, StateResponse } from '@/lib/kontur/client-types'
 import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK } from '@/lib/kontur/order-display'
-import { DotWord, InfoTip, Pill, StatusChip } from './bits'
+import { InfoTip, Pill, StatusChip, OrderStatusIcon, TripStatusIcon, AckStatusIcon } from './bits'
 import { TripView } from './TripView'
 import { OrdersMapMode } from './OrdersMapMode'
 import { EditOrderDialog } from './EditOrderDialog'
@@ -249,7 +249,7 @@ function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disab
   )
 }
 
-export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed, onNavigateMap }: {
+export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed }: {
   state: StateResponse
   onChanged: () => void
   query?: string
@@ -258,8 +258,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
   /** цель чипа «Требует внимания»: прокрутить реестр к первой строке и подсветить их ВСЕ */
   focusOrders?: { ids: string[]; ts: number } | null
   onFocusOrdersConsumed?: () => void
-  /** гиперссылка «К полной карте заказов» (режим «Карта»): раздел «Карта заказов» */
-  onNavigateMap?: () => void
 }) {
   const { toast } = useToast()
   const can = useCan()
@@ -646,7 +644,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
           state={state}
           orders={orders}
           onOpenOrder={(id) => setOpenCardId(id)}
-          onNavigateMap={() => onNavigateMap?.()}
         />
       ) : (
       <Card className="rounded-xl border-slate-200 shadow-sm">
@@ -670,7 +667,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                 {orders.map((o) => {
                   const link = tripByOrder.get(o.id)
                   const d = orderDisplayStatus(o, link)
-                  const meta = ORDER_STATUS[d]
                   const hl = hlOrderIds !== null && hlOrderIds.includes(o.id)
                   return (
                     <TableRow
@@ -728,9 +724,9 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                         )}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
-                        {/* статус: точка + слово; под ним — живая деталь рейса */}
+                        {/* статус — ЗНАЧОК (слово — при наведении); под ним — живая деталь рейса */}
                         <div className="flex flex-col items-start gap-0.5">
-                          <DotWord dot={meta.dot}>{meta.label}</DotWord>
+                          <OrderStatusIcon status={d} />
                           {d === 'planned' && link && link.trip.ackStatus === 'pending' && (
                             <span className="text-xs leading-tight text-slate-500">ожидает подтверждения</span>
                           )}
@@ -790,7 +786,6 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
             const link = tripByOrder.get(o.id)
             const d = orderDisplayStatus(o, link)
             const extra = parseExtra(o.extra)
-            const meta = ORDER_STATUS[d]
             const load = splitPoint(o.loadPoint)
             const unload = splitPoint(o.unloadPoint)
             const mapsUrl = routeUrl(o.loadPoint, o.unloadPoint)
@@ -834,11 +829,11 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
             const toId = orderMapPoints.length === 2 ? orderMapPoints[1].id : null
             return (
               <>
-                {/* Заголовок: номер + статус + источник */}
+                {/* Заголовок: номер + статус-значок + источник */}
                 <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                   <DialogTitle className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-lg font-bold">
                     Заказ {o.number}
-                    <DotWord dot={meta.dot}>{meta.label}</DotWord>
+                    <OrderStatusIcon status={d} />
                     <Pill className="bg-slate-100 text-slate-600">{orderSourceLabel(o.source)}</Pill>
                   </DialogTitle>
                 </DialogHeader>
@@ -973,12 +968,8 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                 <SpreadSection title="Рейс" icon={Route} span={3}>
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center gap-2 text-sm">
-                        <DotWord dot={link.trip.status === 'active' ? 'bg-emerald-500' : link.trip.status === 'completed' ? 'bg-emerald-600' : link.trip.status === 'cancelled' ? 'bg-red-500' : 'bg-slate-400'} tone={link.trip.status === 'cancelled' ? 'danger' : undefined}>
-                          {TRIP_STATUS_LABELS[link.trip.status]}
-                        </DotWord>
-                        <DotWord dot={link.trip.ackStatus === 'pending' ? 'bg-amber-500' : 'bg-emerald-500'} tone={link.trip.ackStatus === 'pending' ? 'warning' : undefined}>
-                          <UserX className="h-3 w-3" aria-hidden />{ACK_LABELS[link.trip.ackStatus]}
-                        </DotWord>
+                        <TripStatusIcon status={link.trip.status} />
+                        <AckStatusIcon status={link.trip.ackStatus} />
                       </div>
                       <div className="space-y-1.5">
                         {link.trip.legs.map((leg) => (

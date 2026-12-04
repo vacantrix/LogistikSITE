@@ -24,7 +24,7 @@
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
   Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
-  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapIcon, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
+  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users,
 } from 'lucide-react'
 import {
@@ -93,9 +93,9 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   { key: 'own-planning', label: 'Планирование', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-monitor', label: 'Мониторинг', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-registry', label: 'Реестр рейсов и заказов', roles: ['logist', 'admin'], group: 'own' },
-  // — «Карта заказов»: зоны погрузок из 1С — актуальные заказы и история («старые
-  // заказы»), только точки без маршрутов; доступ — тем же правам, что контур
-  { key: 'map', label: 'Карта заказов', roles: ['logist', 'admin'], group: 'own' },
+  // — «Карта заказов» убрана из контура: карты живут внутри рабочих разделов
+  // («Заказы» — вид «Карта», «Планирование» — вид «Карта», ATI.SU — карта),
+  // отдельного раздела больше нет
   { key: 'driver-app', label: 'Приложение водителя', roles: ['admin'], group: 'own' },
 
   // — «Функции» — нетранспортные разделы платформы: единый справочник парка
@@ -147,7 +147,6 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   'own-planning': { Icon: CalendarDays, short: 'Планирование' },
   'own-monitor': { Icon: Radar, short: 'Мониторинг' },
   'own-registry': { Icon: Files, short: 'Реестр' },
-  map: { Icon: MapIcon, short: 'Карта' },
   'driver-app': { Icon: Smartphone, short: 'Водитель' },
   'ati-token': { Icon: KeyRound, short: 'Токен' },
 }
@@ -340,7 +339,6 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   'own-planning': ['section:ownPlanning', 'section:ownOccupancy'],
   'own-monitor': 'section:ownMonitor',
   'own-registry': 'section:ownRegistry',
-  map: ['section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy', 'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory'],
   'driver-app': 'section:driverApp',
   'ati-token': 'section:atiToken',
 }

@@ -63,7 +63,7 @@ function pseudoDealOf(r: IntakeDTO): AtiDealDto {
   }
 }
 
-export default function IntakeTab({ role, onNavigate, liveTick }: TabProps) {
+export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
   const { toast } = useToast()
   const can = useCan()
 
@@ -163,24 +163,6 @@ export default function IntakeTab({ role, onNavigate, liveTick }: TabProps) {
       await load({ silent: true })
     } catch (e) {
       toast({ title: 'Не получилось принять демо-заявку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
-    } finally {
-      setBusy(null)
-    }
-  }, [load, toast])
-
-  // ——— взять заявку за своим профилем: изоляция логистов ———
-  // (кнопка только у логиста: администрация видит все заявки и так)
-  const claimIntakeRequest = useCallback(async (r: IntakeDTO) => {
-    setBusy(`claim-${r.id}`)
-    try {
-      await api.claimIntake(r.id)
-      toast({
-        title: 'Заявка закреплена за вами',
-        description: `№${r.number}: ${r.fromPoint} → ${r.toPoint}. Профили заявок закрыты — чужие логисты её больше не видят.`,
-      })
-      await load({ silent: true })
-    } catch (e) {
-      toast({ title: 'Не получилось взять заявку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
     } finally {
       setBusy(null)
     }
@@ -288,7 +270,6 @@ export default function IntakeTab({ role, onNavigate, liveTick }: TabProps) {
           onNavigate={onNavigate}
           flashPending={flashPending}
           anchorPoint={basePoint}
-          onClaim={role === 'logist' ? (r) => void claimIntakeRequest(r) : undefined}
         />
       )}
 

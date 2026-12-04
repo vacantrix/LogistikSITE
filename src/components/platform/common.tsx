@@ -6,10 +6,18 @@ import {
   AlertTriangle,
   CircleAlert,
   CircleCheck,
+  CircleX,
+  FilePen,
   FileWarning,
   Info,
+  Megaphone,
   RefreshCw,
+  ScanSearch,
   ServerCrash,
+  ShieldAlert,
+  Trophy,
+  Truck,
+  UserCog,
   WifiOff,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
@@ -24,7 +32,7 @@ export type TabKey = 'board' | 'drafts' | 'apply' | 'my' | 'crew' | 'verify' | '
   | 'driver-app'
   | 'ati-token'
   | 'intake'
-  | 'map'
+  // «Карта заказов» (map) убрана: карты живут внутри рабочих разделов
 
 /** Роль пользователя: администрация, сотрудник АЭМЗ (логист) или перевозчик/экспедитор */
 export type RoleKind = 'admin' | 'logist' | 'carrier'
@@ -111,6 +119,40 @@ export function StatusDot({ dot, children, tone, className = '' }: {
 /** Тон строки-уведомления: цвет несёт только иконка, текст обычный */
 export type NoticeTone = 'danger' | 'warning' | 'success' | 'info' | 'neutral'
 
+/**
+ * Статус-ЗНАЧОК: маленький кружок/квадрат с цветом статуса, внутри — фигурка
+ * (без текста). Слово статуса появляется при наведении мыши (подсказка) и
+ * остаётся в aria-label для скринридеров. Единый вид статусов в шапках
+ * карточек и таблиц: место не занимает, читается цветом и фигуркой.
+ */
+export function StatusIcon({ dot, label, icon: Icon, shape = 'circle', className = '' }: {
+  /** заливка фигуры — класс bg-* из доктрины палитры */
+  dot: string
+  /** слово статуса — подсказка при наведении и aria-label */
+  label: string
+  /** фигурка внутри значка */
+  icon: ComponentType<{ className?: string }>
+  /** форма: circle — кружок, square — квадратик со скруглением */
+  shape?: 'circle' | 'square'
+  className?: string
+}) {
+  const shapeCls = shape === 'square' ? 'rounded-[4px]' : 'rounded-full'
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          role="img"
+          aria-label={label}
+          className={`inline-flex h-5 w-5 shrink-0 cursor-default items-center justify-center ${shapeCls} ${dot} text-white ${className}`}
+        >
+          <Icon className="h-3 w-3" aria-hidden />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top"><span className="font-medium">{label}</span></TooltipContent>
+    </Tooltip>
+  )
+}
+
 const NOTICE_ICON: Record<NoticeTone, { Icon: ComponentType<{ className?: string }>; cls: string }> = {
   danger: { Icon: CircleAlert, cls: 'text-red-600' },
   warning: { Icon: AlertTriangle, cls: 'text-amber-600' },
@@ -147,6 +189,29 @@ export function AgentStatusBadge({ status }: { status: string }) {
   const meta = REQUEST_STATUS_META[status as RequestStatus]
   const label = AGENT_STATUS_LABEL[status] ?? meta?.label ?? status
   return <StatusDot dot={meta?.dot ?? 'bg-slate-400'}>{label}</StatusDot>
+}
+
+/** Фигурки статусов заявки для значка (AgentStatusIcon): площадка — рупор,
+ *  выбран — трофей, документы — лупа, у логиста — шестерёнка, карантин — щит,
+ *  рейс — машина, закрыт — галочка, удалена — крест */
+const REQUEST_STATUS_FIGURE: Record<string, ComponentType<{ className?: string }>> = {
+  DRAFT: FilePen,
+  PUBLISHED: Megaphone,
+  AWARDED: Trophy,
+  DOCS_REVIEW: ScanSearch,
+  AT_LOGIST: UserCog,
+  QUARANTINE: ShieldAlert,
+  CONFIRMED: Truck,
+  CLOSED: CircleCheck,
+  DELETED: CircleX,
+}
+
+/** Статус заявки — ЗНАЧОК (шапки карточек): фигурка без текста, слово — при наведении */
+export function AgentStatusIcon({ status, shape = 'circle' }: { status: string; shape?: 'circle' | 'square' }) {
+  const meta = REQUEST_STATUS_META[status as RequestStatus]
+  const label = AGENT_STATUS_LABEL[status] ?? meta?.label ?? status
+  const Icon = REQUEST_STATUS_FIGURE[status] ?? CircleX
+  return <StatusIcon dot={meta?.dot ?? 'bg-slate-400'} icon={Icon} label={label} shape={shape} />
 }
 
 /** Режим приёма ставок без пузыря (Task 49): только иконка с цветом режима и

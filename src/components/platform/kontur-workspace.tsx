@@ -348,7 +348,6 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
               onFocusTripConsumed={() => setFocusTrip(null)}
               focusOrders={focusOrders}
               onFocusOrdersConsumed={() => setFocusOrders(null)}
-              onNavigateMap={() => onNavigate('map')}
             />
           )}
           {tab === 'own-atisu' && (
@@ -361,7 +360,7 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
             />
           )}
           {tab === 'own-planning' && (
-            <PlanningPanel state={state} onChanged={onChanged} onOpenTrip={openTripAnywhere} onOpenAtiDeals={openAtiDeals} onFindOrder={findOrder} onOpenMap={() => onNavigate('map')} />
+            <PlanningPanel state={state} onChanged={onChanged} onOpenTrip={openTripAnywhere} onOpenAtiDeals={openAtiDeals} onFindOrder={findOrder} />
           )}
           {tab === 'own-monitor' && (
             <MonitoringPanel

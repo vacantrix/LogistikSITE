@@ -21,7 +21,7 @@ import {
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { AgentStatusBadge, InfoTip, StatusDot } from '@/components/platform/common'
+import { AgentStatusIcon, InfoTip, StatusIcon } from '@/components/platform/common'
 import type { RequestDTO, RequestStatus } from '@/lib/types'
 
 interface PipelineStage {
@@ -143,21 +143,22 @@ export function StatusPipeline({
       <CardContent className="px-3 py-4 sm:px-6">
         {request === null ? null : outbid ? (
           <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <StatusDot dot="bg-red-500" tone="danger">Ставку перебили</StatusDot>
+            <StatusIcon dot="bg-red-500" icon={Handshake} label="Ставку перебили" />
             {frozenNote && <InfoTip label="Что это значит">{frozenNote.replace(/^· /, '')}</InfoTip>}
           </div>
         ) : frozen ? (
           <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <StatusDot dot="bg-slate-400">Согласование ставки</StatusDot>
+            <StatusIcon dot="bg-slate-400" icon={Handshake} label="Согласование ставки" />
             {frozenNote && <InfoTip label="Что это значит">{frozenNote.replace(/^· /, '')}</InfoTip>}
           </div>
         ) : (
           <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            {/* заявка без ставки агента стоит на «Выборе рейса» — бейдж дублирует этап, а не «Согласование ставки» */}
+            {/* статус — ЗНАЧОК без текста (слово — при наведении); заявка без ставки
+                агента стоит на «Выборе рейса» — фигурка первого этапа */}
             {activeIdx === 0 ? (
-              <StatusDot dot={PIPELINE_STAGES[0].circle}>Выбор рейса</StatusDot>
+              <StatusIcon dot={PIPELINE_STAGES[0].circle} icon={MousePointerClick} label="Выбор рейса" />
             ) : (
-              <AgentStatusBadge status={request.status} />
+              <AgentStatusIcon status={request.status} />
             )}
             <span className="text-slate-400">· этап {activeIdx + 1} из {PIPELINE_STAGES.length}</span>
           </div>
