@@ -490,21 +490,21 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
 
   // ——— ЧЕРНОВИК ПЛЕЧА ВОЗВРАТА (этап 2) ———
 
-  /** «В черновик» из карточки машины: обратка запоминается, не меняя базу.
-   *  Машина берётся из выделения консоли (карточка открыта в инспекторе). */
-  function addDraft(dealId: string, label: string) {
-    if (sel?.kind !== 'vehicle') return
-    const row = busy.find((r) => r.trip.vehicleId === sel.id)
-    const vehicle = vehicleById.get(sel.id)
+  /** «В черновик» — из карточки машины (этап 2) или из предложений «Предложить
+   *  возвраты» (этап 3): обратка запоминается для ЛЮБОЙ машины, не только выбранной.
+   *  База не меняется — до «Применить» в панели черновика. */
+  function addDraft(vehicleId: string, dealId: string, label: string) {
+    const row = busy.find((r) => r.trip.vehicleId === vehicleId)
+    const vehicle = vehicleById.get(vehicleId)
     if (!row || !vehicle) return
     if (draft.some((op) => op.dealId === dealId)) return // одна обратка — одна запись
-    if (draft.some((op) => op.vehicleId === sel.id)) {
+    if (draft.some((op) => op.vehicleId === vehicleId)) {
       toast({ title: 'У машины уже есть обратка в черновике', description: 'Сначала уберите её из черновика — вторая обратка рейсу не нужна' })
       return
     }
     setDraft((cur) => [
       ...cur,
-      { key: `${sel.id}:${dealId}`, kind: 'return_deal', tripId: row.trip.id, vehicleId: sel.id, plate: vehicle.plate, dealId, label },
+      { key: `${vehicleId}:${dealId}`, kind: 'return_deal', tripId: row.trip.id, vehicleId, plate: vehicle.plate, dealId, label },
     ])
   }
 
@@ -829,6 +829,8 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
               sel={sel}
               onSelect={handleSelect}
               onOpenAtiDeals={onOpenAtiDeals}
+              draft={liveDraft}
+              onAddDraft={addDraft}
             />
           </div>
         )}
