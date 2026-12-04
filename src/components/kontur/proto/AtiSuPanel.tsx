@@ -4,8 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Button } from '@/components/kontur/ui/button'
-import { DotWord, InfoTip, Pill } from './bits'
-import { CallButton } from './CallButton'
+import { Input } from '@/components/kontur/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/kontur/ui/select'
+import { Badge } from '@/components/ui/badge'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { InfoTip, Pill } from './bits'
 import { PlanDealDialog } from './PlanDealDialog'
 import { AttentionChip, useLiveTab } from '@/components/platform/common'
 import { kmBetween } from '@/lib/kontur/planner'
@@ -15,9 +18,11 @@ import {
 } from '@/lib/kontur/client-types'
 import { useToast } from '@/hooks/use-toast'
 import { resolveGeoPoint } from '@/lib/geo-point'
+import { pinSize } from '@/lib/pin-scale'
+import { RF_BOUNDS, RF_MIN_ZOOM, inRf } from '@/lib/rf-bounds'
 import type { ZoneMarker, ZoneFlow } from '@/components/platform/zone-map-view'
 import {
-  ArrowRight, ExternalLink, FileCheck2, FileSignature, KeyRound, Loader2, MapPin, RefreshCw, Truck, UserRoundCheck, Users,
+  ArrowRight, ExternalLink, FileSignature, KeyRound, Loader2, MapPin, RefreshCw, Search, Truck, UserRoundCheck, Users,
 } from 'lucide-react'
 import { authFetch } from '@/lib/kontur/session-token'
 import { apiFetch as fetch } from '@/lib/kontur/base-path'
@@ -30,22 +35,28 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 })
 
 // ---------------------------------------------------------------------------
-// Раздел «ATI.SU» — заявки биржи и грузы с закрытых площадок, единый язык
-// «АЭМЗ потока»: слева карточки, справа карта, сверху чипы внимания.
+// Раздел «ATI.SU» — единая рабочая карта грузов и заявок биржи.
 //
-// Заявки (AtiDeal): заказы, по которым грузовладелец принял встречное
-// предложение АЭМЗ, приходят сами (вебхук мгновенно + съём API каждые 5 с);
-// взятые с площадок — со значком «с площадки». Профили логистов закрыты:
-// логист видит свои заявки и новые (без владельца), чужие — нет.
+// Устроен по принципам раздела «АЭМЗ поток»: слева карточки, справа карта на
+// весь экран, сверху чипы «Требует внимания» и фильтры (табы-статусы, поиск,
+// дата, роли-источники) — фильтры делят один набор: карточки и карта меняются
+// вместе. Клик по карточке — её точки мигают синим (погрузка) и бирюзовым
+// (выгрузка). Подгонка вида — один раз (fitOnce): фильтры не сбрасывают
+// панораму; на далёких зумах соседи кластеризуются.
 //
-// Грузы с закрытых площадок (AtiBoardLoad): фирма состоит в закрытых группах
-// грузовладельцев — их грузы приходят бесплатным каналом (списаний нет,
-// баланс проверяется при каждом съёме). Груз можно взять в заявки —
-// дальше обычный путь: документы → в силу → назначить водителя.
+// ДВА ИСТОЧНИКА — ДВА ЦВЕТА: заказы «от людей» (грузовладелец принял наше
+// встречное предложение — вебхук мгновенно + съём каждые 5 с; вручную) —
+// синие; «по API» (грузы закрытых площадок, где состоит фирма — бесплатный
+// съём каналом) — фиолетовые. В одном городе половинки кружка НЕ смешиваются:
+// кружок делится пополам, на каждой половинке — своё число. Кластеры далёких
+// зумов суммируют половинки по цветам и тоже делятся пополам.
 //
-// Три режима — «Карта» (по умолчанию, как у «АЭМЗ потока»: карточки слева,
-// карта справа, клик — точки мигают синим), «Реестр» (таблица заявок),
-// «Площадки» (грузы с площадок и состояние канала).
+// Карта ограничена рамкой России (maxBounds + minZoom): «за пределы РФ мы не
+// катаемся»; точки вне рамки не рисуются — честный счётчик «вне рамки».
+//
+// Канал площадок (вкл/выкл, «Снять сейчас», интервал) — компактная строка в
+// шапке: списаний нет, страховка кошелька — баланс до/после каждого съёма,
+// при списании канал отключается сам.
 // ---------------------------------------------------------------------------
 
 type AtiStatus = {
@@ -60,9 +71,9 @@ const STAGE_META: Record<string, { dot: string; label: string }> = {
   full: { dot: 'bg-emerald-500', label: 'В силе' },
 }
 
-// Откуда заявка: «с площадки» — взята из грузов закрытых площадок;
-// «встречное …» — грузовладелец принял наше встречное предложение
-// (вебхук мгновенно, съём API по расписанию); вручную — согласовано логистом
+// Откуда заявка: «с площадки» — взята из грузов закрытых площадок (по API);
+// «встречное …» — грузовладелец принял наше встречное предложение (человек:
+// вебхук мгновенно, съём API по расписанию); вручную — согласовано логистом
 const SOURCE_LABEL: Record<string, string> = {
   board: 'с площадки',
   webhook: 'встречное · вебхук',
@@ -71,21 +82,26 @@ const SOURCE_LABEL: Record<string, string> = {
   manual: 'вручную',
 }
 
-/** Цвет бейджа источника: площадка — фиолетовый (ATI), встречное — синее небо */
+/** Цвет бейджа источника: площадка — фиолетовый (по API), от людей — небо */
 function sourceBadgeClass(source?: string | null): string {
   if (source === 'board') return 'bg-violet-100 text-violet-700'
-  if (source === 'webhook') return 'bg-sky-100 text-sky-700'
+  if (source === 'webhook' || source === 'auto') return 'bg-sky-100 text-sky-700'
   if (source === 'demo') return 'bg-amber-100 text-amber-700'
   return 'bg-slate-100 text-slate-600'
 }
 
-/** Цвет сделки на карте — стадия (язык платформы: фиолетовый — ATI.SU) */
-const C_FULL = '#8b5cf6' // в силе, ждёт водителя — сплошная фиолетовая
-const C_PRELIM = '#d97706' // предварительная — янтарный пунктир
-const C_PLANNED = '#059669' // назначен состав — зелёная работа
-const C_CANCEL = '#94a3b8' // отменена — серая
-const C_BOARD = '#a78bfa' // предложение с площадки — светлый фиолетовый пунктир
-const C_LOAD = '#2563eb' // мигающая точка выбранной сделки: погрузка — синяя
+/** Заявка «от людей»? (встречное/вебхук/вручную/демо — человек согласовал;
+ *  board — снята с площадки автоматически, по API) */
+function isHumanSource(source?: string | null): boolean {
+  return source !== 'board'
+}
+
+// ——— два источника — два цвета (доктрина палитры: sky — «потенциал плеча»,
+// violet — семья ATI.SU; назначенное — зелёная работа) ———
+const C_HUMAN = '#0ea5e9' // заказы от людей (встречное/вручную) — sky
+const C_API = '#8b5cf6' // по API (с площадки) — violet
+const C_PLAN = '#059669' // назначен состав — зелёная работа (дуги)
+const C_LOAD = '#2563eb' // мигающая точка выбранной карточки: погрузка — синяя
 const C_UNLOAD = '#0d9488' // выгрузка выбранной — бирюзовая
 
 /** «21.11» из ISO-даты; null, если даты нет */
@@ -93,6 +109,48 @@ function fmtDay(iso: string | null): string | null {
   if (!iso) return null
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
+}
+
+// ——— фильтры: стадии заявок (табы), дата погрузки, поиск, источники ———
+type StageFilter = 'all' | 'awaiting' | 'preliminary' | 'planned' | 'cancelled'
+type DateFilter = 'all' | 'today' | 'tomorrow' | 'week'
+
+const STAGE_TABS: { value: StageFilter; label: string; dot?: string; hint: string }[] = [
+  { value: 'all', label: 'Все заявки', hint: 'Все заявки биржи — без фильтра стадии' },
+  { value: 'awaiting', label: 'Ждут водителя', dot: 'bg-emerald-500', hint: 'Заявки в силе без состава — назначьте водителя' },
+  { value: 'preliminary', label: 'Предварительные', dot: 'bg-amber-500', hint: 'Документы с грузовладельцем не обменяны' },
+  { value: 'planned', label: 'Назначены', dot: 'bg-emerald-600', hint: 'Назначен состав — плечо рейса в работе' },
+  { value: 'cancelled', label: 'Отменённые', dot: 'bg-red-500', hint: 'История отменённых заявок' },
+]
+
+const DATE_FILTERS: { value: DateFilter; label: string }[] = [
+  { value: 'all', label: 'Все даты погрузки' },
+  { value: 'today', label: 'Сегодня' },
+  { value: 'tomorrow', label: 'Завтра' },
+  { value: 'week', label: 'Неделя' },
+]
+
+/** Дата погрузки в фильтре (как реестр «Заказов»: сегодня/завтра/неделя) */
+function inDateRange(iso: string | null | undefined, f: DateFilter): boolean {
+  if (f === 'all') return true
+  if (!iso) return false
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return false
+  const dayStart = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const ts = dayStart(d)
+  const today = dayStart(new Date())
+  const dayMs = 86400000
+  if (f === 'today') return ts === today
+  if (f === 'tomorrow') return ts === today + dayMs
+  return ts >= today && ts <= today + 7 * dayMs
+}
+
+const pluralPos = (n: number): string => {
+  const d = n % 10
+  const h = n % 100
+  if (d === 1 && h !== 11) return 'позиция'
+  if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return 'позиции'
+  return 'позиций'
 }
 
 export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveTick }: {
@@ -130,6 +188,15 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
   }, [])
   // после назначения показываем строку-подводку в консоль «Планирования»
   const [assignedHint, setAssignedHint] = useState<string | null>(null)
+
+  // ——— фильтры: одна и та же выборка кормит карточки и карту ———
+  const [stageFilter, setStageFilter] = useState<StageFilter>('all')
+  const [dateFilter, setDateFilter] = useState<DateFilter>('all')
+  const [query, setQuery] = useState('')
+  const [showHuman, setShowHuman] = useState(true)
+  const [showApi, setShowApi] = useState(true)
+  // выбранная карточка — её точки мигают на карте синим
+  const [selectedId, setSelectedId] = useState<string | null>(null)
 
   // закреплённая точка профиля: к ней платформа считает «до точки N км»
   const basePoint = state.basePoint || 'Абинск (АЭМЗ)'
@@ -314,96 +381,210 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
     return m
   }, [state.trips])
 
-  // порядок реестра: сначала рабочие незакреплённые (свежие выше), затем
-  // назначенные, отменённые — в конце
-  const visible = useMemo(() => {
-    const rank = (d: AtiDealDto) => {
-      if (d.status === 'cancelled') return 2
+  // стадия заявки для табов-фильтров
+  const stageByDeal = useMemo(() => {
+    const m = new Map<string, StageFilter>()
+    for (const d of deals) {
       const planned = plannedByDealId.get(d.id)
-      if (planned && planned.status !== 'completed') return 1
-      return 0
+      if (d.status === 'cancelled') m.set(d.id, 'cancelled')
+      else if (planned) m.set(d.id, 'planned')
+      else m.set(d.id, d.stage === 'full' ? 'awaiting' : 'preliminary')
     }
-    return [...deals].sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt))
+    return m
   }, [deals, plannedByDealId])
 
-  // ——— режим раздела: карта (как «АЭМЗ поток», по умолчанию) / реестр / площадки ———
-  const [viewMode, setViewMode] = useState<'map' | 'list' | 'boards'>('map')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  // чипы-фильтры карточек на карте: заявки / грузы с площадок
-  const [showDeals, setShowDeals] = useState(true)
-  const [showBoards, setShowBoards] = useState(true)
+  // счётчики табов (по всем заявкам, не по фильтру)
+  const counts = useMemo(() => {
+    const c = new Map<StageFilter, number>()
+    for (const t of STAGE_TABS) c.set(t.value, 0)
+    for (const d of deals) {
+      const st = stageByDeal.get(d.id) ?? 'awaiting'
+      c.set(st, (c.get(st) ?? 0) + 1)
+    }
+    c.set('all', deals.length)
+    return c
+  }, [deals, stageByDeal])
 
   const active = deals.filter((d) => d.status === 'active')
   const awaitingDriver = active.filter((d) => d.stage === 'full' && !plannedByDealId.get(d.id))
   const connected = !!status?.configured && status.live.ok
   const lostLink = !!status?.configured && !status.live.ok
 
-  // активные грузы с площадок (снятые — история, серые)
+  // активные грузы с площадок (снятые — история)
   const liveLoads = boardLoads.filter((l) => !l.removedAt)
   const removedLoads = boardLoads.filter((l) => l.removedAt)
   // грузы, которые уже в заявках (независимо от стадии) — не предлагаем снова
   const claimedLoadIds = useMemo(() => new Set(deals.filter((d) => d.status === 'active').map((d) => d.loadId)), [deals])
+  const unclaimedLoads = liveLoads.filter((l) => !claimedLoadIds.has(l.loadId))
 
-  // ——— карта: точки и дуги заявок + грузов с площадок; выбор — мигает синим ———
+  // ——— выборка фильтров: одна и та же для карточек и карты ———
+  const visibleDeals = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const RANK: Record<StageFilter, number> = { all: 0, awaiting: 0, preliminary: 0, planned: 1, cancelled: 2 }
+    return deals
+      .filter((d) => {
+        if (stageFilter !== 'all' && stageByDeal.get(d.id) !== stageFilter) return false
+        if (!inDateRange(d.loadDateFrom, dateFilter)) return false
+        if (isHumanSource(d.source) ? !showHuman : !showApi) return false
+        if (q) {
+          const hay = [
+            d.from, d.to, d.fromRegion, d.toRegion, d.cargo, d.carrierFirm, d.contactName, d.ownerName,
+            d.atiId != null ? `ATI ${d.atiId}` : null, d.loadId,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+          if (!hay.includes(q)) return false
+        }
+        return true
+      })
+      .sort((a, b) => {
+        const ra = RANK[stageByDeal.get(a.id) ?? 'awaiting']
+        const rb = RANK[stageByDeal.get(b.id) ?? 'awaiting']
+        return ra - rb || b.updatedAt.localeCompare(a.updatedAt)
+      })
+  }, [deals, stageByDeal, stageFilter, dateFilter, query, showHuman, showApi])
+
+  const visibleLoads = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return liveLoads
+      .filter((l) => {
+        if (!showApi) return false
+        if (claimedLoadIds.has(l.loadId)) return false
+        if (!inDateRange(l.loadDateFrom, dateFilter)) return false
+        if (q) {
+          const hay = [
+            l.from, l.to, l.fromRegion, l.toRegion, l.cargo, l.boardName, l.cargoNumber,
+            l.atiId != null ? `ATI ${l.atiId}` : null,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+          if (!hay.includes(q)) return false
+        }
+        return true
+      })
+      .sort((a, b) => b.seenAt.localeCompare(a.seenAt))
+  }, [liveLoads, claimedLoadIds, showApi, dateFilter, query])
+
+  // ——— карта: города с половинками «от людей»/«по API» + дуги; рамка РФ ———
   const atiMap = useMemo(() => {
     const markers: ZoneMarker[] = []
     const flows: ZoneFlow[] = []
-    const colorOf = (d: AtiDealDto): string => {
-      if (d.status === 'cancelled') return C_CANCEL
-      if (plannedByDealId.get(d.id)) return C_PLANNED
-      return d.stage === 'full' ? C_FULL : C_PRELIM
-    }
-    const byCity = new Map<string, { lat: number; lng: number; label: string; color: string; role: 'from' | 'to'; n: number; samples: string[] }>()
-    const addCity = (role: 'from' | 'to', point: string, color: string, sample: string) => {
+    // город → роли (погрузка/выгрузка); в каждой роли — счётчики двух родов
+    type RoleAgg = { human: { n: number; samples: string[] }; api: { n: number; samples: string[] } }
+    const byCity = new Map<string, {
+      lat: number; lng: number; label: string
+      from: RoleAgg | null
+      to: RoleAgg | null
+    }>()
+    const outOfRf = new Set<string>()
+    const noGeo = new Set<string>()
+
+    // рамка России: точки за рамкой на карту не идут (честный счётчик)
+    const geoOf = (point: string) => {
       const g = resolveGeoPoint(point)
-      if (!g) return
-      const key = `${role}:${g.label}`
-      const cur = byCity.get(key) ?? { lat: g.lat, lng: g.lng, label: g.label, color, role, n: 0, samples: [] as string[] }
-      cur.n += 1
-      if (cur.samples.length < 8) cur.samples.push(sample)
-      byCity.set(key, cur)
+      if (!g) {
+        noGeo.add(point)
+        return null
+      }
+      if (!inRf(g.lat, g.lng)) {
+        outOfRf.add(g.label)
+        return null
+      }
+      return g
     }
+
+    const addCity = (role: 'from' | 'to', point: string, kind: 'human' | 'api', sample: string) => {
+      const g = geoOf(point)
+      if (!g) return
+      const cur = byCity.get(g.label) ?? {
+        lat: g.lat, lng: g.lng, label: g.label,
+        from: null as RoleAgg | null,
+        to: null as RoleAgg | null,
+      }
+      const agg = cur[role] ?? {
+        human: { n: 0, samples: [] as string[] },
+        api: { n: 0, samples: [] as string[] },
+      }
+      agg[kind].n += 1
+      if (agg[kind].samples.length < 6) agg[kind].samples.push(sample)
+      cur[role] = agg
+      byCity.set(g.label, cur)
+    }
+
     const addFlow = (from: string, to: string, color: string, dashed: boolean, title: string, subtitle: string, rows: string[]) => {
-      const gf = resolveGeoPoint(from)
-      const gt = resolveGeoPoint(to)
+      const gf = geoOf(from)
+      const gt = geoOf(to)
       if (!gf || !gt || (gf.lat === gt.lat && gf.lng === gt.lng)) return
       flows.push({ id: `flow-${title}-${flows.length}`, from: [gf.lat, gf.lng], to: [gt.lat, gt.lng], color, count: 1, dashed, title, subtitle, rows })
     }
-    if (showDeals) {
-      for (const d of visible) {
-        const color = colorOf(d)
-        const sample = `${d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)} · ${d.source === 'board' ? 'с площадки' : d.stage === 'full' ? 'в силе' : 'предварительно'}`
-        addCity('from', d.from, color, sample)
-        addCity('to', d.to, color, sample)
-        const planned = plannedByDealId.get(d.id)
-        addFlow(d.from, d.to, color, d.stage === 'preliminary' || d.status === 'cancelled', `${d.from} → ${d.to}`,
-          planned ? `назначена: ${planned.driverName ?? '—'}` : d.status === 'cancelled' ? 'отменена' : d.stage === 'full' ? 'в силе — ждёт водителя' : 'предварительная — документы не обменяны',
-          [d.cargo, ...(d.rate != null ? [`${d.rate.toLocaleString('ru-RU')} ₽`] : []), `грузовладелец: ${d.carrierFirm}`, ...(d.source === 'board' ? ['взята с площадки'] : [])])
-      }
+
+    for (const d of visibleDeals) {
+      if (d.status === 'cancelled') continue // отмена — история, карту не загромождает
+      const kind: 'human' | 'api' = isHumanSource(d.source) ? 'human' : 'api'
+      const shortId = d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)
+      const sample = `${shortId} · ${kind === 'human' ? 'от людей' : 'по API'} · ${SOURCE_LABEL[d.source ?? ''] ?? d.source ?? ''}`
+      addCity('from', d.from, kind, sample)
+      addCity('to', d.to, kind, sample)
+      const planned = plannedByDealId.get(d.id)
+      const color = planned ? C_PLAN : kind === 'human' ? C_HUMAN : C_API
+      addFlow(d.from, d.to, color, d.stage === 'preliminary', `${d.from} → ${d.to}`,
+        planned
+          ? `назначена: ${planned.driverName ?? '—'}`
+          : kind === 'human'
+            ? d.stage === 'full' ? 'от людей · в силе — ждёт водителя' : 'от людей · предварительная — документы не обменяны'
+            : 'по API · с площадки — встречное ещё не принято',
+        [d.cargo, ...(d.rate != null ? [`${d.rate.toLocaleString('ru-RU')} ₽`] : []), `грузовладелец: ${d.carrierFirm}`])
     }
-    if (showBoards) {
-      for (const l of liveLoads) {
-        const sample = `${l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))} · с площадки${l.boardName ? ` «${l.boardName}»` : ''}`
-        addCity('from', l.from, C_BOARD, sample)
-        addCity('to', l.to, C_BOARD, sample)
-        addFlow(l.from, l.to, C_BOARD, true, `${l.from} → ${l.to}`,
-          `предложение с площадки${l.boardName ? ` «${l.boardName}»` : ''} — можно взять в заявки`,
-          [l.cargo, ...(l.rate != null ? [`${l.rate.toLocaleString('ru-RU')} ₽`] : []), ...(l.km != null ? [`~${l.km} км`] : []), ...(kmBetween(l.to, basePoint) != null ? [`до точки: ${kmBetween(l.to, basePoint)} км`] : [])])
-      }
+    for (const l of visibleLoads) {
+      const shortId = l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))
+      const sample = `${shortId} · по API${l.boardName ? ` · «${l.boardName}»` : ''}`
+      addCity('from', l.from, 'api', sample)
+      addCity('to', l.to, 'api', sample)
+      const toBase = kmBetween(l.to, basePoint)
+      addFlow(l.from, l.to, C_API, true, `${l.from} → ${l.to}`,
+        `предложение с площадки${l.boardName ? ` «${l.boardName}»` : ''} — можно взять в заявки`,
+        [l.cargo, ...(l.rate != null ? [`${l.rate.toLocaleString('ru-RU')} ₽`] : []), ...(l.km != null ? [`~${l.km} км`] : []), ...(toBase != null ? [`до точки: ${toBase} км`] : [])])
     }
-    for (const { lat, lng, label, color, role, n, samples } of byCity.values()) {
-      markers.push({
-        id: `pt-${role}-${label}`,
-        lat, lng, label,
-        color, count: n,
-        title: label,
-        subtitle: `${role === 'from' ? 'погрузка' : 'выгрузка'} · ${n} ${n === 1 ? 'позиция' : 'позиций'}`,
-        rows: samples,
+
+    // город → РЯД кружков ролей (погрузка/выгрузка раскладываются рядом по dx,
+    // как роли точек «АЭМЗ потока» — кружки не накрывают друг друга);
+    // в кружке роли заказы «от людей» и «по API» не смешиваются — кружок делится
+    // пополам, на каждой половинке своё число
+    const ROW_GAP = 6
+    for (const [label, agg] of byCity.entries()) {
+      const roles: ('from' | 'to')[] = (['from', 'to'] as const).filter((r) => agg[r])
+      const sizes = roles.map((r) => pinSize(agg[r]!.human.n + agg[r]!.api.n))
+      let cursor = -(sizes.reduce((s, v) => s + v, 0) + ROW_GAP * (roles.length - 1)) / 2
+      roles.forEach((role, i) => {
+        const a = agg[role]!
+        const total = a.human.n + a.api.n
+        const mixed = a.human.n > 0 && a.api.n > 0
+        const size = sizes[i]
+        const dx = Math.round(cursor + size / 2)
+        cursor += size + ROW_GAP
+        markers.push({
+          id: `pt-${role}-${label}`,
+          lat: agg.lat,
+          lng: agg.lng,
+          label: agg.label,
+          color: a.human.n >= a.api.n ? C_HUMAN : C_API,
+          count: total,
+          dx,
+          halves: mixed ? [{ color: C_HUMAN, count: a.human.n }, { color: C_API, count: a.api.n }] : undefined,
+          title: agg.label,
+          subtitle: mixed
+            ? `${role === 'from' ? 'погрузка' : 'выгрузка'} · от людей ${a.human.n} · по API ${a.api.n}`
+            : `${role === 'from' ? 'погрузка' : 'выгрузка'} · ${total} ${pluralPos(total)} · ${a.human.n > 0 ? 'от людей' : 'по API'}`,
+          rows: [...a.human.samples, ...a.api.samples].slice(0, 8),
+          note: mixed ? 'кружок разделён: левая половина — заказы от людей, правая — по API; числа на половинках — сколько каких' : undefined,
+        })
       })
     }
-    // выбранная карточка — её точки мигают СИНИМ (погрузка) и бирюзовым (выгрузка),
-    // как заявки в «АЭМЗ потоке» и заказы в «Заказах» — один язык выбора
-    const selDeal = selectedId && !selectedId.startsWith('load:') ? visible.find((d) => d.id === selectedId) ?? null : null
+
+    // выбранная карточка — её точки мигают СИНИМ (погрузка) и бирюзовым (выгрузка)
+    const selDeal = selectedId && !selectedId.startsWith('load:') ? visibleDeals.find((d) => d.id === selectedId) ?? null : null
     if (selDeal) {
       const from = resolveGeoPoint(selDeal.from)
       const to = resolveGeoPoint(selDeal.to)
@@ -422,7 +603,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
         note: 'мигающая точка — выгрузка этой заявки',
       })
     }
-    const selLoad = selectedId?.startsWith('load:') ? liveLoads.find((l) => `load:${l.loadId}` === selectedId) ?? null : null
+    const selLoad = selectedId?.startsWith('load:') ? visibleLoads.find((l) => `load:${l.loadId}` === selectedId) ?? null : null
     if (selLoad) {
       const from = resolveGeoPoint(selLoad.from)
       const to = resolveGeoPoint(selLoad.to)
@@ -441,28 +622,25 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
         note: 'мигающая точка — выгрузка этого груза',
       })
     }
-    return { markers, flows }
-  }, [visible, liveLoads, plannedByDealId, selectedId, showDeals, showBoards, basePoint])
+    return { markers, flows, outOfRf: outOfRf.size, noGeo: noGeo.size }
+  }, [visibleDeals, visibleLoads, plannedByDealId, selectedId, basePoint])
 
   const candidates = useMemo<Trip[]>(
     () => [...state.trips].filter((t) => t.status === 'active' || t.status === 'draft'),
     [state.trips],
   )
 
-  // карточки на карте: заявки + грузы с площадок, рабочие сверху
+  // карточки на карте: заявки + грузы с площадок — одна выборка с картой
   const cards = useMemo(() => {
     type Card = { kind: 'deal'; d: AtiDealDto } | { kind: 'board'; b: AtiBoardLoadDto }
     const out: Card[] = []
-    if (showDeals) for (const d of visible) out.push({ kind: 'deal', d })
-    if (showBoards) {
-      const boardCards: { kind: 'board'; b: AtiBoardLoadDto }[] = liveLoads
-        .filter((l) => !claimedLoadIds.has(l.loadId))
-        .map((b) => ({ kind: 'board' as const, b }))
-      boardCards.sort((a, b) => b.b.seenAt.localeCompare(a.b.seenAt))
-      out.push(...boardCards)
-    }
+    for (const d of visibleDeals) out.push({ kind: 'deal', d })
+    out.push(...visibleLoads.map((b) => ({ kind: 'board' as const, b })))
     return out
-  }, [visible, liveLoads, claimedLoadIds, showDeals, showBoards])
+  }, [visibleDeals, visibleLoads])
+
+  const humanShown = visibleDeals.filter((d) => isHumanSource(d.source)).length
+  const apiShown = visibleDeals.length - humanShown + visibleLoads.length
 
   const openBoardOnAti = useCallback((l: AtiBoardLoadDto) => {
     void openAtiBackhaulSearch(l.from).then(({ copied }) => {
@@ -473,87 +651,80 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
     })
   }, [toast])
 
+  // чип «грузы с площадок»: показать только канал по API
+  const focusBoards = useCallback(() => {
+    setStageFilter('all')
+    setDateFilter('all')
+    setQuery('')
+    setShowApi(true)
+    setShowHuman(false)
+  }, [])
+
+  const hasFilters = stageFilter !== 'all' || dateFilter !== 'all' || query.trim() !== '' || !showHuman || !showApi
+
   return (
     <div className="space-y-4">
-      {/* Состояние канала: одна компактная строка */}
+      {/* Состояние каналов + компактное управление площадками */}
       <Card className="rounded-xl border-slate-200 shadow-sm">
-        <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3.5">
-          <div className="flex items-center gap-2 text-base font-bold text-slate-900">
-            <Truck className="h-4 w-4 text-slate-400" aria-hidden />
-            {viewMode === 'boards' ? 'Грузы с закрытых площадок' : 'Реестр заказов ATI.SU'}
-            {connected ? (
-              <Pill className="bg-slate-100 text-slate-700"><span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />Биржа подключена</Pill>
-            ) : lostLink ? (
-              <Pill className="bg-slate-100 text-slate-700"><span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden />Нет связи</Pill>
-            ) : (
-              <Pill className="bg-slate-100 text-slate-600" title="Токен не задан — заказы приходят демо-каналом">Демо-канал</Pill>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-            <span className="inline-flex items-center gap-1">
-              <FileCheck2 className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-              заявок: <b className="text-slate-900">{active.length}</b>
-            </span>
-            {awaitingDriver.length > 0 && (
-              <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
-                <UserRoundCheck className="h-3.5 w-3.5" aria-hidden />
-                ждут водителя: {awaitingDriver.length}
-              </span>
-            )}
-            {liveLoads.length > 0 && (
-              <span className="inline-flex items-center gap-1 font-medium text-violet-700" title="Грузы с закрытых площадок — бесплатный канал">
-                <MapPin className="h-3.5 w-3.5" aria-hidden />
-                с площадок: <b>{liveLoads.length}</b>
-              </span>
-            )}
-            <span className="inline-flex items-center gap-1" title={`Закреплённая точка профиля — расчёт «до точки» ведётся к ней (меню аккаунта → Профиль)`}>
-              <MapPin className="h-3 w-3" aria-hidden />
-              точка: {basePoint}
-            </span>
-            {fmtDay(status?.token.expiresAt ?? null) && (
-              <span className={(status?.token.daysLeft ?? 99) <= 3 ? 'font-semibold text-amber-700' : ''}>
-                токен до {fmtDay(status?.token.expiresAt ?? null)}
-              </span>
-            )}
-          </div>
-          <InfoTip>
-            Заявки биржи, по которым грузовладелец принял ваше встречное предложение, приходят сами: мгновенно вебхуком
-            ATI.SU и съёмом из API (каждые 5 с). Грузы с закрытых площадок — отдельный бесплатный канал (режим «Площадки»):
-            списаний нет, баланс проверяется при каждом съёме. Дальше логист назначает водителя — заказ становится плечом
-            рейса и виден в консоли «Планирования». Токен — «Функции» → «Токен ATI.SU».
-          </InfoTip>
-          <div className="ml-auto flex items-center gap-2">
-            {/* три режима: карта (как «АЭМЗ поток») / реестр / площадки */}
-            <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-slate-100 p-0.5" role="tablist" aria-label="Режим раздела">
-              {([
-                ['map', 'Карта', 'Карточки + карта — как «АЭМЗ поток»: клик по карточке — точки мигают синим'],
-                ['list', 'Реестр', 'Реестр заявок биржи — таблица'],
-                ['boards', 'Площадки', 'Грузы с закрытых площадок — бесплатный канал и состояние съёма'],
-              ] as const).map(([mode, label, title]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === mode}
-                  onClick={() => setViewMode(mode)}
-                  className={`h-7 px-3 text-xs font-medium transition-colors ${viewMode === mode ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
-                  title={title}
-                >
-                  {label}
-                </button>
-              ))}
+        <CardContent className="space-y-2.5 p-3.5">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <Truck className="h-4 w-4 text-slate-400" aria-hidden />
+              Карта грузов и заявок ATI.SU
+              {connected ? (
+                <Pill className="bg-slate-100 text-slate-700"><span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />Биржа подключена</Pill>
+              ) : lostLink ? (
+                <Pill className="bg-slate-100 text-slate-700"><span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden />Нет связи</Pill>
+              ) : (
+                <Pill className="bg-slate-100 text-slate-600" title="Токен не задан — заказы приходят демо-каналом">Демо-канал</Pill>
+              )}
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8"
-              onClick={() => { void load(); void loadStatus(); void loadBoards() }}
-              disabled={loading || boardsLoading}
-              title="Перечитать реестр, грузы площадок и состояние биржи"
-            >
-              {(loading || boardsLoading) ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
-              Обновить
-            </Button>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+              <span className="inline-flex items-center gap-1">
+                заявок: <b className="text-slate-900">{active.length}</b>
+              </span>
+              {awaitingDriver.length > 0 && (
+                <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                  <UserRoundCheck className="h-3.5 w-3.5" aria-hidden />
+                  ждут водителя: {awaitingDriver.length}
+                </span>
+              )}
+              {unclaimedLoads.length > 0 && (
+                <span className="inline-flex items-center gap-1 font-medium text-violet-700" title="Грузы с закрытых площадок — бесплатный канал">
+                  <MapPin className="h-3.5 w-3.5" aria-hidden />
+                  с площадок: <b>{unclaimedLoads.length}</b>
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1" title={`Закреплённая точка профиля — расчёт «до точки» ведётся к ней (меню аккаунта → Профиль)`}>
+                <MapPin className="h-3 w-3" aria-hidden />
+                точка: {basePoint}
+              </span>
+              {fmtDay(status?.token.expiresAt ?? null) && (
+                <span className={(status?.token.daysLeft ?? 99) <= 3 ? 'font-semibold text-amber-700' : ''}>
+                  токен до {fmtDay(status?.token.expiresAt ?? null)}
+                </span>
+              )}
+            </div>
+            <InfoTip>
+              Карта грузов и заявок ATI.SU. «От людей» — грузовладелец принял встречное предложение (вебхук — мгновенно,
+              съём заказов — каждые 5 с) или согласовано вручную; «по API» — грузы закрытых площадок, где состоит фирма:
+              бесплатный съём, списаний нет. Два рода — два цвета; в одном городе кружок делится пополам с числами
+              каждого рода. Карта ограничена рамкой России. Дальше логист назначает водителя — заказ становится плечом
+              рейса и виден в «Планировании». Токен — «Функции» → «Токен ATI.SU».
+            </InfoTip>
+            <div className="ml-auto flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8"
+                onClick={() => { void load(); void loadStatus(); void loadBoards() }}
+                disabled={loading || boardsLoading}
+                title="Перечитать заявки, грузы площадок и состояние биржи"
+              >
+                {(loading || boardsLoading) ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
+                Обновить
+              </Button>
+            </div>
           </div>
           {!connected && (
             <div className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600">
@@ -563,15 +734,90 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
                 : 'Токен ATI.SU не задан: реальные заказы появятся после подключения биржи (раздел «Функции» → «Токен ATI.SU»). Пока канал можно проверить демо-приёмом в «Токене ATI.SU».'}
             </div>
           )}
-          <div className="w-full text-[11px] leading-relaxed text-slate-400">
+          {/* канал площадок: компактная строка (управление не теряется без «Площадок») */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 text-xs text-slate-600">
+            <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+              <Users className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+              Канал площадок:
+            </span>
+            {boardsSync ? (
+              boardsSync.charged ? (
+                <span className="inline-flex items-center gap-1 font-semibold text-red-700" title="ATI списал деньги за канал — съём отключён автоматически; включайте только разобравшись в тарификации">
+                  <span className="h-2 w-2 rounded-full bg-red-500" aria-hidden />обнаружено списание
+                </span>
+              ) : boardsSync.enabled ? (
+                <span className="inline-flex items-center gap-1 font-medium text-emerald-700" title="Съём работает; баланс проверяется до и после каждого съёма">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />включён · бесплатно
+                </span>
+              ) : (
+                <span className="text-slate-500">выключен</span>
+              )
+            ) : null}
+            <span title={boardsInfo.length > 0 ? boardsInfo.map((b) => `${b.name.trim()} (${b.contentCount})`).join(', ') : 'Закрытые площадки, где состоит фирма'}>
+              площадок: <b className="text-slate-900">{boardsInfo.length}</b>
+            </span>
+            <span>грузов: <b className="text-slate-900">{liveLoads.length}</b>{removedLoads.length > 0 && <span className="text-slate-400"> · снято с площадок: {removedLoads.length}</span>}</span>
+            {boardsSync?.lastSyncAt && <span>съём: {fmtDateTime(boardsSync.lastSyncAt)}</span>}
+            {(boardsSync?.balanceRub ?? status?.balance) != null && (
+              <span className="font-medium text-emerald-700" title="Баланс ATI.SU на момент последнего съёма — списаний за канал нет">
+                баланс: {(boardsSync?.balanceRub ?? status?.balance ?? 0).toLocaleString('ru-RU')} ₽ · списаний нет
+              </span>
+            )}
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant={boardsSync?.enabled ? 'outline' : 'default'}
+                className="h-7 text-[11px]"
+                disabled={busy === 'boards-toggle'}
+                onClick={() => void runBoardsAction('boards-toggle', { action: 'settings', enabled: !boardsSync?.enabled }, boardsSync?.enabled ? 'Канал площадок выключен' : 'Канал площадок включён')}
+                title={boardsSync?.enabled ? 'Остановить съём грузов с площадок' : 'Включить бесплатный съём грузов с закрытых площадок'}
+              >
+                {busy === 'boards-toggle' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+                {boardsSync?.enabled ? 'Выключить' : 'Включить канал'}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-[11px]"
+                disabled={busy === 'boards-sync'}
+                onClick={() => void runBoardsAction('boards-sync', { action: 'sync' }, 'Съём площадок выполнен')}
+                title="Снять грузы с закрытых площадок сейчас (бесплатно)"
+              >
+                {busy === 'boards-sync' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RefreshCw className="mr-1 h-3 w-3" />}
+                Снять сейчас
+              </Button>
+              <label className="flex items-center gap-1 text-[11px]" title="Как часто платформа сама снимает грузы площадок (выдача ATI запоминается на 15 минут)">
+                съём каждые
+                <select
+                  className="h-7 rounded-lg border border-slate-300 bg-white px-1.5 text-[11px]"
+                  value={boardsSync?.intervalSec ?? 180}
+                  onChange={(e) => void runBoardsAction('boards-interval', { action: 'settings', intervalSec: Number(e.target.value) }, 'Интервал съёма площадок обновлён')}
+                >
+                  {[180, 300, 600, 900, 1800].map((sec) => (
+                    <option key={sec} value={sec}>{sec < 600 ? `${sec / 60} мин` : `${Math.round(sec / 60)} мин`}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
+          {boardsSync?.lastError && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+              {boardsSync.charged ? 'Страховка кошелька: ' : 'Последняя ошибка съёма: '}
+              {boardsSync.lastError}
+            </div>
+          )}
+          {boardsError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{boardsError}</div>
+          )}
+          <div className="text-[11px] leading-relaxed text-slate-400">
             Каналы приёма: встречное предложение (вебхук — мгновенно, съём заказов — каждые 5 с), грузы с закрытых
-            площадок (бесплатный съём), ручное согласование. Реестр обновляется сам — без обновления страницы.
+            площадок (бесплатный съём), ручное согласование. Карточки и карта обновляются сами — без обновления страницы.
           </div>
         </CardContent>
       </Card>
 
-      {/* ——— чипы «Требует внимания»: как «АЭМЗ поток» ——— */}
-      {(awaitingDriver.length > 0 || liveLoads.length > 0) && (
+      {/* ——— чипы «Требует внимания»: фильтруют карту, не переключают раздел ——— */}
+      {(awaitingDriver.length > 0 || unclaimedLoads.length > 0) && (
         <div className="flex flex-wrap items-center gap-2 border-y border-slate-200 py-2.5" role="status" aria-label="Требует внимания">
           <span className="mr-1 text-xs font-medium text-amber-700">Требует внимания:</span>
           {awaitingDriver.length > 0 && (
@@ -579,17 +825,17 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
               icon={<UserRoundCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />}
               label="ждут водителя"
               count={awaitingDriver.length}
-              title="Заявки в силе без состава — назначьте водителя (режим «Реестр»)"
-              onClick={() => setViewMode('list')}
+              title="Заявки в силе без состава — показать их фильтром"
+              onClick={() => setStageFilter('awaiting')}
             />
           )}
-          {liveLoads.length > 0 && (
+          {unclaimedLoads.length > 0 && (
             <AttentionChip
               icon={<MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />}
               label="грузы с площадок"
-              count={liveLoads.filter((l) => !claimedLoadIds.has(l.loadId)).length}
-              title="Грузы с закрытых площадок ждут решения — посмотреть в режиме «Площадки»"
-              onClick={() => setViewMode('boards')}
+              count={unclaimedLoads.length}
+              title="Показать только грузы с закрытых площадок (по API)"
+              onClick={focusBoards}
             />
           )}
         </div>
@@ -608,611 +854,309 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
       )}
 
-      {/* ——— режим «Карта»: слева карточки (заявки + грузы с площадок), справа карта ——— */}
-      {viewMode === 'map' && (
-        <div className="flex h-[76vh] min-h-[560px] flex-col gap-3 xl:flex-row">
-          <aside className="flex w-full shrink-0 flex-col gap-1.5 overflow-hidden xl:w-[330px]">
-            <div className="flex flex-wrap items-center gap-2 px-1 pt-0.5 text-xs font-semibold text-slate-700">
-              <Truck className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-              Карточки · {cards.length}
-              {/* чипы-фильтры: заявки / грузы с площадок */}
-              <button
-                type="button"
-                onClick={() => setShowDeals((v) => !v)}
-                className={`rounded-full px-2 py-px text-[10px] font-bold transition-colors ${showDeals ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-400'}`}
-                title="Показывать заявки биржи"
-              >
-                заявки: {deals.length}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowBoards((v) => !v)}
-                className={`rounded-full px-2 py-px text-[10px] font-bold transition-colors ${showBoards ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-400'}`}
-                title="Показывать грузы с площадок"
-              >
-                с площадок: {liveLoads.filter((l) => !claimedLoadIds.has(l.loadId)).length}
-              </button>
-              <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
-                <MapPin className="h-3 w-3" aria-hidden />
-                клик — точки на карте
-              </span>
+      {/* ——— табы-стадии (как статусы заказов в «Заказах») ——— */}
+      <Tabs value={stageFilter} onValueChange={(v) => setStageFilter(v as StageFilter)}>
+        <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
+          {STAGE_TABS.map((t) => (
+            <TabsTrigger key={t.value} value={t.value} className="gap-1.5 data-[state=active]:bg-white" title={t.hint}>
+              {t.dot && <span className={`h-2 w-2 shrink-0 rounded-full ${t.dot}`} aria-hidden />}
+              {t.label}
+              <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{counts.get(t.value) ?? 0}</Badge>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+
+      {/* ——— фильтры: поиск + дата + источники (два цвета) ——— */}
+      <Card className="rounded-xl border-slate-200 shadow-sm">
+        <CardContent className="p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Город, груз, грузовладелец, ATI №…"
+                className="h-9 w-[280px] pl-8 text-xs"
+                aria-label="Поиск по заявкам и грузам"
+              />
             </div>
-            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300">
-              {cards.map((card) => {
-                if (card.kind === 'deal') {
-                  const d = card.d
-                  const planned = plannedByDealId.get(d.id) ?? null
-                  const stage = STAGE_META[d.stage] ?? STAGE_META.preliminary
-                  const selected = selectedId === d.id
-                  const flash = flashIds.has(d.id)
-                  const toBase = kmBetween(d.to, basePoint)
-                  return (
-                    <div
-                      key={d.id}
-                      className={`rounded-lg border bg-white p-2.5 transition-shadow ${selected ? 'border-slate-300 shadow-md' : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'} ${flash ? 'animate-in fade-in' : ''}`}
-                    >
-                      <button type="button" className="w-full text-left"
-                        onClick={() => setSelectedId(selected ? null : d.id)}
-                        aria-expanded={selected}
-                        title={selected ? 'Свернуть карточку и снять точки с карты' : 'Показать точки заявки на карте'}>
-                        <div className="flex items-center gap-2">
-                          <span className={`h-2 w-2 shrink-0 rounded-full ${d.status === 'cancelled' ? 'bg-slate-300' : stage.dot}`} aria-hidden />
-                          <span className="font-mono text-xs font-bold text-slate-900">{d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)}</span>
-                          <span className="truncate text-xs text-slate-500" title={d.carrierFirm}>{d.carrierFirm}</span>
-                          <span className={`ml-auto shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ${sourceBadgeClass(d.source)}`} title={d.source === 'board' ? 'Заявка началась с груза на закрытой площадке' : 'Источник заявки'}>
-                            {SOURCE_LABEL[d.source ?? ''] ?? d.source ?? ''}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-sm font-semibold leading-snug text-slate-900">
-                          {d.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {d.to}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
-                          <span className="max-w-full truncate">{d.cargo}</span>
-                          {d.weightT != null && <span>{d.weightT} т</span>}
-                          {d.rate != null && <span className="font-semibold text-slate-700">{d.rate.toLocaleString('ru-RU')} ₽</span>}
-                          {toBase != null && <span title={`Расстояние выгрузки → закреплённая точка «${basePoint}»`}>до точки: {toBase} км</span>}
-                        </div>
-                      </button>
-                      {selected && (
-                        <div className="mt-2 space-y-1.5 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-                          <div>погрузка: {d.loadDateFrom ?? '—'}{d.loadDateTo ? `–${d.loadDateTo}` : ''}</div>
-                          {d.ownerName && <div title="Логист, который ведёт заявку (профили заявок закрыты)">ведёт: {d.ownerName}</div>}
-                          {planned ? (
-                            <div className="flex items-center gap-1.5">
-                              <Truck className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
-                              рейс: {planned.driverName ?? '—'} · {planned.legType === 'return' ? 'обратное плечо' : 'плечо'} {planned.status === 'completed' ? 'выполнено' : 'в работе'}
-                            </div>
-                          ) : (
-                            <div className="italic text-slate-400">
-                              {d.status === 'cancelled' ? 'заявка отменена' : d.stage === 'full' ? 'ждёт назначения водителя' : 'документы не обменяны — стадия предварительная'}
-                            </div>
-                          )}
-                          <div className="flex flex-wrap gap-1.5">
-                            {d.status === 'active' && d.stage === 'full' && !planned && (
-                              <Button size="sm" className="h-7 w-full text-[11px]" disabled={candidates.length === 0} onClick={() => setPlanDeal(d)}>
-                                <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />Назначить водителя
-                              </Button>
-                            )}
-                            {planned && (
-                              <Button size="sm" variant="outline" className="h-7 w-full text-[11px]" onClick={() => onOpenTrip?.(planned.tripId)}>
-                                <Truck className="mr-1 h-3 w-3" aria-hidden />Карточка рейса
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )
-                }
-                // карточка груза с площадки
-                const l = card.b
-                const selected = selectedId === `load:${l.loadId}`
-                const flash = flashIds.has(`load:${l.loadId}`)
-                const toBase = kmBetween(l.to, basePoint)
+            <Select value={dateFilter} onValueChange={(v) => setDateFilter(v as DateFilter)}>
+              <SelectTrigger className="h-9 w-[190px]" aria-label="Фильтр по дате погрузки">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DATE_FILTERS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className="h-6 w-px bg-slate-200" aria-hidden />
+            {/* два источника — два цвета (роли точек, как в «АЭМЗ потоке») */}
+            <Button
+              variant="ghost" size="sm"
+              className={`h-8 gap-1.5 px-2 ${showHuman ? '' : 'opacity-40'}`}
+              onClick={() => setShowHuman((v) => !v)}
+              aria-pressed={showHuman}
+              title={`${showHuman ? 'Скрыть' : 'Показать'}: заказы от людей (встречное/вручную) · ${deals.filter((d) => isHumanSource(d.source)).length} шт.`}
+            >
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_HUMAN }} aria-hidden />
+              от людей
+            </Button>
+            <Button
+              variant="ghost" size="sm"
+              className={`h-8 gap-1.5 px-2 ${showApi ? '' : 'opacity-40'}`}
+              onClick={() => setShowApi((v) => !v)}
+              aria-pressed={showApi}
+              title={`${showApi ? 'Скрыть' : 'Показать'}: по API (грузы с площадок и заявки «с площадки») · ${deals.filter((d) => !isHumanSource(d.source)).length + unclaimedLoads.length} шт.`}
+            >
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_API }} aria-hidden />
+              по API
+            </Button>
+            {hasFilters && (
+              <Button size="sm" variant="ghost" className="h-9" onClick={() => { setStageFilter('all'); setDateFilter('all'); setQuery(''); setShowHuman(true); setShowApi(true) }}>
+                Сбросить
+              </Button>
+            )}
+            <div className="ml-auto text-xs text-slate-500">
+              Показано: <b className="text-slate-700">{visibleDeals.length + visibleLoads.length}</b> из {deals.length + liveLoads.length}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* ——— рабочее место: карточки слева + карта на весь экран справа ——— */}
+      <div className="flex h-[76vh] min-h-[560px] flex-col gap-3 xl:flex-row">
+        <aside className="flex w-full shrink-0 flex-col gap-1.5 overflow-hidden xl:w-[330px]">
+          <div className="flex flex-wrap items-center gap-2 px-1 pt-0.5 text-xs font-semibold text-slate-700">
+            <Truck className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+            Карточки · {cards.length}
+            <span className="rounded-full bg-sky-100 px-2 py-px text-[10px] font-bold text-sky-700" title="Заказы от людей: встречное предложение, вебхук, вручную">
+              от людей: {humanShown}
+            </span>
+            <span className="rounded-full bg-violet-100 px-2 py-px text-[10px] font-bold text-violet-700" title="По API: снятые с закрытых площадок и заявки «с площадки»">
+              по API: {apiShown}
+            </span>
+            <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
+              <MapPin className="h-3 w-3" aria-hidden />
+              клик — точки на карте
+            </span>
+          </div>
+          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300">
+            {cards.map((card) => {
+              if (card.kind === 'deal') {
+                const d = card.d
+                const planned = plannedByDealId.get(d.id) ?? null
+                const stage = STAGE_META[d.stage] ?? STAGE_META.preliminary
+                const selected = selectedId === d.id
+                const flash = flashIds.has(d.id)
+                const toBase = kmBetween(d.to, basePoint)
+                const mineOrFree = !d.ownerId || d.ownerId === me?.id
+                const canClaim = me?.role === 'logist' && !d.ownerId && d.status === 'active'
                 return (
                   <div
-                    key={`load-${l.loadId}`}
-                    className={`rounded-lg border bg-white p-2.5 transition-shadow ${selected ? 'border-violet-300 shadow-md' : 'border-slate-200 hover:border-violet-200 hover:shadow-sm'} ${flash ? 'animate-in fade-in' : ''}`}
+                    key={d.id}
+                    className={`rounded-lg border bg-white p-2.5 transition-shadow ${selected ? 'border-slate-300 shadow-md' : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'} ${flash ? 'animate-in fade-in' : ''}`}
                   >
                     <button type="button" className="w-full text-left"
-                      onClick={() => setSelectedId(selected ? null : `load:${l.loadId}`)}
+                      onClick={() => setSelectedId(selected ? null : d.id)}
                       aria-expanded={selected}
-                      title={selected ? 'Свернуть карточку и снять точки с карты' : 'Показать точки груза на карте'}>
+                      title={selected ? 'Свернуть карточку и снять точки с карты' : 'Показать точки заявки на карте'}>
                       <div className="flex items-center gap-2">
-                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_BOARD }} aria-hidden />
-                        <span className="font-mono text-xs font-bold text-slate-900">{l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))}</span>
-                        <span className="rounded-full bg-violet-100 px-1.5 py-px text-[10px] font-bold text-violet-700" title="Груз с закрытой площадки — бесплатный канал ATI.SU">
-                          с площадки
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${d.status === 'cancelled' ? 'bg-slate-300' : isHumanSource(d.source) ? 'bg-sky-500' : 'bg-violet-500'}`} aria-hidden />
+                        <span className="font-mono text-xs font-bold text-slate-900">{d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)}</span>
+                        <span className="truncate text-xs text-slate-500" title={d.carrierFirm}>{d.carrierFirm}</span>
+                        <span className={`ml-auto shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ${sourceBadgeClass(d.source)}`} title={d.source === 'board' ? 'Заявка началась с груза на закрытой площадке (по API)' : 'Заказ от людей: встречное/вручную'}>
+                          {isHumanSource(d.source) ? 'от людей' : 'по API'} · {SOURCE_LABEL[d.source ?? ''] ?? d.source ?? ''}
                         </span>
                       </div>
                       <div className="mt-1 text-sm font-semibold leading-snug text-slate-900">
-                        {l.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {l.to}
+                        {d.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {d.to}
                       </div>
                       <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
-                        <span className="max-w-full truncate">{l.cargo}</span>
-                        {l.weightT != null && <span>{l.weightT} т</span>}
-                        {l.rate != null && <span className="font-semibold text-slate-700">{l.rate.toLocaleString('ru-RU')} ₽</span>}
+                        <span className="max-w-full truncate">{d.cargo}</span>
+                        {d.weightT != null && <span>{d.weightT} т</span>}
+                        {d.rate != null && <span className="font-semibold text-slate-700">{d.rate.toLocaleString('ru-RU')} ₽</span>}
                         {toBase != null && <span title={`Расстояние выгрузки → закреплённая точка «${basePoint}»`}>до точки: {toBase} км</span>}
                       </div>
-                      {l.boardName && (
-                        <div className="mt-1 truncate text-[10px] text-violet-600/80" title={`Закрытая площадка, на которой висит груз: «${l.boardName}»`}>
-                          площадка «{l.boardName}»
-                        </div>
-                      )}
                     </button>
                     {selected && (
                       <div className="mt-2 space-y-1.5 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-                        <div>погрузка: {l.loadDateFrom ?? '—'}{l.loadDateTo ? `–${l.loadDateTo}` : ''}{l.km != null ? ` · ~${l.km} км` : ''}</div>
-                        {l.perKm != null && <div>ставка: {l.rate?.toLocaleString('ru-RU')} ₽ (~{l.perKm} ₽/км)</div>}
-                        {l.offerCount != null && <div>встречных предложений на бирже: {l.offerCount}</div>}
+                        <div>погрузка: {d.loadDateFrom ?? '—'}{d.loadDateTo ? `–${d.loadDateTo}` : ''}</div>
+                        {d.ownerName && <div title="Логист, который ведёт заявку (профили заявок закрыты)">ведёт: {d.ownerName}</div>}
+                        {planned ? (
+                          <div className="flex items-center gap-1.5">
+                            <Truck className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
+                            рейс: {planned.driverName ?? '—'} · {planned.legType === 'return' ? 'обратное плечо' : 'плечо'} {planned.status === 'completed' ? 'выполнено' : 'в работе'}
+                          </div>
+                        ) : (
+                          <div className="italic text-slate-400">
+                            {d.status === 'cancelled' ? 'заявка отменена' : d.stage === 'full' ? 'ждёт назначения водителя' : 'документы не обменяны — стадия предварительная'}
+                          </div>
+                        )}
                         <div className="flex flex-wrap gap-1.5">
-                          <Button
-                            size="sm" className="h-7 w-full text-[11px]"
-                            disabled={busy === `claim-${l.loadId}`}
-                            onClick={() => void runBoardsAction(`claim-${l.loadId}`, { action: 'claim', loadId: l.loadId }, 'Груз с площадки взят в заявки')}
-                            title="Создать заявку (предварительное согласование) со значком «с площадки» — заявка закрепится за вами"
-                          >
-                            {busy === `claim-${l.loadId}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />}
-                            Взять в заявки
-                          </Button>
-                          <Button size="sm" variant="outline" className="h-7 w-full text-[11px]" onClick={() => openBoardOnAti(l)}
-                            title="Открыть биржу грузов ATI.SU в новой вкладке — город погрузки уйдёт в буфер обмена">
-                            <ExternalLink className="mr-1 h-3 w-3" aria-hidden />Открыть на ATI.SU
-                          </Button>
+                          {canClaim && (
+                            <Button
+                              size="sm" variant="outline" className="h-7 w-full text-[11px]"
+                              disabled={busy === `claim-${d.id}`}
+                              onClick={() => void runDealAction(`claim-${d.id}`, { action: 'claim', dealId: d.id }, 'Заявка закреплена за вами')}
+                              title="Взять заявку себе — чужим логистам она станет невидима (изоляция профилей)"
+                            >
+                              {busy === `claim-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+                              Взять себе
+                            </Button>
+                          )}
+                          {d.status === 'active' && d.stage === 'preliminary' && mineOrFree && (
+                            <Button
+                              size="sm" variant="outline" className="h-7 w-full text-[11px]"
+                              disabled={busy === `docs-${d.id}`}
+                              onClick={() => void runDealAction(`docs-${d.id}`, { action: 'docs', dealId: d.id }, 'Заявка вступила в силу')}
+                              title="Документы с грузовладельцем обменяны — заявка вступает в силу"
+                            >
+                              {busy === `docs-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <FileSignature className="mr-1 h-3 w-3" />}
+                              Документы
+                            </Button>
+                          )}
+                          {d.status === 'active' && d.stage === 'full' && !planned && mineOrFree && (
+                            <Button size="sm" className="h-7 w-full text-[11px]" disabled={candidates.length === 0} onClick={() => setPlanDeal(d)}>
+                              <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />Назначить водителя
+                            </Button>
+                          )}
+                          {planned && (
+                            <Button size="sm" variant="outline" className="h-7 w-full text-[11px]" onClick={() => onOpenTrip?.(planned.tripId)}>
+                              <Truck className="mr-1 h-3 w-3" aria-hidden />Карточка рейса
+                            </Button>
+                          )}
+                          {d.status === 'active' && mineOrFree && (
+                            <Button
+                              size="sm" variant="ghost"
+                              className="h-7 w-full text-[11px] text-slate-400 hover:text-red-600"
+                              disabled={busy === `cancel-${d.id}`}
+                              onClick={() => void runDealAction(`cancel-${d.id}`, { action: 'cancel', dealId: d.id, reason: 'Договорённость не состоялась' }, 'Заявка отменена')}
+                              title="Отменить заявку (плечо снимается с плана)"
+                            >
+                              {busy === `cancel-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : 'Отменить'}
+                            </Button>
+                          )}
                         </div>
                       </div>
                     )}
                   </div>
                 )
-              })}
-              {cards.length === 0 && !loading && !boardsLoading && !error && (
-                <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-3 py-6 text-center text-xs text-slate-400">
-                  Пусто: заявок нет{boardsSync?.enabled ? ', грузы площадок не сняты' : ', канал площадок выключен (режим «Площадки»)'}. Включите
-                  канал площадок или отправьте встречное предложение на ATI.SU.
-                </div>
-              )}
-            </div>
-          </aside>
-
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-            <div className="relative min-h-0 flex-1 overflow-hidden rounded-lg border border-slate-200 bg-white">
-              <ZoneMapView markers={atiMap.markers} flows={atiMap.flows} minZoom={4} cluster />
-            </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
-              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_FULL }} aria-hidden />в силе — ждёт водителя</span>
-              <span className="inline-flex items-center gap-1"><span className="h-0.5 w-4 rounded border-b border-dashed" style={{ borderColor: C_PRELIM }} aria-hidden />предварительная — документы не обменяны</span>
-              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_PLANNED }} aria-hidden />назначен состав</span>
-              <span className="inline-flex items-center gap-1"><span className="h-0.5 w-4 rounded border-b border-dashed" style={{ borderColor: C_BOARD }} aria-hidden />с площадки — можно взять в заявки</span>
-              <span className="inline-flex items-center gap-1" title="Клик по карточке слева — точки мигают синим (погрузка) и бирюзовым (выгрузка)">
-                <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранное — мигает синим
-              </span>
-              <span className="ml-auto text-slate-400">без координат: {visible.filter((d) => !resolveGeoPoint(d.from) || !resolveGeoPoint(d.to)).length}</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ——— режим «Площадки»: грузы с закрытых площадок + состояние бесплатного канала ——— */}
-      {viewMode === 'boards' && (
-        <div className="space-y-4">
-          <Card className="rounded-xl border-slate-200 shadow-sm">
-            <CardContent className="space-y-2.5 p-3.5">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                  <Users className="h-4 w-4 text-slate-400" aria-hidden />
-                  Канал площадок
-                  {boardsSync ? (
-                    boardsSync.charged ? (
-                      <Pill className="bg-red-100 text-red-700" title="ATI списал деньги за канал — съём отключён автоматически; включайте только разобравшись в тарификации">
-                        <span className="h-2 w-2 rounded-full bg-red-500" aria-hidden />обнаружено списание
-                      </Pill>
-                    ) : boardsSync.enabled ? (
-                      <Pill className="bg-emerald-100 text-emerald-700" title="Съём работает; баланс проверяется до и после каждого съёма">
-                        <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />включён · бесплатно
-                      </Pill>
-                    ) : (
-                      <Pill className="bg-slate-100 text-slate-600">выключен</Pill>
-                    )
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-                  <span>площадок: <b className="text-slate-900">{boardsInfo.length}</b></span>
-                  <span>грузов: <b className="text-slate-900">{liveLoads.length}</b>{removedLoads.length > 0 && <span className="text-slate-400"> · снято с площадок: {removedLoads.length}</span>}</span>
-                  {boardsSync?.lastSyncAt && <span>съём: {fmtDateTime(boardsSync.lastSyncAt)}</span>}
-                  {boardsSync?.balanceRub != null && (
-                    <span className="font-medium text-emerald-700" title="Баланс ATI.SU на момент последнего съёма — списаний за канал нет">
-                      баланс: {boardsSync.balanceRub.toLocaleString('ru-RU')} ₽ · списаний нет
-                    </span>
-                  )}
-                </div>
-                <div className="ml-auto flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant={boardsSync?.enabled ? 'outline' : 'default'}
-                    className="h-8"
-                    disabled={busy === 'boards-toggle'}
-                    onClick={() => void runBoardsAction('boards-toggle', { action: 'settings', enabled: !boardsSync?.enabled }, boardsSync?.enabled ? 'Канал площадок выключен' : 'Канал площадок включён')}
-                    title={boardsSync?.enabled ? 'Остановить съём грузов с площадок' : 'Включить бесплатный съём грузов с закрытых площадок'}
-                  >
-                    {busy === 'boards-toggle' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
-                    {boardsSync?.enabled ? 'Выключить канал' : 'Включить канал'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-8"
-                    disabled={busy === 'boards-sync'}
-                    onClick={() => void runBoardsAction('boards-sync', { action: 'sync' }, 'Съём площадок выполнен')}
-                    title="Снять грузы с закрытых площадок сейчас (бесплатно)"
-                  >
-                    {busy === 'boards-sync' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
-                    Снять сейчас
-                  </Button>
-                  <label className="flex items-center gap-1.5 text-xs text-slate-600" title="Как часто платформа сама снимает грузы площадок (выдача ATI запоминается на 15 минут)">
-                    съём каждые
-                    <select
-                      className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs"
-                      value={boardsSync?.intervalSec ?? 180}
-                      onChange={(e) => void runBoardsAction('boards-interval', { action: 'settings', intervalSec: Number(e.target.value) }, 'Интервал съёма площадок обновлён')}
-                    >
-                      {[180, 300, 600, 900, 1800].map((sec) => (
-                        <option key={sec} value={sec}>{sec < 600 ? `${sec / 60} мин` : `${Math.round(sec / 60)} мин`}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              </div>
-              {boardsSync?.lastError && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
-                  {boardsSync.charged ? 'Страховка кошелька: ' : 'Последняя ошибка съёма: '}
-                  {boardsSync.lastError}
-                </div>
-              )}
-              {boardsError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{boardsError}</div>
-              )}
-              <div className="text-[11px] leading-relaxed text-slate-400">
-                Фирма состоит в закрытых группах грузовладельцев — ATI.SU отдаёт их грузы по API бесплатно
-                (общая биржа в поиск не входит). Проверено живым токеном: чтение выдачи не списывает денег;
-                страховка — баланс читается до и после каждого съёма, при списании канал отключается сам.
-                Грузы приходят «сами», как встречные заявки: смотрите, выбирайте, берите в заявки.
-              </div>
-            </CardContent>
-          </Card>
-
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-                  <th className="px-3 py-2 font-medium">Груз</th>
-                  <th className="px-3 py-2 font-medium">Направление и условия</th>
-                  <th className="px-3 py-2 font-medium">Площадка</th>
-                  <th className="px-3 py-2 font-medium">Погрузка</th>
-                  <th className="px-3 py-2 text-right font-medium">Действия</th>
-                </tr>
-              </thead>
-              <tbody className={boardsLoading && boardLoads.length === 0 ? 'opacity-60' : undefined}>
-                {boardLoads.map((l) => {
-                  const claimed = claimedLoadIds.has(l.loadId)
-                  const toBase = kmBetween(l.to, basePoint)
-                  return (
-                    <tr
-                      key={l.id}
-                      className={`border-b border-slate-100 last:border-0 transition-colors ${l.removedAt ? 'bg-slate-50/70 text-slate-400' : flashIds.has(`load:${l.loadId}`) ? 'animate-in fade-in bg-violet-50/70' : 'hover:bg-slate-50/60'}`}
-                    >
-                      <td className="whitespace-nowrap px-3 py-2.5 align-top">
-                        <div className="font-mono text-xs text-slate-500">
-                          {l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 10))}
-                        </div>
-                        {l.offerCount != null && (
-                          <div className="text-[11px] text-slate-400" title="Встречных предложений на бирже">откликов: {l.offerCount}</div>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 align-top">
-                        <div className={`font-semibold ${l.removedAt ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
-                          {l.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {l.to}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                          <span className="max-w-56 truncate">{l.cargo}</span>
-                          {l.weightT != null && <span>{l.weightT} т</span>}
-                          {l.km != null && <span>~{l.km} км</span>}
-                          {l.rate != null && <span className="font-semibold text-slate-700">{l.rate.toLocaleString('ru-RU')} ₽{l.perKm != null ? ` (~${l.perKm} ₽/км)` : ''}</span>}
-                          {toBase != null && (
-                            <span title={`Расстояние выгрузки → закреплённая точка «${basePoint}»`}>до точки: <b className="text-slate-600">{toBase} км</b></span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 align-top text-xs">
-                        {l.boardName ? (
-                          <div className="max-w-44 truncate font-medium text-violet-700" title={`Закрытая площадка: «${l.boardName}»`}>«{l.boardName}»</div>
-                        ) : (
-                          <div className="text-slate-400">—</div>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 align-top text-xs text-slate-600">
-                        {l.loadDateFrom ?? '—'}{l.loadDateTo ? `–${l.loadDateTo}` : ''}
-                        {l.removedAt && <div className="text-[11px] text-amber-700" title={fmtDateTime(l.removedAt)}>снят с площадки</div>}
-                      </td>
-                      <td className="px-3 py-2.5 align-top">
-                        <div className="flex flex-wrap justify-end gap-1.5">
-                          {claimed && !l.removedAt && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold text-violet-700" title="Груз уже в заявках — см. реестр">
-                              <UserRoundCheck className="h-3 w-3" aria-hidden />в заявках
-                            </span>
-                          )}
-                          {!l.removedAt && !claimed && (
-                            <>
-                              <Button
-                                size="sm"
-                                className="h-7 text-xs"
-                                disabled={busy === `claim-${l.loadId}`}
-                                onClick={() => void runBoardsAction(`claim-${l.loadId}`, { action: 'claim', loadId: l.loadId }, 'Груз с площадки взят в заявки')}
-                                title="Создать заявку (предварительное согласование) со значком «с площадки» — заявка закрепится за вами"
-                              >
-                                {busy === `claim-${l.loadId}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />}
-                                Взять в заявки
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 text-xs"
-                                onClick={() => openBoardOnAti(l)}
-                                title="Открыть биржу грузов ATI.SU в новой вкладке — город погрузки уйдёт в буфер обмена"
-                              >
-                                <ExternalLink className="mr-1 h-3 w-3" aria-hidden />На биржу
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-                {!boardsLoading && boardLoads.length === 0 && !boardsError && (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-10 text-center">
-                      <div className="mx-auto max-w-md space-y-1.5">
-                        <div className="text-sm font-medium text-slate-700">Грузов с площадок пока нет</div>
-                        <div className="text-xs leading-relaxed text-slate-500">
-                          {boardsSync?.enabled
-                            ? 'Канал включён — ближайший съём принесёт грузы. Нажмите «Снять сейчас», чтобы не ждать.'
-                            : 'Канал выключен. Включите его — грузы с закрытых площадок, где состоит фирма, будут приходить сами и бесплатно.'}
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-                {boardsLoading && boardLoads.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-400">Загружаем грузы с площадок…</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {boardsInfo.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 px-1 text-[11px] text-slate-500">
-              <span className="font-medium text-slate-600">Площадки фирмы:</span>
-              {boardsInfo.map((b) => (
-                <span key={b.id} className="rounded-full bg-slate-100 px-2 py-px text-slate-600" title={`${b.contentCount} грузов на площадке`}>
-                  {b.name.trim()} · {b.contentCount}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Реестр заявок биржи (режим «Реестр») */}
-      {viewMode === 'list' && (
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-              <th className="px-3 py-2 font-medium">Заказ</th>
-              <th className="px-3 py-2 font-medium">Направление и груз</th>
-              <th className="px-3 py-2 font-medium">Грузовладелец</th>
-              <th className="px-3 py-2 font-medium">Погрузка</th>
-              <th className="px-3 py-2 font-medium">Состояние</th>
-              <th className="px-3 py-2 font-medium">Водитель / рейс</th>
-              <th className="px-3 py-2 text-right font-medium">Действия</th>
-            </tr>
-          </thead>
-          <tbody className={loading && visible.length === 0 ? 'opacity-60' : undefined}>
-            {visible.map((d) => {
-              const planned = plannedByDealId.get(d.id) ?? null
-              const stage = STAGE_META[d.stage] ?? STAGE_META.preliminary
-              const flash = flashIds.has(d.id)
-              const toBase = kmBetween(d.to, basePoint)
-              const mineOrFree = !d.ownerId || d.ownerId === me?.id
-              const canClaim = me?.role === 'logist' && !d.ownerId && d.status === 'active'
+              }
+              // карточка груза с площадки
+              const l = card.b
+              const selected = selectedId === `load:${l.loadId}`
+              const flash = flashIds.has(`load:${l.loadId}`)
+              const toBase = kmBetween(l.to, basePoint)
               return (
-                <tr
-                  key={d.id}
-                  className={`border-b border-slate-100 last:border-0 transition-colors ${flash ? 'animate-in fade-in bg-emerald-50/70' : 'hover:bg-slate-50/60'}`}
+                <div
+                  key={`load-${l.loadId}`}
+                  className={`rounded-lg border bg-white p-2.5 transition-shadow ${selected ? 'border-violet-300 shadow-md' : 'border-slate-200 hover:border-violet-200 hover:shadow-sm'} ${flash ? 'animate-in fade-in' : ''}`}
                 >
-                  <td className="whitespace-nowrap px-3 py-2.5 align-top">
-                    <div className="font-mono text-xs text-slate-500">
-                      {d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 12)}
+                  <button type="button" className="w-full text-left"
+                    onClick={() => setSelectedId(selected ? null : `load:${l.loadId}`)}
+                    aria-expanded={selected}
+                    title={selected ? 'Свернуть карточку и снять точки с карты' : 'Показать точки груза на карте'}>
+                    <div className="flex items-center gap-2">
+                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_API }} aria-hidden />
+                      <span className="font-mono text-xs font-bold text-slate-900">{l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))}</span>
+                      <span className="rounded-full bg-violet-100 px-1.5 py-px text-[10px] font-bold text-violet-700" title="Груз с закрытой площадки — бесплатный канал по API">
+                        по API · с площадки
+                      </span>
                     </div>
-                    <div className="text-[11px] text-slate-400">{fmtDateTime(d.createdAt)}</div>
-                    <span
-                      className={`mt-1 inline-block rounded-full px-1.5 py-px text-[10px] font-bold ${sourceBadgeClass(d.source)}`}
-                      title={
-                        d.source === 'board'
-                          ? 'Заявка началась с груза на закрытой площадке — бесплатный канал ATI.SU'
-                          : d.source === 'webhook'
-                            ? 'Встречное предложение принято — прислано вебхуком биржи мгновенно'
-                            : d.source === 'auto'
-                              ? 'Встречное предложение принято — снято из ATI.SU API по расписанию'
-                              : d.source === 'demo'
-                                ? 'Демо-приём канала'
-                                : 'Согласовано вручную'
-                      }
-                    >
-                      {SOURCE_LABEL[d.source ?? ''] ?? d.source ?? ''}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2.5 align-top">
-                    <div className="font-semibold text-slate-900">{d.from} → {d.to}</div>
-                    <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                      <span className="max-w-56 truncate">{d.cargo}</span>
-                      {d.weightT != null && <span>{d.weightT} т</span>}
-                      {d.km != null && <span>~{d.km} км</span>}
-                      {d.rate != null && <span className="font-semibold text-slate-700">{d.rate.toLocaleString('ru-RU')} ₽</span>}
+                    <div className="mt-1 text-sm font-semibold leading-snug text-slate-900">
+                      {l.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {l.to}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                      <span className="max-w-full truncate">{l.cargo}</span>
+                      {l.weightT != null && <span>{l.weightT} т</span>}
+                      {l.rate != null && <span className="font-semibold text-slate-700">{l.rate.toLocaleString('ru-RU')} ₽</span>}
                       {toBase != null && <span title={`Расстояние выгрузки → закреплённая точка «${basePoint}»`}>до точки: {toBase} км</span>}
                     </div>
-                  </td>
-                  <td className="px-3 py-2.5 align-top text-xs">
-                    <div className="max-w-44 truncate font-medium text-slate-800" title={d.carrierFirm}>{d.carrierFirm}</div>
-                    {d.contactName && <div className="text-slate-500">{d.contactName}</div>}
-                    {d.contactPhone && (
-                      <CallButton phone={d.contactPhone} name={d.contactName ?? d.carrierFirm} withLabel={false} className="h-6 w-6 p-0" />
+                    {l.boardName && (
+                      <div className="mt-1 truncate text-[10px] text-violet-600/80" title={`Закрытая площадка, на которой висит груз: «${l.boardName}»`}>
+                        площадка «{l.boardName}»
+                      </div>
                     )}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5 align-top text-xs text-slate-600">
-                    {d.loadDateFrom ?? '—'}{d.loadDateTo ? `–${d.loadDateTo}` : ''}
-                  </td>
-                  <td className="px-3 py-2.5 align-top">
-                    {d.status === 'cancelled' ? (
-                      <DotWord dot="bg-red-500">Отменена</DotWord>
-                    ) : (
-                      <DotWord dot={stage.dot}>{stage.label}</DotWord>
-                    )}
-                    {/* логист-владелец: профили заявок закрыты; свою видно по имени, чужие — не попадают в реестр */}
-                    {d.ownerName && d.ownerId === me?.id && (
-                      <div className="mt-1 text-[10px] font-semibold text-emerald-700" title="Вы ведёте эту заявку">ведёте вы</div>
-                    )}
-                    {!mineOrFree && (
-                      <div className="mt-1 text-[10px] text-slate-400" title={`Заявку ведёт ${d.ownerName}`}>ведёт {d.ownerName ?? 'другой логист'}</div>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5 align-top text-xs">
-                    {planned ? (
-                      <>
-                        <div className="font-medium text-slate-800">{planned.driverName ?? '—'}</div>
-                        <DotWord dot={planned.status === 'completed' ? 'bg-emerald-600' : 'bg-violet-500'}>
-                          {planned.status === 'completed' ? 'обратка выполнена' : planned.legType === 'return' ? 'обратное плечо в работе' : 'рейс в работе'}
-                        </DotWord>
-                      </>
-                    ) : (
-                      <DotWord dot="bg-slate-400">{d.status === 'cancelled' ? '—' : 'ждёт назначения'}</DotWord>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5 align-top">
-                    <div className="flex flex-wrap justify-end gap-1.5">
-                      {canClaim && (
+                  </button>
+                  {selected && (
+                    <div className="mt-2 space-y-1.5 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+                      <div>погрузка: {l.loadDateFrom ?? '—'}{l.loadDateTo ? `–${l.loadDateTo}` : ''}{l.km != null ? ` · ~${l.km} км` : ''}</div>
+                      {l.perKm != null && <div>ставка: {l.rate?.toLocaleString('ru-RU')} ₽ (~{l.perKm} ₽/км)</div>}
+                      {l.offerCount != null && <div>встречных предложений на бирже: {l.offerCount}</div>}
+                      <div className="flex flex-wrap gap-1.5">
                         <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs"
-                          disabled={busy === `claim-${d.id}`}
-                          onClick={() => void runDealAction(`claim-${d.id}`, { action: 'claim', dealId: d.id }, 'Заявка закреплена за вами')}
-                          title="Взять заявку себе — чужим логистам она станет невидима (изоляция профилей)"
+                          size="sm" className="h-7 w-full text-[11px]"
+                          disabled={busy === `claim-${l.loadId}`}
+                          onClick={() => void runBoardsAction(`claim-${l.loadId}`, { action: 'claim', loadId: l.loadId }, 'Груз с площадки взят в заявки')}
+                          title="Создать заявку (предварительное согласование) со значком «с площадки» — заявка закрепится за вами"
                         >
-                          {busy === `claim-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-                          Взять себе
+                          {busy === `claim-${l.loadId}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />}
+                          Взять в заявки
                         </Button>
-                      )}
-                      {d.status === 'active' && d.stage === 'preliminary' && mineOrFree && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs"
-                          disabled={busy === `docs-${d.id}`}
-                          onClick={() => void runDealAction(`docs-${d.id}`, { action: 'docs', dealId: d.id }, 'Заявка вступила в силу')}
-                          title="Документы с грузовладельцем обменяны — заявка вступает в силу"
-                        >
-                          {busy === `docs-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <FileSignature className="mr-1 h-3 w-3" />}
-                          Документы
+                        <Button size="sm" variant="outline" className="h-7 w-full text-[11px]" onClick={() => openBoardOnAti(l)}
+                          title="Открыть биржу грузов ATI.SU в новой вкладке — город погрузки уйдёт в буфер обмена">
+                          <ExternalLink className="mr-1 h-3 w-3" aria-hidden />Открыть на ATI.SU
                         </Button>
-                      )}
-                      {d.status === 'active' && d.stage === 'full' && !planned && mineOrFree && (
-                        <Button
-                          size="sm"
-                          className="h-7 text-xs"
-                          disabled={candidates.length === 0}
-                          onClick={() => setPlanDeal(d)}
-                          title="Назначить водителя и состав — заказ станет плечом рейса в «Планировании»"
-                        >
-                          <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />
-                          Назначить водителя
-                        </Button>
-                      )}
-                      {planned && (
-                        <>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-xs"
-                            onClick={() => onOpenTrip?.(planned.tripId)}
-                            title="Карточка рейса в «Заказах»"
-                          >
-                            <Truck className="mr-1 h-3 w-3" aria-hidden />Рейс
-                          </Button>
-                          {mineOrFree && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 text-xs text-slate-500"
-                              disabled={busy === `unplan-${d.id}`}
-                              onClick={() => void runDealAction(`unplan-${d.id}`, { action: 'unplan', dealId: d.id }, 'Груз снят с состава')}
-                            >
-                              Снять
-                            </Button>
-                          )}
-                        </>
-                      )}
-                      {d.status === 'active' && mineOrFree && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 px-2 text-xs text-slate-400 hover:text-red-600"
-                          disabled={busy === `cancel-${d.id}`}
-                          onClick={() => void runDealAction(`cancel-${d.id}`, { action: 'cancel', dealId: d.id, reason: 'Договорённость не состоялась' }, 'Заявка отменена')}
-                          title="Отменить заявку (плечо снимается с плана)"
-                        >
-                          {busy === `cancel-${d.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Отменить'}
-                        </Button>
-                      )}
+                      </div>
                     </div>
-                  </td>
-                </tr>
+                  )}
+                </div>
               )
             })}
-            {!loading && visible.length === 0 && !error && (
-              <tr>
-                <td colSpan={7} className="px-4 py-10 text-center">
-                  <div className="mx-auto max-w-md space-y-1.5">
-                    <div className="text-sm font-medium text-slate-700">Заявок с биржи пока нет</div>
-                    <div className="text-xs leading-relaxed text-slate-500">
-                      Отправьте встречное предложение на ATI.SU (когда грузовладелец его примет, заявка придёт сама:
-                      вебхук — мгновенно, съём API — каждые 5 с) или возьмите груз с закрытой площадки —
-                      режим «Площадки» рядом.
-                    </div>
-                  </div>
-                </td>
-              </tr>
+            {cards.length === 0 && !loading && !boardsLoading && !error && (
+              <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-3 py-6 text-center text-xs text-slate-400">
+                Пусто: по фильтрам ничего нет.
+                {hasFilters
+                  ? ' Сбросьте фильтры — «Сбросить» в фильтрах выше.'
+                  : boardsSync?.enabled
+                    ? ' Канал площадок включён — ближайший съём принесёт грузы; встречные заявки придёт сами (вебхук).'
+                    : ' Включите канал площадок или отправьте встречное предложение на ATI.SU.'}
+              </div>
             )}
-            {loading && visible.length === 0 && (
-              <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-400">Загружаем реестр заявок…</td>
-              </tr>
+            {(loading || boardsLoading) && cards.length === 0 && (
+              <div className="rounded-lg border border-slate-200 bg-white px-3 py-6 text-center text-xs text-slate-400">Загружаем заявки и грузы площадок…</div>
             )}
-          </tbody>
-        </table>
-      </div>
-      )}
+          </div>
+        </aside>
 
-      {visible.length > 0 && viewMode === 'list' && (
-        <p className="px-1 text-[11px] leading-relaxed text-slate-400">
-          Стадии: «Предварительное» — договорённость есть, документы ещё не обменяны; после «Документов» заявка в силе —
-          назначайте водителя. Значок «с площадки» — заявка началась с груза закрытой площадки, «встречное …» —
-          грузовладелец принял наше встречное предложение. Профили заявок закрыты: логист видит свои и новые,
-          чужие — нет (администрация видит все). «До точки» — расстояние выгрузки до закреплённой точки профиля ({basePoint}).
-        </p>
-      )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+          <div className="relative min-h-0 flex-1 overflow-hidden rounded-lg border border-slate-200 bg-white">
+            {/* рамка России: панорамирование упирается в РФ, минимальный зум
+                держит обзор; кластеризация + подгонка один раз (fitOnce) —
+                принципы карты «АЭМЗ потока» */}
+            <ZoneMapView
+              markers={atiMap.markers}
+              flows={atiMap.flows}
+              maxBounds={RF_BOUNDS}
+              minZoom={RF_MIN_ZOOM}
+              cluster
+              splitHalves
+              fitOnce
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
+            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_HUMAN }} aria-hidden />от людей — встречное/вручную</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_API }} aria-hidden />по API — с площадки</span>
+            <span className="inline-flex items-center gap-1" title="В одном городе заказы от людей и по API не смешиваются: кружок делится пополам, числа — на каждой половинке">
+              <span className="inline-flex overflow-hidden rounded-full" style={{ width: 14, height: 14, border: '1.5px solid #fff', boxShadow: '0 0 0 1px rgba(15,23,42,.25)' }} aria-hidden>
+                <span style={{ width: 7, background: C_HUMAN }} />
+                <span style={{ width: 7, background: C_API }} />
+              </span>
+              половинки — числа каждого рода
+            </span>
+            <span className="inline-flex items-center gap-1"><span className="h-0.5 w-4 rounded border-b border-dashed" style={{ borderColor: C_HUMAN }} aria-hidden />предварительная / с площадки</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_PLAN }} aria-hidden />назначен состав</span>
+            <span className="inline-flex items-center gap-1" title="Клик по карточке слева — точки мигают синим (погрузка) и бирюзовым (выгрузка)">
+              <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранное — мигает синим
+            </span>
+            <span className="ml-auto text-slate-400" title="Карта ограничена рамкой России: точки за рамкой и без координат не рисуем — считаем честно">
+              рамка: РФ · вне рамки: {atiMap.outOfRf} · без координат: {atiMap.noGeo}
+            </span>
+          </div>
+        </div>
+      </div>
 
       {/* Назначение водителя: общий диалог подбора состава */}
       <PlanDealDialog
