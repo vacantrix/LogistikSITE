@@ -5,15 +5,15 @@
  *
  * Устроено по принципу раздела «АЭМЗ поток»: слева — компактные карточки
  * заказов (клик — раскрывается, погрузка мигает на карте СИНИМ — «откуда
- * отправляем»), справа — карта с точками и дугами. Смысл режима — «что и куда
- * пойдёт»: погрузка на заводе (база АЭМЗ — зелёный значок) → выгрузка у
- * заказчика (бирюзовый кружок, размер — по числу заказов в город), дуга —
- * поток; сплошная — работа парка (запланирован/в рейсе), пунктир янтарный —
- * новые заказы, которым состав ещё не назначен (куда пойдёт — предполагается).
+ * отправляем»), справа — карта ТОЛЬКО С ТОЧКАМИ: погрузка на заводе
+ * (база АЭМЗ — зелёный значок) и выгрузка у заказчиков (бирюзовый кружок,
+ * размер — по числу заказов в город). Дуг и стрелок на карте нет —
+ * направление читается по карточкам слева, мигание выбранного заказа
+ * остаётся якорем внимания.
  * Подсветка выбранного заказа мягкая: базовая яркость 15% (см. globals.css).
  *
- * Точки и дуги агрегируются по городам: больше заказов — крупнее кружок и
- * толще дуга (та же шкала pinSize, что в «Карте заказов» и «АЭМЗ потоке»).
+ * Точки агрегируются по городам: больше заказов — крупнее кружок
+ * (та же шкала pinSize, что в «АЭМЗ потоке»).
  * Пункт, не разрешившийся в координаты, в список «без координат» — честно,
  * как в мини-картах карточек.
  *
@@ -34,7 +34,7 @@ import { orderDisplayStatus, tripLinksByOrder } from '@/lib/kontur/order-display
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { BASE_CITY } from '@/lib/zone-map-data'
 import type { StateResponse } from '@/lib/kontur/client-types'
-import type { ZoneMarker, ZoneFlow } from '@/components/platform/zone-map-view'
+import type { ZoneMarker } from '@/components/platform/zone-map-view'
 
 /** Карта Leaflet работает только в браузере — без SSR (как «Карта заказов») */
 const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'), {
@@ -45,8 +45,6 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 const C_LOAD = '#2563eb' // погрузка (не завод) — синий
 const C_BASE = '#059669' // база АЭМЗ — зелёный
 const C_UNLOAD = '#0d9488' // выгрузка — бирюзовый
-const C_WORK = '#059669' // дуга работы парка — зелёная сплошная
-const C_NEW = '#d97706' // дуга «куда пойдёт» (новые) — янтарный пунктир
 
 const plural = (n: number, f: [string, string, string]): string => {
   const abs = Math.abs(n) % 100
@@ -188,32 +186,9 @@ export function OrdersMapMode({
     return out
   }, [cities, geoOf, selected])
 
-  /** дуги «что и куда пойдёт»: город погрузки → город выгрузки */
-  const flows = useMemo<ZoneFlow[]>(() => {
-    const by = new Map<string, { from: CityAgg; to: CityAgg; n: number; work: number; fresh: number }>()
-    for (const o of orders) {
-      const l = geoOf.loads.get(o.id)
-      const u = geoOf.unloads.get(o.id)
-      if (!l || !u || (l.lat === u.lat && l.lng === u.lng)) continue
-      const k = `${l.key}→${u.key}`
-      const cur = by.get(k) ?? { from: l, to: u, n: 0, work: 0, fresh: 0 }
-      cur.n += 1
-      const d = orderDisplayStatus(o, tripByOrder.get(o.id))
-      if (d === 'new') cur.fresh += 1
-      else cur.work += 1
-      by.set(k, cur)
-    }
-    return [...by.values()].map((f, i) => ({
-      id: `flow-${i}`,
-      from: [f.from.lat, f.from.lng] as [number, number],
-      to: [f.to.lat, f.to.lng] as [number, number],
-      color: f.work > 0 ? C_WORK : C_NEW,
-      count: f.n,
-      dashed: f.work === 0,
-      title: `${f.from.label} → ${f.to.label} · ${f.n} ${plural(f.n, ['заказ', 'заказа', 'заказов'])}` +
-        (f.work === 0 ? ' (новые — состав не назначен)' : ''),
-    }))
-  }, [orders, geoOf, tripByOrder])
+  // Дуги «что и куда пойдёт» больше не рисуются: карта заказов — ТОЛЬКО ТОЧКИ
+  // (погрузка — завод, выгрузка — города; размер кружка — по числу заказов).
+  // Направление читается по карточкам слева; мигание выбранного заказа — как было.
 
   const unresolvable = orders.filter((o) => !geoOf.loads.get(o.id) || !geoOf.unloads.get(o.id)).length
 
@@ -271,7 +246,7 @@ export function OrdersMapMode({
                       {link && (
                         <div className="flex items-center gap-1.5"><Route className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />рейс: {link.trip.driver?.fullName ?? '—'} · {link.trip.vehicle?.plate ?? '—'} · {TRIP_STATUS_LABELS[link.trip.status as keyof typeof TRIP_STATUS_LABELS] ?? link.trip.status}</div>
                       )}
-                      {!link && <div className="italic text-slate-400">состав не назначен — заказ «куда пойдёт» пунктиром на карте</div>}
+                      {!link && <div className="italic text-slate-400">состав не назначен — на карте только точка выгрузки</div>}
                       <Button size="sm" className="mt-1 h-7 w-full text-[11px]" onClick={() => onOpenOrder(o.id)}>
                         Открыть карточку заказа
                       </Button>
@@ -288,17 +263,15 @@ export function OrdersMapMode({
           </div>
         </aside>
 
-        {/* ——— справа: карта — точки и дуги «что и куда пойдёт» ——— */}
+        {/* ——— справа: карта — только точки заказов ——— */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
           <div className="relative min-h-0 flex-1 overflow-hidden rounded-lg border border-slate-200 bg-white">
-            <ZoneMapView markers={markers} flows={flows} minZoom={4} cluster />
+            <ZoneMapView markers={markers} minZoom={4} cluster />
           </div>
-          {/* легенда + счётчики (полная операционная карта — вид «Карта» «Планирования») */}
+          {/* легенда + счётчики: только точки — дуг и стрелок на карте нет */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
             <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_BASE }} aria-hidden />погрузка — завод АЭМЗ</span>
             <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />выгрузка — размер по числу заказов</span>
-            <span className="inline-flex items-center gap-1"><span className="h-0.5 w-4 rounded" style={{ background: C_WORK }} aria-hidden />работа парка</span>
-            <span className="inline-flex items-center gap-1"><span className="h-0.5 w-4 rounded border-b border-dashed" style={{ borderColor: C_NEW }} aria-hidden />новые — куда пойдёт</span>
             <span className="inline-flex items-center gap-1" title="Клик по карточке слева — точка погрузки мигает синим, выгрузка — бирюзовым; подсветка мягкая, 15% яркости">
               <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранный заказ — мигает синим
             </span>

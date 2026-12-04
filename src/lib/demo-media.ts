@@ -79,7 +79,7 @@ export interface DemoDocSample {
 export const DEMO_DOC_SAMPLES: DemoDocSample[] = [
   { type: 'PASSPORT_PHOTO', fileName: 'passport_demo.jpg', title: 'ПАСПОРТ РФ · СТР. С ФОТО', lines: ['ПЕТРОВ ПЕТР СЕРГЕЕВИЧ', '02.02.1988', '52 07 987654', '01.02.2020', '770-003'], accent: '#0f3b66' },
   { type: 'PASSPORT_REG', fileName: 'passport_reg_demo.jpg', title: 'ПАСПОРТ РФ · РЕГИСТРАЦИЯ', lines: ['11.11.2023  230-014', 'Г. КРАСНОДАР, УЛ. СЕВЕРНАЯ', 'Д. 45, КВ. 12'], accent: '#0f3b66' },
-  { type: 'STS', fileName: 'sts_demo.jpg', title: 'СТС ТЯГАЧА', lines: ['Е456КХ123', 'Z942AB76HKB220001', '99 00 654321', 'SCANIA R450', 'ООО «Перевозчик Б»'], accent: '#14532d' },
+  { type: 'STS', fileName: 'sts_demo.jpg', title: 'СТС ТЯГАЧА', lines: ['Е456КХ123', 'Z942AB76HKB220001', '99 00 654321', 'SCANIA R450', 'ООО «ЮгАвтоПеревозки»'], accent: '#14532d' },
   { type: 'REQUEST_DOC', fileName: 'zayavka_demo.jpg', title: 'ЗАЯВКА НА ПЕРЕВОЗКУ', lines: ['№ Z-1042', '21.10.2026', 'ГРУЗ: МЕТАЛЛОКОНСТРУКЦИИ, 20 Т', 'МАРШРУТ: АБИНСК → САНКТ-ПЕТЕРБУРГ', 'СТАВКА: 7 900 РУБ/Т'], accent: '#9a3412' },
   { type: 'POA', fileName: 'doverennost_demo.jpg', title: 'ДОВЕРЕННОСТЬ № 47', lines: ['№ 47', '20.10.2026', 'ООО «ПЕРЕВОЗЧИК Б»', 'ПЕТРОВ ПЕТР СЕРГЕЕВИЧ', '31.12.2026'], accent: '#3f6212' },
 ]

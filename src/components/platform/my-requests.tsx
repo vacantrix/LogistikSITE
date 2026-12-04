@@ -1510,7 +1510,7 @@ export default function MyRequestsTab({ activeCarrierId, onNavigate, liveTick }:
                             </TableHeader>
                             <TableBody>
                               {r.events.map((e) => {
-                                // события ставок: «ООО «Перевозчик А»: ставка 7 900 ₽/т» → участник + ставка
+                                // события ставок: «ООО «КубаньТрансЛогистик»: ставка 7 900 ₽/т» → участник + ставка
                                 const bid = e.message.match(/^(.*?):\s*ставка\s+([\d\s\u00A0]+)\s*₽/)
                                 return (
                                   <TableRow key={e.id}>

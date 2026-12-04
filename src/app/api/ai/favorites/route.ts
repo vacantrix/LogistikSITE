@@ -83,6 +83,39 @@ export async function POST(req: Request) {
   return NextResponse.json({ ok: true, favorite })
 }
 
+/** PATCH /api/ai/favorites?id=… — заметка человека по варианту из списка ИИ.
+ *  Заметка — рабочая память логиста: договорились, спросить, куда звонить.
+ *  Пустой текст — снять заметку. */
+export async function PATCH(req: Request) {
+  const auth = await requireUser('logist', 'admin')
+  if (auth instanceof NextResponse) return auth
+
+  const body = await req.json().catch(() => null)
+  const id = clean(body?.id, 100)
+  const note = clean(body?.note, 2000)
+  if (!id) {
+    return NextResponse.json({ error: 'Не указан вариант' }, { status: 400 })
+  }
+
+  const favorite = await db.aiFavorite.findUnique({ where: { id } })
+  if (!favorite) return NextResponse.json({ error: 'Вариант не найден' }, { status: 404 })
+
+  const updated = await db.aiFavorite.update({
+    where: { id },
+    data: { note },
+  })
+  await plog({
+    type: 'AI_FAVORITE_NOTE', source: 'api/ai/favorites',
+    actor: { login: auth.login, name: auth.name, role: auth.role },
+    message: note
+      ? `Заметка к варианту «${favorite.title}»${favorite.route ? ` (${favorite.route})` : ''} сохранена`
+      : `Заметка к варианту «${favorite.title}» снята`,
+    objectType: 'ai_favorite', objectId: favorite.id,
+  })
+
+  return NextResponse.json({ ok: true, favorite: updated })
+}
+
 /** DELETE /api/ai/favorites?id=… | ?key=… — убрать вариант и его переговоры. */
 export async function DELETE(req: Request) {
   const auth = await requireUser('logist', 'admin')

@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Copy,
   Loader2,
+  NotebookPen,
   Phone,
   RefreshCw,
   Star,
@@ -177,6 +178,37 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
   // живое окно: избранное и сохранённые ответы обновляются сами — общий «пульс»
   // платформы (события WS + такт page.tsx) и страховочный интервал; тихо, на месте
   useLiveTab(load, liveTick, 20_000)
+
+  // ——— заметка человека по варианту (рабочая память: договорились, спросить) ———
+  const [noteEditId, setNoteEditId] = useState<string | null>(null)
+  const [noteDraft, setNoteDraft] = useState('')
+
+  const saveNote = useCallback(
+    async (id: string, note: string) => {
+      setBusy(id)
+      try {
+        const res = await aiFetch(`/api/ai/favorites`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id, note }),
+        })
+        const json = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+        setItems((prev) => (prev ? prev.map((f) => (f.id === id ? { ...f, note } : f)) : prev))
+        toast({ title: note ? 'Заметка сохранена' : 'Заметка снята' })
+      } catch (e) {
+        toast({
+          title: 'Не удалось сохранить заметку',
+          description: e instanceof Error ? e.message : String(e),
+          variant: 'destructive',
+        })
+      } finally {
+        setNoteEditId(null)
+        setBusy(null)
+      }
+    },
+    [toast],
+  )
 
   const removeFavorite = useCallback(
     async (id: string) => {
@@ -490,6 +522,11 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
                         onCopy={copy}
                         onRemoveFavorite={(id) => void removeFavorite(id)}
                         onRemoveAnswer={(id) => void removeAnswer(id)}
+                        noteEditId={noteEditId}
+                        noteDraft={noteDraft}
+                        onNoteDraft={setNoteDraft}
+                        onNoteEdit={(id, draft) => { setNoteEditId(id); setNoteDraft(draft) }}
+                        onSaveNote={(id, note) => void saveNote(id, note)}
                       />
                     </div>
                   ))}
@@ -503,6 +540,11 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
                 onCopy={copy}
                 onRemoveFavorite={(id) => void removeFavorite(id)}
                 onRemoveAnswer={(id) => void removeAnswer(id)}
+                noteEditId={noteEditId}
+                noteDraft={noteDraft}
+                onNoteDraft={setNoteDraft}
+                onNoteEdit={(id, draft) => { setNoteEditId(id); setNoteDraft(draft) }}
+                onSaveNote={(id, note) => void saveNote(id, note)}
               />
             )}
           </div>
@@ -519,13 +561,19 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
 }
 
 /** содержимое одного дня: карточки вариантов и сохранённых ответов агента */
-function DayList({ offers, answers, busy, onCopy, onRemoveFavorite, onRemoveAnswer }: {
+function DayList({ offers, answers, busy, onCopy, onRemoveFavorite, onRemoveAnswer, noteEditId, noteDraft, onNoteDraft, onNoteEdit, onSaveNote }: {
   offers: FavoriteDTO[]
   answers: SavedMessageDTO[]
   busy: string | null
   onCopy: (text: string, title: string) => void
   onRemoveFavorite: (id: string) => void
   onRemoveAnswer: (id: string) => void
+  /** заметка человека по варианту: редактирование на месте */
+  noteEditId: string | null
+  noteDraft: string
+  onNoteDraft: (text: string) => void
+  onNoteEdit: (id: string | null, draft: string) => void
+  onSaveNote: (id: string, note: string) => void
 }) {
   return (
     <div className="grid gap-3 md:grid-cols-2">
@@ -576,10 +624,56 @@ function DayList({ offers, answers, busy, onCopy, onRemoveFavorite, onRemoveAnsw
                 </div>
               )}
 
-              {f.note && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                  {f.note}
+              {noteEditId === f.id ? (
+                <div className="space-y-1.5">
+                  <textarea
+                    className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-amber-400"
+                    rows={3}
+                    maxLength={2000}
+                    placeholder="Заметка по варианту: договорились, спросить, куда звонить…"
+                    value={noteDraft}
+                    onChange={(e) => onNoteDraft(e.target.value)}
+                    aria-label="Текст заметки"
+                  />
+                  <div className="flex gap-2">
+                    <Button size="sm" className="h-8" disabled={busy === f.id} onClick={() => onSaveNote(f.id, noteDraft.trim())}>
+                      {busy === f.id ? <Loader2 aria-hidden className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+                      Сохранить
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-8 text-slate-500" onClick={() => onNoteEdit(null, '')}>
+                      Отмена
+                    </Button>
+                    {f.note && (
+                      <Button
+                        size="sm" variant="ghost"
+                        className="h-8 text-slate-400 hover:text-red-600"
+                        disabled={busy === f.id}
+                        onClick={() => onSaveNote(f.id, '')}
+                        title="Снять заметку"
+                      >
+                        Снять заметку
+                      </Button>
+                    )}
+                  </div>
                 </div>
+              ) : (
+                <>
+                  {f.note && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                      {f.note}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="inline-flex w-fit items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-amber-50 hover:text-amber-800"
+                    onClick={() => onNoteEdit(f.id, f.note)}
+                    aria-label={f.note ? 'Редактировать заметку' : 'Добавить заметку'}
+                    title={f.note ? 'Редактировать заметку' : 'Добавить заметку по варианту'}
+                  >
+                    <NotebookPen className="h-3.5 w-3.5" aria-hidden />
+                    {f.note ? 'Изменить заметку' : 'Заметка'}
+                  </button>
+                </>
               )}
 
               {f.query && (

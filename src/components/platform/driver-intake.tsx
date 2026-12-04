@@ -152,7 +152,7 @@ function TruckFields({
       <FieldInput id={`${prefix}-tv`} label="VIN" placeholder="17 знаков" value={value.vin} mono conf={conf?.vin} invalid={badF('vin')} disabled={lock} onChange={(v) => onChange('vin', v)} />
       <FieldInput id={`${prefix}-ts`} label="СТС" placeholder="99 17 454545" value={value.sts} mono conf={conf?.sts} invalid={miss(value.sts) || badF('sts')} disabled={lock} onChange={(v) => onChange('sts', v)} />
       <FieldInput id={`${prefix}-tc`} label="Цвет" placeholder="зелёный" value={value.color} conf={conf?.color} invalid={miss(value.color) || badF('color')} disabled={lock} onChange={(v) => onChange('color', v)} />
-      <FieldInput id={`${prefix}-to`} label="Собственник" placeholder="ООО «Перевозчик Б»" value={value.owner} conf={conf?.owner} invalid={miss(value.owner) || badF('owner')} disabled={lock} onChange={(v) => onChange('owner', v)} />
+      <FieldInput id={`${prefix}-to`} label="Собственник" placeholder="ООО «ЮгАвтоПеревозки»" value={value.owner} conf={conf?.owner} invalid={miss(value.owner) || badF('owner')} disabled={lock} onChange={(v) => onChange('owner', v)} />
     </div>
   )
 }
@@ -196,7 +196,7 @@ function TrailerFields({
       <FieldInput id={`${prefix}-trp`} label="Госномер" placeholder="АТ5546152" value={value.plate} mono conf={conf?.plate} invalid={miss(value.plate) || badF('plate')} disabled={lock} onChange={(v) => onChange('plate', v)} />
       <FieldInput id={`${prefix}-trs`} label="СТС" placeholder="52 19 777777" value={value.sts} mono conf={conf?.sts} invalid={miss(value.sts) || badF('sts')} disabled={lock} onChange={(v) => onChange('sts', v)} />
       <FieldInput id={`${prefix}-trc`} label="Цвет" placeholder="серый" value={value.color} conf={conf?.color} invalid={miss(value.color) || badF('color')} disabled={lock} onChange={(v) => onChange('color', v)} />
-      <FieldInput id={`${prefix}-tro`} label="Собственник прицепа" placeholder="ООО «Перевозчик Б»" value={value.owner} conf={conf?.owner} invalid={miss(value.owner) || badF('owner')} disabled={lock} onChange={(v) => onChange('owner', v)} />
+      <FieldInput id={`${prefix}-tro`} label="Собственник прицепа" placeholder="ООО «ЮгАвтоПеревозки»" value={value.owner} conf={conf?.owner} invalid={miss(value.owner) || badF('owner')} disabled={lock} onChange={(v) => onChange('owner', v)} />
     </div>
   )
 }

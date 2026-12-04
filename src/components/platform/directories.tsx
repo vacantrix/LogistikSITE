@@ -96,14 +96,14 @@ const FORM_FIELDS: Record<Kind, FieldDef[]> = {
     { key: 'vin', label: 'VIN', placeholder: '17 символов' },
     { key: 'sts', label: 'СТС', placeholder: '99 00 123456' },
     { key: 'techTill', label: 'Техосмотр до', placeholder: 'ДД.ММ.ГГГГ' },
-    { key: 'owner', label: 'Собственник', placeholder: 'ООО «Перевозчик А»' },
+    { key: 'owner', label: 'Собственник', placeholder: 'ООО «КубаньТрансЛогистик»' },
   ],
   trailer: [
     { key: 'plate', label: 'Госномер', placeholder: 'АВ123777' },
     { key: 'type', label: 'Тип', placeholder: 'Полуприцеп тент' },
     { key: 'sts', label: 'СТС', placeholder: '99 00 123457' },
     { key: 'techTill', label: 'Техосмотр до', placeholder: 'ДД.ММ.ГГГГ' },
-    { key: 'owner', label: 'Собственник', placeholder: 'ООО «Перевозчик А» или ИП Иванов И.И.' },
+    { key: 'owner', label: 'Собственник', placeholder: 'ООО «КубаньТрансЛогистик» или ИП Иванов И.И.' },
   ],
 }
 
@@ -463,6 +463,22 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
       .finally(() => { if (!cancelled) setPhotoLoading(false) })
     return () => { cancelled = true }
   }, [photoView])
+
+  // ——— удаление скана из окна документов (право directory:edit) ———
+  const [photoDeleting, setPhotoDeleting] = useState<string | null>(null)
+  const removePhoto = async (photoId: string, label: string) => {
+    if (!photoView) return
+    setPhotoDeleting(photoId)
+    try {
+      await api.deleteDirectoryPhoto(photoView.kind, photoView.id, photoId)
+      setPhotoList((prev) => (prev ? prev.filter((p) => p.id !== photoId) : prev))
+      toast({ title: 'Скан удалён', description: `${label} — слот освобождён, можно загрузить документ заново` })
+    } catch (e) {
+      toast({ title: 'Не удалось удалить скан', description: e instanceof Error ? e.message : 'Повторите попытку', variant: 'destructive' })
+    } finally {
+      setPhotoDeleting(null)
+    }
+  }
 
   // удаление записи справочника: снимок в архив, запись убирается из списков
   const confirmDelete = async () => {
@@ -1358,16 +1374,32 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                             <div className="text-[11px] text-slate-400">Срок действия: {info.date}</div>
                           )}
                           {photo && (
-                            /* скачивание — внутри окна документов (Task 54) */
-                            <a
-                              href={secureFileUrl(`${photo.url}?download=1`)}
-                              download={photo.fileName}
-                              className="inline-flex w-fit items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-50"
-                              aria-label={`Скачать: ${slot.label}`}
-                            >
-                              <Download className="h-3.5 w-3.5" aria-hidden />
-                              Скачать
-                            </a>
+                            <div className="flex flex-wrap gap-1.5">
+                              {/* скачивание — внутри окна документов (Task 54) */}
+                              <a
+                                href={secureFileUrl(`${photo.url}?download=1`)}
+                                download={photo.fileName}
+                                className="inline-flex w-fit items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-50"
+                                aria-label={`Скачать: ${slot.label}`}
+                              >
+                                <Download className="h-3.5 w-3.5" aria-hidden />
+                                Скачать
+                              </a>
+                              {/* удаление скана (право directory:edit) */}
+                              {canEditRows && (
+                                <button
+                                  type="button"
+                                  className="inline-flex w-fit items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-500 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                                  disabled={photoDeleting === photo.id}
+                                  onClick={() => void removePhoto(photo.id, slot.label)}
+                                  aria-label={`Удалить скан: ${slot.label}`}
+                                  title="Удалить скан — слот освобождается, документ можно загрузить заново"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                                  Удалить
+                                </button>
+                              )}
+                            </div>
                           )}
                         </figcaption>
                       </figure>

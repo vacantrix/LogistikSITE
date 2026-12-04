@@ -23,7 +23,7 @@
  */
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
-  Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
+  Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
   Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users,
 } from 'lucide-react'
@@ -73,6 +73,10 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // между привлечённым и собственным контурами (порядок в NAV_ALL не меняет
   // раздел по умолчанию после входа — остаётся «Площадка заявок»)
   { key: 'intake', label: 'АЭМЗ поток', roles: ['logist', 'admin'], group: 'intake' },
+  // — «Статусы заказов» (единая система обозначений): каждый заказ — трек
+  // этапов в ряд с подсветкой пройденного; контуры разделены (собственный
+  // и привлечённый транспорт), очередь потока — сверху
+  { key: 'order-statuses', label: 'Статусы заказов', roles: ['logist', 'admin'], group: 'intake' },
   { key: 'drafts', label: 'Черновики заявок', roles: ['logist', 'admin'], group: 'attracted' },
   { key: 'my', label: 'Мои заявки', roles: ['carrier'], group: 'attracted' },
   { key: 'apply', label: 'Подать документы', roles: ['carrier'], group: 'attracted' },
@@ -122,6 +126,7 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
 const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; short: string }> = {
   board: { Icon: LayoutGrid, short: 'Площадка' },
   intake: { Icon: LogIn, short: 'Поток' },
+  'order-statuses': { Icon: ClipboardCheck, short: 'Статусы' },
   drafts: { Icon: FilePen, short: 'Черновики' },
   my: { Icon: ClipboardList, short: 'Заявки' },
   apply: { Icon: FileUp, short: 'Документы' },
@@ -163,6 +168,7 @@ export function navFor(role: RoleKind): { key: TabKey; label: string; group: Nav
 const ROW_SHORT: Partial<Record<TabKey, string>> = {
   board: 'Площадка', // Площадка заявок
   intake: 'Поток', // АЭМЗ поток
+  'order-statuses': 'Статусы', // Статусы заказов
   drafts: 'Черновики', // Черновики заявок
   verify: 'Проверка', // Проверка документов
   requests: 'Заявки', // Реестр заявок
@@ -314,6 +320,7 @@ function HeaderMenu({ group, items, tab, onNavigate }: {
 const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   board: 'section:board',
   intake: 'section:intake',
+  'order-statuses': 'section:intake',
   drafts: 'section:drafts',
   my: 'section:my',
   apply: 'section:apply',
