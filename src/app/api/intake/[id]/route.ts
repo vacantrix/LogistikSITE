@@ -51,18 +51,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     return NextResponse.json({ error: 'Заявка уже распределена' }, { status: 409 })
   }
 
-  // ——— изоляция профилей логистов: распределять можно свою заявку или новую
-  // (без владельца); чужую — только администрация. Распределение новой заявки
-  // закрепляет её за распределившим логистом — дальше чужим она не видна. ———
-  if (auth.role === 'logist' && intake.ownerId != null && intake.ownerId !== auth.id) {
-    return NextResponse.json({ error: `Заявку ведёт ${intake.ownerName ?? 'другой логист'} — профили заявок закрыты` }, { status: 403 })
-  }
-  if (auth.role === 'logist' && intake.ownerId == null) {
-    await db.intakeRequest.update({
-      where: { id: intake.id },
-      data: { ownerId: auth.id, ownerName: auth.name || auth.login },
-    })
-  }
+  // ——— заявки потока — общая очередь на распределение: кто первый, тот и
+  // распределяет. Закрепления за логистом нет (изоляция профилей действует
+  // на заявки ATI.SU), серверного барьера между логистами здесь не нужно ———
 
   // ——— привлечённый транспорт: черновик заявки (как «Сохранить в черновики») ———
   if (target === 'attracted') {

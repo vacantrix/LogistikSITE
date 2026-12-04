@@ -9,10 +9,10 @@ import { Label } from '@/components/kontur/ui/label'
 import { Textarea } from '@/components/kontur/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/kontur/ui/select'
 import { useToast } from '@/hooks/use-toast'
-import { LADDER, STATUS_LABELS, TRIP_STATUS_LABELS, ACK_LABELS } from '@/lib/kontur/constants'
+import { LADDER, STATUS_LABELS } from '@/lib/kontur/constants'
 import type { StateResponse, TripDetail } from '@/lib/kontur/client-types'
 import { fmtDateTime } from '@/lib/kontur/client-types'
-import { StatusChip, TimelineItem, DotWord, Pill } from './bits'
+import { StatusChip, TimelineItem, TripStatusIcon, AckStatusIcon, DotWord, Pill } from './bits'
 import { CallButton } from './CallButton'
 import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
@@ -248,15 +248,9 @@ export function TripView({
               <SpreadSection title="Рейс" icon={Route}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-sm font-bold text-slate-900">Рейс {trip.id.slice(0, 8)}</span>
-                  <DotWord
-                    dot={trip.status === 'active' ? 'bg-emerald-500' : trip.status === 'completed' ? 'bg-emerald-600' : trip.status === 'cancelled' ? 'bg-red-500' : 'bg-slate-400'}
-                    tone={trip.status === 'cancelled' ? 'danger' : undefined}
-                  >
-                    {TRIP_STATUS_LABELS[trip.status]}
-                  </DotWord>
-                  <DotWord dot={trip.ackStatus === 'pending' ? 'bg-amber-500' : 'bg-emerald-500'} tone={trip.ackStatus === 'pending' ? 'warning' : undefined}>
-                    {ACK_LABELS[trip.ackStatus]}
-                  </DotWord>
+                  {/* статусы — ЗНАЧКИ: слово появляется при наведении мыши */}
+                  <TripStatusIcon status={trip.status} />
+                  <AckStatusIcon status={trip.ackStatus} />
                 </div>
               </SpreadSection>
               <SpreadSection title="Действия" className="md:col-span-2 2xl:col-span-2">

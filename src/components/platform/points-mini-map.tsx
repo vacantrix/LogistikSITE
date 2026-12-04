@@ -68,8 +68,8 @@ export function PointsMiniMap({
 }: {
   points: MiniPoint[]
   flows?: MiniFlowSpec[]
-  /** высота блока карты, px */
-  height?: number
+  /** высота блока карты, px; 'fill' — занять высоту контейнера (диалоги «по экрану») */
+  height?: number | 'fill'
   /** пункты, не разрешившиеся в координаты — показываются подписью под картой */
   missing?: string[]
 }) {
@@ -121,9 +121,26 @@ export function PointsMiniMap({
     )
   }
 
+  if (height === 'fill') {
+    return (
+      <div className="flex h-full min-h-0 flex-col gap-1.5">
+        <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-slate-200 bg-white">
+          <ZoneMapView markers={markers} flows={zoneFlows} minZoom={4} />
+        </div>
+        {missing.length > 0 && (
+          <p className="shrink-0 text-[11px] leading-snug text-slate-400">
+            Без координат на карте: {missing.join(', ')}
+          </p>
+        )}
+      </div>
+    )
+  }
   return (
     <div className="space-y-1.5">
-      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white" style={{ height }}>
+      <div
+        className="overflow-hidden rounded-lg border border-slate-200 bg-white"
+        style={{ height }}
+      >
         <ZoneMapView markers={markers} flows={zoneFlows} minZoom={4} />
       </div>
       {missing.length > 0 && (

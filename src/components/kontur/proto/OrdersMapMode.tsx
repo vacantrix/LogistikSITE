@@ -27,7 +27,7 @@
  */
 import dynamic from 'next/dynamic'
 import { useMemo, useState } from 'react'
-import { CalendarDays, ExternalLink, MapPin, Package, Route, Truck, Warehouse } from 'lucide-react'
+import { CalendarDays, MapPin, Package, Route, Truck, Warehouse } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
 import { ORDER_STATUS_META, TRIP_STATUS_LABELS } from '@/lib/kontur/constants'
 import { orderDisplayStatus, tripLinksByOrder } from '@/lib/kontur/order-display'
@@ -69,15 +69,12 @@ export function OrdersMapMode({
   state,
   orders,
   onOpenOrder,
-  onNavigateMap,
 }: {
   state: StateResponse
   /** заказы после табов-статусов/поиска/даты — те же, что в реестре */
   orders: StateResponse['orders']
   /** открыть карточку заказа — тот же диалог, что в реестре */
   onOpenOrder: (id: string) => void
-  /** гиперссылка «К полной карте» — раздел «Карта заказов» */
-  onNavigateMap: () => void
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
@@ -296,7 +293,7 @@ export function OrdersMapMode({
           <div className="relative min-h-0 flex-1 overflow-hidden rounded-lg border border-slate-200 bg-white">
             <ZoneMapView markers={markers} flows={flows} minZoom={4} cluster />
           </div>
-          {/* легенда + счётчики + совмещение с «Картой заказов» */}
+          {/* легенда + счётчики (полная операционная карта — вид «Карта» «Планирования») */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
             <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_BASE }} aria-hidden />погрузка — завод АЭМЗ</span>
             <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />выгрузка — размер по числу заказов</span>
@@ -309,9 +306,6 @@ export function OrdersMapMode({
               {unresolvable > 0 && (
                 <span className="text-slate-400" title={cities.miss.join('; ')}>без координат: {unresolvable}</span>
               )}
-              <Button variant="outline" size="sm" className="h-7 text-[11px]" onClick={onNavigateMap} title="Раздел «Карта заказов»: полная операционная картина — потоки, движение водителей, план">
-                <ExternalLink className="mr-1 h-3 w-3" />К полной карте заказов
-              </Button>
             </span>
           </div>
         </div>
