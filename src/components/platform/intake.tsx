@@ -234,8 +234,7 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
         <div className="flex flex-wrap items-center gap-2 border-y border-slate-200 py-2.5" role="status" aria-label="Требует распределения">
           <span className="mr-1 text-xs font-medium text-amber-700">Требует распределения:</span>
           <AttentionChip
-            icon={<Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-            label="заявки"
+            dot="bg-sky-500" icon={Inbox} shape="circle" label="заявки"
             count={pending.length}
             title="Подсветить все заявки, которые ждут распределения между привлечённым и собственным транспортом"
             onClick={flashAllPending}

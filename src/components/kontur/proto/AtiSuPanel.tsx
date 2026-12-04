@@ -822,7 +822,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
           <span className="mr-1 text-xs font-medium text-amber-700">Требует внимания:</span>
           {awaitingDriver.length > 0 && (
             <AttentionChip
-              icon={<UserRoundCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+              dot="bg-emerald-500" icon={UserRoundCheck} shape="circle"
               label="ждут водителя"
               count={awaitingDriver.length}
               title="Заявки в силе без состава — показать их фильтром"
@@ -831,7 +831,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
           )}
           {unclaimedLoads.length > 0 && (
             <AttentionChip
-              icon={<MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+              dot="bg-violet-500" icon={MapPin} shape="square"
               label="грузы с площадок"
               count={unclaimedLoads.length}
               title="Показать только грузы с закрытых площадок (по API)"
