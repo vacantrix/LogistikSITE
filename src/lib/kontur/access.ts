@@ -17,7 +17,7 @@ import { getSessionUser, type SessionUser } from '@/lib/kontur/auth'
  *  (включая «Реестр рейсов и заказов» — у должности только с этим правом вкладка
  *  видима, раньше /kontur/api/state отвечал ей 403) */
 export const OWN_SECTION_KEYS: PermKey[] = [
-  'section:ownRequests', 'section:ownAtisu', 'section:ownBackhaul', 'section:ownOccupancy',
+  'section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory',
 ]
 

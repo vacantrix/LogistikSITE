@@ -29,7 +29,6 @@ import type { Alert, StateResponse, Trip } from '@/lib/kontur/client-types'
 import { authFetch } from '@/lib/kontur/session-token'
 import { RequestsPanel } from '@/components/kontur/proto/RequestsPanel'
 import { AtiSuPanel } from '@/components/kontur/proto/AtiSuPanel'
-import { BackhaulPanel } from '@/components/kontur/proto/BackhaulPanel'
 import { MonitoringPanel } from '@/components/kontur/proto/MonitoringPanel'
 import { PlanningPanel } from '@/components/kontur/proto/PlanningPanel'
 import { RegistryPanel } from '@/components/kontur/proto/RegistryPanel'
@@ -43,7 +42,6 @@ import { RegistryPanel } from '@/components/kontur/proto/RegistryPanel'
 const TITLES: Partial<Record<TabKey, string>> = {
   'own-requests': 'Заказы',
   'own-atisu': 'ATI.SU',
-  'own-backhaul': 'Обратные рейсы',
   'own-planning': 'Планирование',
   'own-monitor': 'Мониторинг',
   'own-registry': 'Реестр рейсов и заказов',
@@ -53,7 +51,6 @@ const TITLES: Partial<Record<TabKey, string>> = {
 const TITLES_DESC: Partial<Record<TabKey, string>> = {
   'own-requests': 'Заказы загружаются файлом по шаблону Excel (или вводятся вручную). Логист ведёт заказ до рейса: проверка → состав из собственного парка → карточка рейса.',
   'own-atisu': 'Реестр заказов ATI.SU: заказы, по которым грузовладелец принял встречное предложение, приходят сами — вебхуком мгновенно и съёмом из API каждые 5 с. Дальше логист назначает водителя, и заказ уезжает в «Обратные рейсы».',
-  'own-backhaul': 'Синхронизация обратных маршрутов: рейсы, ждущие обратку с ATI.SU, заказы к назначению водителя и обратные плечи в работе — от принятого встречного до возврата машины на АЭМЗ.',
   'own-planning': 'Единая доска работы парка в двух видах: «Сейчас» — кто чем занят в моменте, «График» — план во времени. Один поиск, одни фильтры и одна очередь планирования на оба вида.',
   'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Заказы». Рабочие действия — в «Заказах» и «Планировании».',
 }
@@ -152,7 +149,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
       return
     }
     if (a.kind === 'return_needed') {
-      onNavigate('own-backhaul')
+      // «Обратные рейсы» больше нет разделом: пул консоли «Планирования»
+      // показывает «Ждут обратную загрузку», инспектор — плечо возврата
+      onNavigate('own-planning')
       return
     }
     // «Новые заказы: N» — как чип «новые заказы»: все новые заказы подсвечиваются
@@ -357,12 +356,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
               state={state}
               onChanged={onChanged}
               onOpenTrip={openTripAnywhere}
-              onOpenBackhaul={() => onNavigate('own-backhaul')}
+              onOpenPlanning={() => onNavigate('own-planning')}
               liveTick={liveTick}
             />
-          )}
-          {tab === 'own-backhaul' && (
-            <BackhaulPanel state={state} onChanged={onChanged} onOpenTrip={openTripAnywhere} />
           )}
           {tab === 'own-planning' && (
             <PlanningPanel state={state} onChanged={onChanged} onOpenTrip={openTripAnywhere} onOpenAtiDeals={openAtiDeals} onFindOrder={findOrder} onOpenMap={() => onNavigate('map')} />
