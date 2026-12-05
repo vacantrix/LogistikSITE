@@ -635,14 +635,14 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   const openInSection = (r: Row) => {
     if (r.contour === 'queue') { onNavigate('intake'); return }
     if (r.contour === 'attracted') { onNavigate('requests', { filters: { q: r.number } }); return }
-    if (r.contour === 'atisu') { onNavigate('own-atisu'); return }
+    if (r.contour === 'atisu') { onNavigate('own-requests', { filters: { view: 'atisu' } }); return }
     onNavigate('own-requests', { filters: { q: r.number } })
   }
   const OPEN_TITLES: Record<Row['contour'], string> = {
     queue: 'Открыть в «АЭМЗ потоке»',
     attracted: 'Открыть в «Реестре заявок»',
-    atisu: 'Открыть раздел «ATI.SU» — рабочие действия по сделке',
-    own: 'Открыть в «Заказах» собственного парка',
+    atisu: 'Открыть «Распределение и поиск» — список сделок биржи',
+    own: 'Открыть в «Распределении и поиске» — реестр заказов парка',
   }
 
   // ——— рабочий комментарий: сохранить/удалить (пузырь на карточке) ———

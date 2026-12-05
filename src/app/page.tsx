@@ -39,7 +39,6 @@ import AdminDbTab from '@/components/platform/admin-db'
 import NeuralTab from '@/components/platform/neural'
 import CloudLlmTab from '@/components/platform/cloud-llm'
 import { PermProvider, useCan, usePerms } from '@/components/platform/perms'
-import ContactsMemoryTab from '@/components/platform/contacts-memory'
 import AiAssistantTab from '@/components/platform/ai-assistant'
 import FavoritesTab from '@/components/platform/favorites'
 import { AtiTokenTab } from '@/components/platform/ati-token'
@@ -348,7 +347,7 @@ function PlatformView(props: {
       {!allowed ? (
         <RoleNotice role={role.kind} />
       ) : isOwnTab(tab) ? (
-        <KonturWorkspace tab={tab} onNavigate={go} liveTick={liveTick} navFilters={navFilters} />
+        <KonturWorkspace tab={tab} onNavigate={go} liveTick={liveTick} navFilters={navFilters} tabProps={tabProps} />
       ) : (
         <>
           {tab === 'board' && <BoardTab {...tabProps} />}
@@ -367,7 +366,6 @@ function PlatformView(props: {
           {tab === 'journal' && <JournalTab {...tabProps} />}
           {tab === 'archive' && <ArchiveTab {...tabProps} />}
           {tab === 'support' && <SupportTab {...tabProps} />}
-          {tab === 'contacts' && <ContactsMemoryTab {...tabProps} />}
           {tab === 'ai' && <AiAssistantTab {...tabProps} />}
           {tab === 'favorites' && <FavoritesTab {...tabProps} />}
           {tab === 'nn' && <NeuralTab {...tabProps} />}

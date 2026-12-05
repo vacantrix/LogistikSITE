@@ -23,9 +23,9 @@
  */
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
-  Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
-  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
-  UserCog, UserPen, UserPlus, UserRoundCheck, Users,
+  Archive, ArrowLeft, BarChart3, BookOpen, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
+  Files, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
+  UserCog, UserPen, UserPlus, UserRoundCheck, Users, Waypoints,
 } from 'lucide-react'
 import {
   Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle,
@@ -57,7 +57,8 @@ import { activateAccount, api, getSessionToken, listAccounts } from '@/lib/api'
  *  group = intake — «АЭМЗ поток» (фиолетовая, первая слева: входящие заявки
  *  до распределения между контурами),
  *  attracted — «Привлечённый» (площадка, торги, сверка, реестры),
- *  own — «Собственный» (заказы, реестр, ATI.SU, память контактов, планирование,
+ *  own — «Собственный» («Распределение и поиск»: заказы АЭМЗ + биржа ATI.SU +
+ *  память контактов одним разделом с картой и режимом «Список», планирование,
  *  мониторинг),
  *  funcs — «Функции» (справочники, отчёты, ИИ-помощник, избранное, журнал
  *  событий, а также служебные разделы администрации: PaddleOCR, Облачная LLM,
@@ -88,13 +89,11 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   { key: 'edo', label: 'Подписать ЭДО', roles: ['logist', 'carrier', 'admin'], group: 'attracted', muted: true },
   { key: 'support', label: 'Обращения', roles: ['logist', 'carrier', 'admin'], group: 'attracted' },
 
-  { key: 'own-requests', label: 'Заказы', roles: ['logist', 'admin'], group: 'own' },
-  { key: 'own-atisu', label: 'ATI.SU', roles: ['logist', 'admin'], group: 'own' },
-  // — «Память контактов» переехала из привлечённого транспорта в собственный:
-  // рабочая тетрадь связана с разделом ATI.SU (контакты биржи и грузовладельцев),
-  // и отсюда логист проверяет по сделкам, катались ли машины. Вёрстка вкладки
-  // прежняя — раздел рендерится напрямую в page.tsx (не внутри KonturWorkspace)
-  { key: 'contacts', label: 'Память контактов', roles: ['logist', 'admin'], group: 'own' },
+  // — «Распределение и поиск» — слияние разделов «Заказы», «ATI.SU» и «Память
+  // контактов»: изначальный экран — карта заказов АЭМЗ (биржа и составы парка —
+  // включаемые слои), режим «Список» — реестры заказов, ATI.SU и контактов.
+  // Ключ остался own-requests: прежние гиперссылки, права и фильтры работают
+  { key: 'own-requests', label: 'Распределение и поиск', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-planning', label: 'Планирование', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-monitor', label: 'Мониторинг', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-registry', label: 'Реестр рейсов и заказов', roles: ['logist', 'admin'], group: 'own' },
@@ -145,11 +144,9 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   'admin-users': { Icon: UserCog, short: 'Профили' },
   'admin-db': { Icon: Database, short: 'База' },
   support: { Icon: MessagesSquare, short: 'Обращения' },
-  contacts: { Icon: BookUser, short: 'Контакты' },
   ai: { Icon: Bot, short: 'ИИ' },
   favorites: { Icon: Star, short: 'Избранное' },
-  'own-requests': { Icon: ClipboardList, short: 'Заказы' },
-  'own-atisu': { Icon: Gavel, short: 'ATI.SU' },
+  'own-requests': { Icon: Waypoints, short: 'Распределение' },
   'own-planning': { Icon: CalendarDays, short: 'Планирование' },
   'own-monitor': { Icon: Radar, short: 'Мониторинг' },
   'own-registry': { Icon: Files, short: 'Реестр' },
@@ -176,7 +173,7 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   registry: 'Рейсы', // Реестр рейсов
   edo: 'ЭДО', // Подписать ЭДО
   journal: 'Журнал', // Журнал событий
-  contacts: 'Контакты', // Память контактов
+  'own-requests': 'Распределение', // Распределение и поиск
   'ati-token': 'Токен ATI.SU', // Токен ATI.SU
 }
 
@@ -335,7 +332,6 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   archive: 'section:archive',
   journal: 'section:journal',
   support: 'section:support',
-  contacts: 'section:contacts',
   ai: 'section:ai',
   favorites: 'section:ai',
   nn: 'section:neural',
@@ -343,7 +339,6 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   'admin-users': 'section:adminUsers',
   'admin-db': 'section:adminDb',
   'own-requests': 'section:ownRequests',
-  'own-atisu': 'section:ownAtisu',
   'own-planning': ['section:ownPlanning', 'section:ownOccupancy'],
   'own-monitor': 'section:ownMonitor',
   'own-registry': 'section:ownRegistry',
