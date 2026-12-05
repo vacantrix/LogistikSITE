@@ -26,13 +26,16 @@ import { AGENT_STATUS_LABEL, DOC_STATUS_META, MODE_META, REQUEST_STATUS_META } f
 import { expiryInfo } from '@/lib/expiry'
 import type { DocStatus, RequestMode, RequestStatus } from '@/lib/types'
 
-export type TabKey = 'board' | 'drafts' | 'apply' | 'my' | 'crew' | 'verify' | 'registry' | 'requests' | 'directory' | 'reports' | 'journal' | 'archive' | 'edo' | 'support' | 'contacts' | 'nn' | 'llm' | 'admin-users' | 'admin-db'
-  | 'own-requests' | 'own-atisu' | 'own-planning' | 'own-monitor' | 'own-registry' | 'ai'
+export type TabKey = 'board' | 'drafts' | 'apply' | 'my' | 'crew' | 'verify' | 'registry' | 'requests' | 'directory' | 'reports' | 'journal' | 'archive' | 'edo' | 'support' | 'nn' | 'llm' | 'admin-users' | 'admin-db'
+  | 'own-requests' | 'own-planning' | 'own-monitor' | 'own-registry' | 'ai'
   | 'favorites'
   | 'driver-app'
   | 'ati-token'
   | 'intake'
   | 'order-statuses'
+  // — «Распределение и поиск» объединил разделы «Заказы», «ATI.SU» и «Память
+  // контактов» (ключ own-requests): заказы, биржа и тетрадь — виды и слои
+  // одного раздела, а не три пункта меню
   // «Карта заказов» (map) убрана: карты живут внутри рабочих разделов
 
 /** Роль пользователя: администрация, сотрудник АЭМЗ (логист) или перевозчик/экспедитор */

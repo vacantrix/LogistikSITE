@@ -544,8 +544,8 @@ function ContactCard({ contact, expanded, onToggle, onEdit, onAddDeal, onEditDea
             <BlockLink
               icon={Gavel}
               label="ATI.SU"
-              title="Открыть реестр сделок биржи — заказы, по которым грузовладелец принял встречное предложение"
-              onClick={() => onNavigate('own-atisu')}
+              title="Открыть список сделок биржи в «Распределении и поиске» — заказы, по которым грузовладелец принял встречное предложение"
+              onClick={() => onNavigate('own-requests', { filters: { view: 'atisu' } })}
             />
             <BlockLink
               icon={ClipboardList}

@@ -3,33 +3,35 @@
 /**
  * Рабочее пространство собственного транспорта внутри единой оболочки «АЭМЗ Поток».
  *
- * Раньше диспетчерская была отдельным кабинетом /kontur со своей шапкой и входом.
- * Теперь её разделы — нижний уровень навигации платформы: «Заказы», ATI.SU,
+ * Разделы контура — нижний уровень навигации платформы: «Распределение и поиск»
+ * (слияние «Заказов», ATI.SU и «Памяти контактов»: карта заказов АЭМЗ по
+ * умолчанию, биржа и составы парка — включаемые слои, режим «Список» — реестры),
  * «Планирование» (доска «Сейчас» + график «Гант»), «Мониторинг» и сводный
- * «Реестр рейсов и заказов» (единый список: рейсы со своими заказами + заказы
- * без рейса). Прежний раздел «Аудит контура» убран — сквозной журнал действий
- * обоих контуров полностью даёт единый «Журнал платформы» в «Функциях».
- * Данные по-прежнему отдаёт /kontur/api/state: один источник для всех панелей.
- * Справочники парка живут в единых «Справочниках» платформы (контур «Собственный
- * парк»), занятость — вид «Сейчас» раздела «Планирование».
+ * «Реестр рейсов и заказов». Данные по-прежнему отдаёт /kontur/api/state: один
+ * источник для всех панелей. Справочники парка живут в единых «Справочниках»
+ * платформы (контур «Собственный парк»), занятость — вид «Сейчас» раздела
+ * «Планирование».
+ *
+ * Лента «Требует внимания» (чипы со счётчиками) живёт только в разделе
+ * «Распределение и поиск»: клик подсвечивает ВСЕ проблемные заказы реестра.
+ * Прежняя нижняя строка алертов-значков убрана — подробности по каждому рейсу
+ * дают карточки рейсов, а чипы верхней строки никуда не ведут мимо цели.
  *
  * Видимость и действия ограничены правами section:* и own:*: панели не показывают
  * чужие разделы, а API диспетчерской дублирует проверку на сервере.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  ArrowRight, BookUser, Camera, CameraOff, CircleAlert, Inbox, MapPin, RotateCcw, Search, Smartphone, Timer, UserX,
-  type LucideIcon,
+  Camera, CameraOff, Inbox, RotateCcw, Search, UserX,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/hooks/use-toast'
 import { useCan } from '@/components/platform/perms'
 import { IoButtons } from '@/components/platform/io-buttons'
-import { AttentionChip, SectionHeader, type TabKey } from '@/components/platform/common'
-import type { Alert, StateResponse, Trip } from '@/lib/kontur/client-types'
+import { AttentionChip, SectionHeader, type TabKey, type TabProps } from '@/components/platform/common'
+import type { StateResponse, Trip } from '@/lib/kontur/client-types'
 import { authFetch } from '@/lib/kontur/session-token'
-import { RequestsPanel } from '@/components/kontur/proto/RequestsPanel'
-import { AtiSuPanel } from '@/components/kontur/proto/AtiSuPanel'
+import { DistributionPanel } from '@/components/kontur/proto/DistributionPanel'
 import { MonitoringPanel } from '@/components/kontur/proto/MonitoringPanel'
 import { PlanningPanel } from '@/components/kontur/proto/PlanningPanel'
 import { RegistryPanel } from '@/components/kontur/proto/RegistryPanel'
@@ -41,8 +43,7 @@ import { RegistryPanel } from '@/components/kontur/proto/RegistryPanel'
  */
 
 const TITLES: Partial<Record<TabKey, string>> = {
-  'own-requests': 'Заказы',
-  'own-atisu': 'ATI.SU',
+  'own-requests': 'Распределение и поиск',
   'own-planning': 'Планирование',
   'own-monitor': 'Мониторинг',
   'own-registry': 'Реестр рейсов и заказов',
@@ -50,46 +51,19 @@ const TITLES: Partial<Record<TabKey, string>> = {
 
 // Описания разделов — под значком «i» заголовка (постоянных надписей в интерфейсе нет)
 const TITLES_DESC: Partial<Record<TabKey, string>> = {
-  'own-requests': 'Заказы загружаются файлом по шаблону Excel (или вводятся вручную). Логист ведёт заказ до рейса: проверка → состав из собственного парка → карточка рейса.',
-  'own-atisu': 'Карта грузов и заявок ATI.SU: заказы, по которым грузовладелец принял встречное предложение, приходят сами (вебхук — мгновенно, съём API — каждые 5 с), грузы закрытых площадок — бесплатным каналом по API. Карта ограничена рамкой России; заказы «от людей» и «по API» — два цвета, в одном городе кружок делится пополам с числами каждого рода.',
+  'own-requests': 'Изначальный экран — карта заказов АЭМЗ: точки погрузки и выгрузки, клик по карточке мигает точками. Биржа ATI.SU и составы парка — слои, включаются значками над картой (подсказки — наведением). Назначение водителя с тягачом и прицепом — прямо из карточки: свободные составы и «в рейсе» подсвечены ярко. Режим «Список» — реестры заказов, ATI.SU и памяти контактов.',
   'own-planning': 'Единая доска работы парка в двух видах: «Сейчас» — кто чем занят в моменте, «График» — план во времени. Один поиск, одни фильтры и одна очередь планирования на оба вида.',
   'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Заказы». Рабочие действия — в «Заказах» и «Планировании».',
 }
 
-// Значки алертов — цвет и форма по смыслу (доктрина палитры): ожидание
-// подтверждения — amber, документы — orange, утрата фото — красный, часы
-// устройства — rose, старое приложение — серый, новые заказы — sky,
-// возврат на базу — emerald. Фигурка белая, слово — в подсказке значка
-const ALERT_META: Record<Alert['kind'], { dot: string; icon: LucideIcon; shape: 'circle' | 'square' }> = {
-  trip_ack: { dot: 'bg-amber-500', icon: UserX, shape: 'circle' },
-  leg_docs: { dot: 'bg-orange-500', icon: Camera, shape: 'square' },
-  leg_docs_lost: { dot: 'bg-red-500', icon: CameraOff, shape: 'circle' },
-  device_skew: { dot: 'bg-rose-500', icon: Timer, shape: 'circle' },
-  device_legacy: { dot: 'bg-slate-400', icon: Smartphone, shape: 'circle' },
-  new_orders: { dot: 'bg-sky-500', icon: Inbox, shape: 'square' },
-  return_needed: { dot: 'bg-emerald-600', icon: MapPin, shape: 'circle' },
-}
-
-function AlertButton({ a, onGo }: { a: Alert; onGo: (a: Alert) => void }) {
-  // значок-кружок/квадрат с цветом и фигуркой — единый вид ленты внимания
-  const meta = ALERT_META[a.kind] ?? { dot: 'bg-slate-400', icon: CircleAlert, shape: 'circle' as const }
-  return (
-    <AttentionChip
-      dot={meta.dot} icon={meta.icon} shape={meta.shape}
-      label={a.text}
-      trailing={<ArrowRight className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />}
-      onClick={() => onGo(a)}
-      title={`Перейти к проблеме: ${a.text}`}
-    />
-  )
-}
-
-export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
+export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProps }: {
   tab: TabKey
   onNavigate: (t: TabKey) => void
   liveTick: number
-  /** цель навигации от нейросети: filters.q — поиск заявок 1С; own-atisu — фильтры биржи */
+  /** цель навигации от нейросети: filters.q — поиск заявок 1С; view — вид «Списком» раздела */
   navFilters?: { tab: TabKey; filters: Record<string, string>; ts: number } | null
+  /** общие пропсы вкладок платформы: «Памяти контактов» внутри раздела и навигация с фильтрами */
+  tabProps: TabProps
 }) {
   const can = useCan()
   const { toast } = useToast()
@@ -109,6 +83,12 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
     if (!navFilters || navFilters.tab !== 'own-requests') return
     const nextQ = navFilters.filters.q?.trim()
     if (nextQ && nextQ !== query) setQuery(nextQ)
+  }, [navFilters])
+  // гиперссылки «ATI.SU»/«Память контактов» ведут в раздел «Списком» на нужный вид
+  const focusView = useMemo((): { view: 'atisu' | 'contacts'; ts: number } | null => {
+    if (!navFilters || navFilters.tab !== 'own-requests') return null
+    const v = navFilters.filters.view
+    return v === 'atisu' || v === 'contacts' ? { view: v, ts: navFilters.ts } : null
   }, [navFilters])
   const registryQuery =
     navFilters && navFilters.tab === 'own-registry' ? { q: navFilters.filters.q?.trim() ?? '', ts: navFilters.ts } : null
@@ -140,39 +120,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
 
   const onChanged = useCallback(() => setReloadKey((k) => k + 1), [])
 
-  function openAlert(a: Alert) {
-    // Рейсовые алерты (нет подтверждения / документы): как чипы «Требует
-    // внимания» — заказы рейса подсвечиваются в реестре жёлтой вспышкой со
-    // прокруткой (карточка рейса — кнопка в строке, один клик дальше).
-    // Рейс не нашёлся (данные сменились) — прежний путь: карточка рейса.
-    if ((a.kind === 'trip_ack' || a.kind === 'leg_docs' || a.kind === 'leg_docs_lost') && a.tripId) {
-      const trip = state?.trips.find((t) => t.id === a.tripId)
-      if (trip) {
-        openTripsProblem([trip])
-        return
-      }
-      onNavigate('own-requests')
-      setFocusTrip({ id: a.tripId, ts: Date.now() })
-      return
-    }
-    if ((a.kind === 'device_skew' || a.kind === 'device_legacy') && a.deviceId) {
-      onNavigate('own-monitor')
-      setFocusDevice({ id: a.deviceId, ts: Date.now() })
-      return
-    }
-    if (a.kind === 'return_needed') {
-      // «Обратные рейсы» больше нет разделом: пул консоли «Планирования»
-      // показывает «Ждут обратную загрузку», инспектор — плечо возврата
-      onNavigate('own-planning')
-      return
-    }
-    // «Новые заказы: N» — как чип «новые заказы»: все новые заказы подсвечиваются
-    // строками в реестре (вспышка + прокрутка к первому), а не просто переход
-    if (a.kind === 'new_orders') openOrderRows(newOrders.map((o) => o.id))
-  }
-
   function openAtiDeals() {
-    onNavigate('own-atisu')
+    // ATI.SU — вид «Списком» раздела «Распределение и поиск» (бывший отдельный раздел)
+    tabProps.onNavigate('own-requests', { filters: { view: 'atisu' } })
   }
   function openTripAnywhere(tripId: string) {
     onNavigate('own-requests')
@@ -219,13 +169,6 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
   const attentionTotal = newOrders.length + ackPending.length + docsPending.length + docsLost.length
   const showRequestAttention = can('section:ownRequests')
 
-  // Алерты фильтруются правами: мониторинг — только тем, кто видит мониторинг,
-  // остальное — тем, кто работает с заявками.
-  const alerts = (state?.alerts ?? []).filter((a) => {
-    if (a.kind === 'device_skew' || a.kind === 'device_legacy') return can('section:ownMonitor')
-    return can('section:ownRequests')
-  })
-
   const title = TITLES[tab] ?? 'Собственный транспорт'
 
   return (
@@ -237,21 +180,7 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
           словарём, что и привлечённый транспорт (синий) и ИИ (янтарный) */}
       <SectionHeader eyebrow="Собственный транспорт" tone="emerald" title={title} desc={TITLES_DESC[tab]}>
         <div className="flex flex-wrap items-center gap-2">
-          {/* ATI.SU → «Память контактов»: гиперссылка на тетрадь, связанную с биржей, —
-              проверка «катались ли» по сделкам и заказам контура */}
-          {tab === 'own-atisu' && can('section:contacts') && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-9"
-              onClick={() => onNavigate('contacts')}
-              title="Память контактов: с кем работали на бирже — проверка «катались ли» по сделкам ATI.SU и заказам парка"
-            >
-              <BookUser className="mr-1 h-3.5 w-3.5" />
-              Память контактов
-            </Button>
-          )}
-          {/* «Заказы»: шаблон + загрузка файла и выгрузка раздела
+          {/* «Распределение и поиск»: шаблон + загрузка файла и выгрузка раздела
               (Task: загрузка/выгрузка). Загрузка — по праву обработки заказов */}
           {tab === 'own-requests' && (
             <IoButtons dataset="own-orders" importable={can('own:process')} onDone={() => void refresh()} />
@@ -265,7 +194,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
         </div>
       )}
 
-      {state && showRequestAttention && attentionTotal > 0 && (
+      {/* Лента «Требует внимания» — только в «Распределении и поиске», только
+          верхняя строка чипов-счётчиков: клик подсвечивает все целевые заказы */}
+      {state && tab === 'own-requests' && showRequestAttention && attentionTotal > 0 && (
         <div
           className="flex flex-wrap items-center gap-2 border-y border-slate-200 py-2.5"
           role="status"
@@ -300,14 +231,6 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
               onClick={() => openTripsProblem(docsLost)}
             />
           )}
-        </div>
-      )}
-
-      {state && alerts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {alerts.slice(0, 8).map((a, i) => (
-            <AlertButton key={`${a.kind}-${i}-${a.tripId ?? a.deviceId ?? ''}`} a={a} onGo={openAlert} />
-          ))}
         </div>
       )}
 
@@ -349,7 +272,7 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
       ) : (
         <>
           {tab === 'own-requests' && (
-            <RequestsPanel
+            <DistributionPanel
               state={state}
               onChanged={onChanged}
               query={query}
@@ -357,15 +280,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
               onFocusTripConsumed={() => setFocusTrip(null)}
               focusOrders={focusOrders}
               onFocusOrdersConsumed={() => setFocusOrders(null)}
-            />
-          )}
-          {tab === 'own-atisu' && (
-            <AtiSuPanel
-              state={state}
-              onChanged={onChanged}
+              focusView={focusView}
+              tabProps={tabProps}
               onOpenTrip={openTripAnywhere}
-              onOpenPlanning={() => onNavigate('own-planning')}
-              liveTick={liveTick}
             />
           )}
           {tab === 'own-planning' && (

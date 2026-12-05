@@ -185,6 +185,17 @@ function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disab
               <span className={`h-2 w-2 rounded-full ${gm.dot}`} aria-hidden />
               <b>{cand.score}</b>&nbsp;· {gm.label}
             </Pill>
+            {/* ЗАНЯТОСТЬ — ярко: в рейсе (янтарь) или свободен (зелёный): назначая состав
+                на точку, сразу видно, кто уже в работе, а кто поедет сейчас */}
+            {cand.kind === 'trip' ? (
+              <Pill className="bg-amber-100 text-amber-800" title="Состав в рейсе — заказ добавится плечом к этому рейсу">
+                <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden />в рейсе
+              </Pill>
+            ) : (
+              <Pill className="bg-emerald-100 text-emerald-800" title="Состав свободен — на его базе создастся новый рейс на точку заказа">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />свободен
+              </Pill>
+            )}
             <span className="text-sm font-semibold text-slate-900">{cand.driver.fullName}</span>
             {cand.pinned ? (
               <Pill className="bg-slate-100 text-slate-700" title="Состав закреплён за водителем — сохранено в БД">
@@ -249,10 +260,13 @@ function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disab
   )
 }
 
-export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed }: {
+export function RequestsPanel({ state, onChanged, query = '', view, focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed }: {
   state: StateResponse
   onChanged: () => void
   query?: string
+  /** вид раздела — карта или реестр: переключатель живёт в «Распределении и поиске»,
+   *  карта — изначальный экран (удобство «списка» — по выбору пользователя) */
+  view?: 'list' | 'map'
   focusTrip?: { id: string; ts: number } | null
   onFocusTripConsumed?: () => void
   /** цель чипа «Требует внимания»: прокрутить реестр к первой строке и подсветить их ВСЕ */
@@ -262,19 +276,18 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
   const { toast } = useToast()
   const can = useCan()
 
-  // ——— режим раздела: реестр (как «площадка заявок») или карта (как «АЭМЗ поток») —
+  // ——— режим раздела (управляется «Распределением и поиском»): реестр или карта —
   // табы-статусы, поиск и дата фильтруют заказы ОБОИХ режимов; подсветка целей
-  // (чипы и алерты) автоматически возвращает в реестр — вспышку строк видно
-  const [viewMode, setViewMode] = useState<'list' | 'map'>('list')
+  // (чипы и алерты) возвращает в реестр — вспышку строк видно
+  const mode: 'list' | 'map' = view ?? 'list'
 
   // ——— drill-down: карточка рейса внутри раздела ———
   const [tripViewId, setTripViewId] = useState<string | null>(null)
 
   // Навигация из алерта-кнопки шапки: открыть карточку проблемного рейса
-  // (подсветка целей и карточка рейса живут в реестре — из режима карты вернуться)
+  // (подсветка целей и карточка рейса живут в реестре — вид переключает «Распределение и поиск»)
   useEffect(() => {
     if (!focusTrip) return
-    setViewMode('list')
     setTripViewId(focusTrip.id)
     onFocusTripConsumed?.()
   }, [focusTrip, onFocusTripConsumed])
@@ -309,8 +322,7 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
       setTripViewId(null)
       setOpenCardId(null)
       setPlanOrder(null)
-      // вспышка строк — в реестре: из режима «Карта» возвращаемся, чтобы цель была видна
-      setViewMode('list')
+      // вспышка строк — в реестре: вид «Список заказов» включает «Распределение и поиск»
     }
   }
   // колбэк родителя пересоздаётся каждый его рендер (пульс /api/state) — держим
@@ -580,34 +592,10 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
         </TabsList>
       </Tabs>
 
-      {/* Фильтры реестра/карты + переключатель режимов раздела */}
+      {/* Фильтры реестра/карты: табы-статусы, поиск и дата действуют в обоих
+          видах — переключатель «Карта/Список» живёт в «Распределении и поиске» */}
       <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
-          {/* два режима раздела: реестр — как «площадка заявок» (привлечённый
-              транспорт), карта — как «АЭМЗ поток»; табы-статусы, поиск и дата
-              фильтруют заказы в обоих режимах — режимы делят один набор */}
-          <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-slate-100 p-0.5" role="tablist" aria-label="Режим раздела">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'list'}
-              onClick={() => setViewMode('list')}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${viewMode === 'list' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-              title="Реестр заказов — список с фильтрами (как «Площадка заявок» привлечённого транспорта)"
-            >
-              <ClipboardList className="h-3.5 w-3.5" aria-hidden />Реестр
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'map'}
-              onClick={() => setViewMode('map')}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${viewMode === 'map' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-              title="Карта заказов парка: погрузка на заводе → выгрузка, дуги «что и куда пойдёт» (как карта «АЭМЗ поток»)"
-            >
-              <MapIcon className="h-3.5 w-3.5" aria-hidden />Карта
-            </button>
-          </div>
           <Select value={dateFilter} onValueChange={(v) => setDateFilter(v as DateFilter)}>
             <SelectTrigger className="h-9 w-[190px]" aria-label="Фильтр по дате погрузки">
               <SelectValue />
@@ -623,8 +611,8 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
               Сбросить
             </Button>
           )}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <div className="text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="text-xs text-slate-500" title="Фильтр действует в обоих видах — в реестре и на карте">
               Заказов: <b className="text-slate-700">{orders.length}</b> из {state.orders.length}
             </div>
             <Button
@@ -638,12 +626,13 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
         </div>
       </div>
 
-      {/* Таблица (режим «Реестр») или карта (режим «Карта») — один набор заказов */}
-      {viewMode === 'map' ? (
+      {/* Таблица (вид «Список») или карта (вид «Карта») — один набор заказов */}
+      {mode === 'map' ? (
         <OrdersMapMode
           state={state}
           orders={orders}
           onOpenOrder={(id) => setOpenCardId(id)}
+          onPlan={(o) => openPlan(o)}
         />
       ) : (
       <Card className="rounded-xl border-slate-200 shadow-sm">
@@ -1153,7 +1142,10 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                     const busyV = state.trips.some((t) => t.status === 'active' && t.vehicleId === v.id) || v.isRepair
                     return (
                       <SelectItem key={v.id} value={v.id} disabled={busyV}>
-                        {v.brand} ({v.plate}){v.isRepair ? ' — в ремонте' : busyV ? ' — в рейсе' : ''}
+                        <span className="flex items-center gap-1.5">
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${v.isRepair ? 'bg-red-500' : busyV ? 'bg-amber-500' : 'bg-emerald-500'}`} aria-hidden />
+                          {v.brand} ({v.plate}){v.isRepair ? ' — в ремонте' : busyV ? ' — в рейсе' : ' — свободен'}
+                        </span>
                       </SelectItem>
                     )
                   })}
@@ -1168,7 +1160,10 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                     const busyT = state.trips.some((tr) => tr.status === 'active' && tr.trailerId === t.id)
                     return (
                       <SelectItem key={t.id} value={t.id} disabled={busyT}>
-                        {t.brand} ({t.plate}) · {t.type}{busyT ? ' — в рейсе' : ''}
+                        <span className="flex items-center gap-1.5">
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${busyT ? 'bg-amber-500' : 'bg-emerald-500'}`} aria-hidden />
+                          {t.brand} ({t.plate}) · {t.type}{busyT ? ' — в рейсе' : ' — свободен'}
+                        </span>
                       </SelectItem>
                     )
                   })}
@@ -1183,7 +1178,10 @@ export function RequestsPanel({ state, onChanged, query = '', focusTrip, onFocus
                     const busyD = state.trips.some((t) => t.status === 'active' && t.driverId === d.id)
                     return (
                       <SelectItem key={d.id} value={d.id} disabled={busyD}>
-                        {d.fullName}{busyD ? ' — в рейсе' : ''}
+                        <span className="flex items-center gap-1.5">
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${busyD ? 'bg-amber-500' : 'bg-emerald-500'}`} aria-hidden />
+                          {d.fullName}{busyD ? ' — в рейсе' : ' — свободен'}
+                        </span>
                       </SelectItem>
                     )
                   })}
