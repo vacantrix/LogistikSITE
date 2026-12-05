@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
-  Activity, Check, Copy, Download, ExternalLink, MapPin, RefreshCw, Server, Smartphone, Wifi, WifiOff,
+  Activity, Check, Copy, Download, ExternalLink, MapPin, Server, Smartphone, Wifi, WifiOff,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -123,10 +123,13 @@ export function DriverAppTab({ liveTick = 0 }: { liveTick?: number }) {
             {data?.service === 'online' ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
             {data?.service === 'online' ? 'Сервер на связи' : data ? 'Сервер недоступен' : 'Проверка…'}
           </span>
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={`mr-1.5 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            Обновить
-          </Button>
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-slate-500"
+            title="Модуль обновляется сам: проверка каждые 10 секунд и события платформы"
+          >
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden />
+            автообновление
+          </span>
         </div>
       </div>
 

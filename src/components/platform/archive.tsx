@@ -23,10 +23,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Archive, Ban, CircleCheck, CircleHelp, Eye, FileStack, FileWarning,
-  History, Image as ImageIcon, Inbox, KeyRound, Loader2, Lock, Package, Search, ShieldCheck, Truck, UserRound, X,
+  Image as ImageIcon, Inbox, KeyRound, Loader2, Lock, Package, Search, ShieldCheck, Truck, UserRound, X,
 } from 'lucide-react'
 import {
-  EmptyState, ErrorBlock, InfoTip, LoadingBlock, SectionHeader, StatusDot, type TabProps,
+  EmptyState, ErrorBlock, InfoTip, LoadingBlock, SectionHeader, StatusDot, useLiveTab, type TabProps,
 } from '@/components/platform/common'
 import { useCan } from '@/components/platform/perms'
 import { Badge } from '@/components/ui/badge'
@@ -186,7 +186,9 @@ export default function ArchiveTab({ navFilters, liveTick }: TabProps) {
     }
   }, [type, q])
 
-  useEffect(() => { void load() }, [load, liveTick])
+  // живое окно: архив обновляется сам — события платформы мгновенно,
+  // плюс страховочный опрос; кнопка «Обновить» не нужна
+  useLiveTab(load, liveTick, 30_000)
 
   const counts = useMemo(() => {
     const byKind: Record<string, number> = {}
@@ -217,12 +219,6 @@ export default function ArchiveTab({ navFilters, liveTick }: TabProps) {
           </div>
         )}
       >
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" className="h-9 gap-1.5" onClick={() => void load()}>
-            <History className="h-4 w-4" aria-hidden />
-            Обновить
-          </Button>
-        </div>
       </SectionHeader>
 
       {/* фильтры: тип записи + поиск */}

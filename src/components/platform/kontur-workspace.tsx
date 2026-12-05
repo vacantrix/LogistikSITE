@@ -18,7 +18,7 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
-  ArrowRight, BookUser, Camera, CameraOff, CircleAlert, Inbox, MapPin, RefreshCw, RotateCcw, Search, Smartphone, Timer, UserX,
+  ArrowRight, BookUser, Camera, CameraOff, CircleAlert, Inbox, MapPin, RotateCcw, Search, Smartphone, Timer, UserX,
   type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -127,10 +127,16 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
     }
   }, [])
 
-  // общая картинка собственного транспорта постоянно живая: события шины WS и общий
-  // «пульс» платформы (page.tsx, каждые 15 с) перечитывают /api/state — единый
-  // источник данных для всех панелей. Свой интервал больше не нужен: один такт
+  // живое окно контура: события шины WS, общий «пульс» платформы и смена ключа
+  // перечитывают /api/state; интервальная страховка — каждые 30 секунд,
+  // кнопка «Обновить» не нужна
   useEffect(() => { void refresh() }, [refresh, reloadKey, liveTick])
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      if (!document.hidden) void refresh()
+    }, 30_000)
+    return () => window.clearInterval(t)
+  }, [refresh])
 
   const onChanged = useCallback(() => setReloadKey((k) => k + 1), [])
 
@@ -250,9 +256,6 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters }: {
           {tab === 'own-requests' && (
             <IoButtons dataset="own-orders" importable={can('own:process')} onDone={() => void refresh()} />
           )}
-          <Button variant="outline" size="sm" className="h-9" onClick={() => void refresh()}>
-            <RefreshCw className="mr-1 h-3.5 w-3.5" />Обновить
-          </Button>
         </div>
       </SectionHeader>
 

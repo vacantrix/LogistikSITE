@@ -199,9 +199,17 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
         title="Токен ATI.SU"
         desc="Ключ доступа к официальному API ATI.SU и канал автоприёма: заказы, по которым грузовладелец принял встречное предложение АЭМЗ, приходят на платформу сами — вебхуком мгновенно, съёмом из API каждые 5 секунд."
       >
-        <Button variant="outline" size="sm" className="h-9" onClick={() => void load()} disabled={loading}>
-          <RefreshCw className={`mr-1 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Обновить
-        </Button>
+        {/* карточка живёт сама: события платформы и опрос каждые 15 секунд —
+            кнопка «Обновить» не нужна, при догрузке мигает «обновляем…» */}
+        <span
+          className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-500"
+          title="Карточка токена и канала автоприёма обновляется сама: события платформы и опрос каждые 15 секунд"
+        >
+          {loading
+            ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            : <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden />}
+          {loading ? 'обновляем…' : 'автообновление'}
+        </span>
       </SectionHeader>
 
       {/* ==================== Токен ==================== */}

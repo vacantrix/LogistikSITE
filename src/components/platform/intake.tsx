@@ -22,7 +22,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  ArrowRight, CalendarDays, Factory, FilePen, Inbox, Loader2, Plus, RefreshCw, Truck,
+  ArrowRight, CalendarDays, Factory, FilePen, Inbox, Loader2, Plus, Truck,
 } from 'lucide-react'
 import {
   AttentionChip, ErrorBlock, LoadingBlock, Pill, SectionHeader, useLiveTab, type TabProps,
@@ -221,9 +221,6 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
           </Button>
           <Button size="sm" className="h-9" onClick={() => setCreateOpen(true)}>
             <Plus className="mr-1 h-3.5 w-3.5" />Добавить заявку
-          </Button>
-          <Button variant="outline" size="sm" className="h-9" onClick={() => { void load(); void loadPark() }}>
-            <RefreshCw className="mr-1 h-3.5 w-3.5" />Обновить
           </Button>
         </div>
       </SectionHeader>

@@ -22,7 +22,6 @@ import {
   Loader2,
   NotebookPen,
   Phone,
-  RefreshCw,
   Star,
   Trash2,
 } from 'lucide-react'
@@ -358,10 +357,6 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
         desc="Календарь всего, что дал агент: сохранённые ответы чата (кнопка «В избранное» у ответа) и отобранные варианты из списков нейросети. Кликните день — увидите сохранённое за него; у вариантов можно позвонить и скопировать карточку."
       >
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" className="h-9" onClick={() => void load()}>
-            <RefreshCw aria-hidden className="mr-1 h-3.5 w-3.5" />
-            Обновить
-          </Button>
           <Button size="sm" className="h-9" onClick={() => onNavigate('ai')}>
             <ArrowLeft aria-hidden className="mr-1 h-3.5 w-3.5" />
             К ИИ-помощнику
