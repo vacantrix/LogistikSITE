@@ -3,10 +3,12 @@
 /**
  * «Статусы заказов» — единая лента ВСЕХ заказов платформы ПО ДАТАМ (Task).
  *
- * 1) ЛЕНТА ПО ДАТАМ: все заказы — очереди «АЭМЗ потока», собственного парка и
- *    площадки заявок — одной хронологией по дате погрузки; дни — тонкими
- *    разделительными строками-плашками с иконкой: «Просрочено · вс 29.11» —
- *    красная, «Сегодня»/«Завтра» — календарные, будущие — нейтральные.
+ * 1) ЛЕНТА ПО ДАТАМ: все заказы — очереди «АЭМЗ потока», собственного парка,
+ *    площадки заявок и биржи ATI.SU — одной хронологией по дате погрузки; дни —
+ *    широкими полосами на всю ширину (иконка в цветном квадрате, дата и счётчик
+ *    заказов; на широких экранах полоса дня прилипает под шапку платформы):
+ *    «Сегодня · пт 05.12» — синяя, «Завтра» — изумрудная, будущие — нейтральные,
+ *    прошедшие — красная с ЗНАЧКОМ ВНИМАНИЯ: только ⚠ и дата, без слова.
  *
  * 2) РОМБОВАЯ СХЕМА у каждой карточки: от «Заявки» линии РАСХОДЯТСЯ двумя
  *    диагоналями (верхняя стрелка ↑ — собственный транспорт: Новый заказ →
@@ -15,12 +17,12 @@
  *    ромбом в общий финал — Выполнено → Архив. Схему можно свернуть в один
  *    компактный статус-чип с точкой текущего узла.
  *
- * 3) ПЛИТКИ-СЧЁТЧИКИ контуров (очередь / свой / площадка / всего) — значками
- *    и числами; клик по плитке фильтрует ленту по контуру, «Всего» — все.
+ * 3) ПЛИТКИ-СЛОИ контуров (очередь / свой / площадка / ATI.SU / всего) — значками
+ *    и числами; клик по плитке ВЫКЛЮЧАЕТ слой ленты (погашенная плитка — слой
+ *    скрыт) и возвращает его снова, «Всего» — включает все слои разом.
  *
- * 4) ЖИВОЕ АВТООБНОВЛЕНИЕ: кнопки «Обновить» нет — события платформы догружают
- *    ленту мгновенно, плюс страховочный опрос каждые 15 секунд; в шапке —
- *    живой индикатор «автообновление · обновлено 14:32».
+ * 4) ЖИВОЕ ОБНОВЛЕНИЕ: без кнопки и индикаторов — события платформы догружают
+ *    ленту мгновенно, плюс страховочный опрос каждые 15 секунд.
  *
  * 5) БЫСТРЫЕ ДЕЙСТВИЯ НА КАРТОЧКЕ: рабочий комментарий (пузырь, хранится по
  *    заказу в браузере), копирование номера, переход в рабочий раздел заказа.
@@ -31,9 +33,9 @@
  * 7) ФИЛЬТРЫ ПО СТАТУСАМ (чипы со счётчиками) и БЫСТРЫЙ ПОИСК — по номеру
  *    заявки, клиенту, грузу, городам и комментариям.
  *
- * Данные: /api/intake (очередь потока), /api/requests (площадка),
+ * Данные: /api/intake (очередь потока), /api/requests (площадка), /kontur/api/atisu/deals (биржа),
  * /api/state (контур собственного парка). Раздел только читает: рабочие
- * действия остаются в профильных разделах.
+ * действия остаются в профильных разделах (сделки биржи — в «ATI.SU»).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -61,15 +63,19 @@ import { api } from '@/lib/api'
 import { authFetch } from '@/lib/kontur/session-token'
 import { orderDisplayStatus, tripLinksByOrder, type OrderTrip } from '@/lib/kontur/order-display'
 import type { IntakeDTO, RequestDTO } from '@/lib/types'
-import type { StateResponse } from '@/lib/kontur/client-types'
+import type { AtiDealDto, StateResponse } from '@/lib/kontur/client-types'
 import { useCan } from '@/components/platform/perms'
 
 // ——— строка ленты: один заказ любого контура ———
 interface Row {
   key: string
-  contour: 'queue' | 'own' | 'attracted'
-  /** позиция на схеме-развилке */
-  position: UnifiedPosition
+  contour: 'queue' | 'own' | 'attracted' | 'atisu'
+  /** позиция на схеме-развилке (у сделок ATI.SU ромба нет — стадия чипом) */
+  position?: UnifiedPosition
+  /** сделка ATI.SU: стадия согласования на бирже (контур atisu) */
+  ati?: { stage: 'preliminary' | 'full' | 'planned'; driverName: string | null }
+  /** ставка по сделке ATI.SU (₽) */
+  rate?: number | null
   /** ключ фильтра статуса */
   filter: FilterKey
   /** дата погрузки (или создания, если погрузка не указана) */
@@ -97,6 +103,7 @@ interface Row {
 type FilterKey =
   | 'queue' | 'draft' | 'market' | 'selected' | 'docs' | 'quarantine'
   | 'own_new' | 'own_crew' | 'in_trip' | 'done'
+  | 'ati_pre' | 'ati_live' | 'ati_plan'
 
 const FILTER_META: Record<FilterKey, { label: string; dot: string }> = {
   queue: { label: 'Очередь', dot: 'bg-violet-500' },
@@ -109,6 +116,9 @@ const FILTER_META: Record<FilterKey, { label: string; dot: string }> = {
   own_crew: { label: 'Состав', dot: 'bg-blue-600' },
   in_trip: { label: 'В рейсе', dot: 'bg-emerald-500' },
   done: { label: 'Выполнено', dot: 'bg-teal-600' },
+  ati_pre: { label: 'Предварительное', dot: 'bg-amber-500' },
+  ati_live: { label: 'В силе', dot: 'bg-emerald-500' },
+  ati_plan: { label: 'Назначен', dot: 'bg-blue-600' },
 }
 
 /** пузырь контура заказа: сплошная цветная пилюля с иконкой */
@@ -125,6 +135,10 @@ const CONTOUR_META: Record<Row['contour'], { label: string; icon: LucideIcon; bu
     label: 'привлечённый', icon: Megaphone, bubble: 'bg-sky-100 text-sky-700',
     title: 'Привлечённый транспорт — площадка заявок',
   },
+  atisu: {
+    label: 'ATI.SU', icon: Gavel, bubble: 'bg-slate-100 text-slate-700',
+    title: 'Заказ с биржи ATI.SU — грузовладелец принял встречное предложение; водитель из парка назначается в разделе «ATI.SU»',
+  },
 }
 
 /** тона плиток-счётчиков контуров */
@@ -137,12 +151,29 @@ const TILE_TONE: Record<string, { chip: string; active: string }> = {
 
 type DayTone = 'overdue' | 'today' | 'tomorrow' | 'future'
 
-/** плашка дня ленты: «Просрочено · вс 29.11» — красная, «Сегодня» — синяя и т.д. */
-const DAY_TONE: Record<DayTone, { cls: string; Icon: LucideIcon }> = {
-  overdue: { cls: 'border-red-200 bg-red-50 text-red-700', Icon: AlertTriangle },
-  today: { cls: 'border-blue-200 bg-blue-50 text-blue-700', Icon: CalendarDays },
-  tomorrow: { cls: 'border-emerald-200 bg-emerald-50 text-emerald-700', Icon: CalendarClock },
-  future: { cls: 'border-slate-200 bg-slate-50 text-slate-600', Icon: Calendar },
+/** полоса дня ленты — на всю ширину: иконка в цветном квадрате, дата, счётчик;
+ *  прошедший день — красный ЗНАЧОК ВНИМАНИЯ и дата, без слова «Просрочено» */
+const DAY_TONE: Record<DayTone, { band: string; chip: string; Icon: LucideIcon }> = {
+  overdue: {
+    band: 'border-red-200 bg-red-50 text-red-700',
+    chip: 'bg-red-100 text-red-600',
+    Icon: AlertTriangle,
+  },
+  today: {
+    band: 'border-blue-200 bg-blue-50 text-blue-700',
+    chip: 'bg-blue-100 text-blue-600',
+    Icon: CalendarDays,
+  },
+  tomorrow: {
+    band: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+    chip: 'bg-emerald-100 text-emerald-600',
+    Icon: CalendarClock,
+  },
+  future: {
+    band: 'border-slate-200 bg-slate-100 text-slate-600',
+    chip: 'bg-slate-200 text-slate-500',
+    Icon: Calendar,
+  },
 }
 
 /** дата из «dd.mm.yyyy» или ISO; null — не разобрана */
@@ -161,12 +192,13 @@ const dayKeyOf = (ms: number): number => {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 }
 
-/** подпись дня ленты: «Сегодня · пт 05.12» (как шапка дней в «Планировании») */
+/** подпись дня ленты: «Сегодня · пт 05.12»; прошедший день — без слова,
+ * только дата (внимание несёт значок в полосе дня) */
 function dayLabel(dayKey: number, todayKey: number): { text: string; tone: DayTone } {
   const d = new Date(dayKey)
   const dm = d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
   const wd = d.toLocaleDateString('ru-RU', { weekday: 'short' })
-  if (dayKey < todayKey) return { text: `Просрочено · ${wd} ${dm}`, tone: 'overdue' }
+  if (dayKey < todayKey) return { text: `${wd} ${dm}`, tone: 'overdue' }
   if (dayKey === todayKey) return { text: `Сегодня · ${wd} ${dm}`, tone: 'today' }
   if (dayKey === todayKey + 86_400_000) return { text: `Завтра · ${wd} ${dm}`, tone: 'tomorrow' }
   return { text: `${wd} ${dm}`, tone: 'future' }
@@ -237,6 +269,7 @@ const fmtNoteTime = (at: number): string =>
 /** компактный статус для свёрнутой карточки: точка текущего узла ромба + подпись */
 function CompactStatus({ r }: { r: Row }) {
   const p = r.position
+  if (!p) return null
   let label: string
   let dot: string
   if (p.stuck === 'QUARANTINE') {
@@ -266,6 +299,27 @@ function CompactStatus({ r }: { r: Row }) {
   )
 }
 
+/** стадия сделки ATI.SU вместо ромба: точка стадии + подпись («предварительное /
+ *  в силе — ждёт водителя / назначен состав»); рабочие действия — в «ATI.SU» */
+function AtiStageChip({ r }: { r: Row }) {
+  const a = r.ati
+  if (!a) return null
+  const meta = a.stage === 'planned'
+    ? { dot: 'bg-blue-600', text: `Назначен состав — ${a.driverName ?? 'водитель'}` }
+    : a.stage === 'full'
+      ? { dot: 'bg-emerald-500', text: 'В силе — ждёт назначения водителя' }
+      : { dot: 'bg-amber-500', text: 'Предварительное — документы не обменяны' }
+  return (
+    <span
+      className="inline-flex h-6 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-600"
+      title="Стадия сделки на бирже ATI.SU — рабочие действия в разделе «ATI.SU»"
+    >
+      <span className={`h-2 w-2 shrink-0 rounded-full ${meta.dot}`} aria-hidden />
+      {meta.text}
+    </span>
+  )
+}
+
 /** квадратная иконочная кнопка быстрого действия на карточке */
 function IconBtn({ icon: Icon, title, onClick, active = false, dot = false }: {
   icon: LucideIcon; title: string; onClick: () => void; active?: boolean; dot?: boolean
@@ -291,17 +345,20 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   const { toast } = useToast()
   const hasOwn = (['section:ownRequests', 'section:ownPlanning', 'section:ownRegistry'] as const)
     .some((k) => can(k))
+  /** слой ATI.SU доступен (те же права, что пускают к /api/atisu/deals на сервере) */
+  const hasAti = (['section:ownAtisu', 'section:ownPlanning', 'section:ownOccupancy'] as const)
+    .some((k) => can(k))
 
   const [intake, setIntake] = useState<IntakeDTO[] | null>(null)
   const [requests, setRequests] = useState<RequestDTO[] | null>(null)
   const [ownState, setOwnState] = useState<StateResponse | null>(null)
+  /** сделки биржи ATI.SU (null — права/канал недоступны, слоя нет) */
+  const [atiDeals, setAtiDeals] = useState<AtiDealDto[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  /** время последней успешной синхронизации (живой индикатор в шапке) */
-  const [lastSync, setLastSync] = useState<number | null>(null)
   /** активные фильтры статусов (пусто — показываем всё) */
   const [active, setActive] = useState<Set<FilterKey>>(() => new Set())
-  /** выбранный контур плиткой-счётчиком (null — все) */
-  const [contourSel, setContourSel] = useState<Row['contour'] | null>(null)
+  /** включённые СЛОИ ленты (контуры); погашенный слой прячет его карточки */
+  const [layers, setLayers] = useState<Set<Row['contour']>>(() => new Set(['queue', 'own', 'attracted', 'atisu']))
   /** быстрый поиск: номер, клиент, груз, города, комментарий */
   const [q, setQ] = useState('')
   const [todayKey] = useState(() => dayKeyOf(Date.now()))
@@ -325,11 +382,20 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         const res = await authFetch('/api/state')
         if (res.ok) setOwnState(await res.json() as StateResponse)
       }
-      setLastSync(Date.now())
+      if (hasAti) {
+        // слой ATI.SU: отказ канала/прав тихо гасит слой (плитка не показывается)
+        try {
+          const res = await authFetch('/api/atisu/deals')
+          const json = res.ok ? await res.json() as { deals?: AtiDealDto[] } : null
+          setAtiDeals(json?.deals ?? [])
+        } catch {
+          setAtiDeals([])
+        }
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
-  }, [hasOwn])
+  }, [hasOwn, hasAti])
 
   useEffect(() => { void load() }, [load])
   useLiveTab(() => { void load({ silent: true }) }, liveTick, 15_000)
@@ -429,8 +495,53 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
       }
     }
 
+    // биржа ATI.SU — согласованные заказы грузовладельцев (действующие сделки)
+    if (atiDeals) {
+      const legByDeal = new Map<string, { driverName: string | null }>()
+      if (ownState) {
+        for (const t of ownState.trips) {
+          for (const l of t.legs) {
+            if (l.dealId && l.status !== 'cancelled' && !legByDeal.has(l.dealId)) {
+              legByDeal.set(l.dealId, { driverName: t.driver?.fullName ?? null })
+            }
+          }
+        }
+      }
+      for (const d of atiDeals) {
+        if (d.status !== 'active') continue // отмена — история, в ленте её нет
+        const planned = legByDeal.get(d.id) ?? null
+        const filter: FilterKey = planned ? 'ati_plan' : d.stage === 'full' ? 'ati_live' : 'ati_pre'
+        const dateMs = dateMsOf(d.loadDateFrom) ?? dateMsOf(d.agreedAt) ?? new Date(d.createdAt).getTime()
+        const cargo = parseCargo(d.cargo)
+        out.push({
+          key: `a-${d.id}`,
+          contour: 'atisu',
+          ati: planned
+            ? { stage: 'planned', driverName: planned.driverName }
+            : { stage: d.stage, driverName: null },
+          filter,
+          dateMs,
+          window: '',
+          number: d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8),
+          head: d.carrierFirm,
+          headTitle: 'Грузовладелец по сделке ATI.SU',
+          route: `${d.from} → ${d.to}`,
+          cargo: cargo.name,
+          specs: cargo.specs,
+          tonnage: d.weightT != null ? `${d.weightT} т` : '',
+          rate: d.rate,
+          bids: null,
+          srcComment: (d.comment ?? '').trim(),
+          haystack: norm([
+            d.atiId != null ? `ATI ${d.atiId}` : d.loadId, d.from, d.to, d.cargo, d.carrierFirm,
+            d.contactName, d.ownerName, d.comment, d.fromRegion, d.toRegion,
+          ].join(' ')),
+        })
+      }
+    }
+
     return out.sort((a, b) => a.dateMs - b.dateMs)
-  }, [intake, requests, ownState, hasOwn])
+  }, [intake, requests, ownState, hasOwn, atiDeals])
 
   // ——— счётчики фильтров: показываем только существующие статусы ———
   const counts = useMemo(() => {
@@ -439,18 +550,18 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
     return m
   }, [rows])
 
-  // ——— применённые фильтры + контур + поиск ———
+  // ——— применённые фильтры + слои + поиск ———
   const shown = useMemo(() => {
     const query = norm(q)
     return rows.filter((r) => {
-      if (contourSel && r.contour !== contourSel) return false
+      if (!layers.has(r.contour)) return false
       if (active.size > 0 && !active.has(r.filter)) return false
       if (query && !r.haystack.includes(query)) return false
       return true
     })
-  }, [rows, active, q, contourSel])
+  }, [rows, active, q, layers])
 
-  // ——— группировка по датам (разделительная строка-плашка с днём) ———
+  // ——— группировка по датам: каждый день — полоса с датой и счётчиком ———
   const groups = useMemo(() => {
     const gs: { key: string; dayKey: number; tone: DayTone; text: string; rows: Row[] }[] = []
     for (const r of shown) {
@@ -471,7 +582,23 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
     queue: rows.filter((r) => r.contour === 'queue').length,
     own: rows.filter((r) => r.contour === 'own').length,
     attracted: rows.filter((r) => r.contour === 'attracted').length,
+    atisu: rows.filter((r) => r.contour === 'atisu').length,
   }), [rows])
+
+  /** слои, существующие у пользователя (ATI.SU — только с правом биржи) */
+  const allContours: Row['contour'][] = hasAti
+    ? ['queue', 'own', 'attracted', 'atisu']
+    : ['queue', 'own', 'attracted']
+  const allOn = allContours.every((c) => layers.has(c))
+  const enableAllLayers = () => setLayers(new Set(allContours))
+  const toggleLayer = (c: Row['contour']) => {
+    setLayers((prev) => {
+      const next = new Set(prev)
+      if (next.has(c)) next.delete(c)
+      else next.add(c)
+      return next
+    })
+  }
 
   const toggleFilter = (k: FilterKey) => {
     setActive((prev) => {
@@ -484,7 +611,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   const resetAll = () => {
     setActive(new Set())
     setQ('')
-    setContourSel(null)
+    enableAllLayers()
   }
 
   const toggleCollapse = (key: string) => {
@@ -508,11 +635,13 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   const openInSection = (r: Row) => {
     if (r.contour === 'queue') { onNavigate('intake'); return }
     if (r.contour === 'attracted') { onNavigate('requests', { filters: { q: r.number } }); return }
+    if (r.contour === 'atisu') { onNavigate('own-atisu'); return }
     onNavigate('own-requests', { filters: { q: r.number } })
   }
   const OPEN_TITLES: Record<Row['contour'], string> = {
     queue: 'Открыть в «АЭМЗ потоке»',
     attracted: 'Открыть в «Реестре заявок»',
+    atisu: 'Открыть раздел «ATI.SU» — рабочие действия по сделке',
     own: 'Открыть в «Заказах» собственного парка',
   }
 
@@ -550,22 +679,15 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         title="Статусы заказов"
         desc={
           <>
-            Единая лента всех заказов по датам погрузки: очередь «АЭМЗ потока», собственный парк и площадка заявок.
-            Схема у каждой карточки — ромб: от «Заявки» линии расходятся на два маршрута, верхняя грань (стрелка
-            вверх) — собственный транспорт, нижняя (стрелка вниз) — привлечённый, и сходятся в общий финал
-            «Выполнено → Архив». У карточек — быстрый комментарий, копирование номера и переход в рабочий раздел.
+            Единая лента всех заказов по датам погрузки: очередь «АЭМЗ потока», собственный парк, площадка заявок
+            и биржа ATI.SU — один экран, слои включаются и выключаются плитками-счётчиками. Схема у карточек — ромб:
+            от «Заявки» линии расходятся на два маршрута, верхняя грань (стрелка вверх) — собственный транспорт,
+            нижняя (стрелка вниз) — привлечённый, и сходятся в общий финал «Выполнено → Архив»; карточки ATI.SU —
+            чипом стадии сделки. У карточек — быстрый комментарий, копирование номера и переход в рабочий раздел.
+            Лента обновляется сама.
           </>
         }
-      >
-        {/* живой индикатор: лента обновляется сама, без кнопки «Обновить» */}
-        <span
-          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-medium text-emerald-700"
-          title="Лента обновляется сама: события платформы — мгновенно, плюс страховочный опрос каждые 15 секунд"
-        >
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden />
-          автообновление{lastSync ? ` · ${new Date(lastSync).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : ''}
-        </span>
-      </SectionHeader>
+      />
 
       {error && <ErrorBlock message={error} onRetry={() => void load()} />}
 
@@ -573,21 +695,30 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         <LoadingBlock label="Загружаем статусы заказов" />
       ) : (
         <>
-          {/* ——— плитки-счётчики контуров: клик — фильтр по контуру ——— */}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {/* ——— плитки-СЛОИ контуров: клик — вкл/выкл слой ленты ——— */}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             <StatTile icon={Inbox} tone="violet" value={byContour.queue} label="Очередь"
-              active={contourSel === 'queue'} onClick={() => setContourSel((p) => (p === 'queue' ? null : 'queue'))}
-              title="Очередь «АЭМЗ потока» — заявки, ждущие распределения. Клик — показать только очередь, повторный клик — все" />
+              on={layers.has('queue')} onClick={() => toggleLayer('queue')}
+              title={`Слой очереди «АЭМЗ потока»: ${byContour.queue} заявок, ждущих распределения. Клик — ${layers.has('queue') ? 'выключить слой' : 'включить слой'}`} />
             <StatTile icon={Truck} tone="emerald" value={byContour.own} label="Свой транспорт"
-              active={contourSel === 'own'} onClick={() => setContourSel((p) => (p === 'own' ? null : 'own'))}
-              title="Заказы собственного парка АЭМЗ. Клик — показать только свой транспорт, повторный — все" />
+              on={layers.has('own')} onClick={() => toggleLayer('own')}
+              title={`Слой заказов собственного парка: ${byContour.own}. Клик — ${layers.has('own') ? 'выключить слой' : 'включить слой'}`} />
             <StatTile icon={Megaphone} tone="sky" value={byContour.attracted} label="Площадка"
-              active={contourSel === 'attracted'} onClick={() => setContourSel((p) => (p === 'attracted' ? null : 'attracted'))}
-              title="Заявки площадки: торги, документы, рейсы. Клик — показать только площадку, повторный — все" />
+              on={layers.has('attracted')} onClick={() => toggleLayer('attracted')}
+              title={`Слой площадки заявок: торги, документы, рейсы — ${byContour.attracted}. Клик — ${layers.has('attracted') ? 'выключить слой' : 'включить слой'}`} />
+            {hasAti && (
+              <StatTile icon={Gavel} tone="slate" value={byContour.atisu} label="ATI.SU"
+                on={layers.has('atisu')} onClick={() => toggleLayer('atisu')}
+                title={`Слой биржи ATI.SU: согласованные заказы грузовладельцев — ${byContour.atisu}. Клик — ${layers.has('atisu') ? 'выключить слой' : 'включить слой'}`} />
+            )}
             <StatTile icon={Layers} tone="slate" value={total} label="Всего"
-              active={contourSel === null} onClick={() => setContourSel(null)}
-              title="Все заказы ленты во всех контурах. Клик — показать все" />
+              on active={allOn} onClick={enableAllLayers}
+              title="Все заказы всех слоёв. Клик — включить все слои ленты" />
           </div>
+          <p className="px-1 text-[11px] leading-relaxed text-slate-400">
+            Плитки — слои ленты: клик выключает контур и возвращает его снова (погашенная плитка — слой скрыт),
+            «Всего» — включает все слои разом.
+          </p>
 
           {/* ——— быстрый поиск + фильтры по статусам ——— */}
           <Card className="border-slate-200 shadow-sm">
@@ -613,7 +744,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                     </button>
                   )}
                 </div>
-                {(active.size > 0 || q || contourSel) && (
+                {(active.size > 0 || q || !allOn) && (
                   <Button size="sm" variant="ghost" className="h-9 text-xs text-slate-500" onClick={resetAll}>
                     Сбросить всё
                   </Button>
@@ -647,34 +778,40 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
             </CardContent>
           </Card>
 
-          {/* ——— лента по датам: разделительная строка-плашка с днём ——— */}
+          {/* ——— лента по датам: день — полоса на всю ширину, карточки под ней ——— */}
           {groups.length === 0 ? (
             total === 0 ? (
               <EmptyState title="Заказов нет" hint="Создайте заявку в «АЭМЗ потоке» или загрузите заказы в «Заказах»" />
             ) : (
               <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white/60 px-6 py-10 text-center">
-                <p className="font-medium text-slate-700">Под фильтры ничего не подошло</p>
-                <p className="text-xs text-slate-400">в ленте {total} заказ(ов) — сбросьте фильтры или измените поиск</p>
+                <p className="font-medium text-slate-700">Под фильтры и слои ничего не подошло</p>
+                <p className="text-xs text-slate-400">в ленте {total} заказ(ов) — сбросьте фильтры, включите слои или измените поиск</p>
                 <Button size="sm" variant="outline" onClick={resetAll}>Сбросить фильтры</Button>
               </div>
             )
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               {groups.map((g) => {
-                const DayIcon = DAY_TONE[g.tone].Icon
+                const T = DAY_TONE[g.tone]
+                const DayIcon = T.Icon
                 return (
                 <div key={g.key} className="space-y-1.5">
-                  {/* тонкая разделительная строка с днём-плашкой */}
-                  <div className="flex items-center gap-2.5 pt-1">
-                    <span
-                      className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold ${DAY_TONE[g.tone].cls}`}
-                    >
-                      <DayIcon className="h-3 w-3" aria-hidden />
+                  {/* полоса дня — на всю ширину: иконка-квадрат, дата, счётчик; на
+                      широких экранах прилипает под шапку — день следует за прокруткой */}
+                  <div
+                    className={`z-20 flex items-center gap-2.5 rounded-lg border px-3 py-2 shadow-sm md:sticky md:top-[var(--header-h,105px)] ${T.band}`}
+                  >
+                    <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-md ${T.chip}`} aria-hidden>
+                      <DayIcon className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0 truncate text-sm font-bold tracking-tight">
                       {g.text}
                     </span>
-                    <span className="h-px flex-1 bg-slate-200" aria-hidden />
-                    <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 tabular-nums" title="Заказов в этот день">
-                      {g.rows.length}
+                    <span
+                      className="ml-auto shrink-0 rounded-full bg-white/70 px-2 py-0.5 text-[11px] font-semibold tabular-nums opacity-80"
+                      title="Заказов в этот день"
+                    >
+                      {g.rows.length} {plural(g.rows.length, ['заказ', 'заказа', 'заказов'])}
                     </span>
                   </div>
                   {g.rows.map((r) => {
@@ -700,9 +837,11 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                               onClick={() => (editing ? setNoteEditKey(null) : openNoteEditor(r.key))} />
                             <IconBtn icon={Copy} title="Скопировать номер заявки" onClick={() => void copyNumber(r.number)} />
                             <IconBtn icon={ArrowUpRight} title={OPEN_TITLES[r.contour]} onClick={() => openInSection(r)} />
-                            <IconBtn icon={isCollapsed ? ChevronRight : ChevronDown}
-                              title={isCollapsed ? 'Развернуть ромбовую схему' : 'Свернуть схему в компактный статус'}
-                              onClick={() => toggleCollapse(r.key)} />
+                            {r.contour !== 'atisu' && (
+                              <IconBtn icon={isCollapsed ? ChevronRight : ChevronDown}
+                                title={isCollapsed ? 'Развернуть ромбовую схему' : 'Свернуть схему в компактный статус'}
+                                onClick={() => toggleCollapse(r.key)} />
+                            )}
                           </span>
                         </div>
 
@@ -731,6 +870,11 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                               {r.tonnage}
                             </span>
                           )}
+                          {r.rate != null && (
+                            <span className="inline-flex h-5 items-center rounded-full bg-slate-100 px-2 font-mono text-[11px] font-semibold text-slate-700" title="Ставка по сделке ATI.SU">
+                              {r.rate.toLocaleString('ru-RU')} ₽
+                            </span>
+                          )}
                           {r.bids != null && r.bids > 0 && (
                             <span className="inline-flex h-5 items-center gap-1 rounded-full bg-sky-50 px-2 text-[11px] font-medium text-sky-700" title="Ставки на торгах">
                               <Gavel className="h-3 w-3" aria-hidden />
@@ -747,14 +891,19 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                           </p>
                         )}
 
-                        {/* ромбовая схема или компактный статус свёрнутой карточки */}
-                        {isCollapsed ? (
+                        {/* сделка ATI.SU — стадия чипом (ромб контуров её не описывает);
+                            остальным — ромбовая схема или компактный статус свёрнутой карточки */}
+                        {r.contour === 'atisu' ? (
+                          <div className="mt-2">
+                            <AtiStageChip r={r} />
+                          </div>
+                        ) : isCollapsed ? (
                           <div className="mt-2">
                             <CompactStatus r={r} />
                           </div>
                         ) : (
                           <div className="mt-2">
-                            <UnifiedTrack position={r.position} />
+                            {r.position && <UnifiedTrack position={r.position} />}
                           </div>
                         )}
 
@@ -833,22 +982,27 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   )
 }
 
-/** плитка-счётчик контура: значок + число + подпись; клик фильтрует ленту */
-function StatTile({ icon: Icon, value, label, tone, active, onClick, title }: {
-  icon: LucideIcon; value: number; label: string; tone: keyof typeof TILE_TONE; active: boolean; onClick: () => void; title: string
+/** плитка-слой контура: значок + число + подпись; клик ВКЛ/ВЫКЛ слой ленты
+ *  (погашенная пунктирная плитка — слой скрыт), «Всего» — включает все слои */
+function StatTile({ icon: Icon, value, label, tone, on, active = false, onClick, title }: {
+  icon: LucideIcon; value: number; label: string; tone: keyof typeof TILE_TONE
+  on: boolean; active?: boolean; onClick: () => void; title: string
 }) {
   const t = TILE_TONE[tone]
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-pressed={active}
+      aria-pressed={on}
       title={title}
       className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors hover:border-slate-300 ${
-        active ? t.active : 'border-slate-200 bg-white'
+        active ? t.active : on ? 'border-slate-200 bg-white' : 'border-dashed border-slate-300 bg-slate-50/70 opacity-75'
       }`}
     >
-      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${t.chip}`} aria-hidden>
+      <span
+        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors ${on ? t.chip : 'bg-slate-100 text-slate-400'}`}
+        aria-hidden
+      >
         <Icon className="h-4 w-4" />
       </span>
       <span className="min-w-0">
