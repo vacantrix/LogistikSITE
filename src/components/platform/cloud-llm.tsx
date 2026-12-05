@@ -15,7 +15,7 @@
  * правом «ИИ-помощник» в «Профилях и доступах» — контур логистов.
  */
 import { useCallback, useEffect, useState } from 'react'
-import { Ban, CloudCog, Eye, KeyRound, Lock, PenLine, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Ban, CloudCog, Eye, KeyRound, Lock, PenLine, ShieldCheck } from 'lucide-react'
 import {
   ErrorBlock, LoadingBlock, NoticeLine, SectionHeader, StatusDot, useLiveTab, type TabProps,
 } from '@/components/platform/common'
@@ -117,10 +117,13 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
         tone="amber"
         desc="Права нейросети ИИ-помощника и состояние облачного движка GigaChat (Сбер). Локальное распознавание документов — в разделе «PaddleOCR»."
       >
-        <Button variant="outline" className="h-9" onClick={() => void load()}>
-          <RefreshCw className="h-4 w-4" aria-hidden />
-          Обновить
-        </Button>
+        <span
+          className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-500"
+          title="Матрица прав и состояние движка обновляются сами: события платформы и опрос каждые 30 секунд"
+        >
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden />
+          автообновление
+        </span>
       </SectionHeader>
 
       {error && !rights && <ErrorBlock message={error} onRetry={() => void load()} />}

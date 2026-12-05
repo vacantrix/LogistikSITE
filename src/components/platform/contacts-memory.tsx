@@ -27,7 +27,6 @@ import {
   Phone,
   Plus,
   Radar,
-  RefreshCw,
   Search,
   Star,
   Trash2,
@@ -39,6 +38,7 @@ import {
   KpiCard,
   LoadingBlock,
   SectionHeader,
+  useLiveTab,
   type TabKey,
   type TabProps,
 } from '@/components/platform/common'
@@ -649,7 +649,6 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
   const [contacts, setContacts] = useState<ContactDTO[]>([])
   const [stats, setStats] = useState<ContactsResponse['stats']>({ total: 0, done: 0, talks: 0, refused: 0 })
   const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [kindFilter, setKindFilter] = useState('all')
@@ -669,7 +668,6 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
   const [saving, setSaving] = useState(false)
 
   const load = useCallback(async () => {
-    setRefreshing(true)
     try {
       const data = await apiFetch<ContactsResponse>('/api/contacts')
       setContacts(data.contacts)
@@ -679,7 +677,6 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
       setError(errMsg(e))
     } finally {
       setLoading(false)
-      setRefreshing(false)
     }
   }, [])
 
@@ -695,19 +692,15 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
     }
   }, [canOwn])
 
-  // первая загрузка и автообновление по liveTick (Task 49) + ручное «Обновить»
+  // первая загрузка + живое окно: события платформы догружают тетрадь мгновенно,
+  // интервальная страховка — каждые 30 секунд; кнопка «Обновить» не нужна
   useEffect(() => {
     void load()
   }, [load])
   useEffect(() => {
     void loadOwn()
   }, [loadOwn])
-  useEffect(() => {
-    if (liveTick > 0) {
-      void load()
-      void loadOwn()
-    }
-  }, [liveTick, load, loadOwn])
+  useLiveTab(() => { void load(); void loadOwn() }, liveTick, 30_000)
 
   // сверка «катались ли» для каждого контакта — пересчитывается при новых контактах/контуре
   const ridingBy = useMemo(() => {
@@ -858,10 +851,6 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
         <div className="flex flex-wrap items-center gap-2">
           {/* загрузка и выгрузка рабочей тетради: свой шаблон (Task: загрузка/выгрузка) */}
           <IoButtons dataset="contacts" importable onDone={() => void load()} />
-          <Button variant="outline" size="sm" className="h-9" onClick={() => void load()} disabled={refreshing}>
-            <RefreshCw aria-hidden className={`mr-1 h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            Обновить
-          </Button>
         </div>
       </SectionHeader>
 
