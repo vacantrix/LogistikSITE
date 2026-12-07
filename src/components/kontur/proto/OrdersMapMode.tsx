@@ -33,10 +33,13 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
-  Circle, Gavel, Info, Lasso, Loader2, MapPin, Sun, SunDim, X,
+  CalendarDays, Circle, Gavel, Info, Lasso, Loader2, MapPin, Sun, SunDim, X,
 } from 'lucide-react'
+import { ru } from 'react-day-picker/locale'
 import { Button } from '@/components/kontur/ui/button'
 import { Slider } from '@/components/ui/slider'
+import { Calendar } from '@/components/ui/calendar'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { withBasePath } from '@/lib/kontur/base-path'
 import { BASE_CITY } from '@/lib/zone-map-data'
@@ -115,6 +118,12 @@ export function OrdersMapMode({
   const [area, setArea] = useState<MapArea | null>(null)
   const [layerDim, setLayerDim] = useState(1)
   const [legendOpen, setLegendOpen] = useState(false)
+  // ——— календари отображения точек: СВОЙ календарь на каждый слой, все три —
+  // в ОДНОМ месте тулбара (поповер-кнопки с иконкой календаря и цветом слоя).
+  // null = «все даты» (изначально — карта не пустеет); дата фильтрует точки
+  // слоя: АЭМЗ — по дате погрузки заказа, ATI.SU — по дате погрузки сделки,
+  // составы — по дате погрузки текущего плеча рейса
+  const [dateBy, setDateBy] = useState<Record<LayerKey, Date | null>>({ aemz: null, atisu: null, fleet: null })
   // карточка заявки ATI.SU — открывается КЛИКОМ по фиолетовой точке в
   // БОКОВУЮ панель справа (не попап): заявка из state.deals (приходит
   // автоматически с закрытых площадок), ниже — фирма по официальному API
@@ -132,8 +141,14 @@ export function OrdersMapMode({
 
 
   // заказы АЭМЗ — слой точек по умолчанию (ATI-заказы приходят через слой
-  // биржи: их сделки остаются в state.deals)
-  const aemzOrders = useMemo(() => orders.filter((o) => o.source !== 'api'), [orders])
+  // биржи: их сделки остаются в state.deals); календарь слоя режет по дате
+  // погрузки заказа (loadDatePlan, ISO)
+  const aemzOrders = useMemo(() => {
+    if (!dateBy.aemz) return orders.filter((o) => o.source !== 'api')
+    const day = dateBy.aemz.getTime()
+    const dayMs = 86400000
+    return orders.filter((o) => o.source !== 'api' && o.loadDatePlan && day <= new Date(o.loadDatePlan).getTime() + dayMs && new Date(o.loadDatePlan).getTime() < day + dayMs)
+  }, [orders, dateBy.aemz])
   const selected = aemzOrders.find((o) => o.id === selectedId) ?? null
 
   // заявка выбранной точки (клик по фиолетовой) — из state.deals; null — сделка
@@ -239,6 +254,15 @@ export function OrdersMapMode({
     }
     for (const d of state.deals) {
       if (d.status === 'cancelled') continue // отмена — история, слой не загромождает
+      // календарь слоя ATI: сделка видна, если её дата погрузки — выбранный
+      // день (loadDateFrom, YYYY-MM-DD; диапазона до loadDateTo тоже касаемся)
+      if (dateBy.atisu && d.loadDateFrom) {
+        const sel = dateBy.atisu.getTime()
+        const dayMs = 86400000
+        const from = new Date(d.loadDateFrom).getTime()
+        const to = d.loadDateTo ? new Date(d.loadDateTo).getTime() : from
+        if (!(from < sel + dayMs && to >= sel)) continue
+      }
       const kind: 'human' | 'api' = isHumanSource(d.source) ? 'human' : 'api'
       const shortId = d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)
       const sample = `${shortId} · ${kind === 'human' ? 'от людей' : 'по API'} · ${d.cargo}`
@@ -255,13 +279,25 @@ export function OrdersMapMode({
       add('from', rec)
       add('to', { ...rec, point: String(d.to) })
     }
-    return { byCity, noGeo: noGeo.size, outOfRf: outOfRf.size, total: state.deals.filter((d) => d.status !== 'cancelled').length }
-  }, [state.deals])
+    return { byCity, noGeo: noGeo.size, outOfRf: outOfRf.size, total: dateBy.atisu ? [...byCity.values()].reduce((s, c) => s + (c.from ? c.from.human.n + c.from.api.n : 0) + (c.to ? c.to.human.n + c.to.api.n : 0), 0) : state.deals.filter((d) => d.status !== 'cancelled').length }
+  }, [state.deals, dateBy.atisu])
 
   /** ——— слой «Составы парка»: в рейсе (текущее плечо → точка выгрузки) и
    *  свободные (на базе) — занятость парка видна ярко до назначения ——— */
   const fleet = useMemo(() => {
-    const activeTrips = state.trips.filter((t) => t.status === 'active')
+    // календарь слоя: рейс виден, если дата погрузки его текущего плеча —
+    // выбранный день (leg.loadDatePlan, ISO); null — все даты
+    const dayMs = 86400000
+    const activeTrips = state.trips.filter((t) => {
+      if (t.status !== 'active') return false
+      if (!dateBy.fleet) return true
+      const legs = [...t.legs].sort((a, b) => a.seq - b.seq)
+      const cur = legs.find((l) => l.status !== 'completed' && l.status !== 'cancelled') ?? legs[legs.length - 1]
+      if (!cur?.loadDatePlan) return false
+      const sel = dateBy.fleet!.getTime()
+      const ts = new Date(cur.loadDatePlan).getTime()
+      return Number.isNaN(ts) ? false : sel <= ts + dayMs && ts < sel + dayMs
+    })
     // текущее плечо рейса: первое незавершённое (иначе — последнее): его
     // выгрузка и есть «куда сейчас едет состав»
     const destOf = (t: StateResponse['trips'][number]): string | null => {
@@ -286,7 +322,7 @@ export function OrdersMapMode({
       (d) => d.status === 'active' && !activeTrips.some((t) => t.driverId === d.id),
     )
     return { activeTrips, freeDrivers, byCity, noGeo }
-  }, [state.trips, state.drivers])
+  }, [state.trips, state.drivers, dateBy.fleet])
 
   /** маркеры слоёв: точки агрегируются по городам, кружки одного города
    *  раскладываются в ряд по своим размерам (крупный не наезжает на соседа) */
@@ -528,6 +564,61 @@ export function OrdersMapMode({
 
             <span className="h-5 w-px bg-slate-200" aria-hidden />
 
+            {/* ——— КАЛЕНДАРИ ОТОБРАЖЕНИЯ ТОЧЕК: свой календарь на каждый слой,
+                все три — в одном месте тулбара (дата фильтрует точки слоя:
+                АЭМЗ — дата погрузки заказа, ATI.SU — дата погрузки сделки,
+                составы — дата погрузки текущего плеча). «Все даты» = пусто;
+                кнопка показывает цвет слоя и выбранную дату ——— */}
+            <div className="flex items-center gap-1" role="group" aria-label="Календари отображения точек">
+              {(Object.keys(LAYER_LABEL) as LayerKey[]).map((key) => {
+                const date = dateBy[key]
+                return (
+                  <Popover key={key}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant={date ? 'default' : 'ghost'} size="sm"
+                        className="h-6 gap-1.5 px-1.5 font-mono text-[11px]"
+                        aria-label={`Календарь слоя: ${LAYER_LABEL[key]}${date ? ` · показываются точки ${date.toLocaleDateString('ru-RU')}` : ' · все даты'}`}
+                        title={`Календарь слоя «${LAYER_LABEL[key]}»: точки слоя — по выбранной дате (сейчас ${date ? date.toLocaleDateString('ru-RU') : 'все даты'})`}
+                      >
+                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: LAYER_COLOR[key] }} aria-hidden />
+                        <CalendarDays className={`h-3 w-3 shrink-0 ${date ? 'text-white' : 'text-slate-400'}`} aria-hidden />
+                        <span className={date ? 'text-white' : 'text-slate-400'}>
+                          {date ? date.toLocaleDateString('ru-RU') : 'все'}
+                        </span>
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0" align="start">
+                      <div className="p-2">
+                        <div className="flex items-center justify-between gap-2 px-1 pb-1 text-[11px] font-semibold text-slate-700">
+                          {LAYER_LABEL[key]} · дата точек
+                          {date && (
+                            <button
+                              type="button"
+                              className="text-[10px] font-medium text-slate-400 hover:text-slate-800"
+                              onClick={() => setDateBy((s) => ({ ...s, [key]: null }))}
+                              title="Все даты (снять фильтр слоя)"
+                            >
+                              все даты
+                            </button>
+                          )}
+                        </div>
+                        <Calendar
+                          mode="single"
+                          locale={ru}
+                          selected={date ?? undefined}
+                          onSelect={(d) => setDateBy((s) => ({ ...s, [key]: d ?? null }))}
+                          aria-label={`Календарь точек слоя ${LAYER_LABEL[key]}`}
+                        />
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                )
+              })}
+            </div>
+
+            <span className="h-5 w-px bg-slate-200" aria-hidden />
+
             {/* область на карте */}
             <div className="flex items-center gap-1" role="group" aria-label="Область на карте">
               <Button
@@ -596,11 +687,9 @@ export function OrdersMapMode({
             </Button>
           </div>
 
-          {/* карта + БОКОВАЯ карточка точки ATI.SU: заявка и фирма открываются
-              рядом с картой (не поверх и не попапом) — карта не закрывается,
-              данные не захламляют обзор: панель появляется только по клику */}
-          <div className="flex min-h-0 flex-1 flex-row gap-2">
-            <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+          {/* карта: карточка заявки открывается ОВЕРЛЕЕМ НА КАРТЕ (правый
+              верх, внутри рамки карты) — рядом с точкой и её попапом */}
+          <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
             <ZoneMapView
               markers={markers}
               dim={layerDim}
@@ -663,8 +752,9 @@ export function OrdersMapMode({
               </div>
             )}
 
-            {/* легенда — компактный попап поверх карты */}
-            {legendOpen && (
+            {/* легенда — компактный попап поверх карты (прячется, когда
+                открыта карточка заявки — они делят правый-верх карты) */}
+            {legendOpen && !atiDeal && (
               <div className="absolute right-2.5 top-2.5 z-[800] w-[248px] rounded-lg border border-slate-200 bg-white/95 p-2.5 shadow-md backdrop-blur">
                 <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
                   Легенда
@@ -692,17 +782,17 @@ export function OrdersMapMode({
                 </div>
               </div>
             )}
-            </div>
 
-            {/* ——— БОКОВАЯ карточка точки ATI.SU (клик по фиолетовой точке):
-                    1) ЗАЯВКА — данные приходят автоматически с закрытых
-                       площадок (state.deals): маршрут, груз, ставки, даты,
-                       контакт, стадия;
-                    2) ниже — ФИРМА по официальному API ATI.SU (рейтинг-звёзды,
-                       «Светофор», ИНН, рекомендации/претензии) и история
-                       работы с ней. Панель сворачивается крестиком/кликом. ——— */}
+            {/* ——— КАРТОЧКА ТОЧКИ ATI.SU — ОВЕРЛЕЙ НА КАРТЕ (правый верх;
+                    клик по фиолетовой точке): 1) ЗАЯВКА — данные приходят
+                    автоматически с закрытых площадок (state.deals): маршрут,
+                    груз, ставки, даты, контакт, стадия; 2) ниже — ФИРМА по
+                    официальному API ATI.SU (рейтинг-звёзды, «Светофор», ИНН,
+                    рекомендации/претензии) и 3) история работы с ней.
+                    Панель макс. высотой не перекрывает карту целиком;
+                    сворачивается крестиком/кликом по точке. ——— */}
             {atiDeal && (
-              <aside className="flex w-[300px] shrink-0 flex-col overflow-y-auto rounded-xl border border-violet-200 bg-white p-3 shadow-sm [scrollbar-width:thin]">
+              <aside className="absolute right-2.5 top-2.5 z-[900] flex max-h-[calc(100%-1.25rem)] w-[300px] max-w-[calc(100%-1.25rem)] flex-col overflow-y-auto rounded-xl border border-violet-200 bg-white/97 p-3 shadow-lg backdrop-blur [scrollbar-width:thin]">
                 {/* 1. ЗАЯВКА */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -889,7 +979,7 @@ export function OrdersMapMode({
               <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_ATI }} aria-hidden />
               ATI.SU — заявки биржи (фиолетовый): клик по точке — заявка + фирма
             </span>
-            <span className="inline-flex items-center gap-1" title="Клик по строке реестра под картой — точки мигают; подсветка мягкая, 15% яркости">
+            <span className="inline-flex items-center gap-1" title="Клик по строке реестра — точки мигают; подсветка мягкая, 15% яркости">
               <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранный заказ — мигает синим
             </span>
             <span className="ml-auto flex items-center gap-2">
