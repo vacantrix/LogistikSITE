@@ -35,7 +35,7 @@
  */
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import {
-  CalendarClock, CalendarDays, CalendarPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileCheck2,
+  CalendarClock, CalendarDays, CalendarPlus, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileCheck2,
   Inbox, ListChecks, MapPin, Plus, RefreshCw, RotateCcw, Rows3, Search, Truck, X,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/kontur/ui/card'
@@ -55,6 +55,8 @@ import { useToast } from '@/hooks/use-toast'
 import type { AtiDealDto, Driver, StateResponse } from '@/lib/kontur/client-types'
 import { OccupancyBoard, OFF_META, type BusyRow, type PlanChip, type WeekDay } from '@/components/kontur/proto/OccupancyPanel'
 import { FleetMapPanel } from '@/components/kontur/proto/FleetMapPanel'
+import { cityGeo } from '@/lib/kontur/geo'
+import type { ZoneFlow } from '@/components/platform/zone-map-view'
 import { PlanConsolePool, PlanInspector, selectionMarkers, draftPreview, type PlanSel, type DraftOp, type ReassignDraftOp } from '@/components/kontur/proto/PlanConsole'
 
 const DAY_MS = 86400000
@@ -762,6 +764,65 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
   // превью черновика на карте: пунктирные дуги-плечи + точки П/В (потенциал)
   const draftView = useMemo(() => draftPreview(liveDraft, busy, state), [liveDraft, busy, state])
 
+  // ——— ПОЛНЫЙ КРУГ ДВИЖЕНИЯ АВТОМОБИЛЯ — «бизнес-процесс пройден» ———
+  // Рейс прошёл полный круг АЭМЗ-бизнес-процесса, если все плечи completed И
+  // среди них есть ОБРАТКА С ГРУЗОМ ATI.SU (leg.type === 'return' и
+  // cargoSource === 'ati' либо leg.dealId — сделка биржи): поток АЭМЗ
+  // (заказ) → «Распределение и поиск» (назначение состава) → прямой рейс →
+  // обратный рейс по заявке ATI.SU. Такому рейсу на карте рисуется полный
+  // круг стрелками: база → погрузка → выгрузка → погрузка обратки →
+  // выгрузка обратки → возврат на базу (звенья по фактическим точкам плечей,
+  // звено «→ база» — расчётный возврат). В шапке — бейдж-счётчик.
+  const fullCircle = useMemo(() => {
+    type Done = { trip: StateResponse['trips'][number]; flows: ZoneFlow[] }
+    const done: Done[] = []
+    const baseGeo = cityGeo(state.basePoint || 'Абинск (АЭМЗ)')
+    for (const trip of state.trips) {
+      const legs = [...trip.legs].sort((a, b) => a.seq - b.seq)
+      if (legs.length === 0) continue
+      const allDone = legs.every((l) => l.status === 'completed' || l.status === 'cancelled')
+      if (!allDone) continue
+      const hasAtiBackhaul = legs.some((l) => l.type === 'return' && (l.cargoSource === 'ati' || l.dealId))
+      if (!hasAtiBackhaul) continue
+      // круг: точки П/В плечей по порядку, затем возврат на базу
+      const hops: { label: string; from: [number, number]; to: [number, number] }[] = []
+      let prev: [number, number] | null = baseGeo ? [baseGeo[0], baseGeo[1]] : null
+      for (const l of legs) {
+        if (l.status === 'cancelled') continue
+        const from = cityGeo(l.loadPoint)
+        const to = cityGeo(l.unloadPoint)
+        if (!from || !to) continue
+        const f: [number, number] = [from[0], from[1]]
+        const t: [number, number] = [to[0], to[1]]
+        if (prev && (prev[0] !== f[0] || prev[1] !== f[1])) {
+          hops.push({ label: 'порожняк к погрузке', from: prev, to: f })
+        }
+        hops.push({ label: l.type === 'return' ? 'обратка ATI.SU' : 'плечо с грузом', from: f, to: t })
+        prev = t
+      }
+      if (prev && baseGeo && (prev[0] !== baseGeo[0] || prev[1] !== baseGeo[1])) {
+        hops.push({ label: 'возврат на базу АЭМЗ', from: prev, to: [baseGeo[0], baseGeo[1]] })
+      }
+      if (hops.length === 0) continue
+      const plate = trip.vehicle?.plate ?? 'авто'
+      const flows: ZoneFlow[] = hops.map((h, i) => ({
+        id: `circle-${trip.id}-${i}`,
+        from: h.from,
+        to: h.to,
+        color: '#059669',
+        count: 1,
+        arrowScale: 1.8,
+        title: `${plate} · полный круг · ${h.label}`,
+        subtitle: 'бизнес-процесс пройден: АЭМЗ-поток → распределение и поиск → обратный рейс ATI.SU',
+        rows: legs.map((l) => `${l.type === 'return' ? 'обратка' : 'плечо'}: ${(l.loadPoint || '—').split(',')[0]} → ${(l.unloadPoint || '—').split(',')[0]}${l.cargoDesc ? ` · ${l.cargoDesc}` : ''}`),
+        note: 'зелёные стрелки — полный круг движения автомобиля (завод → клиент → обратка → база)',
+      }))
+      done.push({ trip, flows })
+    }
+    return { done, flows: done.flatMap((d) => d.flows) }
+  }, [state.trips, state.basePoint])
+  const fullCircleCount = fullCircle.done.length
+
   return (
     <div className="space-y-4">
       {/* Шапка консоли: заголовок · пресеты компоновки · тогглы панелей · поиск */}
@@ -773,6 +834,15 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
             <Pill className="bg-slate-100 text-slate-600" title="Момент пересчёта консоли">
               обновлено {new Date(nowTick).toLocaleTimeString('ru-RU')}
             </Pill>
+            {/* «бизнес-процесс пройден»: круг АЭМЗ-поток → распределение и
+                поиск → прямой рейс → обратный рейс ATI.SU закрыт полностью.
+                На карте этим рейсам рисуется полный круг движения стрелками */}
+            {fullCircleCount > 0 && (
+              <Pill className="bg-emerald-100 text-emerald-700" title="Рейсы с пройденным полным кругом: заказ АЭМЗ распределён, состав выполнил прямой рейс и вернулся с обратным грузом по заявке ATI.SU. На карте — зелёные стрелки полного круга движения">
+                <CheckCircle2 className="h-3 w-3" aria-hidden />
+                бизнес-процесс пройден · {fullCircleCount} {fullCircleCount === 1 ? 'рейс' : 'рейса'}
+              </Pill>
+            )}
             <InfoTip label="Консоль планирования">
               Один экран, панели скрываются под задачу: ПУЛ слева (весь парк +
               «Ждёт планирования»), КАРТА в центре, ИНСПЕКТОР справа и ЛЕНТА
@@ -886,7 +956,7 @@ export function PlanningPanel({ state, onChanged, onOpenTrip, onOpenAtiDeals, on
               highlightVehicleId={selVehicleId}
               onSelectVehicle={(id) => handleSelect({ kind: 'vehicle', id })}
               extraMarkers={[...draftView.markers, ...selMarkers]}
-              extraFlows={draftView.flows}
+              extraFlows={[...fullCircle.flows, ...draftView.flows]}
               heightClass={layout.pool || layout.inspector ? 'h-[70vh] min-h-[460px]' : 'h-[78vh] min-h-[560px]'}
             />
           ) : (
