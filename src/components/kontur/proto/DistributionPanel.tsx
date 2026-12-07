@@ -1,34 +1,38 @@
 'use client'
 
 /**
- * «Распределение и поиск» — рабочий раздел собственного транспорта: ОДНА
- * карта, где сразу и «Заказы» АЭМЗ, и заявки ATI.SU. Прежде здесь жили блоки
- * «Заказы» / «ATI.SU» / «Контакты» (под-вкладки) — убраны: вся работа видна
- * на одной карте по разным цветам точек.
+ * «Распределение и поиск» — рабочий раздел собственного транспорта с ДВУМЯ
+ * режимами по выбору пользователя:
  *
- *  — Карта — вся работа сразу: заказы АЭМЗ (бирюзовые точки выгрузки +
- *    зелёная база завода) и заявки ATI.SU (фиолетовые точки) — кластеризации
- *    нет, каждая точка на виду; клик по ATI-точке догружает карточку
- *    фирмы-грузовладельца (официальное API биржи).
- *  — Реестр заказов — под картой (тот же RequestsPanel видом «list»):
- *    табы-статусы, поиск и дата; клик по строке — мигание точек на карте.
+ *  — «КАРТА» (изначальный): вся работа одним взглядом — заказы АЭМЗ
+ *    (бирюзовые точки выгрузки + зелёный завод) и заявки ATI.SU (фиолетовые
+ *    точки) сразу, кластеризации нет — каждая точка на виду; КЛИК по
+ *    фиолетовой точке — боковая карточка: заявка (приходит автоматически с
+ *    закрытых площадок) + фирма по официальному API ATI.SU (рейтинг,
+ *    «Светофор», ИНН) + история работы с фирмой.
+ *  — «СПИСОК» (по выбору): реестр заказов — обработка и назначение
+ *    состава, вспышка строк при фокус-целях (чипы «Требует внимания»).
  *
- * «ATI.SU» (карта грузов и сделки) и «Память контактов» — снова отдельные
- * пункты меню «Собственного транспорта» (own-atisu / own-contacts): панели
- * те же, место — в навигации.
+ * Режим — один переключатель в шапке раздела (кнопки «Карта»/«Список»);
+ * фильтры (табы-статусы, поиск, дата) общие и живут внутри RequestsPanel —
+ * на экране всегда ОДИН экземпляр панели, дублей нет.
  *
- * Цели подсветки (чипы «Требует внимания», гиперссылки на рейсы) живут в
- * реестре заказов — с ними раздел прокручивается к строкам.
+ * «ATI.SU» (карта грузов и сделки) и «Память контактов» — отдельные пункты
+ * меню «Собственного транспорта» (own-atisu / own-contacts).
  */
+import { useState } from 'react'
+import { ClipboardList, Map as MapIcon } from 'lucide-react'
 import type { StateResponse } from '@/lib/kontur/client-types'
 import { RequestsPanel } from '@/components/kontur/proto/RequestsPanel'
+
+type View = 'map' | 'list'
 
 export function DistributionPanel({
   state, onChanged, query, focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed,
 }: {
   state: StateResponse
   onChanged: () => void
-  /** общий поиск контура (из шапки раздела) — фильтрует заказы карты и реестра */
+  /** общий поиск контура (из шапки раздела) — фильтрует заказы в обоих видах */
   query: string
   focusTrip?: { id: string; ts: number } | null
   onFocusTripConsumed?: () => void
@@ -36,29 +40,45 @@ export function DistributionPanel({
   focusOrders?: { ids: string[]; ts: number } | null
   onFocusOrdersConsumed?: () => void
 }) {
-  return (
-    <div className="space-y-4">
-      {/* КАРТА — вся работа одним взглядом: заказы АЭМЗ + заявки ATI.SU
-          сразу (слои и значки-фильтры — на панели над картой), клик по
-          ATI-точке — карточка фирмы; под ней — реестр заказов */}
-      <RequestsPanel
-        state={state}
-        onChanged={onChanged}
-        query={query}
-        view="map"
-        focusTrip={focusTrip}
-        onFocusTripConsumed={onFocusTripConsumed}
-        focusOrders={focusOrders}
-        onFocusOrdersConsumed={onFocusOrdersConsumed}
-      />
+  // карта — изначальный режим (вся работа видна сразу); «Список» — по выбору
+  const [view, setView] = useState<View>('map')
 
-      {/* РЕЕСТР ЗАКАЗОВ — тот же набор данных и фильтров: обработка и
-          назначение состава; вспышка строк при фокус-целях */}
+  return (
+    <div className="space-y-3">
+      {/* переключатель режима: значки-кнопки, активная залита — место в шапке
+          раздела, фильтры реестра (табы-статусы, поиск, дата) ниже, в панели */}
+      <div className="flex w-fit items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm" role="tablist" aria-label="Режим раздела">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === 'map'}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${view === 'map' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
+          onClick={() => setView('map')}
+          title="Карта: заказы АЭМЗ и заявки ATI.SU точками по цветам слоёв; клик по фиолетовой точке — карточка заявки и фирмы"
+        >
+          <MapIcon className="h-3.5 w-3.5" aria-hidden />
+          Карта
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === 'list'}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${view === 'list' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
+          onClick={() => setView('list')}
+          title="Реестр заказов: обработка, назначение состава, документы"
+        >
+          <ClipboardList className="h-3.5 w-3.5" aria-hidden />
+          Список
+        </button>
+      </div>
+
+      {/* один RequestsPanel в выбранном виде: тот же state, поиск и
+          фокус-цели; переключение вида не дублирует фильтры */}
       <RequestsPanel
         state={state}
         onChanged={onChanged}
         query={query}
-        view="list"
+        view={view}
         focusTrip={focusTrip}
         onFocusTripConsumed={onFocusTripConsumed}
         focusOrders={focusOrders}
