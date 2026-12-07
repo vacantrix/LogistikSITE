@@ -3,52 +3,43 @@
 /**
  * «Распределение и поиск» — вид «Карта» (контур собственного транспорта).
  *
- * Изначальный экран объединённого раздела: слева — карточки заказов АЭМЗ
- * (клик — раскрывается, точки мигают: погрузка СИНИМ, выгрузка бирюзовым),
- * справа — карта ТОЛЬКО С ТОЧКАМИ и СЛОЯМИ, как «АЭМЗ поток»:
+ * ОДНА карта на всю ширину экрана (левой колонки карточек больше нет —
+ * вся работа видна сразу), КЛАСТЕРИЗАЦИИ НЕТ: каждая точка на виду.
  *
- *  — заказы АЭМЗ и ATI.SU — ВКЛЮЧЕНЫ СРАЗУ: вся работа биржи и завода
- *    видна без переключений (пользователь просил систему «как АЭМЗ поток»:
- *    точки-фильтры включают/выключают слои, но не обязательно включать):
- *    заказы — погрузка на заводе (зелёный значок «АЭ») и выгрузка у
- *    заказчиков (бирюзовый кружок, размер — по числу заказов в город);
- *    ATI.SU — заявки биржи точками погрузки/выгрузки, «от людей» и «по API»
- *    два цвета (sky/violet), в одном городе кружок делится пополам;
- *  — составы парка (выключен по умолчанию): В РЕЙСЕ — янтарные кружки у
- *    точки выгрузки текущего плеча, СВОБОДНЫЕ — изумрудный кружок на базе;
+ *  — заказы АЭМЗ и ATI.SU — ВКЛЮЧЕНЫ СРАЗУ, слои читаются по ЦВЕТАМ:
+ *    заказы — бирюзовые кружки выгрузки у заказчиков (размер — по числу
+ *    заказов в город) + зелёный значок завода «АЭ» (погрузка);
+ *    ATI.SU — фиолетовые точки погрузки/выгрузки заявок биржи (один цвет
+ *    слоя: «от людей» и «по API» не делятся — цвет различает СЛОИ, не род
+ *    заявки); составы парка (выкл по умолчанию): янтарные в рейсе у точки
+ *    выгрузки текущего плеча, изумрудный «Ф» свободных на базе.
+ *  — точки-фильтры над картой (как «АЭМЗ поток») включают/выключают слои;
+ *    обводка кругом/контуром фильтрует точки области; ползунок — яркость.
  *
- *  — КЛИК ПО ТОЧКЕ ATI.SU — краткая карточка ФИРМЫ-грузовладельца в попапе:
+ *  — КЛИК ПО ТОЧКЕ ATI.SU — краткая карточка ФИРМЫ-грузовладельца:
  *    GET /api/atisu/firm?atiId → официальный метод биржи GET /v1.0/firms/
  *    summary/{atiId} (ИНН, город, рейтинг-звёзды, «Светофор», рекомендации
- *    и претензии) — догружается в открытый попап точки; без токена —
- *    детерминированный демо-снимок (source: stub) с теми же полями.
+ *    и претензии) — плашка поверх карты; без токена — детерминированный
+ *    демо-снимок (source: stub) с теми же полями.
  *
- * Инструменты — по аналогии с «АЭМЗ потоком»: значки-переключатели слоёв
- * (подсказки — наведением, с счётчиками), обводка области (круг/контур),
- * ползунок яркости слоёв и легенда-попап. Карта — рамка России, соседние
- * маркеры на далёких зумах кластеризуются.
- *
- * Назначение водителя с тягачом и прицепом, который поедет на точку заказа, —
- * прямо из карточки слева («Назначить состав») или полной карточкой заказа
- * (onOpenOrder) — диалог реестра с умным подбором: кандидаты помечены ярло
- * «в рейсе»/«свободен».
+ * Назначение водителя с тягачом и прицепом на точку заказа — кнопкой
+ * «Назначить состав» в строке реестра заказов под картой (диалог реестра
+ * с умным подбором: кандидаты помечены «в рейсе»/«свободен»).
  */
 import dynamic from 'next/dynamic'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
-  CalendarDays, Circle, Gavel, Info, Lasso, MapPin, Package, Route, Sun, SunDim, Truck, Warehouse, X,
+  Circle, Gavel, Info, Lasso, MapPin, Sun, SunDim, X,
 } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
 import { Slider } from '@/components/ui/slider'
-import { ORDER_STATUS_META, STATUS_LABELS, TRIP_STATUS_LABELS } from '@/lib/kontur/constants'
-import { orderDisplayStatus, tripLinksByOrder } from '@/lib/kontur/order-display'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { withBasePath } from '@/lib/kontur/base-path'
 import { BASE_CITY } from '@/lib/zone-map-data'
 import { pinSize } from '@/lib/pin-scale'
 import { pointInArea } from '@/lib/map-area'
 import { RF_BOUNDS, RF_MIN_ZOOM, inRf } from '@/lib/rf-bounds'
-import type { Order, StateResponse } from '@/lib/kontur/client-types'
+import type { StateResponse } from '@/lib/kontur/client-types'
 import type { AtiFirmSummary } from '@/lib/kontur/atisu/types'
 import type { MapArea, ZoneMarker } from '@/components/platform/zone-map-view'
 
@@ -60,9 +51,9 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 
 const C_LOAD = '#2563eb' // погрузка (не завод) — синий
 const C_BASE = '#059669' // база АЭМЗ — зелёный
-const C_UNLOAD = '#0d9488' // выгрузка — бирюзовый
-const C_ATI_HUMAN = '#0ea5e9' // заявка ATI.SU «от людей» — sky (как в разделе ATI.SU)
-const C_ATI_API = '#8b5cf6' // заявка ATI.SU «по API» (с площадки) — violet
+const C_UNLOAD = '#0d9488' // выгрузка заказов АЭМЗ — бирюзовый (слой «Заказы»)
+const C_ATI = '#8b5cf6' // заявки ATI.SU — фиолетовый (слой «ATI.SU», один цвет:
+// «от людей» и «по API» не делятся — слой читается целиком, как просил пользователь)
 const C_TRIP = '#f59e0b' // состав в рейсе — янтарь: занятость видна ярко
 const C_FREE = '#10b981' // свободный состав на базе — изумрудный (светлее базы)
 
@@ -80,7 +71,7 @@ const isHumanSource = (source?: string | null): boolean => source !== 'board'
 
 /** Слои карты — «выбрать, что отображается»: значки с точками цветов */
 type LayerKey = 'aemz' | 'atisu' | 'fleet'
-const LAYER_COLOR: Record<LayerKey, string> = { aemz: C_UNLOAD, atisu: C_ATI_API, fleet: C_TRIP }
+const LAYER_COLOR: Record<LayerKey, string> = { aemz: C_UNLOAD, atisu: C_ATI, fleet: C_TRIP }
 const LAYER_LABEL: Record<LayerKey, string> = {
   aemz: 'заказы АЭМЗ',
   atisu: 'заявки ATI.SU',
@@ -98,16 +89,10 @@ interface CityAgg {
 export function OrdersMapMode({
   state,
   orders,
-  onOpenOrder,
-  onPlan,
 }: {
   state: StateResponse
   /** заказы после табов-статусов/поиска/даты — те же, что в реестре */
   orders: StateResponse['orders']
-  /** открыть карточку заказа — тот же диалог, что в реестре */
-  onOpenOrder: (id: string) => void
-  /** назначить водителя с тягачом и прицепом на точку заказа — диалог реестра */
-  onPlan: (o: Order) => void
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // что показывать на карте: заказы АЭМЗ и биржа ATI.SU — ВКЛЮЧЕНЫ СРАЗУ
@@ -124,7 +109,6 @@ export function OrdersMapMode({
   const [firmCard, setFirmCard] = useState<{ markerId: string; firm: AtiFirmSummary; source: 'live' | 'stub' } | null>(null)
   const firmReqId = useRef<string | null>(null)
 
-  const tripByOrder = useMemo(() => tripLinksByOrder(state.trips), [state.trips])
 
   // заказы АЭМЗ — карточки слева и слой точек по умолчанию (ATI-заказы приходят
   // через слой биржи: их сделки остаются в state.deals)
@@ -298,8 +282,9 @@ export function OrdersMapMode({
       }
     }
 
-    // — ATI.SU: заявки биржи — города с ролями погрузки/выгрузки; «от людей»
-    // и «по API» в одном городе делят кружок пополам с числами каждого рода.
+    // — ATI.SU: заявки биржи — города с ролями погрузки/выгрузки; слой ОДНОГО
+    // фиолетового цвета («от людей»/«по API» не делятся — весь слой читается
+    // сразу, разные цвета — у РАЗНЫХ слоёв, не внутри одного).
     // payload точки — код АТИ сделки и грузовладелец: клик по точке догружает
     // карточку фирмы в попап (GET /api/atisu/firm → GET /v1.0/firms/summary)
     if (show.atisu) {
@@ -310,7 +295,6 @@ export function OrdersMapMode({
         roles.forEach((role, i) => {
           const a = agg[role]!
           const total = a.human.n + a.api.n
-          const mixed = a.human.n > 0 && a.api.n > 0
           const size = sizes[i]
           const dx = Math.round(cursor + size / 2)
           cursor += size + ROW_GAP
@@ -324,18 +308,15 @@ export function OrdersMapMode({
           out.push({
             id: `ati-${role}-${label}`,
             lat: agg.lat, lng: agg.lng, label: agg.label,
-            color: a.human.n >= a.api.n ? C_ATI_HUMAN : C_ATI_API,
+            color: C_ATI,
             count: total,
             dx,
-            halves: mixed ? [{ color: C_ATI_HUMAN, count: a.human.n }, { color: C_ATI_API, count: a.api.n }] : undefined,
             dim: true,
             payload,
             title: agg.label,
-            subtitle: mixed
-              ? `${role === 'from' ? 'погрузка' : 'выгрузка'} ATI.SU · от людей ${a.human.n} · по API ${a.api.n}`
-              : `${role === 'from' ? 'погрузка' : 'выгрузка'} ATI.SU · ${total} ${plural(total, ['заявка', 'заявки', 'заявок'])} · ${a.human.n > 0 ? 'от людей' : 'по API'}`,
+            subtitle: `${role === 'from' ? 'погрузка' : 'выгрузка'} ATI.SU · ${total} ${plural(total, ['заявка', 'заявки', 'заявок'])}`,
             rows: [...a.human.samples, ...a.api.samples].slice(0, 8),
-            note: mixed ? 'кружок разделён: левая половина — заявки от людей, правая — по API' : undefined,
+            note: 'фиолетовая точка — заявки биржи: клик — карточка фирмы-грузовладельца',
           })
         })
       }
@@ -453,10 +434,10 @@ export function OrdersMapMode({
   const layerTitle = (key: LayerKey): string => {
     const on = show[key]
     if (key === 'aemz') {
-      return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.aemz} · ${aemzOrders.length} ${plural(aemzOrders.length, ['заказ', 'заказа', 'заказов'])} — погрузка (завод) и выгрузка у заказчиков`
+      return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.aemz} · ${aemzOrders.length} ${plural(aemzOrders.length, ['заказ', 'заказа', 'заказов'])} — бирюзовые точки выгрузки у заказчиков и зелёный завод`
     }
     if (key === 'atisu') {
-      return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.atisu} · ${atiAgg.total} ${plural(atiAgg.total, ['заявка', 'заявки', 'заявок'])} — точки погрузки и выгрузки сделок биржи (от людей / по API)`
+      return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.atisu} · ${atiAgg.total} ${plural(atiAgg.total, ['заявка', 'заявки', 'заявок'])} — фиолетовые точки погрузки и выгрузки сделок биржи (клик — карточка фирмы)`
     }
     return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.fleet} · ${fleet.activeTrips.length} ${plural(fleet.activeTrips.length, ['в рейсе', 'в рейсе', 'в рейсе'])} · ${fleet.freeDrivers.length} ${plural(fleet.freeDrivers.length, ['свободен', 'свободно', 'свободно'])} — занятость парка до назначения состава`
   }
@@ -466,86 +447,8 @@ export function OrdersMapMode({
 
   return (
     <div className="space-y-3">
-      <div className="flex h-[76vh] min-h-[560px] flex-col gap-3 xl:flex-row">
-        {/* ——— слева: карточки заказов АЭМЗ (клик — детали + мигание на карте) ——— */}
-        <aside className="flex w-full shrink-0 flex-col gap-1.5 overflow-hidden xl:w-[330px]">
-          <div className="flex flex-wrap items-center gap-2 px-1 pt-0.5 text-xs font-semibold text-slate-700">
-            <Truck className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-            Заказы АЭМЗ · {aemzOrders.length}
-            <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
-              <MapPin className="h-3 w-3" aria-hidden />
-              клик — точки на карте
-            </span>
-          </div>
-          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
-            {aemzOrders.map((o) => {
-              const d = orderDisplayStatus(o, tripByOrder.get(o.id))
-              const meta = ORDER_STATUS_META[d]
-              const expanded = selectedId === o.id
-              const link = tripByOrder.get(o.id)
-              return (
-                <div
-                  key={o.id}
-                  className={`rounded-lg border bg-white p-2.5 transition-shadow ${expanded ? 'border-slate-300 shadow-md' : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'}`}
-                >
-                  <button
-                    type="button"
-                    className="w-full text-left"
-                    onClick={() => setSelectedId(expanded ? null : o.id)}
-                    aria-expanded={expanded}
-                    title={expanded ? 'Свернуть карточку и снять точки с карты' : 'Показать точки заказа на карте'}
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className={`h-2 w-2 shrink-0 rounded-full ${meta.dot}`} aria-hidden />
-                      <span className="font-mono text-xs font-bold text-slate-900">{o.number}</span>
-                      <span className="truncate text-xs text-slate-500">{o.customer}</span>
-                      <span className="ml-auto shrink-0 text-[10px] text-slate-400">{meta.label}</span>
-                    </div>
-                    <div className="mt-1 flex items-center gap-1 text-[11px] leading-snug text-slate-600">
-                      <Warehouse className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
-                      <span className="truncate" title={o.loadPoint ?? '—'}>{o.loadPoint ?? 'погрузка не указана'}</span>
-                      <span className="shrink-0 text-slate-400">→</span>
-                      <MapPin className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
-                      <span className="truncate" title={o.unloadPoint ?? '—'}>{o.unloadPoint ?? 'выгрузка не указана'}</span>
-                    </div>
-                  </button>
-                  {expanded && (
-                    <div className="mt-2 space-y-1.5 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-                      {o.product && (
-                        <div className="flex items-center gap-1.5"><Package className="h-3 w-3 shrink-0 text-slate-400" aria-hidden /><span className="truncate" title={o.product}>{o.product}</span></div>
-                      )}
-                      <div className="flex items-center gap-1.5"><CalendarDays className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />погрузка: {o.loadDatePlan ? new Date(o.loadDatePlan).toLocaleDateString('ru-RU') : '—'}</div>
-                      {link && (
-                        <div className="flex items-center gap-1.5"><Route className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />рейс: {link.trip.driver?.fullName ?? '—'} · {link.trip.vehicle?.plate ?? '—'} · {TRIP_STATUS_LABELS[link.trip.status as keyof typeof TRIP_STATUS_LABELS] ?? link.trip.status}</div>
-                      )}
-                      {!link && <div className="italic text-slate-400">состав не назначен — точки выгрузки ждут водителя с тягачом</div>}
-                      {d === 'new' && (
-                        <Button
-                          size="sm"
-                          className="h-7 w-full text-[11px]"
-                          onClick={() => onPlan(o)}
-                          title="Назначить водителя с тягачом и прицепом, который поедет на точку заказа: свободные составы — зелёная точка, в рейсе — янтарная"
-                        >
-                          <Truck className="h-3 w-3" aria-hidden />Назначить состав на точку
-                        </Button>
-                      )}
-                      <Button size="sm" variant="outline" className="h-7 w-full text-[11px]" onClick={() => onOpenOrder(o.id)}>
-                        Открыть карточку заказа
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-            {aemzOrders.length === 0 && (
-              <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-3 py-6 text-center text-xs text-slate-400">
-                Заказов АЭМЗ по выбранным фильтрам нет — сбросьте таб-статус или поиск
-              </div>
-            )}
-          </div>
-        </aside>
-
-        {/* ——— центр: панель инструментов над картой + карта ——— */}
+      <div className="flex h-[76vh] min-h-[560px] flex-col gap-3">
+        {/* ——— панель инструментов над картой + карта на всю ширину ——— */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
           {/* панель управления слоями и инструментами: только значки и данные —
               подсказки в title (наведением), как у карты «АЭМЗ поток» */}
@@ -647,8 +550,6 @@ export function OrdersMapMode({
               maxBounds={RF_BOUNDS}
               minZoom={RF_MIN_ZOOM}
               fitOnce
-              cluster
-              splitHalves
               drawMode={drawMode}
               area={area}
               onAreaChange={handleArea}
@@ -791,9 +692,9 @@ export function OrdersMapMode({
                   </button>
                 </div>
                 <div className="mt-2 flex flex-col gap-1.5 text-[11px] text-slate-600">
-                  <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_BASE }} aria-hidden />погрузка — завод АЭМЗ (значок «АЭ»)</span>
-                  <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />выгрузка у заказчика — размер по числу заказов</span>
-                  <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI_HUMAN }} aria-hidden />ATI.SU «от людей» · <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI_API }} aria-hidden />по API — клик по точке: карточка фирмы</span>
+                  <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />заказы АЭМЗ — бирюзовые точки выгрузки (размер — по числу заказов)</span>
+                  <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_BASE }} aria-hidden />завод АЭМЗ — зелёный значок «АЭ» (погрузка)</span>
+                  <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />ATI.SU — фиолетовые точки заявок биржи: клик — карточка фирмы</span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_TRIP }} aria-hidden />состав в рейсе — точка выгрузки текущего плеча</span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_FREE }} aria-hidden />свободные составы — на базе, значок «Ф»</span>
                   <span className="flex items-center gap-2"><span className="intake-pin-blink h-3 w-3 shrink-0 rounded-full border-2 border-white" style={{ background: C_LOAD }} aria-hidden />выбранный заказ — точки мигают (яркость 15%)</span>
@@ -808,12 +709,15 @@ export function OrdersMapMode({
 
           {/* строка счётчиков под картой */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
-            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_BASE }} aria-hidden />погрузка — завод АЭМЗ</span>
-            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />выгрузка — размер по числу заказов</span>
-            <span className="inline-flex items-center gap-1" title="Клик по точке биржи — карточка фирмы: ИНН, рейтинг-звёзды, «Светофор» (официальное API ATI.SU)">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_ATI_HUMAN }} aria-hidden />
-              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_ATI_API }} aria-hidden />
-              ATI.SU — клик по точке: карточка фирмы
+            <span className="inline-flex items-center gap-1" title="Слой «Заказы АЭМЗ» включён сразу — бирюзовые точки выгрузки у заказчиков">
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />заказы АЭМЗ — выгрузка (бирюзовый)
+            </span>
+            <span className="inline-flex items-center gap-1" title="Завод — погрузка всех заказов АЭМЗ, зелёный значок «АЭ»">
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_BASE }} aria-hidden />завод «АЭ» — погрузка
+            </span>
+            <span className="inline-flex items-center gap-1" title="Слой «ATI.SU» включён сразу — фиолетовые точки заявок биржи; клик по точке — карточка фирмы (ИНН, рейтинг-звёзды, «Светофор») официального API ATI.SU">
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_ATI }} aria-hidden />
+              ATI.SU — заявки биржи (фиолетовый): клик по точке — карточка фирмы
             </span>
             <span className="inline-flex items-center gap-1" title="Клик по карточке слева — точки мигают; подсветка мягкая, 15% яркости">
               <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранный заказ — мигает синим

@@ -23,8 +23,8 @@
  */
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
-  Archive, ArrowLeft, BarChart3, BookOpen, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
-  Files, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
+  Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
+  Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users, Waypoints,
 } from 'lucide-react'
 import {
@@ -89,14 +89,19 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   { key: 'edo', label: 'Подписать ЭДО', roles: ['logist', 'carrier', 'admin'], group: 'attracted', muted: true },
   { key: 'support', label: 'Обращения', roles: ['logist', 'carrier', 'admin'], group: 'attracted' },
 
-  // — «Распределение и поиск» — слияние разделов «Заказы», «ATI.SU» и «Память
-  // контактов»: изначальный экран — карта заказов АЭМЗ (биржа и составы парка —
-  // включаемые слои), режим «Список» — реестры заказов, ATI.SU и контактов.
+  // — «Распределение и поиск» — карта (заказы АЭМЗ + заявки ATI.SU сразу,
+  // цвета различимы) и реестр заказов; блоки-подвкладки «Заказы»/«ATI.SU»/
+  // «Контакты» убраны — биржа и тетрадь снова отдельные пункты ниже.
   // Ключ остался own-requests: прежние гиперссылки, права и фильтры работают
   { key: 'own-requests', label: 'Распределение и поиск', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-planning', label: 'Планирование', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-monitor', label: 'Мониторинг', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-registry', label: 'Реестр рейсов и заказов', roles: ['logist', 'admin'], group: 'own' },
+  // — «ATI.SU» и «Память контактов» — снова отдельные пункты меню (были
+  // под-вкладками «Распределения и поиска»): те же панели, видимость — по
+  // правам section:ownAtisu / section:contacts
+  { key: 'own-atisu', label: 'ATI.SU', roles: ['logist', 'admin'], group: 'own' },
+  { key: 'own-contacts', label: 'Память контактов', roles: ['logist', 'admin'], group: 'own' },
   // — «Карта заказов» убрана из контура: карты живут внутри рабочих разделов
   // («Заказы» — вид «Карта», «Планирование» — вид «Карта», ATI.SU — карта),
   // отдельного раздела больше нет
@@ -150,6 +155,8 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   'own-planning': { Icon: CalendarDays, short: 'Планирование' },
   'own-monitor': { Icon: Radar, short: 'Мониторинг' },
   'own-registry': { Icon: Files, short: 'Реестр' },
+  'own-atisu': { Icon: Gavel, short: 'ATI.SU' },
+  'own-contacts': { Icon: BookUser, short: 'Контакты' },
   'driver-app': { Icon: Smartphone, short: 'Водитель' },
   'ati-token': { Icon: KeyRound, short: 'Токен' },
 }
@@ -174,6 +181,8 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   edo: 'ЭДО', // Подписать ЭДО
   journal: 'Журнал', // Журнал событий
   'own-requests': 'Распределение', // Распределение и поиск
+  'own-atisu': 'ATI.SU', // ATI.SU
+  'own-contacts': 'Контакты', // Память контактов
   'ati-token': 'Токен ATI.SU', // Токен ATI.SU
 }
 
@@ -342,6 +351,8 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   'own-planning': ['section:ownPlanning', 'section:ownOccupancy'],
   'own-monitor': 'section:ownMonitor',
   'own-registry': 'section:ownRegistry',
+  'own-atisu': 'section:ownAtisu',
+  'own-contacts': 'section:contacts',
   'driver-app': 'section:driverApp',
   'ati-token': 'section:atiToken',
 }
