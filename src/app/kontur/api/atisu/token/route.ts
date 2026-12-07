@@ -3,7 +3,7 @@ import { getSessionUser } from '@/lib/kontur/auth'
 import { denyUnless } from '@/lib/kontur/access'
 import { audit } from '@/lib/kontur/audit'
 import { atisuTokenInfo } from '@/lib/kontur/atisu/client'
-import { getSyncState, setApiToken } from '@/lib/kontur/atisu/orders'
+import { getSyncState, runOrdersSync, setApiToken } from '@/lib/kontur/atisu/orders'
 
 export const dynamic = 'force-dynamic'
 
@@ -79,14 +79,20 @@ export async function POST(req: Request) {
       became: expiresAt ? `до ${expiresAt.toLocaleDateString('ru-RU')}` : 'без срока',
       comment: 'Токен ATI.SU сохранён в разделе «Функции»',
     })
+    // живой пробный съём сразу после сохранения: реальный вызов ATI.SU API
+    // показывает, работает ли токен, и подтягивает фактические грузы сразу,
+    // не дожидаясь первого тика автоприёма (5 с)
+    const probe = await runOrdersSync('manual')
     const [tokenInfo, state] = await Promise.all([atisuTokenInfo(), getSyncState()])
     return NextResponse.json({
       ok: true,
       token: tokenInfo,
       state,
-      message: tokenInfo.source === 'db'
-        ? 'Токен сохранён: платформа забирает заказы ATI.SU сама'
-        : 'Токен сохранён, но действует ATISU_TOKEN из настроек сервера (ENV имеет приоритет)',
+      message: !probe.ok
+        ? `Токен сохранён, но пробный съём не прошёл: ${probe.error ?? 'неизвестная ошибка'} — проверьте токен`
+        : probe.created + probe.updated > 0
+          ? `Токен работает: снято заказов ${probe.created} (обновлено ${probe.updated}) — реальные грузы уже в «Заявках»`
+          : 'Токен работает: ATI.SU ответил, заказов с вашей фирмой пока нет — автоприём будет забирать их сам',
     })
   }
 

@@ -120,10 +120,13 @@ export function OrdersMapMode({
   const [legendOpen, setLegendOpen] = useState(false)
   // ——— календари отображения точек: СВОЙ календарь на каждый слой, все три —
   // в ОДНОМ месте тулбара (поповер-кнопки с иконкой календаря и цветом слоя).
-  // null = «все даты» (изначально — карта не пустеет); дата фильтрует точки
-  // слоя: АЭМЗ — по дате погрузки заказа, ATI.SU — по дате погрузки сделки,
-  // составы — по дате погрузки текущего плеча рейса
-  const [dateBy, setDateBy] = useState<Record<LayerKey, Date | null>>({ aemz: null, atisu: null, fleet: null })
+  // null = «все даты» (изначально — карта не пустеет); ДИАПАЗОН (от–до)
+  // фильтрует точки слоя: АЭМЗ — по дате погрузки заказа, ATI.SU — по окну
+  // погрузки сделки, составы — по дате погрузки текущего плеча рейса.
+  // from без to — «от этого дня и дальше», to без from — «до этого дня»
+  const [dateBy, setDateBy] = useState<Record<LayerKey, { from: Date | null; to: Date | null }>>({
+    aemz: { from: null, to: null }, atisu: { from: null, to: null }, fleet: { from: null, to: null },
+  })
   // карточка заявки ATI.SU — открывается КЛИКОМ по фиолетовой точке в
   // БОКОВУЮ панель справа (не попап): заявка из state.deals (приходит
   // автоматически с закрытых площадок), ниже — фирма по официальному API
@@ -141,13 +144,18 @@ export function OrdersMapMode({
 
 
   // заказы АЭМЗ — слой точек по умолчанию (ATI-заказы приходят через слой
-  // биржи: их сделки остаются в state.deals); календарь слоя режет по дате
-  // погрузки заказа (loadDatePlan, ISO)
+  // биржи: их сделки остаются в state.deals); календарь слоя режет по
+  // диапазону дат погрузки заказа (loadDatePlan, ISO)
   const aemzOrders = useMemo(() => {
-    if (!dateBy.aemz) return orders.filter((o) => o.source !== 'api')
-    const day = dateBy.aemz.getTime()
+    const r = dateBy.aemz
+    if (!r.from && !r.to) return orders.filter((o) => o.source !== 'api')
     const dayMs = 86400000
-    return orders.filter((o) => o.source !== 'api' && o.loadDatePlan && day <= new Date(o.loadDatePlan).getTime() + dayMs && new Date(o.loadDatePlan).getTime() < day + dayMs)
+    return orders.filter((o) => {
+      if (o.source === 'api' || !o.loadDatePlan) return false
+      const ts = new Date(o.loadDatePlan).getTime()
+      if (Number.isNaN(ts)) return false
+      return (!r.from || ts >= r.from.getTime()) && (!r.to || ts < r.to.getTime() + dayMs)
+    })
   }, [orders, dateBy.aemz])
   const selected = aemzOrders.find((o) => o.id === selectedId) ?? null
 
@@ -254,14 +262,17 @@ export function OrdersMapMode({
     }
     for (const d of state.deals) {
       if (d.status === 'cancelled') continue // отмена — история, слой не загромождает
-      // календарь слоя ATI: сделка видна, если её дата погрузки — выбранный
-      // день (loadDateFrom, YYYY-MM-DD; диапазона до loadDateTo тоже касаемся)
-      if (dateBy.atisu && d.loadDateFrom) {
-        const sel = dateBy.atisu.getTime()
+      // календарь слоя ATI: сделка видна, если её окно погрузки
+      // (loadDateFrom..loadDateTo, YYYY-MM-DD) ПЕРЕСЕКАЕТСЯ с выбранным
+      // диапазоном календаря (от–до); пустой край — без ограничения
+      const r = dateBy.atisu
+      if ((r.from || r.to) && d.loadDateFrom) {
         const dayMs = 86400000
         const from = new Date(d.loadDateFrom).getTime()
         const to = d.loadDateTo ? new Date(d.loadDateTo).getTime() : from
-        if (!(from < sel + dayMs && to >= sel)) continue
+        const selFrom = r.from ? r.from.getTime() : -Infinity
+        const selTo = r.to ? r.to.getTime() + dayMs : Infinity
+        if (!(from < selTo && to + dayMs > selFrom)) continue
       }
       const kind: 'human' | 'api' = isHumanSource(d.source) ? 'human' : 'api'
       const shortId = d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)
@@ -279,24 +290,26 @@ export function OrdersMapMode({
       add('from', rec)
       add('to', { ...rec, point: String(d.to) })
     }
-    return { byCity, noGeo: noGeo.size, outOfRf: outOfRf.size, total: dateBy.atisu ? [...byCity.values()].reduce((s, c) => s + (c.from ? c.from.human.n + c.from.api.n : 0) + (c.to ? c.to.human.n + c.to.api.n : 0), 0) : state.deals.filter((d) => d.status !== 'cancelled').length }
+    return { byCity, noGeo: noGeo.size, outOfRf: outOfRf.size, total: dateBy.atisu.from || dateBy.atisu.to ? [...byCity.values()].reduce((s, c) => s + (c.from ? c.from.human.n + c.from.api.n : 0) + (c.to ? c.to.human.n + c.to.api.n : 0), 0) : state.deals.filter((d) => d.status !== 'cancelled').length }
   }, [state.deals, dateBy.atisu])
 
   /** ——— слой «Составы парка»: в рейсе (текущее плечо → точка выгрузки) и
    *  свободные (на базе) — занятость парка видна ярко до назначения ——— */
   const fleet = useMemo(() => {
-    // календарь слоя: рейс виден, если дата погрузки его текущего плеча —
-    // выбранный день (leg.loadDatePlan, ISO); null — все даты
+    // календарь слоя: рейс виден, если дата погрузки его текущего плеча
+    // (leg.loadDatePlan, ISO) попадает в выбранный диапазон от–до
+    // (пустой край — без ограничения); null/null — все даты
     const dayMs = 86400000
+    const r = dateBy.fleet
     const activeTrips = state.trips.filter((t) => {
       if (t.status !== 'active') return false
-      if (!dateBy.fleet) return true
+      if (!r.from && !r.to) return true
       const legs = [...t.legs].sort((a, b) => a.seq - b.seq)
       const cur = legs.find((l) => l.status !== 'completed' && l.status !== 'cancelled') ?? legs[legs.length - 1]
       if (!cur?.loadDatePlan) return false
-      const sel = dateBy.fleet!.getTime()
       const ts = new Date(cur.loadDatePlan).getTime()
-      return Number.isNaN(ts) ? false : sel <= ts + dayMs && ts < sel + dayMs
+      if (Number.isNaN(ts)) return false
+      return (!r.from || ts >= r.from.getTime()) && (!r.to || ts < r.to.getTime() + dayMs)
     })
     // текущее плечо рейса: первое незавершённое (иначе — последнее): его
     // выгрузка и есть «куда сейчас едет состав»
@@ -565,38 +578,48 @@ export function OrdersMapMode({
             <span className="h-5 w-px bg-slate-200" aria-hidden />
 
             {/* ——— КАЛЕНДАРИ ОТОБРАЖЕНИЯ ТОЧЕК: свой календарь на каждый слой,
-                все три — в одном месте тулбара (дата фильтрует точки слоя:
-                АЭМЗ — дата погрузки заказа, ATI.SU — дата погрузки сделки,
-                составы — дата погрузки текущего плеча). «Все даты» = пусто;
-                кнопка показывает цвет слоя и выбранную дату ——— */}
+                все три — в одном месте тулбара. КАЛЕНДАРИ ПОДДЕРЖИВАЮТ
+                ДИАПАЗОН: первый клик — «от», второй — «до» (вспять — сброс и
+                новая «от»); выбранный промежуток фильтрует точки слоя:
+                АЭМЗ — дата погрузки заказа, ATI.SU — окно погрузки сделки,
+                составы — дата погрузки текущего плеча. «Все даты» = пусто;
+                кнопка показывает цвет слоя и промежуток ——— */}
             <div className="flex items-center gap-1" role="group" aria-label="Календари отображения точек">
               {(Object.keys(LAYER_LABEL) as LayerKey[]).map((key) => {
-                const date = dateBy[key]
+                const r = dateBy[key]
+                const hasRange = !!(r.from || r.to)
+                const rangeLabel = r.from && r.to
+                  ? `${r.from.toLocaleDateString('ru-RU')}–${r.to.toLocaleDateString('ru-RU')}`
+                  : r.from
+                    ? `от ${r.from.toLocaleDateString('ru-RU')}`
+                    : r.to
+                      ? `до ${r.to.toLocaleDateString('ru-RU')}`
+                      : 'все'
                 return (
                   <Popover key={key}>
                     <PopoverTrigger asChild>
                       <Button
-                        variant={date ? 'default' : 'ghost'} size="sm"
+                        variant={hasRange ? 'default' : 'ghost'} size="sm"
                         className="h-6 gap-1.5 px-1.5 font-mono text-[11px]"
-                        aria-label={`Календарь слоя: ${LAYER_LABEL[key]}${date ? ` · показываются точки ${date.toLocaleDateString('ru-RU')}` : ' · все даты'}`}
-                        title={`Календарь слоя «${LAYER_LABEL[key]}»: точки слоя — по выбранной дате (сейчас ${date ? date.toLocaleDateString('ru-RU') : 'все даты'})`}
+                        aria-label={`Календарь слоя: ${LAYER_LABEL[key]}${hasRange ? ` · точки за ${rangeLabel}` : ' · все даты'}`}
+                        title={`Календарь слоя «${LAYER_LABEL[key]}»: выберите день или промежуток от–до (сейчас ${hasRange ? rangeLabel : 'все даты'})`}
                       >
                         <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: LAYER_COLOR[key] }} aria-hidden />
-                        <CalendarDays className={`h-3 w-3 shrink-0 ${date ? 'text-white' : 'text-slate-400'}`} aria-hidden />
-                        <span className={date ? 'text-white' : 'text-slate-400'}>
-                          {date ? date.toLocaleDateString('ru-RU') : 'все'}
+                        <CalendarDays className={`h-3 w-3 shrink-0 ${hasRange ? 'text-white' : 'text-slate-400'}`} aria-hidden />
+                        <span className={hasRange ? 'text-white' : 'text-slate-400'}>
+                          {rangeLabel}
                         </span>
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent className="w-auto p-0" align="start">
                       <div className="p-2">
                         <div className="flex items-center justify-between gap-2 px-1 pb-1 text-[11px] font-semibold text-slate-700">
-                          {LAYER_LABEL[key]} · дата точек
-                          {date && (
+                          {LAYER_LABEL[key]} · промежуток точек
+                          {hasRange && (
                             <button
                               type="button"
                               className="text-[10px] font-medium text-slate-400 hover:text-slate-800"
-                              onClick={() => setDateBy((s) => ({ ...s, [key]: null }))}
+                              onClick={() => setDateBy((s) => ({ ...s, [key]: { from: null, to: null } }))}
                               title="Все даты (снять фильтр слоя)"
                             >
                               все даты
@@ -604,12 +627,19 @@ export function OrdersMapMode({
                           )}
                         </div>
                         <Calendar
-                          mode="single"
+                          mode="range"
                           locale={ru}
-                          selected={date ?? undefined}
-                          onSelect={(d) => setDateBy((s) => ({ ...s, [key]: d ?? null }))}
+                          selected={r.from || r.to ? { from: r.from ?? undefined, to: r.to ?? undefined } : undefined}
+                          onSelect={(sel) => setDateBy((s) => ({
+                            ...s,
+                            [key]: { from: sel?.from ?? null, to: sel?.to ?? null },
+                          }))}
+                          numberOfMonths={2}
                           aria-label={`Календарь точек слоя ${LAYER_LABEL[key]}`}
                         />
+                        <div className="px-1 pt-1 text-[10px] text-slate-400" title="Клик в календаре: первый — начало промежутка, второй — конец; клик по началу вспять — начать новый промежуток">
+                          клик — «от», клик — «до»; один день — точная дата
+                        </div>
                       </div>
                     </PopoverContent>
                   </Popover>
