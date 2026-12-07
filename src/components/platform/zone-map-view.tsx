@@ -82,6 +82,9 @@ export interface ZoneMarker {
   rows?: string[]
   /** строка-подводка в конце карточки (примечание) */
   note?: string
+  /** строка-паспорт для родителя (карта «Распределения и поиска»): код фирмы
+   *  АТИ и подсказки сделки для догрузки карточки — приходит в onMarkerClick */
+  payload?: string
 }
 
 /** Грузовой поток между городами: дуга от погрузки к выгрузке. Толщина дуги —
@@ -166,6 +169,10 @@ export interface ZoneMapViewProps {
   /** клик по значку машины (консоль планирования: выбор машины связывает
    *  пул ↔ карту ↔ инспектор ↔ ленту); id — DriverPin.id родителя */
   onDriverClick?: (id: string) => void
+  /** клик по кружку-точке слоя (карта «Распределения и поиска»: точка ATI.SU
+   *  догружает карточку фирмы в открытый попап); id — ZoneMarker.id.
+   *  Маркер должен нести marker.payload — строка с данными для родителя */
+  onMarkerClick?: (id: string, payload?: string) => void
   /** нарисованная область — показывается рамкой на карте (маркеры фильтрует родитель) */
   area?: MapArea | null
   /** область готова (или снята Esc'ом) — родитель сохраняет и фильтрует слой */
@@ -215,7 +222,7 @@ const AREA_STYLE = { color: '#0f172a', weight: 2, dashArray: '6 6', fillColor: '
 
 export default function ZoneMapView({
   markers, flows, drivers, dim = 1, maxBounds, minZoom, fitOnce = false, cluster = false,
-  splitHalves = false, drawMode = null, area = null, onAreaChange, onDriverClick, zoomPosition = 'topleft',
+  splitHalves = false, drawMode = null, area = null, onAreaChange, onDriverClick, onMarkerClick, zoomPosition = 'topleft',
 }: ZoneMapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -240,10 +247,11 @@ export default function ZoneMapView({
   // перестройки геометрии, позиция/курс водителей — с перестройкой
   const flowsRef = useRef(flows)
   const driversRef = useRef(drivers)
-  // колбэк области и клик по машине тоже читаются по требованию — эффекты
-  // рисования живут, пока активен инструмент/карта
+  // колбэк области и клики по точкам/машинам тоже читаются по требованию —
+  // эффекты рисования живут, пока активен инструмент/карта
   const onAreaChangeRef = useRef(onAreaChange)
   const onDriverClickRef = useRef(onDriverClick)
+  const onMarkerClickRef = useRef(onMarkerClick)
   useEffect(() => {
     markersRef.current = markers
     clusterRef.current = cluster
@@ -252,6 +260,7 @@ export default function ZoneMapView({
     driversRef.current = drivers
     onAreaChangeRef.current = onAreaChange
     onDriverClickRef.current = onDriverClick
+    onMarkerClickRef.current = onMarkerClick
   })
 
   // стабильная подпись набора маркеров: без изменений маркеры не перерисовываются.
@@ -408,6 +417,9 @@ export default function ZoneMapView({
       })
       const splitPin = L.marker([m.lat, m.lng], { icon: splitIcon, title: m.label, keyboard: false }).addTo(layer)
       splitPin.bindPopup(popupHtml(m), { maxWidth: 320 })
+      // клик по точке слоя — наружу (карта «Распределения и поиска» догружает
+      // карточку фирмы ATI.SU в уже открытый попап)
+      if (m.payload) splitPin.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
       return
     }
     const label = m.icon ?? String(m.count)
@@ -441,6 +453,8 @@ export default function ZoneMapView({
     })
     const marker = L.marker([m.lat, m.lng], { icon, title: m.label, keyboard: false }).addTo(layer)
     marker.bindPopup(popupHtml(m), { maxWidth: 320 })
+    // клик по точке слоя — наружу (payload несёт код фирмы ATI для догрузки)
+    if (m.payload) marker.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
   }, [])
 
   // ——— перестроение слоя: видимый экран + кластеризация ———

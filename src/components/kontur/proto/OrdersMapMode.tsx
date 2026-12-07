@@ -7,15 +7,21 @@
  * (клик — раскрывается, точки мигают: погрузка СИНИМ, выгрузка бирюзовым),
  * справа — карта ТОЛЬКО С ТОЧКАМИ и СЛОЯМИ, как «АЭМЗ поток»:
  *
- *  — заказы АЭМЗ (по умолчанию): погрузка на заводе (база АЭМЗ — зелёный
- *    значок) и выгрузка у заказчиков (бирюзовый кружок, размер — по числу
- *    заказов в город);
- *  — ATI.SU (выключен): заявки биржи точками погрузки/выгрузки — «от людей»
- *    и «по API» два цвета (sky/violet), в одном городе кружок делится
- *    пополам с числами каждого рода;
- *  — составы парка (выключен): В РЕЙСЕ — янтарные кружки у точки выгрузки
- *    текущего плеча, СВОБОДНЫЕ — изумрудный кружок на базе; занятость видна
- *    ярко, до назначения состава.
+ *  — заказы АЭМЗ и ATI.SU — ВКЛЮЧЕНЫ СРАЗУ: вся работа биржи и завода
+ *    видна без переключений (пользователь просил систему «как АЭМЗ поток»:
+ *    точки-фильтры включают/выключают слои, но не обязательно включать):
+ *    заказы — погрузка на заводе (зелёный значок «АЭ») и выгрузка у
+ *    заказчиков (бирюзовый кружок, размер — по числу заказов в город);
+ *    ATI.SU — заявки биржи точками погрузки/выгрузки, «от людей» и «по API»
+ *    два цвета (sky/violet), в одном городе кружок делится пополам;
+ *  — составы парка (выключен по умолчанию): В РЕЙСЕ — янтарные кружки у
+ *    точки выгрузки текущего плеча, СВОБОДНЫЕ — изумрудный кружок на базе;
+ *
+ *  — КЛИК ПО ТОЧКЕ ATI.SU — краткая карточка ФИРМЫ-грузовладельца в попапе:
+ *    GET /api/atisu/firm?atiId → официальный метод биржи GET /v1.0/firms/
+ *    summary/{atiId} (ИНН, город, рейтинг-звёзды, «Светофор», рекомендации
+ *    и претензии) — догружается в открытый попап точки; без токена —
+ *    детерминированный демо-снимок (source: stub) с теми же полями.
  *
  * Инструменты — по аналогии с «АЭМЗ потоком»: значки-переключатели слоёв
  * (подсказки — наведением, с счётчиками), обводка области (круг/контур),
@@ -24,11 +30,11 @@
  *
  * Назначение водителя с тягачом и прицепом, который поедет на точку заказа, —
  * прямо из карточки слева («Назначить состав») или полной карточкой заказа
- * (onOpenOrder) — диалог реестра с умным подбором: кандидаты помечены ярко
+ * (onOpenOrder) — диалог реестра с умным подбором: кандидаты помечены ярло
  * «в рейсе»/«свободен».
  */
 import dynamic from 'next/dynamic'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   CalendarDays, Circle, Gavel, Info, Lasso, MapPin, Package, Route, Sun, SunDim, Truck, Warehouse, X,
 } from 'lucide-react'
@@ -37,11 +43,13 @@ import { Slider } from '@/components/ui/slider'
 import { ORDER_STATUS_META, STATUS_LABELS, TRIP_STATUS_LABELS } from '@/lib/kontur/constants'
 import { orderDisplayStatus, tripLinksByOrder } from '@/lib/kontur/order-display'
 import { resolveGeoPoint } from '@/lib/geo-point'
+import { withBasePath } from '@/lib/kontur/base-path'
 import { BASE_CITY } from '@/lib/zone-map-data'
 import { pinSize } from '@/lib/pin-scale'
 import { pointInArea } from '@/lib/map-area'
 import { RF_BOUNDS, RF_MIN_ZOOM, inRf } from '@/lib/rf-bounds'
 import type { Order, StateResponse } from '@/lib/kontur/client-types'
+import type { AtiFirmSummary } from '@/lib/kontur/atisu/types'
 import type { MapArea, ZoneMarker } from '@/components/platform/zone-map-view'
 
 /** Карта Leaflet работает только в браузере — без SSR (как «Карта заказов») */
@@ -102,14 +110,19 @@ export function OrdersMapMode({
   onPlan: (o: Order) => void
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  // что показывать на карте: изначально — только заказы АЭМЗ (по умолчанию),
-  // биржа и составы парка — включаемые слои
-  const [show, setShow] = useState<Record<LayerKey, boolean>>({ aemz: true, atisu: false, fleet: false })
+  // что показывать на карте: заказы АЭМЗ и биржа ATI.SU — ВКЛЮЧЕНЫ СРАЗУ
+  // (вся работа видна без переключений), составы парка — по желанию
+  const [show, setShow] = useState<Record<LayerKey, boolean>>({ aemz: true, atisu: true, fleet: false })
   // инструменты карты (как «АЭМЗ поток»): обводка области и яркость слоёв
   const [drawMode, setDrawMode] = useState<'circle' | 'polygon' | null>(null)
   const [area, setArea] = useState<MapArea | null>(null)
   const [layerDim, setLayerDim] = useState(1)
   const [legendOpen, setLegendOpen] = useState(false)
+  // карточка фирмы ATI.SU — догружается кликом по точке биржи в открытый
+  // попап (кэш в состоянии; фирма на карте одна — точки города суммируют
+  // сделки разных грузовладельцев, показываем первую + счётчик сделок)
+  const [firmCard, setFirmCard] = useState<{ markerId: string; firm: AtiFirmSummary; source: 'live' | 'stub' } | null>(null)
+  const firmReqId = useRef<string | null>(null)
 
   const tripByOrder = useMemo(() => tripLinksByOrder(state.trips), [state.trips])
 
@@ -162,9 +175,16 @@ export function OrdersMapMode({
 
   /** ——— слой ATI.SU: активные сделки биржи точками погрузки/выгрузки ———
    *  (тот же агрегат, что в разделе ATI.SU: города → роли, в роли два рода —
-   *  «от людей» и «по API», в смешанном городе кружок делится пополам) */
+   *  «от людей» и «по API», в смешанном городе кружок делится пополам).
+   *  В попапе точки — заявки города и ГРУЗОВЛАДЕЛЕЦ: клик догружает карточку
+   *  фирмы (GET /api/atisu/firm → ИНН, рейтинг-звёзды, «Светофор») */
   const atiAgg = useMemo(() => {
-    type RoleAgg = { human: { n: number; samples: string[] }; api: { n: number; samples: string[] } }
+    type RoleAgg = {
+      human: { n: number; samples: string[] }
+      api: { n: number; samples: string[] }
+      firms: string[] // имена грузовладельцев города (для попапа и демо-подсказки)
+      dealAtiIds: number[] // коды АТИ грузов (клик — карточка фирмы грузовладельца)
+    }
     const byCity = new Map<string, { lat: number; lng: number; label: string; from: RoleAgg | null; to: RoleAgg | null }>()
     const noGeo = new Set<string>()
     const outOfRf = new Set<string>()
@@ -174,13 +194,15 @@ export function OrdersMapMode({
       if (!inRf(g.lat, g.lng)) { outOfRf.add(g.label); return null }
       return g
     }
-    const add = (role: 'from' | 'to', point: string, kind: 'human' | 'api', sample: string) => {
-      const g = geoOf(point)
+    const add = (role: 'from' | 'to', deal: { point: string; kind: 'human' | 'api'; sample: string; firm: string; atiId: number | null }) => {
+      const g = geoOf(deal.point)
       if (!g) return
       const cur = byCity.get(g.label) ?? { lat: g.lat, lng: g.lng, label: g.label, from: null as RoleAgg | null, to: null as RoleAgg | null }
-      const agg = cur[role] ?? { human: { n: 0, samples: [] as string[] }, api: { n: 0, samples: [] as string[] } }
-      agg[kind].n += 1
-      if (agg[kind].samples.length < 6) agg[kind].samples.push(sample)
+      const agg = cur[role] ?? { human: { n: 0, samples: [] as string[] }, api: { n: 0, samples: [] as string[] }, firms: [] as string[], dealAtiIds: [] as number[] }
+      agg[deal.kind].n += 1
+      if (agg[deal.kind].samples.length < 6) agg[deal.kind].samples.push(deal.sample)
+      if (!agg.firms.includes(deal.firm) && agg.firms.length < 6) agg.firms.push(deal.firm)
+      if (deal.atiId != null && !agg.dealAtiIds.includes(deal.atiId)) agg.dealAtiIds.push(deal.atiId)
       cur[role] = agg
       byCity.set(g.label, cur)
     }
@@ -189,8 +211,17 @@ export function OrdersMapMode({
       const kind: 'human' | 'api' = isHumanSource(d.source) ? 'human' : 'api'
       const shortId = d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)
       const sample = `${shortId} · ${kind === 'human' ? 'от людей' : 'по API'} · ${d.cargo}`
-      add('from', d.from, kind, sample)
-      add('to', d.to, kind, sample)
+      // фирма сделки — для попапа и подсказки демо-карточке (atiId груза ≠ код
+      // фирмы; в демо-снимке имя грузовладельца подставится с карты)
+      const rec = {
+        point: String(d.from),
+        kind,
+        sample,
+        firm: String(d.carrierFirm || 'грузовладелец не указан'),
+        atiId: d.atiId != null ? Number(d.atiId) : null,
+      }
+      add('from', rec)
+      add('to', { ...rec, point: String(d.to) })
     }
     return { byCity, noGeo: noGeo.size, outOfRf: outOfRf.size, total: state.deals.filter((d) => d.status !== 'cancelled').length }
   }, [state.deals])
@@ -268,7 +299,9 @@ export function OrdersMapMode({
     }
 
     // — ATI.SU: заявки биржи — города с ролями погрузки/выгрузки; «от людей»
-    // и «по API» в одном городе делят кружок пополам с числами каждого рода —
+    // и «по API» в одном городе делят кружок пополам с числами каждого рода.
+    // payload точки — код АТИ сделки и грузовладелец: клик по точке догружает
+    // карточку фирмы в попап (GET /api/atisu/firm → GET /v1.0/firms/summary)
     if (show.atisu) {
       for (const [label, agg] of atiAgg.byCity.entries()) {
         const roles: ('from' | 'to')[] = (['from', 'to'] as const).filter((r) => agg[r])
@@ -282,6 +315,12 @@ export function OrdersMapMode({
           const dx = Math.round(cursor + size / 2)
           cursor += size + ROW_GAP
           if (!inArea(agg.lat, agg.lng)) return
+          // код АТИ первой сделки точки + имя грузовладельца для демо-подсказки
+          const dealAtiId = a.dealAtiIds[0] ?? null
+          const firmName = a.firms[0] ?? ''
+          const payload = dealAtiId != null
+            ? JSON.stringify({ atiId: dealAtiId, firm: firmName, city: label })
+            : undefined
           out.push({
             id: `ati-${role}-${label}`,
             lat: agg.lat, lng: agg.lng, label: agg.label,
@@ -290,6 +329,7 @@ export function OrdersMapMode({
             dx,
             halves: mixed ? [{ color: C_ATI_HUMAN, count: a.human.n }, { color: C_ATI_API, count: a.api.n }] : undefined,
             dim: true,
+            payload,
             title: agg.label,
             subtitle: mixed
               ? `${role === 'from' ? 'погрузка' : 'выгрузка'} ATI.SU · от людей ${a.human.n} · по API ${a.api.n}`
@@ -370,6 +410,40 @@ export function OrdersMapMode({
     setArea(a)
     setDrawMode(null)
   }, [])
+
+  // ——— клик по точке ATI.SU: карточка фирмы-грузовладельца ———
+  // payload = {atiId, firm, city}: GET /api/atisu/firm догружает официальную
+  // карточку биржи (GET /v1.0/firms/summary/{atiId}: ИНН, город, рейтинг-звёзды,
+  // «Светофор», рекомендации). Ответ рисуется плашкой поверх карты — рядом
+  // с точкой, не закрывая её (Leaflet-папап уже открыт — там заявки города).
+  const handleMarkerClick = useCallback((id: string, payload?: string) => {
+    if (!payload) return
+    let data: { atiId?: number; firm?: string; city?: string }
+    try { data = JSON.parse(payload) } catch { return }
+    if (!data.atiId) return
+    // повторный клик по той же точке — карточка уже висит: свернуть
+    if (firmCard?.markerId === id) { setFirmCard(null); return }
+    const reqId = `${id}#${Date.now()}`
+    firmReqId.current = reqId
+    setFirmCard(null)
+    fetch(withBasePath(`/kontur/api/atisu/firm?atiId=${data.atiId}${data.firm ? `&firm=${encodeURIComponent(data.firm)}` : ''}${data.city ? `&city=${encodeURIComponent(data.city)}` : ''}`))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((res: { firm: AtiFirmSummary | null; source: 'live' | 'stub' }) => {
+        if (firmReqId.current !== reqId) return // пришёл позднее другого клика
+        if (res.firm) setFirmCard({ markerId: id, firm: res.firm, source: res.source })
+      })
+      .catch(() => {/* сеть недоступна — карточка просто не откроется */ })
+  }, [firmCard])
+
+  // цвет «Светофора» фирмы — для чипа карточки
+  const tfTone = (tf?: string): { label: string; cls: string } => {
+    switch (tf) {
+      case 'Green': return { label: 'зелёный', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' }
+      case 'Yellow': return { label: 'жёлтый', cls: 'bg-amber-100 text-amber-700 border-amber-200' }
+      case 'Red': return { label: 'красный', cls: 'bg-red-100 text-red-700 border-red-200' }
+      default: return { label: 'нет данных', cls: 'bg-slate-100 text-slate-500 border-slate-200' }
+    }
+  }
 
   const unresolvable = aemzOrders.filter((o) => !geoOf.loads.get(o.id) || !geoOf.unloads.get(o.id)).length
 
@@ -578,7 +652,78 @@ export function OrdersMapMode({
               drawMode={drawMode}
               area={area}
               onAreaChange={handleArea}
+              onMarkerClick={handleMarkerClick}
             />
+
+            {/* карточка фирмы ATI.SU — клик по точке биржи: официальные данные
+                GET /v1.0/firms/summary/{atiId} (ИНН, город, рейтинг-звёзды,
+                «Светофор», рекомендации) — плашка поверх карты, не закрывает точку */}
+            {firmCard && (
+              <div className="absolute bottom-2.5 right-2.5 z-[800] w-[268px] rounded-xl border border-violet-200 bg-white/97 p-3 shadow-lg backdrop-blur">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <Gavel className="h-3.5 w-3.5 shrink-0 text-violet-600" aria-hidden />
+                      <span className="truncate text-xs font-bold text-slate-900" title={firmCard.firm.firmName}>{firmCard.firm.firmName}</span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-slate-500">
+                      ATI.SU · код {firmCard.firm.atiId}
+                      {firmCard.source === 'stub' && ' · демо-снимок (нет live-токена)'}
+                    </div>
+                  </div>
+                  <Button
+                    variant="ghost" size="sm"
+                    className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-slate-800"
+                    onClick={() => setFirmCard(null)}
+                    title="Скрыть карточку фирмы"
+                    aria-label="Скрыть карточку фирмы"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </Button>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
+                  <span className="text-slate-500">рейтинг</span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    {firmCard.firm.score != null ? `${firmCard.firm.score.toFixed(1)} ★` : '—'}
+                  </span>
+                  <span className="text-slate-500">«Светофор»</span>
+                  <span className={`inline-flex w-fit rounded border px-1.5 font-medium ${tfTone(firmCard.firm.tfFirmColor).cls}`}>
+                    {tfTone(firmCard.firm.tfFirmColor).label}
+                  </span>
+                  <span className="text-slate-500">ИНН</span>
+                  <span className="font-mono text-slate-800">{firmCard.firm.inn ?? '—'}</span>
+                  <span className="text-slate-500">город</span>
+                  <span className="truncate text-slate-800" title={firmCard.firm.city}>{firmCard.firm.city ?? '—'}</span>
+                  <span className="text-slate-500">рекомендации</span>
+                  <span className="font-mono text-emerald-700">{firmCard.firm.recommendationsCount ?? 0}</span>
+                  <span className="text-slate-500">претензии</span>
+                  <span className={`font-mono ${(firmCard.firm.claimsCount ?? 0) > 0 ? 'text-amber-700' : 'text-slate-600'}`}>
+                    {firmCard.firm.claimsCount ?? 0}
+                  </span>
+                </div>
+                {firmCard.firm.address && (
+                  <div className="mt-1.5 truncate text-[11px] text-slate-500" title={firmCard.firm.address}>
+                    {firmCard.firm.address}
+                  </div>
+                )}
+                {firmCard.firm.infoReference && (
+                  <a
+                    href={firmCard.firm.infoReference}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-violet-700 hover:text-violet-900"
+                    title="Карточка фирмы на ATI.SU (открывается на сайте биржи)"
+                  >
+                    карточка на ATI.SU ↗
+                  </a>
+                )}
+                <div className="mt-1 text-[10px] leading-snug text-slate-400">
+                  {firmCard.source === 'live'
+                    ? 'живые данные официального API биржи (GET /v1.0/firms/summary)'
+                    : 'демо-стенд: подключите токен ATI.SU — карточка станет живой'}
+                </div>
+              </div>
+            )}
 
             {/* подсказка инструмента рисования области */}
             {drawMode && (
@@ -648,7 +793,7 @@ export function OrdersMapMode({
                 <div className="mt-2 flex flex-col gap-1.5 text-[11px] text-slate-600">
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_BASE }} aria-hidden />погрузка — завод АЭМЗ (значок «АЭ»)</span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />выгрузка у заказчика — размер по числу заказов</span>
-                  <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI_HUMAN }} aria-hidden />ATI.SU «от людей» · <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI_API }} aria-hidden />по API</span>
+                  <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI_HUMAN }} aria-hidden />ATI.SU «от людей» · <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI_API }} aria-hidden />по API — клик по точке: карточка фирмы</span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_TRIP }} aria-hidden />состав в рейсе — точка выгрузки текущего плеча</span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_FREE }} aria-hidden />свободные составы — на базе, значок «Ф»</span>
                   <span className="flex items-center gap-2"><span className="intake-pin-blink h-3 w-3 shrink-0 rounded-full border-2 border-white" style={{ background: C_LOAD }} aria-hidden />выбранный заказ — точки мигают (яркость 15%)</span>
@@ -665,6 +810,11 @@ export function OrdersMapMode({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
             <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_BASE }} aria-hidden />погрузка — завод АЭМЗ</span>
             <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />выгрузка — размер по числу заказов</span>
+            <span className="inline-flex items-center gap-1" title="Клик по точке биржи — карточка фирмы: ИНН, рейтинг-звёзды, «Светофор» (официальное API ATI.SU)">
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_ATI_HUMAN }} aria-hidden />
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_ATI_API }} aria-hidden />
+              ATI.SU — клик по точке: карточка фирмы
+            </span>
             <span className="inline-flex items-center gap-1" title="Клик по карточке слева — точки мигают; подсветка мягкая, 15% яркости">
               <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранный заказ — мигает синим
             </span>
