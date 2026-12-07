@@ -118,6 +118,36 @@ export type AtiBoardLoadsPage = {
   total: number
 }
 
+/** Карточка фирмы ATI.SU (GET /v1.0/firms/summary/{atiId}) — краткая справка
+ *  о грузовладельце: ИНН, город, рейтинг-звёзды, «Светофор», рекомендации */
+export type AtiFirmSummary = {
+  atiId: number
+  /** live — живой ответ биржи; stub — демо-снимок без токена (стабилен по atiId) */
+  source: 'live' | 'stub'
+  firmName: string
+  ownership?: string
+  city?: string
+  region?: string
+  address?: string
+  inn?: string
+  ogrn?: string
+  /** рейтинг-звёзды (0–5, дробный); отрицательный у живого ответа — «красные звёзды» */
+  score?: number | null
+  /** цвет «Светофора»: Green / Yellow / Red / White / NoData */
+  tfFirmColor?: string
+  tfHasSignals?: boolean
+  claimsCount?: number
+  recommendationsCount?: number
+  badPartnerMentions?: number
+  verifiedTrucks?: number
+  firmType?: string
+  webSite?: string
+  infoReference?: string
+  passportReference?: string
+  registrationDate?: string
+  fetchedAt: string
+}
+
 /** Результат одного вызова ATI.SU для панели тестов */
 export type AtiCallResult<T> = {
   ok: boolean
