@@ -628,12 +628,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, focusTrip, o
 
       {/* Таблица (вид «Список») или карта (вид «Карта») — один набор заказов */}
       {mode === 'map' ? (
-        <OrdersMapMode
-          state={state}
-          orders={orders}
-          onOpenOrder={(id) => setOpenCardId(id)}
-          onPlan={(o) => openPlan(o)}
-        />
+        <OrdersMapMode state={state} orders={orders} />
       ) : (
       <Card className="rounded-xl border-slate-200 shadow-sm">
         <CardContent className="p-0">

@@ -35,6 +35,8 @@ import { DistributionPanel } from '@/components/kontur/proto/DistributionPanel'
 import { MonitoringPanel } from '@/components/kontur/proto/MonitoringPanel'
 import { PlanningPanel } from '@/components/kontur/proto/PlanningPanel'
 import { RegistryPanel } from '@/components/kontur/proto/RegistryPanel'
+import { AtiSuPanel } from '@/components/kontur/proto/AtiSuPanel'
+import ContactsMemoryTab from '@/components/platform/contacts-memory'
 
 /**
  * Сквозной журнал действий платформы и собственного транспорта — единый
@@ -84,12 +86,14 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
     const nextQ = navFilters.filters.q?.trim()
     if (nextQ && nextQ !== query) setQuery(nextQ)
   }, [navFilters])
-  // гиперссылки «ATI.SU»/«Память контактов» ведут в раздел «Списком» на нужный вид
-  const focusView = useMemo((): { view: 'atisu' | 'contacts'; ts: number } | null => {
-    if (!navFilters || navFilters.tab !== 'own-requests') return null
+  // гиперссылки с view=atisu/contacts (тетрадь, нейросеть, прежние ссылки)
+  // перебрасываются на отдельные пункты меню own-atisu / own-contacts
+  useEffect(() => {
+    if (!navFilters || navFilters.tab !== 'own-requests') return
     const v = navFilters.filters.view
-    return v === 'atisu' || v === 'contacts' ? { view: v, ts: navFilters.ts } : null
-  }, [navFilters])
+    if (v === 'atisu') onNavigate('own-atisu')
+    else if (v === 'contacts') onNavigate('own-contacts')
+  }, [navFilters, onNavigate])
   const registryQuery =
     navFilters && navFilters.tab === 'own-registry' ? { q: navFilters.filters.q?.trim() ?? '', ts: navFilters.ts } : null
 
@@ -121,8 +125,8 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   const onChanged = useCallback(() => setReloadKey((k) => k + 1), [])
 
   function openAtiDeals() {
-    // ATI.SU — вид «Списком» раздела «Распределение и поиск» (бывший отдельный раздел)
-    tabProps.onNavigate('own-requests', { filters: { view: 'atisu' } })
+    // ATI.SU — снова отдельный пункт меню (own-atisu)
+    tabProps.onNavigate('own-atisu')
   }
   function openTripAnywhere(tripId: string) {
     onNavigate('own-requests')
@@ -280,9 +284,6 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
               onFocusTripConsumed={() => setFocusTrip(null)}
               focusOrders={focusOrders}
               onFocusOrdersConsumed={() => setFocusOrders(null)}
-              focusView={focusView}
-              tabProps={tabProps}
-              onOpenTrip={openTripAnywhere}
             />
           )}
           {tab === 'own-planning' && (
@@ -306,6 +307,16 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
               initialQuery={registryQuery}
             />
           )}
+          {tab === 'own-atisu' && state && (
+            <AtiSuPanel
+              state={state}
+              onChanged={onChanged}
+              onOpenTrip={openTripAnywhere}
+              onOpenPlanning={() => tabProps.onNavigate('own-planning')}
+              liveTick={tabProps.liveTick}
+            />
+          )}
+          {tab === 'own-contacts' && <ContactsMemoryTab {...tabProps} />}
         </>
       )}
     </div>
