@@ -27,15 +27,26 @@
  *    на России (юг — Кавказ, север — Петербург, запад — Псков, восток —
  *    Урал/Тюмень), за рамку не уехать, начальный вид — по точкам.
  *
- *  — КЛИК ПО ТОЧКЕ ATI.SU — БОКОВАЯ карточка (не попап, не
- *    поверх карты): 1) ЗАЯВКА — данные приходят автоматически с закрытых
- *    площадок (state.deals): маршрут, груз, вес/объём, кузов, даты, ставка,
- *    оплата, контакт, стадия; 2) ниже — ФИРМА по официальному API биржи
- *    (GET /api/atisu/firm → GET /v1.0/firms/summary/{atiId}: рейтинг-звёзды,
- *    «Светофор», ИНН, город, рекомендации, претензии); без токена —
- *    детерминированный демо-снимок (source: stub); 3) «работали ли ранее» —
- *    история сделок этой же фирмы в контуре (в т.ч. назначенные в рейсы
- *    через leg.dealId).
+ *  — ДУГИ НАПРАВЛЕНИЯ ДВИЖЕНИЯ (как «АЭМЗ поток»): стрелка у конца дуги
+ *    показывает, КУДА едет груз — от погрузки к КОНЕЧНОЙ точке (выгрузке).
+ *    Дуги агрегируются по парам городов, толщина — по числу заказов/заявок:
+ *    заказы АЭМЗ — бирюзовые сплошные (завод → заказчик), заявки и грузы
+ *    биржи — пунктирные (потенциальный поток); выбранный заказ — яркая
+ *    синяя дуга с большой стрелкой; тумблер в тулбаре прячет дуги.
+ *    Дуги следуют за слоями (точки-фильтры), календарями и обведённой
+ *    областью: пара видна, только если обе её точки в области.
+ *  — КНОПКИ «ОТКРЫТЬ В ЯНДЕКС.КАРТАХ» (как реестр заявок): точки А и Б
+ *    (и промежуточные, если есть) подставляются в rtext автоматически —
+ *    в плашке выбранного заказа, в карточках заявки биржи и груза
+ *    площадки, в сделках контакта (маршруты с несколькими городами).
+ *
+ *  — КЛИК ПО ТОЧКЕ КАРТЫ — три вида карточек (по payload):
+ *    1) бирюзовая/синяя точка АЭМЗ — ВЫБОР ЗАКАЗА: точки мигают, рисуется
+ *    яркая синяя дуга с большой стрелкой к конечной точке и плашка
+ *    заказа с кнопкой «Яндекс.Карты»; 2) фиолетовая заявка ATI.SU — боковая
+ *    карточка «заявка + фирма + история»; 3) розовый груз площадки —
+ *    карточка с «Взять в заявки»; 4) сине-циановый контакт — карточка
+ *    со звонком. Повторный клик — свернуть.
  *
  * Назначение водителя с тягачом и прицепом на точку заказа — кнопкой
  * «Назначить состав» в реестре (режим «Список» раздела, диалог с умным
@@ -44,7 +55,7 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CalendarDays, Circle, Gavel, Info, Lasso, Loader2, MapPin, Sun, SunDim, X,
+  CalendarDays, Circle, Gavel, Info, Lasso, Loader2, MapPin, MoveUpRight, Route, Sun, SunDim, X,
 } from 'lucide-react'
 import { ru } from 'react-day-picker/locale'
 import { Button } from '@/components/kontur/ui/button'
@@ -75,7 +86,7 @@ interface ContactPointDTO {
   dealsDone: number
 }
 import type { AtiFirmSummary } from '@/lib/kontur/atisu/types'
-import type { MapArea, ZoneMarker } from '@/components/platform/zone-map-view'
+import type { MapArea, ZoneMarker, ZoneFlow } from '@/components/platform/zone-map-view'
 
 /** Карта Leaflet работает только в браузере — без SSR (как «Карта заказов») */
 const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'), {
@@ -136,6 +147,16 @@ const fmtWhen = (iso?: string | null): string =>
     ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
     : '—'
 
+/** «Открыть в Яндекс.Картах» — маршрут по точкам (как реестр заявок):
+ *  точка А и точка Б (и промежуточные, если есть) подставляются в rtext
+ *  автоматически; Яндекс строит автомобильный маршрут по своим дорогам */
+function yandexRouteUrl(points: (string | null | undefined)[]): string {
+  const clean = (s?: string | null) => (s ?? '').replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim()
+  const list = points.map(clean).filter(Boolean)
+  if (list.length < 2) return ''
+  return `https://yandex.ru/maps/?rtext=${list.map(encodeURIComponent).join('~')}&rtt=auto`
+}
+
 /** рейтинг-звёзды 0–5 с дробной заливкой (карточка фирмы) */
 function Stars({ score }: { score: number }) {
   const pct = Math.max(0, Math.min(100, (score / 5) * 100))
@@ -183,6 +204,10 @@ export function OrdersMapMode({
   liveTick?: number
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // ——— ДУГИ НАПРАВЛЕНИЯ ДВИЖЕНИЯ (как «АЭМЗ поток»): стрелка у конца дуги
+  // показывает, КУДА едет груз — от погрузки к конечной точке (выгрузке).
+  // Тумблер в тулбаре прячет дуги, если они мешают обзору точек ———
+  const [showDirs, setShowDirs] = useState(true)
   // что показывать на карте: заказы АЭМЗ и биржа ATI.SU — ВКЛЮЧЕНЫ СРАЗУ
   // (вся работа видна без переключений), составы парка — по желанию
   const [show, setShow] = useState<Record<LayerKey, boolean>>({ aemz: true, atisu: true, fleet: false, board: true, contacts: true })
@@ -323,24 +348,28 @@ export function OrdersMapMode({
     return { loads, unloads }
   }, [aemzOrders])
 
-  /** точки-агрегаты заказов АЭМЗ: погрузка (завод — база АЭМЗ) и выгрузка */
+  /** точки-агрегаты заказов АЭМЗ: погрузка (завод — база АЭМЗ) и выгрузка.
+   *  ids — коды заказов города: КЛИК по бирюзовой точке — плашка выбранного
+   *  заказа (мигающие точки, яркая дуга направления, кнопка Яндекс.Карт) */
   const cities = useMemo(() => {
-    const loadBy = new Map<string, { agg: CityAgg; n: number; samples: string[] }>()
-    const unloadBy = new Map<string, { agg: CityAgg; n: number; samples: string[] }>()
+    const loadBy = new Map<string, { agg: CityAgg; n: number; samples: string[]; ids: string[] }>()
+    const unloadBy = new Map<string, { agg: CityAgg; n: number; samples: string[]; ids: string[] }>()
     const miss: string[] = []
     for (const o of aemzOrders) {
       const l = geoOf.loads.get(o.id)
       if (l) {
-        const cur = loadBy.get(l.key) ?? { agg: l, n: 0, samples: [] as string[] }
+        const cur = loadBy.get(l.key) ?? { agg: l, n: 0, samples: [] as string[], ids: [] as string[] }
         cur.n += 1
         if (cur.samples.length < 8) cur.samples.push(o.number)
+        cur.ids.push(o.id)
         loadBy.set(l.key, cur)
       } else if (o.loadPoint) miss.push(`погрузка: ${o.loadPoint}`)
       const u = geoOf.unloads.get(o.id)
       if (u) {
-        const cur = unloadBy.get(u.key) ?? { agg: u, n: 0, samples: [] as string[] }
+        const cur = unloadBy.get(u.key) ?? { agg: u, n: 0, samples: [] as string[], ids: [] as string[] }
         cur.n += 1
         if (cur.samples.length < 8) cur.samples.push(o.number)
+        cur.ids.push(o.id)
         unloadBy.set(u.key, cur)
       } else if (o.unloadPoint) miss.push(`выгрузка: ${o.unloadPoint}`)
     }
@@ -534,6 +563,168 @@ export function OrdersMapMode({
     return { activeTrips, freeDrivers, byCity, noGeo }
   }, [state.trips, state.drivers, dateBy.fleet])
 
+  /** ——— ДУГИ НАПРАВЛЕНИЯ ДВИЖЕНИЯ (как «АЭМЗ поток»): стрелка у конца
+   *  дуги показывает, КУДА едет груз — от погрузки к конечной точке
+   *  (выгрузке). Дуги агрегируются по парам городов: толщина — по числу
+   *  заказов/заявок. Заказы АЭМЗ — бирюзовые сплошные (завод → заказчик),
+   *  заявки и грузы биржи — пунктирные (потенциальный поток, ещё не работа
+   *  парка). Выбранный заказ — яркая дуга с БОЛЬШОЙ стрелкой поверх слоя.
+   *  Дуги следуют за слоями (точки-фильтры) и обведённой областью: пара
+   *  видна, только если обе её точки в области ——— */
+  const flows = useMemo<ZoneFlow[]>(() => {
+    if (!showDirs) return []
+    const out: ZoneFlow[] = []
+    const dayMs = 86400000
+    const inAreaPair = (latA: number, lngA: number, latB: number, lngB: number): boolean =>
+      !area || (pointInArea(latA, lngA, area) && pointInArea(latB, lngB, area))
+
+    // 1) заказы АЭМЗ: погрузка (завод — от базы) → выгрузка заказчика
+    if (show.aemz) {
+      const byPair = new Map<string, { from: CityAgg; to: CityAgg; n: number; nums: string[] }>()
+      for (const o of aemzOrders) {
+        const l = geoOf.loads.get(o.id)
+        const u = geoOf.unloads.get(o.id)
+        if (!l || !u || (l.lat === u.lat && l.lng === u.lng)) continue
+        const key = `${l.key}~${u.key}`
+        const cur = byPair.get(key) ?? { from: l, to: u, n: 0, nums: [] as string[] }
+        cur.n += 1
+        if (cur.nums.length < 8) cur.nums.push(o.number)
+        byPair.set(key, cur)
+      }
+      for (const p of byPair.values()) {
+        if (!inAreaPair(p.from.lat, p.from.lng, p.to.lat, p.to.lng)) continue
+        out.push({
+          id: `aemz-${p.from.key}-${p.to.key}`,
+          from: [p.from.lat, p.from.lng],
+          to: [p.to.lat, p.to.lng],
+          color: C_UNLOAD,
+          count: p.n,
+          title: `${p.from.label} → ${p.to.label}`,
+          subtitle: `направление движения · ${p.n} ${plural(p.n, ['заказ', 'заказа', 'заказов'])}`,
+          rows: p.nums,
+          note: 'стрелка у конца дуги — конечная точка движения: выгрузка у заказчика',
+        })
+      }
+    }
+
+    // 2) заявки ATI.SU: погрузка → выгрузка биржи (пунктир — потенциал)
+    if (show.atisu) {
+      type PairAgg = { from: [number, number]; to: [number, number]; fl: string; tl: string; human: number; api: number; samples: string[] }
+      const byPair = new Map<string, PairAgg>()
+      const r = dateBy.atisu
+      for (const d of state.deals) {
+        if (d.status === 'cancelled') continue
+        if ((r.from || r.to) && d.loadDateFrom) {
+          const from = new Date(d.loadDateFrom).getTime()
+          const to = d.loadDateTo ? new Date(d.loadDateTo).getTime() : from
+          const selFrom = r.from ? r.from.getTime() : -Infinity
+          const selTo = r.to ? r.to.getTime() + dayMs : Infinity
+          if (!(from < selTo && to + dayMs > selFrom)) continue
+        }
+        const gf = resolveGeoPoint(String(d.from))
+        const gt = resolveGeoPoint(String(d.to))
+        if (!gf || !gt || !inRf(gf.lat, gf.lng) || !inRf(gt.lat, gt.lng)) continue
+        if (gf.lat === gt.lat && gf.lng === gt.lng) continue
+        const key = `${gf.label}~${gt.label}`
+        const cur = byPair.get(key) ?? {
+          from: [gf.lat, gf.lng] as [number, number], to: [gt.lat, gt.lng] as [number, number],
+          fl: gf.label, tl: gt.label, human: 0, api: 0, samples: [] as string[],
+        }
+        if (isHumanSource(d.source)) cur.human += 1
+        else cur.api += 1
+        if (cur.samples.length < 8) cur.samples.push(`${d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)} · ${d.cargo}`)
+        byPair.set(key, cur)
+      }
+      for (const p of byPair.values()) {
+        if (!inAreaPair(p.from[0], p.from[1], p.to[0], p.to[1])) continue
+        const total = p.human + p.api
+        out.push({
+          id: `ati-${p.fl}-${p.tl}`,
+          from: p.from,
+          to: p.to,
+          color: p.human > p.api ? C_HUMAN : C_ATI,
+          count: total,
+          dashed: true,
+          title: `${p.fl} → ${p.tl}`,
+          subtitle: `направление заявки · ${total} ${plural(total, ['заявка', 'заявки', 'заявок'])}${p.human > 0 ? ` (человек ${p.human} · автоматически ${p.api})` : ''}`,
+          rows: p.samples,
+          note: 'пунктир — потенциальный поток: заявки биржи ещё не в работе парка; стрелка — куда поедет груз',
+        })
+      }
+    }
+
+    // 3) грузы площадок (розовые, ещё НЕ взятые в заявки): погрузка → выгрузка
+    if (show.board) {
+      const claimed = new Set(state.deals.filter((d) => d.status === 'active').map((d) => d.loadId))
+      type PairAgg = { from: [number, number]; to: [number, number]; fl: string; tl: string; n: number; samples: string[] }
+      const byPair = new Map<string, PairAgg>()
+      const r = dateBy.board
+      const boardGeo = (lat: number | null, lng: number | null, fallback: string): { geo: [number, number]; label: string } | null => {
+        if (typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)) {
+          if (!inRf(lat, lng)) return null
+          return { geo: [lat, lng], label: fallback }
+        }
+        const g = resolveGeoPoint(fallback)
+        if (!g || !inRf(g.lat, g.lng)) return null
+        return { geo: [g.lat, g.lng], label: g.label }
+      }
+      for (const l of boardLoads) {
+        if (claimed.has(l.loadId)) continue
+        if ((r.from || r.to) && l.loadDateFrom) {
+          const from = new Date(l.loadDateFrom).getTime()
+          const to = l.loadDateTo ? new Date(l.loadDateTo).getTime() : from
+          const selFrom = r.from ? r.from.getTime() : -Infinity
+          const selTo = r.to ? r.to.getTime() + dayMs : Infinity
+          if (!(from < selTo && to + dayMs > selFrom)) continue
+        }
+        const gf = boardGeo(l.fromLat, l.fromLng, l.from)
+        const gt = boardGeo(l.toLat, l.toLng, l.to)
+        if (!gf || !gt || (gf.geo[0] === gt.geo[0] && gf.geo[1] === gt.geo[1])) continue
+        const key = `${gf.label}~${gt.label}`
+        const cur = byPair.get(key) ?? { from: gf.geo, to: gt.geo, fl: gf.label, tl: gt.label, n: 0, samples: [] as string[] }
+        cur.n += 1
+        if (cur.samples.length < 8) cur.samples.push(`${l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))} · ${l.cargo}`)
+        byPair.set(key, cur)
+      }
+      for (const p of byPair.values()) {
+        if (!inAreaPair(p.from[0], p.from[1], p.to[0], p.to[1])) continue
+        out.push({
+          id: `board-${p.fl}-${p.tl}`,
+          from: p.from,
+          to: p.to,
+          color: C_BOARD,
+          count: p.n,
+          dashed: true,
+          title: `${p.fl} → ${p.tl}`,
+          subtitle: `направление груза · ${p.n} ${plural(p.n, ['груз', 'груза', 'грузов'])} ждут заявки`,
+          rows: p.samples,
+          note: 'пунктир — грузы площадок ещё не взяты в заявки; стрелка — куда повезут груз',
+        })
+      }
+    }
+
+    // 4) выбранный заказ — яркая дуга с БОЛЬШОЙ стрелкой поверх всех слоёв
+    if (selected) {
+      const l = geoOf.loads.get(selected.id)
+      const u = geoOf.unloads.get(selected.id)
+      if (l && u && (l.lat !== u.lat || l.lng !== u.lng)) {
+        out.push({
+          id: 'sel-dir',
+          from: [l.lat, l.lng],
+          to: [u.lat, u.lng],
+          color: C_LOAD,
+          count: 3,
+          arrowScale: 1.8,
+          title: `Заказ ${selected.number} · ${l.label} → ${u.label}`,
+          subtitle: 'направление движения выбранного заказа',
+          rows: [selected.customer ?? '', selected.loadPoint ?? l.label, selected.unloadPoint ?? u.label].filter(Boolean),
+          note: 'синяя дуга с большой стрелкой — куда едет груз выбранного заказа; кнопка «Яндекс.Карты» в плашке заказа строит маршрут в навигаторе',
+        })
+      }
+    }
+    return out
+  }, [showDirs, show.aemz, show.atisu, show.board, aemzOrders, geoOf, state.deals, dateBy.atisu, boardLoads, dateBy.board, selected, area])
+
   /** маркеры слоёв: точки агрегируются по городам, кружки одного города
    *  раскладываются в ряд по своим размерам (крупный не наезжает на соседа) */
   const markers = useMemo<ZoneMarker[]>(() => {
@@ -543,7 +734,7 @@ export function OrdersMapMode({
 
     // — заказы АЭМЗ: погрузка (завод — база) и выгрузка —
     if (show.aemz) {
-      for (const { agg, n, samples } of cities.loadBy.values()) {
+      for (const { agg, n, samples, ids } of cities.loadBy.values()) {
         if (!inArea(agg.lat, agg.lng)) continue
         const isBase = agg.lat === BASE_CITY.lat && agg.lng === BASE_CITY.lng
         out.push({
@@ -553,6 +744,7 @@ export function OrdersMapMode({
           count: n,
           icon: isBase ? 'АЭ' : 'П',
           dim: true,
+          payload: JSON.stringify({ kind: 'aemz', orderId: ids[0] ?? null }),
           title: agg.label,
           subtitle: isBase
             ? `завод АЭМЗ — погрузка · ${n} ${plural(n, ['заказ', 'заказа', 'заказов'])}`
@@ -561,7 +753,7 @@ export function OrdersMapMode({
           note: isBase ? 'погрузка всегда на заводе — отсюда заказы уходят заказчикам' : undefined,
         })
       }
-      for (const { agg, n, samples } of cities.unloadBy.values()) {
+      for (const { agg, n, samples, ids } of cities.unloadBy.values()) {
         if (!inArea(agg.lat, agg.lng)) continue
         out.push({
           id: `unload-${agg.key}`,
@@ -569,9 +761,11 @@ export function OrdersMapMode({
           color: C_UNLOAD,
           count: n,
           dim: true,
+          payload: JSON.stringify({ kind: 'aemz', orderId: ids[0] ?? null }),
           title: agg.label,
           subtitle: `выгрузка у заказчика · ${n} ${plural(n, ['заказ', 'заказа', 'заказов'])}`,
           rows: samples,
+          note: 'клик — выбрать заказ города: мигающие точки, дуга направления и Яндекс.Карты',
         })
       }
     }
@@ -755,8 +949,21 @@ export function OrdersMapMode({
   // Повторный клик по той же точке — карточку свернуть.
   const handleMarkerClick = useCallback((id: string, payload?: string) => {
     if (!payload) return
-    let data: { dealId?: string; atiId?: number; firm?: string; city?: string; kind?: string; loadId?: string; contactId?: string }
+    let data: { dealId?: string; atiId?: number; firm?: string; city?: string; kind?: string; loadId?: string; contactId?: string; orderId?: string | null }
     try { data = JSON.parse(payload) } catch { return }
+
+    // заказ АЭМЗ — выбор на карте: мигающие точки погрузки/выгрузки, яркая
+    // дуга направления со стрелкой к конечной точке и плашка заказа с
+    // кнопкой «Яндекс.Карты»; повторный клик по той же точке — снять выбор
+    if (data.kind === 'aemz') {
+      if (!data.orderId) return
+      if (selectedId === data.orderId) { setSelectedId(null); return }
+      setSelectedId(data.orderId)
+      setAtiCard(null)
+      setBoardCard(null)
+      setContactCard(null)
+      return
+    }
 
     // груз площадки — карточка груза
     if (data.kind === 'board' && data.loadId) {
@@ -793,7 +1000,7 @@ export function OrdersMapMode({
       })
       .catch(() => {/* сеть недоступна — блок фирмы покажет «нет данных» */ })
       .finally(() => { if (firmReqId.current === reqId) setFirmPending(false) })
-  }, [atiCard, boardCard, contactCard])
+  }, [atiCard, boardCard, contactCard, selectedId])
 
   // цвет «Светофора» фирмы — для чипа карточки
   const tfTone = (tf?: string): { label: string; cls: string } => {
@@ -958,6 +1165,23 @@ export function OrdersMapMode({
 
             <span className="h-5 w-px bg-slate-200" aria-hidden />
 
+            {/* дуги направления движения: стрелки от погрузки к выгрузке —
+                куда едет груз; тумблер прячет дуги, если мешают обзору точек */}
+            <div className="flex items-center gap-1" role="group" aria-label="Направления движения">
+              <Button
+                variant={showDirs ? 'default' : 'ghost'} size="sm"
+                className="h-6 w-6 p-0"
+                onClick={() => { setShowDirs((v) => !v); if (drawMode) setDrawMode(null) }}
+                aria-pressed={showDirs}
+                aria-label="Дуги направления движения"
+                title={`Дуги направления: стрелки от погрузки к выгрузке — куда едет груз (толщина дуги — по числу заказов/заявок; выбранный заказ — яркая дуга с большой стрелкой). Сейчас дуг: ${showDirs ? flows.length : 0}`}
+              >
+                <MoveUpRight className="h-3.5 w-3.5" aria-hidden />
+              </Button>
+            </div>
+
+            <span className="h-5 w-px bg-slate-200" aria-hidden />
+
             {/* яркость слоёв (мигающие точки выбранного заказа — всегда полные) */}
             <div className="flex items-center gap-1.5" role="group" aria-label="Яркость слоёв">
               <SunDim className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
@@ -1005,6 +1229,7 @@ export function OrdersMapMode({
           <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
             <ZoneMapView
               markers={markers}
+              flows={flows}
               dim={layerDim}
               maxBounds={RF_BOUNDS}
               minZoom={RF_MIN_ZOOM}
@@ -1055,6 +1280,20 @@ export function OrdersMapMode({
                 <span className="text-xs text-slate-600">
                   {selected.loadPoint ?? '—'} → {selected.unloadPoint ?? '—'} · {selected.customer}
                 </span>
+                {(() => {
+                  // Яндекс.Карты по точкам заказа: погрузка не указана — стартуем
+                  // от завода АЭМЗ («погрузка всегда на заводе»)
+                  const u = yandexRouteUrl([selected.loadPoint ?? BASE_CITY.label, selected.unloadPoint])
+                  return u ? (
+                    <Button
+                      variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={() => window.open(u, '_blank', 'noopener')}
+                      title="Построить маршрут в Яндекс.Картах (новая вкладка): точка А (погрузка) и точка Б (выгрузка) подставятся автоматически — как кнопка реестра заявок"
+                    >
+                      <Route className="h-3 w-3" aria-hidden />Яндекс.Карты
+                    </Button>
+                  ) : null
+                })()}
                 <Button
                   variant="ghost" size="sm"
                   className="h-6 w-6 p-0 text-slate-400 hover:text-slate-800"
@@ -1091,6 +1330,12 @@ export function OrdersMapMode({
                       <svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6.5" fill={C_HUMAN} /><path d="M7 7 L7 0.5 A6.5 6.5 0 0 1 13.5 7 Z" fill={C_ATI} /><path d="M7 7 L13.5 7 A6.5 6.5 0 0 1 7 13.5 Z" fill={C_UNLOAD} /></svg>
                     </span>
                     кластер соседних точек — секторы цветов с числами, клик — приблизить
+                  </span>
+                  <span className="flex items-center gap-2" title="Дуги со стрелками — направление движения от погрузки к выгрузке; толщина — по числу рейсов; пунктир — заявки/грузы биржи (потенциал)">
+                    <span className="shrink-0" aria-hidden>
+                      <svg width="14" height="14" viewBox="0 0 14 14"><path d="M1.5 11.5 Q6.5 2.5 12 5" fill="none" stroke="#0d9488" strokeWidth="1.8" /><path d="M12 5 L9 4.6 L11.7 7.6 Z" fill="#0d9488" /></svg>
+                    </span>
+                    дуги — направление движения: стрелка у конца — конечная точка
                   </span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_TRIP }} aria-hidden />состав в рейсе — точка выгрузки текущего плеча</span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_FREE }} aria-hidden />свободные составы — на базе, значок «Ф»</span>
@@ -1163,6 +1408,15 @@ export function OrdersMapMode({
                     <span className="text-slate-500">встречных</span>
                     <span className="font-mono text-slate-800">{boardDeal.offerCount ?? 0}</span>
                   </div>
+                  {yandexRouteUrl([boardDeal.from, boardDeal.to]) && (
+                    <Button
+                      size="sm" variant="outline" className="mt-1.5 h-7 w-full text-[11px]"
+                      onClick={() => window.open(yandexRouteUrl([boardDeal.from, boardDeal.to]), '_blank', 'noopener')}
+                      title="Построить маршрут в Яндекс.Картах (новая вкладка): точка А (погрузка) и точка Б (выгрузка) подставятся автоматически"
+                    >
+                      <Route className="h-3 w-3" aria-hidden />Открыть в Яндекс.Картах
+                    </Button>
+                  )}
                 </div>
 
                 {/* полезные функции: взять груз в работу прямо с карты */}
@@ -1295,6 +1549,23 @@ export function OrdersMapMode({
                             {d.route} · {d.cargo}
                             {d.amount != null && <span className="font-mono"> · {d.amount.toLocaleString('ru-RU')} ₽</span>}
                           </div>
+                          {(() => {
+                            // «и другие, если есть»: маршрут сделки может иметь
+                            // несколько городов (А → Б → С) — все уйдут в rtext
+                            const parts = String(d.route || '').split(/[→–—-]/).map((s) => s.trim()).filter(Boolean)
+                            const u = yandexRouteUrl(parts)
+                            return u ? (
+                              <a
+                                className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-sky-700 hover:underline"
+                                href={u}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Маршрут этой сделки в Яндекс.Картах: все точки (А, Б и промежуточные) подставятся автоматически"
+                              >
+                                <Route className="h-3 w-3" aria-hidden />маршрут в Яндекс.Картах ↗
+                              </a>
+                            ) : null
+                          })()}
                         </div>
                       ))}
                     </div>
@@ -1370,6 +1641,15 @@ export function OrdersMapMode({
                       {atiDeal.ndsPct != null && <span className="text-slate-500"> · НДС {atiDeal.ndsPct}%</span>}
                     </span>
                   </div>
+                  {yandexRouteUrl([atiDeal.from, atiDeal.to]) && (
+                    <Button
+                      size="sm" variant="outline" className="mt-1.5 h-7 w-full text-[11px]"
+                      onClick={() => window.open(yandexRouteUrl([atiDeal.from, atiDeal.to]), '_blank', 'noopener')}
+                      title="Построить маршрут в Яндекс.Картах (новая вкладка): точка А (погрузка) и точка Б (выгрузка) подставятся автоматически — как кнопка реестра заявок"
+                    >
+                      <Route className="h-3 w-3" aria-hidden />Открыть в Яндекс.Картах
+                    </Button>
+                  )}
                   {atiDeal.comment && (
                     <div className="mt-1.5 rounded-md bg-slate-50 px-2 py-1 text-[11px] leading-snug text-slate-600" title={atiDeal.comment}>
                       <span className="font-semibold text-slate-500">условия: </span>{atiDeal.comment}
@@ -1613,12 +1893,18 @@ export function OrdersMapMode({
               <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_BOARD }} aria-hidden />
               грузы биржи — ждут заявки (розовый): клик — груз + «Взять в заявки»
             </span>
+            <span className="inline-flex items-center gap-1" title="Дуги направления движения — стрелка у конца показывает конечную точку (выгрузку); толщина — по числу заказов/заявок; пунктир — потенциальный поток биржи">
+              <MoveUpRight className="h-3.5 w-3.5" style={{ color: C_UNLOAD }} aria-hidden />
+              {showDirs
+                ? <>дуги: {flows.length} {plural(flows.length, ['направление', 'направления', 'направлений'])} — стрелка — конечная точка</>
+                : <span className="text-slate-400">дуги направления выключены</span>}
+            </span>
             <span className="inline-flex items-center gap-1" title="Слой «Контакты» — сине-циановые точки городов сделок из тетради контактов; клик — карточка контакта, телефон и сделки">
               <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_CONTACT }} aria-hidden />
               тетрадь — контакты (циановый): клик — контакт + звонок
             </span>
-            <span className="inline-flex items-center gap-1" title="Клик по строке реестра — точки мигают; подсветка мягкая, 15% яркости">
-              <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранный заказ — мигает синим
+            <span className="inline-flex items-center gap-1" title="Клик по бирюзовой точке выгрузки (или синей погрузке) — заказ выбирается: точки мигают, рисуется яркая дуга направления и плашка с кнопкой Яндекс.Карт; повторный клик — снять выбор">
+              <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранный заказ — мигает синим (клик по точке)
             </span>
             <span className="ml-auto flex items-center gap-2">
               {unresolvable > 0 && (
