@@ -37,7 +37,6 @@ import {
   ErrorBlock,
   KpiCard,
   LoadingBlock,
-  SectionHeader,
   useLiveTab,
   type TabKey,
   type TabProps,
@@ -842,17 +841,22 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
 
   return (
     <div className="flex flex-col gap-5">
-      <SectionHeader
-        eyebrow="Собственный транспорт"
-        tone="emerald"
-        title="Память контактов"
-        desc="Рабочая тетрадь рядом с ATI.SU: с кем работали и какие сделки заключались — перевозчики, грузовладельцы, водители и менеджеры биржи, включая тех, с кем не сложилось. В каждой карточке — проверка «катались ли»: сверка с заказами, сделками биржи и рейсами парка, и гиперссылки в нужные блоки контура."
-      >
+      {/* Подвкладка «Контакты» раздела «Распределение и поиск»: шапка раздела
+          одна на весь раздел (workspace) — здесь компактная строка тетради
+          с инструментами, без отдельного SectionHeader */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm">
+        <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+          <BookUser className="h-4 w-4 text-slate-400" aria-hidden />
+          Память контактов
+        </div>
+        <div className="min-w-0 flex-1 text-xs leading-snug text-slate-500" title="Рабочая тетрадь рядом с биржей: с кем работали и какие сделки заключались — перевозчики, грузовладельцы, водители и менеджеры биржи, включая тех, с кем не сложилось. В каждой карточке — проверка «катались ли»: сверка с заказами, сделками биржи и рейсами парка.">
+          с кем работали и какие сделки заключались — в каждой карточке проверка «катались ли» и гиперссылки в нужные блоки контура
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* загрузка и выгрузка рабочей тетради: свой шаблон (Task: загрузка/выгрузка) */}
           <IoButtons dataset="contacts" importable onDone={() => void load()} />
         </div>
-      </SectionHeader>
+      </div>
 
       {loading ? (
         <LoadingBlock label="Загружаем рабочую тетрадь…" />

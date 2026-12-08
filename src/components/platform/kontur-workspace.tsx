@@ -53,9 +53,41 @@ const TITLES: Partial<Record<TabKey, string>> = {
 
 // Описания разделов — под значком «i» заголовка (постоянных надписей в интерфейсе нет)
 const TITLES_DESC: Partial<Record<TabKey, string>> = {
-  'own-requests': 'Изначальный экран — карта заказов АЭМЗ: точки погрузки и выгрузки, клик по карточке мигает точками. Биржа ATI.SU и составы парка — слои, включаются значками над картой (подсказки — наведением). Назначение водителя с тягачом и прицепом — прямо из карточки: свободные составы и «в рейсе» подсвечены ярко. Режим «Список» — реестры заказов, ATI.SU и памяти контактов.',
+  'own-requests': 'Изначальный экран — карта заказов АЭМЗ: точки погрузки и выгрузки, клик по карточке мигает точками. Биржа ATI.SU и составы парка — слои, включаются значками над картой (подсказки — наведением). Назначение водителя с тягачом и прицепом — прямо из карточки: свободные составы и «в рейсе» подсвечены ярко. Подвкладки: «Список» — реестр заказов, «Биржа» — заявки и грузы площадок ATI.SU, «Контакты» — рабочая тетрадь.',
   'own-planning': 'Единая доска работы парка в двух видах: «Сейчас» — кто чем занят в моменте, «График» — план во времени. Один поиск, одни фильтры и одна очередь планирования на оба вида.',
   'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Заказы». Рабочие действия — в «Заказах» и «Планировании».',
+}
+
+/** подвкладка «Распределения и поиска» */
+type OwnSub = 'map' | 'list' | 'atisu' | 'contacts'
+
+/** Переключатель подвкладок раздела «Распределение и поиск»: карта/список
+ *  (заказы АЭМЗ — бывший переключатель панели), «Биржа» (ATI.SU) и «Контакты»
+ *  (память) — бывшие отдельные пункты меню, теперь всё в одном разделе */
+function OwnSubTabs({ ownSub, onOwnSub }: { ownSub: OwnSub; onOwnSub: (s: OwnSub) => void }) {
+  const items: { key: OwnSub; label: string; title: string }[] = [
+    { key: 'map', label: 'Карта', title: 'Карта заказов АЭМЗ и заявки ATI.SU точками; клик по фиолетовой точке — карточка заявки и фирмы' },
+    { key: 'list', label: 'Список', title: 'Реестр заказов: обработка, назначение состава, документы' },
+    { key: 'atisu', label: 'Биржа', title: 'ATI.SU: заявки биржи и грузы закрытых площадок — карточки и своя карта' },
+    { key: 'contacts', label: 'Контакты', title: 'Память контактов: с кем работали и какие сделки заключались' },
+  ]
+  return (
+    <div className="flex w-fit flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm" role="tablist" aria-label="Подвкладки раздела">
+      {items.map((it) => (
+        <button
+          key={it.key}
+          type="button"
+          role="tab"
+          aria-selected={ownSub === it.key}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${ownSub === it.key ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
+          onClick={() => onOwnSub(it.key)}
+          title={it.title}
+        >
+          {it.label}
+        </button>
+      ))}
+    </div>
+  )
 }
 
 export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProps }: {
@@ -79,6 +111,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   // подходящий заказ (например, все новые), прокручивая к первому
   const [focusOrders, setFocusOrders] = useState<{ ids: string[]; ts: number } | null>(null)
   const [error, setError] = useState('')
+  // ——— подвкладки «Распределения и поиска»: карта / список / биржа ATI.SU /
+  // тетрадь контактов — бывшие отдельные пункты меню. Изначально — «карта»
+  const [ownSub, setOwnSub] = useState<'map' | 'list' | 'atisu' | 'contacts'>('map')
   // переход от нейросети с фильтрами (ai-links → filters): own-requests — поиск q
   // в рабочем реестре (общий state), own-registry — поиск передаётся панели реестра
   useEffect(() => {
@@ -87,13 +122,20 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
     if (nextQ && nextQ !== query) setQuery(nextQ)
   }, [navFilters])
   // гиперссылки с view=atisu/contacts (тетрадь, нейросеть, прежние ссылки)
-  // перебрасываются на отдельные пункты меню own-atisu / own-contacts
+  // открывают СООТВЕТСТВУЮЩУЮ подвкладку внутри «Распределения и поиска»
   useEffect(() => {
     if (!navFilters || navFilters.tab !== 'own-requests') return
     const v = navFilters.filters.view
-    if (v === 'atisu') onNavigate('own-atisu')
-    else if (v === 'contacts') onNavigate('own-contacts')
-  }, [navFilters, onNavigate])
+    if (v === 'atisu') setOwnSub('atisu')
+    else if (v === 'contacts') setOwnSub('contacts')
+  }, [navFilters])
+  // прежние прямые пункты меню own-atisu / own-contacts (избранное, старые
+  // ссылки, URL с tab=) внутри workspace показывают ту же подвкладку
+  // «Распределения и поиска» — отдельного пункта в боксе меню больше нет
+  useEffect(() => {
+    if (tab === 'own-atisu') setOwnSub('atisu')
+    else if (tab === 'own-contacts') setOwnSub('contacts')
+  }, [tab])
   const registryQuery =
     navFilters && navFilters.tab === 'own-registry' ? { q: navFilters.filters.q?.trim() ?? '', ts: navFilters.ts } : null
 
@@ -125,8 +167,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   const onChanged = useCallback(() => setReloadKey((k) => k + 1), [])
 
   function openAtiDeals() {
-    // ATI.SU — снова отдельный пункт меню (own-atisu)
-    tabProps.onNavigate('own-atisu')
+    // ATI.SU — подвкладка «Биржа» внутри «Распределения и поиска»
+    onNavigate('own-requests')
+    setOwnSub('atisu')
   }
   function openTripAnywhere(tripId: string) {
     onNavigate('own-requests')
@@ -275,16 +318,37 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
         </div>
       ) : (
         <>
-          {tab === 'own-requests' && (
-            <DistributionPanel
-              state={state}
-              onChanged={onChanged}
-              query={query}
-              focusTrip={focusTrip}
-              onFocusTripConsumed={() => setFocusTrip(null)}
-              focusOrders={focusOrders}
-              onFocusOrdersConsumed={() => setFocusOrders(null)}
-            />
+          {/* «Распределение и поиск» — ОДИН раздел, ЧЕТЫРЕ подвкладки: карта и
+              список (заказы АЭМЗ) + «Биржа» (ATI.SU: заявки и грузы площадок,
+              бывший отдельный пункт) + «Контакты» (память контактов, бывший
+              отдельный пункт). Прежние прямые заходы own-atisu / own-contacts
+              открывают соответствующую подвкладку того же раздела */}
+          {(tab === 'own-requests' || tab === 'own-atisu' || tab === 'own-contacts') && (
+            <>
+              <OwnSubTabs ownSub={ownSub} onOwnSub={setOwnSub} />
+              {ownSub === 'map' || ownSub === 'list' ? (
+                <DistributionPanel
+                  state={state}
+                  onChanged={onChanged}
+                  query={query}
+                  view={ownSub}
+                  focusTrip={focusTrip}
+                  onFocusTripConsumed={() => setFocusTrip(null)}
+                  focusOrders={focusOrders}
+                  onFocusOrdersConsumed={() => setFocusOrders(null)}
+                />
+              ) : ownSub === 'atisu' ? (
+                <AtiSuPanel
+                  state={state}
+                  onChanged={onChanged}
+                  onOpenTrip={openTripAnywhere}
+                  onOpenPlanning={() => tabProps.onNavigate('own-planning')}
+                  liveTick={tabProps.liveTick}
+                />
+              ) : (
+                <ContactsMemoryTab {...tabProps} />
+              )}
+            </>
           )}
           {tab === 'own-planning' && (
             <PlanningPanel state={state} onChanged={onChanged} onOpenTrip={openTripAnywhere} onOpenAtiDeals={openAtiDeals} onFindOrder={findOrder} />
@@ -307,16 +371,6 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
               initialQuery={registryQuery}
             />
           )}
-          {tab === 'own-atisu' && state && (
-            <AtiSuPanel
-              state={state}
-              onChanged={onChanged}
-              onOpenTrip={openTripAnywhere}
-              onOpenPlanning={() => tabProps.onNavigate('own-planning')}
-              liveTick={tabProps.liveTick}
-            />
-          )}
-          {tab === 'own-contacts' && <ContactsMemoryTab {...tabProps} />}
         </>
       )}
     </div>

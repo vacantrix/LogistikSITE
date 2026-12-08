@@ -23,7 +23,7 @@ import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
 import { atiGet, atisuConfiguredAsync } from './client'
 import { searchLoadsByBoards } from './free'
-import { resolveCityNames } from './orders'
+import { resolveCityGeos } from './orders'
 import type { AtiBoardLoad } from './types'
 
 // ---------- состояние канала площадок ----------
@@ -146,8 +146,12 @@ async function mapBoardLoad(c: AtiBoardLoad, boardNameById: Map<string, string>)
   boardName: string | null
   from: string
   fromRegion: string | null
+  fromLat: number | null
+  fromLng: number | null
   to: string
   toRegion: string | null
+  toLat: number | null
+  toLng: number | null
   km: number | null
   bodies: string | null
   cargo: string
@@ -166,7 +170,7 @@ async function mapBoardLoad(c: AtiBoardLoad, boardNameById: Map<string, string>)
   const loadCity = loading?.city_id
   const unloadCity = unloading?.city_id
   if (typeof loadCity !== 'number' || typeof unloadCity !== 'number') return null
-  const names = await resolveCityNames([loadCity, unloadCity])
+  const geos = await resolveCityGeos([loadCity, unloadCity])
 
   const cargos = loading?.cargos ?? []
   const cargoNames = [...new Set(cargos.map((x) => x?.name).filter((n): n is string => !!n))]
@@ -194,10 +198,14 @@ async function mapBoardLoad(c: AtiBoardLoad, boardNameById: Map<string, string>)
     cargoNumber: c.cargo_number ?? null,
     boardId: firstBoard,
     boardName: firstBoard ? boardNameById.get(firstBoard) ?? null : null,
-    from: names.get(loadCity) ?? `Город ${loadCity}`,
+    from: geos.get(loadCity)?.name ?? `Город ${loadCity}`,
     fromRegion: null,
-    to: names.get(unloadCity) ?? `Город ${unloadCity}`,
+    fromLat: geos.get(loadCity)?.lat ?? null,
+    fromLng: geos.get(loadCity)?.lng ?? null,
+    to: geos.get(unloadCity)?.name ?? `Город ${unloadCity}`,
     toRegion: null,
+    toLat: geos.get(unloadCity)?.lat ?? null,
+    toLng: geos.get(unloadCity)?.lng ?? null,
     km,
     bodies: c.truck?.load_type === 'ftl' ? 'FTL' : c.truck?.load_type ?? null,
     cargo: cargoNames.slice(0, 2).join(', ') || 'Груз с площадки',
@@ -275,7 +283,7 @@ export async function runBoardsSync(trigger: 'manual' | 'auto'): Promise<BoardsS
     // записываем/обновляем снимки — батчами, не построчно: новые сразу
     // пачкой, неизменившиеся — одной пометкой «живой на площадке»
     const now = new Date()
-    const existing = await db.atiBoardLoad.findMany({ select: { loadId: true, removedAt: true, from: true, to: true, rate: true, cargo: true, loadDateFrom: true } })
+    const existing = await db.atiBoardLoad.findMany({ select: { loadId: true, removedAt: true, from: true, to: true, rate: true, cargo: true, loadDateFrom: true, fromLat: true, fromLng: true, toLat: true, toLng: true } })
     const existingById = new Map(existing.map((e) => [e.loadId, e]))
     const toCreate: Parameters<typeof db.atiBoardLoad.createMany>[0]['data'] = []
     type Mapped = NonNullable<Awaited<ReturnType<typeof mapBoardLoad>>>
@@ -294,6 +302,13 @@ export async function runBoardsSync(trigger: 'manual' | 'auto'): Promise<BoardsS
           || before.from !== data.from || before.to !== data.to
           || before.rate !== data.rate || before.cargo !== data.cargo
           || before.loadDateFrom !== data.loadDateFrom
+          // городам могли поздно прийти координаты (geo_point словаря) —
+          // тогда дописываем их в существующие снимки, иначе старые грузы
+          // остаются без lat/lng и пропадают с карты
+          || (data.fromLat != null && before.fromLat == null)
+          || (data.fromLng != null && before.fromLng == null)
+          || (data.toLat != null && before.toLat == null)
+          || (data.toLng != null && before.toLng == null)
         if (changed) changedUpdates.push({ loadId: data.loadId, data })
         else sameIds.push(data.loadId)
       }
