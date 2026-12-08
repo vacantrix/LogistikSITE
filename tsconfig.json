@@ -37,14 +37,15 @@
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules",
-    "driver",
-    "skills",
-    "examples",
-    "scripts",
-    "mini-services",
     "download",
-    "upload",
-    "tool-results"
+    "driver",
+    "examples",
+    "mini-services",
+    "node_modules",
+    "repos",
+    "scripts",
+    "skills",
+    "tool-results",
+    "upload"
   ]
 }
