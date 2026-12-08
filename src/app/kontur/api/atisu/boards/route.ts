@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/kontur/db'
 import { getSessionUser, shortName } from '@/lib/kontur/auth'
 import { denyUnless, konturAllowedAny } from '@/lib/kontur/access'
@@ -24,7 +24,7 @@ export const dynamic = 'force-dynamic'
 
 const PERM_KEYS = ['section:ownAtisu', 'section:ownPlanning', 'section:ownOccupancy'] as const
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const user = await getSessionUser()
   if (!user) {
     return NextResponse.json({ error: { code: 'AUTH', message: 'Нужен вход в кабинет' } }, { status: 401 })
@@ -34,6 +34,14 @@ export async function GET() {
       { error: { code: 'FORBIDDEN', message: 'Нет доступа к грузам площадок ATI.SU. Его выдаёт администрация в «Профилях и доступах»' } },
       { status: 403 },
     )
+  }
+
+  // «лёгкий» ответ для КАРТЫ («Распределение и поиск» ?lite=1): только грузы
+  // из БД — без live-запроса списка площадок ATI и без состояния канала;
+  // первый экран карты получает слой грузов сразу после чтения БД
+  if (new URL(req.url).searchParams.get('lite') === '1') {
+    const loads = await db.atiBoardLoad.findMany({ orderBy: [{ removedAt: 'asc' }, { seenAt: 'desc' }] })
+    return NextResponse.json({ loads })
   }
 
   const [loads, sync, boards] = await Promise.all([

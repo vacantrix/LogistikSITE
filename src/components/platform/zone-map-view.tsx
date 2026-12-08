@@ -21,9 +21,10 @@
  *    далёких зумов масштабируются суммой; мигающая точка заявки и значок
  *    базы/завода — фиксированного размера;
  *  — КЛАСТЕРИЗАЦИЯ (проп cluster, «АЭМЗ поток»): на далёких зумах (<= 8)
- *    соседние точки сливаются в один кружок с общим числом рейсов — страна
- *    без «скрипа»; на близких зумах кружки разделяются. Мигающие точки
- *    выбранной заявки никогда не сливаются;
+ *    соседние точки сливаются в ОДИН кружок; ролей несколько — кружок делится
+ *    на СЕКТОРЫ по цветам со своими числами, клик — приблизить и разделить;
+ *    страна без «скрипа». На близких зумах кружки разделяются. Мигающие
+ *    точки выбранной заявки никогда не сливаются;
  *  — вид подгоняется по маркерам только при первой отрисовке (fitOnce):
  *    фильтры, календарь и выбор заявки не сбрасывают панораму пользователя;
  *  — затемнение слоя «прошлых заказов» идёт CSS-переменной на контейнере:
@@ -74,6 +75,13 @@ export interface ZoneMarker {
    *  одном городе не смешиваются — каждая половина своего цвета со своим числом;
    *  поля color/count — доминанта (для кластеров и совместимости) */
   halves?: { color: string; count: number }[]
+  /** КЛАСТЕР СЕКТОРАМИ («АЭМЗ поток»): соседние точки — ОДИН кружок, а если
+   *  ролей несколько, кружок делится на СЕКТОРЫ — каждый своего цвета со
+   *  своим числом (доля сектора пропорциональна его числу); клик —
+   *  приблизить и разделить. Половинки городов считаются по своим цветам */
+  sectors?: { color: string; count: number }[]
+  /** клик по кластеру приближает карту (+2 зума) — точки разделяются по цветам */
+  spread?: boolean
   /** заголовок карточки маркера */
   title: string
   /** подпись под заголовком («Юг · 4 погрузки») */
@@ -157,10 +165,6 @@ export interface ZoneMapViewProps {
   /** кластеризация соседних маркеров на далёких зумах (<= 8): «АЭМЗ поток» —
    * страна без сотни кружков; мигающие точки выбранной заявки не сливаются */
   cluster?: boolean
-  /** кружки из двух половин (halves) рисуются разделёнными, а кластеры
-   *  суммируют половинки по цветам и тоже делятся пополам — вид «ATI.SU»;
-   *  карты с ролями («АЭМЗ поток») вид не меняют */
-  splitHalves?: boolean
   /** позиция кнопок зума Leaflet (по умолчанию topleft — как всегда; карта парка
    *  «Планирования» несёт свою плавающую панель слева сверху — зум уходит вниз) */
   zoomPosition?: 'topleft' | 'topright' | 'bottomleft' | 'bottomright'
@@ -222,7 +226,7 @@ const AREA_STYLE = { color: '#0f172a', weight: 2, dashArray: '6 6', fillColor: '
 
 export default function ZoneMapView({
   markers, flows, drivers, dim = 1, maxBounds, minZoom, fitOnce = false, cluster = false,
-  splitHalves = false, drawMode = null, area = null, onAreaChange, onDriverClick, onMarkerClick, zoomPosition = 'topleft',
+  drawMode = null, area = null, onAreaChange, onDriverClick, onMarkerClick, zoomPosition = 'topleft',
 }: ZoneMapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -242,7 +246,6 @@ export default function ZoneMapView({
   // (обновление в эффекте: lint запрещает писать ref во время рендера)
   const markersRef = useRef(markers)
   const clusterRef = useRef(cluster)
-  const splitRef = useRef(splitHalves)
   // потоки и водители — так же по требованию: тексты попапов меняются без
   // перестройки геометрии, позиция/курс водителей — с перестройкой
   const flowsRef = useRef(flows)
@@ -255,7 +258,6 @@ export default function ZoneMapView({
   useEffect(() => {
     markersRef.current = markers
     clusterRef.current = cluster
-    splitRef.current = splitHalves
     flowsRef.current = flows
     driversRef.current = drivers
     onAreaChangeRef.current = onAreaChange
@@ -270,7 +272,7 @@ export default function ZoneMapView({
   // (Волгоград и Подольск — green 1; Москва, Курск, СПб — green 0) подпись
   // без координат не менялась бы — точка «залипала» в старом городе
   const signature = markers
-    .map((m) => `${m.id}:${m.count}:${m.dx ?? 0}:${m.blink ? 1 : 0}:${m.dim ? 1 : 0}:${m.color}:${m.halves ? m.halves.map((h) => `${h.color}~${h.count}`).join(';') : '-'}:${m.lat.toFixed(5)}:${m.lng.toFixed(5)}`)
+    .map((m) => `${m.id}:${m.count}:${m.dx ?? 0}:${m.blink ? 1 : 0}:${m.dim ? 1 : 0}:${m.color}:${m.halves ? m.halves.map((h) => `${h.color}~${h.count}`).join(';') : '-'}:${m.sectors ? m.sectors.map((s) => `${s.color}~${s.count}`).join(';') : '-'}:${m.spread ? 1 : 0}:${m.lat.toFixed(5)}:${m.lng.toFixed(5)}`)
     .join('|')
 
   // подписи потоков и водителей: геометрия и цвет — в подписи, тексты попапов — нет
@@ -390,6 +392,71 @@ export default function ZoneMapView({
     // размер кружка — по числу рейсов (lib/pin-scale); мигающая точка
     // заявки и значок базы/завода — фиксированные, читаются поверх слоя
     const size = m.blink ? 32 : m.icon ? Math.max(34, pinSize(m.count)) : pinSize(m.count)
+    // ——— КЛАСТЕР СЕКТОРАМИ («АЭМЗ поток»): соседние точки — ОДИН кружок,
+    // поделённый на секторы по цветам ролей со своими числами; клик —
+    // приблизить и разделить (попап не нужен: секторы уже показывают числа) ———
+    if (m.sectors && m.sectors.length >= 2 && !m.blink && !m.icon) {
+      const total = m.sectors.reduce((s, x) => s + x.count, 0)
+      if (total > 0) {
+        const pSize = Math.max(40, pinSize(total))
+        const r = pSize / 2 - 2
+        const cx = pSize / 2
+        const cy = pSize / 2
+        const pt = (ang: number, rad: number): [number, number] => {
+          const t = (ang * Math.PI) / 180
+          return [+(cx + rad * Math.cos(t)).toFixed(2), +(cy + rad * Math.sin(t)).toFixed(2)]
+        }
+        let acc = 0
+        const shapes: string[] = []
+        for (let i = 0; i < m.sectors.length; i++) {
+          const s = m.sectors[i]
+          const a0 = -90 + (acc / total) * 360
+          acc += s.count
+          const a1 = i === m.sectors.length - 1 ? 270 : -90 + (acc / total) * 360
+          const sweep = a1 - a0
+          if (sweep >= 359.9) {
+            shapes.push(`<circle cx="${cx}" cy="${cy}" r="${r}" fill="${s.color}"/>`)
+          } else {
+            const [x0, y0] = pt(a0, r)
+            const [x1, y1] = pt(a1, r)
+            shapes.push(`<path d="M${cx} ${cy} L${x0} ${y0} A${r} ${r} 0 ${sweep > 180 ? 1 : 0} 1 ${x1} ${y1} Z" fill="${s.color}" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>`)
+          }
+          // число — в середине сектора: шрифт подбирается под ширину дуги;
+          // в узкий сектор число не влезает — оно остаётся в подсказке кружка
+          const mid = (a0 + a1) / 2
+          const [tx, ty] = pt(mid, r * 0.62)
+          const digits = Math.max(1, String(s.count).length)
+          const chord = 2 * r * 0.62 * Math.sin((Math.min(sweep, 180) / 2) * (Math.PI / 180))
+          const font = Math.round(Math.min(r * 0.5, (chord - 6) / (0.58 * digits)))
+          if (font >= 8) {
+            shapes.push(`<text x="${tx}" y="${ty}" text-anchor="middle" dominant-baseline="central" font-family="ui-sans-serif,system-ui,'Segoe UI',Arial" font-size="${font}" font-weight="700" fill="#fff" stroke="rgba(15,23,42,.45)" stroke-width="1" paint-order="stroke">${s.count}</text>`)
+          }
+        }
+        const pieHtml =
+          `<div style="${m.dx ? `transform:translateX(${m.dx}px);` : ''}display:flex;width:${pSize}px;height:${pSize}px;` +
+          `border-radius:9999px;overflow:hidden;border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45);cursor:pointer` +
+          (m.dim && !m.blink ? ';opacity:var(--zone-pin-dim,1)' : '') +
+          `"><svg width="${pSize}" height="${pSize}" viewBox="0 0 ${pSize} ${pSize}">${shapes.join('')}</svg></div>`
+        const pieIcon = L.divIcon({
+          className: 'zone-map-pin',
+          html: pieHtml,
+          iconSize: [pSize, pSize],
+          iconAnchor: [pSize / 2, pSize / 2],
+          popupAnchor: [0, -pSize / 2 - 2],
+        })
+        const pieMarker = L.marker([m.lat, m.lng], { icon: pieIcon, title: m.label, keyboard: false, zIndexOffset: 400 }).addTo(layer)
+        if (m.spread) {
+          // клик — приблизить и разделить: секторы распадаются на точки
+          pieMarker.on('click', () => {
+            map.flyTo([m.lat, m.lng], Math.min(CLUSTER_MAX_ZOOM + 1, map.getZoom() + 2), { duration: 0.45 })
+          })
+          return
+        }
+        pieMarker.bindPopup(popupHtml(m), { maxWidth: 320 })
+        if (m.payload) pieMarker.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
+        return
+      }
+    }
     // кружок из двух половин: «от людей» и «по API» в одном городе НЕ
     // смешиваются — левая и правая половина своего цвета, число на каждой
     // половине — сколько каких заказов этого рода в городе
@@ -497,7 +564,9 @@ export default function ZoneMapView({
         renderPin(cell[0], map, layer)
         continue
       }
-      // кластер: общий кружок цвета доминирующей роли, число — сумма рейсов
+      // кластер: соседние точки — ОДИН кружок; ролей несколько — кружок
+      // делится на СЕКТОРЫ по цветам со своими числами (как «АЭМЗ поток»),
+      // половинки городов считаются по своим цветам; клик — приблизить
       const totals = new Map<string, { total: number; color: string }>()
       let all = 0
       let latSum = 0
@@ -506,33 +575,29 @@ export default function ZoneMapView({
         all += m.count
         latSum += m.lat
         lngSum += m.lng
-        // половинки считаются по своим цветам: кластер из двух источников
-        // тоже делится на две половины с числами каждого цвета (splitHalves)
-        const parts = splitRef.current && m.halves ? m.halves : [{ color: m.color, count: m.count }]
+        const parts = m.halves ? m.halves : [{ color: m.color, count: m.count }]
         for (const h of parts) {
           const t = totals.get(h.color) ?? { total: 0, color: h.color }
           t.total += h.count
           totals.set(h.color, t)
         }
       }
-      let dominant = { total: -1, color: '#475569' }
-      for (const t of totals.values()) if (t.total > dominant.total) dominant = t
       const ranked = [...totals.values()].sort((x, y) => y.total - x.total)
+      const pointsWord = cell.length === 1 ? 'точка' : cell.length < 5 ? 'точки' : 'точек'
       const clusterMarker: ZoneMarker = {
-        id: `cluster-${cell.length}-${all}`,
+        id: `cluster-${(latSum / cell.length).toFixed(4)}-${(lngSum / cell.length).toFixed(4)}-${cell.length}-${all}`,
         lat: latSum / cell.length,
         lng: lngSum / cell.length,
-        label: `${cell.length} точки рядом`,
-        color: dominant.color,
+        label: `${cell.length} ${pointsWord} рядом · ${all} всего · клик — приблизить`,
+        color: ranked[0]?.color ?? '#475569',
         count: all,
-        halves: splitRef.current && ranked.length >= 2
-          ? [{ color: ranked[0].color, count: ranked[0].total }, { color: ranked[1].color, count: ranked[1].total }]
-          : undefined,
+        sectors: ranked.length >= 2 ? ranked.slice(0, 8).map((t) => ({ color: t.color, count: t.total })) : undefined,
+        spread: true,
         dim: cell.every((m) => m.dim),
-        title: `${cell.length} ${cell.length === 1 ? 'точка' : cell.length < 5 ? 'точки' : 'точек'} рядом`,
-        subtitle: `${all} рейсов · приблизьте карту, чтобы разделить`,
+        title: `${cell.length} ${pointsWord} рядом`,
+        subtitle: `${all} рейсов · клик — приблизить и разделить`,
         rows: cell.slice(0, 10).map((m) => `${m.title} — ${m.subtitle ?? m.count + ' рейсов'}`),
-        note: 'кружок показывает доминирующую роль района; при приближении точки разделяются по цветам',
+        note: 'кружок делится на секторы по цветам ролей; клик (или приближение) разделяет точки',
       }
       renderPin(clusterMarker, map, layer)
     }
@@ -564,7 +629,10 @@ export default function ZoneMapView({
     L.tileLayer('/api/map-tile/{z}/{x}/{y}.png', {
       maxZoom: 18,
       updateWhenZooming: false,
-      keepBuffer: 6,
+      // ускорение первой отрисовки: вокруг экрана держится небольшой запас
+      // тайлов — при панораме не «серая кромка», но и не десятки лишних
+      // запросов на первый кадр карты
+      keepBuffer: 3,
       noWrap: true,
     }).addTo(map)
     new MapCredit({ position: 'bottomright' }).addTo(map)
