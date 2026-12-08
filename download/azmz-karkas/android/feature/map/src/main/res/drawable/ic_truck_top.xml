@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    3D-машинка грузовика (вид сверху, кабина смотрит на север = курс 0°).
+    Псевдообъём: мягкая тень, градиенты «свет сверху-слева», стёкла тёмные.
+    Вращается на карте по курсу GPS (icon-rotate) и наклоняется вместе с картой.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="44dp"
+    android:height="88dp"
+    android:viewportWidth="44"
+    android:viewportHeight="88">
+
+    <!-- мягкая тень под машиной -->
+    <group android:translateX="2.4" android:translateY="3.2">
+        <path
+            android:pathData="M12,2 L32,2 A8,8 0 0 1 40,10 L40,20 A6,6 0 0 1 36,25.8 L36,79 A6.5,6.5 0 0 1 29.5,85.5 L14.5,85.5 A6.5,6.5 0 0 1 8,79 L8,25.8 A6,6 0 0 1 4,20 L4,10 A8,8 0 0 1 12,2 Z"
+            android:fillColor="#1E0F172A" />
+    </group>
+
+    <!-- прицеп: кузов с градиентом «свет сверху-слева» -->
+    <path
+        android:pathData="M9.5,26 L34.5,26 A3.5,3.5 0 0 1 38,29.5 L38,78.5 A3.5,3.5 0 0 1 34.5,82 L9.5,82 A3.5,3.5 0 0 1 6,78.5 L6,29.5 A3.5,3.5 0 0 1 9.5,26 Z">
+        <aapt:attr xmlns:aapt="http://schemas.android.com/aapt" name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="6" android:startY="26"
+                android:endX="38" android:endY="82">
+                <item android:offset="0" android:color="#FFE9EEF4" />
+                <item android:offset="0.45" android:color="#FFCBD5E1" />
+                <item android:offset="1" android:color="#FF94A3B8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- борт прицепа: тёмная окантовка -->
+    <path
+        android:pathData="M9.5,26 L34.5,26 A3.5,3.5 0 0 1 38,29.5 L38,78.5 A3.5,3.5 0 0 1 34.5,82 L9.5,82 A3.5,3.5 0 0 1 6,78.5 L6,29.5 A3.5,3.5 0 0 1 9.5,26 Z"
+        android:strokeColor="#FF5B6B7C"
+        android:strokeWidth="1.1"
+        android:fillColor="#00000000" />
+    <!-- гофра кузова: два вертикальных ребра -->
+    <path
+        android:pathData="M16.6,28 L16.6,80"
+        android:strokeColor="#3364748B"
+        android:strokeWidth="1" />
+    <path
+        android:pathData="M27.4,28 L27.4,80"
+        android:strokeColor="#3364748B"
+        android:strokeWidth="1" />
+    <!-- световой блик на кузове -->
+    <path
+        android:pathData="M9,27.5 L14,27.5 L11.5,80.5 L8.6,80.5 A2.6,2.6 0 0 1 8.2,78.5 L8.2,29.5 Z"
+        android:fillColor="#4CFFFFFF" />
+
+    <!-- тягач: кабина с оранжевым градиентом -->
+    <path
+        android:pathData="M12,2 L32,2 A8,8 0 0 1 40,10 L40,15.5 A5.5,5.5 0 0 1 34.5,21 L9.5,21 A5.5,5.5 0 0 1 4,15.5 L4,10 A8,8 0 0 1 12,2 Z">
+        <aapt:attr xmlns:aapt="http://schemas.android.com/aapt" name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="4" android:startY="2"
+                android:endX="40" android:endY="21">
+                <item android:offset="0" android:color="#FFFDBA74" />
+                <item android:offset="0.55" android:color="#FFF97316" />
+                <item android:offset="1" android:color="#FFC2410C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- лобовое стекло -->
+    <path
+        android:pathData="M11.5,5.2 L32.5,5.2 A3.2,3.2 0 0 1 35.7,8.4 L35.7,10.2 A2.6,2.6 0 0 1 33.1,12.8 L10.9,12.8 A2.6,2.6 0 0 1 8.3,10.2 L8.3,8.4 A3.2,3.2 0 0 1 11.5,5.2 Z"
+        android:fillColor="#E60F172A" />
+    <!-- блик на стекле -->
+    <path
+        android:pathData="M13,6.2 L19,6.2 L15.4,11.8 L11.4,11.8 Z"
+        android:fillColor="#40FFFFFF" />
+    <!-- крыша кабины: свет -->
+    <path
+        android:pathData="M10.5,14.2 L33.5,14.2 A3,3 0 0 1 36.5,17.2 L36.5,17.6 A3,3 0 0 1 33.5,20.6 L10.5,20.6 A3,3 0 0 1 7.5,17.6 L7.5,17.2 A3,3 0 0 1 10.5,14.2 Z"
+        android:fillColor="#33FFFFFF" />
+    <!-- зеркала -->
+    <path
+        android:pathData="M3.4,6.4 L5.2,6.4 A1.2,1.2 0 0 1 6.4,7.6 L6.4,10.6 A1.2,1.2 0 0 1 5.2,11.8 L3.4,11.8 A1.2,1.2 0 0 1 2.2,10.6 L2.2,7.6 A1.2,1.2 0 0 1 3.4,6.4 Z"
+        android:fillColor="#FF334155" />
+    <path
+        android:pathData="M38.8,6.4 L40.6,6.4 A1.2,1.2 0 0 1 41.8,7.6 L41.8,10.6 A1.2,1.2 0 0 1 40.6,11.8 L38.8,11.8 A1.2,1.2 0 0 1 37.6,10.6 L37.6,7.6 A1.2,1.2 0 0 1 38.8,6.4 Z"
+        android:fillColor="#FF334155" />
+    <!-- фары -->
+    <path
+        android:pathData="M7.4,2.6 L11.4,2.6 L11.4,4.2 L7.4,4.2 Z"
+        android:fillColor="#FFFEF3C7" />
+    <path
+        android:pathData="M32.6,2.6 L36.6,2.6 L36.6,4.2 L32.6,4.2 Z"
+        android:fillColor="#FFFEF3C7" />
+</vector>
