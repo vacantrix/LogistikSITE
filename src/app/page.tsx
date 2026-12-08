@@ -67,6 +67,13 @@ function tabFromLocation(): TabKey | null {
     try { localStorage.setItem('aemz.directory.contour', 'own') } catch { /* приватный режим */ }
     return 'directory'
   }
+  // Старые прямые ссылки на бывшие разделы ATI.SU и «Память контактов» —
+  // они перенесены внутрь «Распределения и поиска»: открываем раздел и
+  // оставляем подсказку, какую подвкладку показать («Биржа»/«Контакты»)
+  if (raw === 'own-atisu' || raw === 'own-contacts') {
+    try { localStorage.setItem('aemz.own.sub', raw === 'own-atisu' ? 'atisu' : 'contacts') } catch { /* приватный режим */ }
+    return 'own-requests'
+  }
   return navFor('admin').some((n) => n.key === raw) ? (raw as TabKey) : null
 }
 
