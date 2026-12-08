@@ -130,6 +130,7 @@ export type AtiFirmSummary = {
   region?: string
   address?: string
   inn?: string
+  kpp?: string
   ogrn?: string
   /** рейтинг-звёзды (0–5, дробный); отрицательный у живого ответа — «красные звёзды» */
   score?: number | null

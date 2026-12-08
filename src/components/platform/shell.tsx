@@ -113,6 +113,10 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   { key: 'directory', label: 'Справочники', roles: ['logist', 'carrier', 'admin'], group: 'funcs' },
   { key: 'reports', label: 'Отчёты', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'archive', label: 'Архив', roles: ['logist', 'carrier', 'admin'], group: 'funcs' },
+  // — «История заказов»: реестр заказов ATI.SU (по API — площадки/автоприём/
+  // вебхук — и добавленных пользователями): что возили по бирже, с учётом
+  // выполнения; те же заказы — панелью истории в «АЭМЗ потоке»
+  { key: 'ati-history', label: 'История заказов', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'ai', label: 'ИИ-помощник', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'favorites', label: 'Избранное', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'journal', label: 'Журнал платформы', roles: ['logist', 'admin'], group: 'funcs' },
@@ -159,6 +163,7 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   'own-contacts': { Icon: BookUser, short: 'Контакты' },
   'driver-app': { Icon: Smartphone, short: 'Водитель' },
   'ati-token': { Icon: KeyRound, short: 'Токен' },
+  'ati-history': { Icon: History, short: 'История' },
 }
 
 /** Разделы, доступные выбранной роли. muted — раздел приглушён в навигации
@@ -184,6 +189,7 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   'own-atisu': 'ATI.SU', // ATI.SU
   'own-contacts': 'Контакты', // Память контактов
   'ati-token': 'Токен ATI.SU', // Токен ATI.SU
+  'ati-history': 'История', // История заказов
 }
 
 /** подпись кнопки в ряду шапки: короткая, если есть, иначе полная */
@@ -355,6 +361,7 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   'own-contacts': 'section:contacts',
   'driver-app': 'section:driverApp',
   'ati-token': 'section:atiToken',
+  'ati-history': 'section:ownAtisu',
 }
 
 export function sectionAllowed(tab: TabKey, can: (key: PermKey) => boolean): boolean {
