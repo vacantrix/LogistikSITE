@@ -1,0 +1,16 @@
+node_modules/
+.next/
+*.log
+db/*.db
+db/*.db-journal
+db/custom.db*
+tsconfig.tsbuildinfo
+seed-tmp.ts
+logs/
+driver/download/
+driver/upload/
+driver/node_modules/
+driver/.next/
+.zcode-site/
+download/site-package-potok/
+run.log

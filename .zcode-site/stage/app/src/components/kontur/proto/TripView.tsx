@@ -1,0 +1,660 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/kontur/ui/card'
+import { Button } from '@/components/kontur/ui/button'
+import { Input } from '@/components/kontur/ui/input'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/kontur/ui/dialog'
+import { Label } from '@/components/kontur/ui/label'
+import { Textarea } from '@/components/kontur/ui/textarea'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/kontur/ui/select'
+import { useToast } from '@/hooks/use-toast'
+import { LADDER, STATUS_LABELS } from '@/lib/kontur/constants'
+import type { StateResponse, TripDetail } from '@/lib/kontur/client-types'
+import { fmtDateTime } from '@/lib/kontur/client-types'
+import { StatusChip, TimelineItem, TripStatusIcon, AckStatusIcon, DotWord, Pill } from './bits'
+import { CallButton } from './CallButton'
+import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
+import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
+import { resolveGeoPoint } from '@/lib/geo-point'
+import { BASE_CITY } from '@/lib/zone-map-data'
+import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, Wrench, ExternalLink, Loader2, MapPinned, Trash2, Route, Map as MapIcon } from 'lucide-react'
+import { apiFetch as fetch } from '@/lib/kontur/base-path'
+
+export function TripView({
+  tripId, state, onChanged, onBack, backLabel = 'К заказам',
+}: {
+  tripId: string
+  state: StateResponse
+  onChanged: () => void
+  onBack?: () => void
+  /** подпись кнопки возврата: «К заказам» в разделе «Заказы», «К реестру» — в реестре */
+  backLabel?: string
+}) {
+  const { toast } = useToast()
+  const [detail, setDetail] = useState<TripDetail | null>(null)
+  const [correctionOpen, setCorrectionOpen] = useState(false)
+  const [compositionOpen, setCompositionOpen] = useState(false)
+  const [targetLegId, setTargetLegId] = useState<string>('')
+  const [corrStatus, setCorrStatus] = useState('')
+  const [corrComment, setCorrComment] = useState('')
+  const [compDriver, setCompDriver] = useState('')
+  const [compVehicle, setCompVehicle] = useState('')
+  const [compTrailer, setCompTrailer] = useState('')
+  const [compReason, setCompReason] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    const res = await fetch(`/api/trip/${tripId}`)
+    if (res.ok) setDetail(await res.json())
+  }, [tripId])
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- асинхронная загрузка, setState после await
+    load()
+  }, [load])
+
+  if (!detail) {
+    return <div className="p-8 text-center text-slate-500">Загрузка карточки рейса…</div>
+  }
+
+  const { trip, legs, statusEvents, tripEvents, files, audit, driver, vehicle, trailer } = detail
+  const eventsByLeg = new Map(legs.map((l) => [l.id, statusEvents.filter((e) => e.legId === l.id)]))
+
+  async function applyCorrection() {
+    if (!corrStatus || !corrComment.trim()) {
+      toast({ title: 'Заполните статус и причину', description: 'Причина корректировки обязательна', variant: 'destructive' })
+      return
+    }
+    setBusy(true)
+    const res = await fetch('/api/logist/correction', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'apply', legId: targetLegId, status: corrStatus, comment: corrComment }),
+    })
+    setBusy(false)
+    const data = await res.json()
+    if (!res.ok) {
+      toast({ title: 'Корректировка не применена', description: data.error?.message, variant: 'destructive' })
+      return
+    }
+    toast({ title: 'Корректировка применена', description: `${data.was} → ${data.became}` })
+    setCorrectionOpen(false)
+    setCorrComment('')
+    load()
+    onChanged()
+  }
+
+  async function cancelCorrection(legId: string) {
+    setBusy(true)
+    const res = await fetch('/api/logist/correction', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'cancel', legId }),
+    })
+    setBusy(false)
+    const data = await res.json()
+    if (!res.ok) {
+      toast({ title: 'Отмена не выполнена', description: data.error?.message, variant: 'destructive' })
+      return
+    }
+    toast({ title: 'Корректировка отменена', description: `${data.comment}. Статус восстановлен: ${STATUS_LABELS[data.restoreStatus] || data.restoreStatus}.` })
+    load()
+    onChanged()
+  }
+
+  async function applyComposition() {
+    if (!compReason.trim() || (!compDriver && !compVehicle && !compTrailer)) {
+      toast({ title: 'Укажите замену и причину', description: 'Замена ресурса и причина обязательны', variant: 'destructive' })
+      return
+    }
+    setBusy(true)
+    const res = await fetch('/api/logist/composition', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tripId: trip.id,
+        driverId: compDriver || undefined,
+        vehicleId: compVehicle || undefined,
+        trailerId: compTrailer || undefined,
+        reason: compReason,
+      }),
+    })
+    setBusy(false)
+    const data = await res.json()
+    if (!res.ok) {
+      toast({ title: 'Замена состава не выполнена', description: data.error?.message, variant: 'destructive' })
+      return
+    }
+    toast({
+      title: 'Состав изменён',
+      description: 'Прежний водитель: события от него пойдут в разбор логистом, файлы принимаются всегда.',
+    })
+    setCompositionOpen(false)
+    setCompReason('')
+    load()
+    onChanged()
+  }
+
+  async function fileAction(action: 'confirm' | 'lost', clientIds?: string[], clientId?: string) {
+    const res = await fetch('/api/files', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, clientIds, clientId }),
+    })
+    if (res.ok) {
+      toast({ title: action === 'confirm' ? 'Доставка файлов подтверждена' : 'Файл отмечен утраченным' })
+      load()
+      onChanged()
+    }
+  }
+
+  const uploadedFiles = files.filter((f) => f.state === 'uploaded')
+
+  // ——— маршрут рейса на карте: точки плечей погрузка → выгрузка ———
+  // карта в карточке рейса — «где логически должна быть карта»: точки в порядке
+  // плечей + дуги между ними; адрес без координат честно уходит в подпись снизу.
+  // Вычисление без хука: блок живёт ПОСЛЕ раннего возврата «Загрузка карточки» —
+  // useMemo там нарушил бы порядок хуков (Rules of Hooks), а пересчёт копеечный
+  function buildRouteMap(legs: TripDetail['legs']) {
+    const byId = new Map<string, MiniPoint>()
+    const missing = new Set<string>()
+    // добавляет точку на карту; возвращает id точки (маршрут дуг ссылается на него)
+    const addPoint = (raw: string | null | undefined, icon: string, color: string, subtitle: string): string | null => {
+      const geo = resolveGeoPoint(raw)
+      if (!geo) {
+        if (raw) missing.add(raw)
+        return null
+      }
+      const id = `p-${geo.label}`
+      const existing = byId.get(id)
+      if (existing) {
+        existing.rows = [...(existing.rows ?? []), subtitle]
+        existing.subtitle = existing.rows.join(' · ')
+        return id
+      }
+      byId.set(id, {
+        id, lat: geo.lat, lng: geo.lng, label: geo.label,
+        color, icon,
+        title: geo.label,
+        subtitle,
+        rows: [subtitle],
+      })
+      return id
+    }
+    type FlowRow = { id: string; from: string | null; to: string | null; label: string }
+    const flowRows: FlowRow[] = []
+    for (const leg of legs) {
+      const loadGeo = resolveGeoPoint(leg.loadPoint)
+      // погрузка на заводе — адрес без координат или пустой пункт: точка от базы АЭМЗ
+      const fromBase = !leg.loadPoint || !loadGeo
+      const fromId = fromBase
+        ? addPoint(BASE_CITY.label, 'АЭ', '#059669', 'база АЭМЗ — погрузка на заводе')
+        : addPoint(leg.loadPoint, 'П', '#2563eb', `плечо ${leg.seq} · погрузка`)
+      const toId = addPoint(leg.unloadPoint, 'В', leg.type === 'main' ? '#0d9488' : '#059669', `плечо ${leg.seq} · выгрузка${leg.type === 'return' ? ' (обратное)' : ''}`)
+      flowRows.push({ id: `f-${leg.id}`, from: fromId, to: toId, label: `Плечо ${leg.seq}: ${leg.loadPoint || 'база АЭМЗ'} → ${leg.unloadPoint}` })
+      if (leg.loadPoint && !loadGeo) missing.add(leg.loadPoint)
+    }
+    const points = [...byId.values()]
+    const flows = flowRows
+      .filter((f) => f.from && f.to && f.from !== f.to)
+      .map((f) => ({
+        id: f.id, fromId: f.from!, toId: f.to!,
+        color: '#2563eb', count: 1,
+        title: f.label,
+      }))
+    return { points, flows, missing: [...missing] }
+  }
+
+  const routeMap = buildRouteMap(legs)
+
+  return (
+    <div className="space-y-4">
+      {/* Возврат к реестру заказов (раздел «Заказы» или «Реестр», drill-down) */}
+      {onBack && (
+        <div>
+          <Button size="sm" variant="outline" onClick={onBack}>
+            <ArrowLeft className="h-4 w-4" />{backLabel}
+          </Button>
+        </div>
+      )}
+      {/* Шапка карточки — раскладка «по экрану»: слева блок водителя с фото
+          паспорта (клик — приблизить), справа состав, статусы и действия */}
+      <Card className="border-slate-200 shadow-sm">
+        <CardContent className="p-4">
+          <SpreadBody
+            aside={
+              <DriverPanel driverId={driver?.id ?? null} fullName={driver?.fullName ?? 'Водитель не назначен'}>
+                {driver?.phone && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                    <span className="tabular-nums">{driver.phone}</span>
+                    <CallButton
+                      phone={driver.phone}
+                      name={driver.fullName}
+                      driverId={driver.id}
+                      orderId={legs.find((l) => l.orderId)?.orderId ?? undefined}
+                      withLabel={false}
+                      className="h-6 w-6 p-0"
+                    />
+                  </div>
+                )}
+                <div className="font-mono text-xs text-slate-600">
+                  {vehicle?.brand} ({vehicle?.plate}){trailer ? ` · прицеп ${trailer.plate}` : ''}
+                </div>
+              </DriverPanel>
+            }
+          >
+            <SpreadMain>
+              <SpreadSection title="Рейс" icon={Route}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-sm font-bold text-slate-900">Рейс {trip.id.slice(0, 8)}</span>
+                  {/* статусы — ЗНАЧКИ: слово появляется при наведении мыши */}
+                  <TripStatusIcon status={trip.status} />
+                  <AckStatusIcon status={trip.ackStatus} />
+                </div>
+              </SpreadSection>
+              <SpreadSection title="Действия" className="md:col-span-2 2xl:col-span-2">
+                {/* Действия — строкой, не колонкой: информация по экрану */}
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={() => { setTargetLegId(legs[0]?.id || ''); setCorrectionOpen(true) }}>
+                    <Wrench className="h-4 w-4 mr-1" />Корректировать статус
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => legs[0] && cancelCorrection(legs[0].id)}>
+                    <Undo2 className="h-4 w-4 mr-1" />Отменить последнюю корректировку
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setCompositionOpen(true)}>
+                    <ArrowLeftRight className="h-4 w-4 mr-1" />Заменить состав
+                  </Button>
+                </div>
+              </SpreadSection>
+            </SpreadMain>
+          </SpreadBody>
+        </CardContent>
+      </Card>
+
+      {/* Маршрут рейса на карте: точки плечей (погрузка «П», выгрузка «В», база «АЭ»)
+          и дуги между ними — карта там, где ей логически место в карточке рейса */}
+      <Card className="border-slate-200 shadow-sm">
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <MapIcon className="h-4 w-4 text-slate-400" aria-hidden />
+              Маршрут рейса на карте
+            </CardTitle>
+            <span className="text-xs text-slate-400">
+              {routeMap.points.length > 0
+                ? `${routeMap.points.length} ${routeMap.points.length === 1 ? 'точка' : routeMap.points.length < 5 ? 'точки' : 'точек'} · дуги — плечи по порядку`
+                : 'координаты плечей неизвестны'}
+            </span>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <PointsMiniMap points={routeMap.points} flows={routeMap.flows} height={300} missing={routeMap.missing} />
+        </CardContent>
+      </Card>
+
+      {/* Плечи */}
+      {legs.map((leg) => {
+        const legFiles = files.filter((f) => f.ownerId === leg.id)
+        return (
+          <Card key={leg.id} className="border-slate-200 shadow-sm">
+            <CardHeader className="pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle className="text-base">
+                  Плечо {leg.seq} · {leg.type === 'main' ? 'Основное' : leg.type === 'return' ? 'Обратное' : 'Порожний возврат'}
+                </CardTitle>
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusChip status={leg.status} />
+                  {leg.statusSource === 'logist' && (
+                    <Pill className="bg-slate-100 text-slate-600">статус установлен логистом</Pill>
+                  )}
+                  {leg.docsPending && (
+                    <Pill className="bg-slate-100 text-slate-600"><Camera className="h-3 w-3 text-amber-600" />документы не доставлены</Pill>
+                  )}
+                  {leg.docsLost && (
+                    <Pill className="bg-slate-100 text-slate-600"><CameraOff className="h-3 w-3 text-red-600" />документ утрачен</Pill>
+                  )}
+                </div>
+              </div>
+              <div className="text-sm text-slate-600">
+                {leg.loadPoint} → {leg.unloadPoint}
+                {leg.cargoDesc ? ` · ${leg.cargoDesc}` : ''}
+                {leg.kmPlan ? ` · план ${leg.kmPlan} км` : ''}
+              </div>
+            </CardHeader>
+          <CardContent className="space-y-4">
+              <RouteEditor
+                key={`${leg.id}-${leg.routeLink ?? ''}-${leg.routeWaypoints ?? ''}`}
+                tripId={trip.id}
+                leg={leg}
+                onSaved={() => { load(); onChanged() }}
+              />
+              {/* Таймлайн и документы — рядом, «по экрану», не в ряд подряд */}
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div>
+                  <div className="mb-2 text-xs font-medium text-slate-500 uppercase">Таймлайн событий</div>
+                  <div className="max-h-80 overflow-y-auto pr-2">
+                    {(eventsByLeg.get(leg.id) || []).slice().reverse().map((ev) => (
+                      <TimelineItem key={ev.id} ev={ev} drivers={state.drivers} />
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-2 text-xs font-medium text-slate-500 uppercase">Документы</div>
+                  {legFiles.length > 0 ? (
+                    <div className="space-y-2">
+                      {legFiles.map((f) => (
+                        <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2 transition-colors hover:bg-slate-50">
+                          <div className="flex flex-wrap items-center gap-2 text-sm">
+                            {f.state === 'confirmed' ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : f.state === 'lost' ? <FileWarning className="h-4 w-4 text-red-600" /> : <Camera className="h-4 w-4 text-amber-600" />}
+                            <span className="font-mono text-xs">{f.kind}:{f.clientId.slice(0, 14)}…</span>
+                            <Pill className={f.state === 'confirmed' ? 'bg-slate-100 text-slate-600' : f.state === 'lost' ? 'bg-slate-100 text-slate-700' : 'bg-slate-100 text-slate-600'}>
+                              {f.state === 'confirmed' ? 'доставлен' : f.state === 'lost' ? 'утрачен' : 'загружен, ждёт подтверждения'}
+                            </Pill>
+                            {f.lateArrival && <Pill className="bg-slate-100 text-slate-600">поздние данные</Pill>}
+                          </div>
+                          <div className="flex gap-2">
+                            {f.state === 'uploaded' && (
+                              <>
+                                <Button size="sm" variant="outline" onClick={() => fileAction('confirm', [f.clientId])}>Подтвердить доставку</Button>
+                                <Button size="sm" variant="destructive" onClick={() => fileAction('lost', undefined, f.clientId)}>Файл утерян</Button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-sm text-slate-400">Документов по плечу пока нет</div>
+                  )}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )
+      })}
+
+      {/* События рейса и аудит */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="pb-2"><CardTitle className="text-sm">События рейса</CardTitle></CardHeader>
+          <CardContent className="space-y-2 max-h-72 overflow-y-auto">
+            {tripEvents.length === 0 && <div className="text-sm text-slate-400">Пока нет событий</div>}
+            {tripEvents.map((te) => (
+              <div key={te.id} className="text-xs text-slate-600 border-b border-slate-100 pb-1.5">
+                <span className="font-medium">{te.type}</span> · {fmtDateTime(te.at)}
+                {te.payload && <div className="text-slate-400 font-mono text-[10px] truncate">{te.payload}</div>}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="pb-2"><CardTitle className="text-sm">Аудит (последние записи)</CardTitle></CardHeader>
+          <CardContent className="space-y-2 max-h-72 overflow-y-auto">
+            {audit.length === 0 && <div className="text-sm text-slate-400">Пока нет записей</div>}
+            {audit.map((a) => (
+              <div key={a.id} className="text-xs text-slate-600 border-b border-slate-100 pb-1.5">
+                <span className="font-medium">{a.actorRole}</span> · {a.object} · {a.field || '—'}: {a.was || '∅'} → {a.became || '∅'}
+                {a.comment && <div className="text-slate-400">«{a.comment}»</div>}
+                <div className="text-slate-400">{fmtDateTime(a.at)}</div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Диалог корректировки */}
+      <Dialog open={correctionOpen} onOpenChange={setCorrectionOpen}>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
+            <DialogTitle>Корректировка статуса плеча</DialogTitle>
+          </DialogHeader>
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-md space-y-4">
+            <div className="space-y-2">
+              <Label>Плечо</Label>
+              <Select value={targetLegId} onValueChange={setTargetLegId}>
+                <SelectTrigger><SelectValue placeholder="Выберите плечо" /></SelectTrigger>
+                <SelectContent>
+                  {legs.map((l) => (
+                    <SelectItem key={l.id} value={l.id}>Плечо {l.seq}: {l.loadPoint} → {l.unloadPoint}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Новый статус (любой из лестницы или cancelled)</Label>
+              <Select value={corrStatus} onValueChange={setCorrStatus}>
+                <SelectTrigger><SelectValue placeholder="Статус" /></SelectTrigger>
+                <SelectContent>
+                  {[...LADDER, 'cancelled'].map((s) => (
+                    <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Причина (обязательна)</Label>
+              <Textarea value={corrComment} onChange={(e) => setCorrComment(e.target.value)} placeholder="Например: водитель сообщил по телефону, что уже погрузился" />
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+              События водителя, созданные до корректировки, не изменят статус. Отменить можно только новой корректировкой.
+            </div>
+          </div>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
+            <Button variant="outline" onClick={() => setCorrectionOpen(false)}>Отмена</Button>
+            <Button onClick={applyCorrection} disabled={busy}>Применить корректировку</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Диалог замены состава */}
+      <Dialog open={compositionOpen} onOpenChange={setCompositionOpen}>
+        <DialogContent fullscreen>
+          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
+            <DialogTitle>Замена состава</DialogTitle>
+          </DialogHeader>
+          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+          <div className="w-full max-w-md space-y-4">
+            <div className="space-y-2">
+              <Label>Новый водитель</Label>
+              <Select value={compDriver} onValueChange={setCompDriver}>
+                <SelectTrigger><SelectValue placeholder="Оставить текущего" /></SelectTrigger>
+                <SelectContent>
+                  {state.drivers.filter((d) => d.status === 'active').map((d) => (
+                    <SelectItem key={d.id} value={d.id}>{d.fullName}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Новое ТС</Label>
+              <Select value={compVehicle} onValueChange={setCompVehicle}>
+                <SelectTrigger><SelectValue placeholder="Оставить текущее" /></SelectTrigger>
+                <SelectContent>
+                  {state.vehicles.map((v) => (
+                    <SelectItem key={v.id} value={v.id}>{v.brand} ({v.plate}){v.isRepair ? ' — в ремонте' : ''}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Новый прицеп</Label>
+              <Select value={compTrailer} onValueChange={setCompTrailer}>
+                <SelectTrigger><SelectValue placeholder="Оставить текущий" /></SelectTrigger>
+                <SelectContent>
+                  {state.trailers.map((t) => (
+                    <SelectItem key={t.id} value={t.id}>{t.brand} ({t.plate})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Причина (обязательна)</Label>
+              <Textarea value={compReason} onChange={(e) => setCompReason(e.target.value)} placeholder="Например: поломка ТС, замена водителя" />
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+              <TriangleAlert className="mr-1 inline h-3.5 w-3.5 text-amber-600" aria-hidden />
+              Прежний водитель потеряет доступ к рейсу, но его офлайн-очередь не теряется:
+              файлы принимаются, события уйдут в разбор логистом.
+            </div>
+          </div>
+          </div>
+          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
+            <Button variant="outline" onClick={() => setCompositionOpen(false)}>Отмена</Button>
+            <Button onClick={applyComposition} disabled={busy}>Заменить состав</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+/**
+ * Маршрут рейса из Яндекс.Карт. Офис строит маршрут в Яндексе, копирует
+ * ссылку «Поделиться» → «Ссылка» и вставляет сюда. Платформа сохраняет все
+ * точки по порядку и дорожную линию; водитель получает готовый маршрут
+ * автоматически — вручную точки в приложении не вводятся.
+ */
+function RouteEditor({
+  tripId, leg, onSaved,
+}: {
+  tripId: string
+  leg: TripDetail['legs'][number]
+  onSaved: () => void
+}) {
+  const { toast } = useToast()
+  const [link, setLink] = useState(leg.routeLink ?? '')
+  const [busy, setBusy] = useState(false)
+
+  let points = 0
+  try {
+    const arr = JSON.parse(leg.routeWaypoints ?? '[]') as unknown
+    if (Array.isArray(arr)) points = arr.length
+  } catch {
+    points = 0
+  }
+  const km = leg.routeDistanceM ? Math.round(leg.routeDistanceM / 1000) : leg.kmPlan
+  const duration = leg.routeDurationS ? Math.round(leg.routeDurationS / 60) : 0
+
+  async function save() {
+    if (!link.trim()) {
+      toast({ title: 'Вставьте ссылку на маршрут', description: 'Яндекс.Карты → «Поделиться» → «Ссылка»', variant: 'destructive' })
+      return
+    }
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/trip/${tripId}/route-link`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ legId: leg.id, link }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(data?.error?.message ?? `HTTP ${res.status}`)
+      const bridge = data?.driverApp
+      toast({
+        title: 'Маршрут сохранён',
+        description:
+          `${data.route.points} точек · ${data.route.distanceM ? `${Math.round(data.route.distanceM / 1000)} км` : 'линия будет построена в приложении'}` +
+          (data.route.source === 'yandex' ? ' · геометрия Яндекса' : data.route.source === 'osrm' ? ' · линия по точкам' : '') +
+          (bridge?.sent ? ' · отправлен водителю' : ''),
+      })
+      onSaved()
+    } catch (e) {
+      toast({
+        title: 'Маршрут не сохранён',
+        description: e instanceof Error ? e.message : String(e),
+        variant: 'destructive',
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function clear() {
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/trip/${tripId}/route-link?legId=${encodeURIComponent(leg.id)}`, { method: 'DELETE' })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(data?.error?.message ?? `HTTP ${res.status}`)
+      setLink('')
+      toast({ title: 'Маршрут удалён', description: 'Водитель останется на прежней геометрии до нового назначения' })
+      onSaved()
+    } catch (e) {
+      toast({ title: 'Не удалось удалить маршрут', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+          <MapPinned className="h-4 w-4 text-blue-600" aria-hidden />
+          Маршрут Яндекс.Карт
+        </div>
+        {points > 0 && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+            <Route className="h-3 w-3" aria-hidden />
+            {points} точек{km ? ` · ${km} км` : ''}{duration ? ` · ${duration} мин` : ''}
+          </span>
+        )}
+      </div>
+      <p className="mt-1 text-xs text-slate-500">
+        Постройте маршрут в Яндекс.Картах → «Поделиться» → «Ссылка» и вставьте сюда.
+        Приложение водителя проложит маршрут через все точки в том же порядке автоматически.
+      </p>
+      <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+        <Input
+          value={link}
+          onChange={(e) => setLink(e.target.value)}
+          placeholder="https://yandex.ru/maps/?rtext=…"
+          className="h-9 flex-1 bg-white font-mono text-xs"
+          aria-label="Ссылка на маршрут Яндекс.Карт"
+        />
+        <Button size="sm" className="h-9 shrink-0" onClick={save} disabled={busy}>
+          {busy ? <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden /> : <CheckCircle2 className="mr-1 h-4 w-4" aria-hidden />}
+          Сохранить маршрут
+        </Button>
+      </div>
+      {leg.routeLink && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2 text-xs">
+          <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
+            Маршрут привязан к плечу
+          </span>
+          <a
+            href={leg.routeLink}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 font-medium text-blue-700 underline-offset-2 hover:underline"
+          >
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+            Открыть в Яндекс.Картах
+          </a>
+          {leg.routeGeometry ? (
+            <span className="text-slate-500">
+              {leg.routeSource === 'yandex'
+                ? 'точная геометрия Яндекса'
+                : 'линия по точкам (OSRM)'}
+            </span>
+          ) : (
+            <span className="text-amber-700">линия не построена — приложение построит её по точкам</span>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto h-7 px-2 text-xs text-red-700"
+            onClick={clear}
+            disabled={busy}
+          >
+            <Trash2 className="mr-1 h-3.5 w-3.5" aria-hidden />
+            Удалить
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}

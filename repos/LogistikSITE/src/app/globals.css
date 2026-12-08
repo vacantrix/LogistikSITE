@@ -1,0 +1,256 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+:root {
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+/* ——— Анимация смены ставки (Task 51) ———
+   При изменении цены на её месте крутится двойная стрелка (см. animated-rate.tsx),
+   после анимации на месте ставки остаётся новая стоимость. Ключевые кадры не
+   используются — только стандартный animate-spin у иконки. */
+@media (prefers-reduced-motion: reduce) {
+  .bid-spin {
+    animation: none;
+  }
+}
+
+/* Task 51: анимация смены ставки — крутящаяся двойная стрелка */
+
+/* Task 73: sticky-шапка таблицы реестра заявок. Контейнер shadcn Table
+   ([data-slot=table-container]) имеет overflow-x: auto и перехватывает скролл —
+   из-за этого position: sticky у thead не работает. На десктопе (md+) отключаем
+   перехват: таблица целиком влезает по ширине, вертикальный скролл уходит на
+   страницу, а шапка таблицы прилипает под шапкой сайта. На мобильных (md-)
+   горизонтальный скролл контейнера сохранён. */
+@media (min-width: 768px) {
+  .registry-sticky-table > [data-slot='table-container'] {
+    overflow: visible;
+  }
+}
+
+/* Проводник «Архитектуры»: рендер README.md (react-markdown + remark-gfm).
+   Темы плагина typography нет — оформляем вручную, в стиле платформы. */
+.markdown-view > :first-child { margin-top: 0; }
+.markdown-view h1 { margin: 1.1em 0 0.5em; font-size: 1.35rem; font-weight: 700; color: #0f172a; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.3em; }
+.markdown-view h2 { margin: 1.2em 0 0.45em; font-size: 1.12rem; font-weight: 700; color: #0f172a; }
+.markdown-view h3 { margin: 1em 0 0.4em; font-size: 1rem; font-weight: 600; color: #1e293b; }
+.markdown-view h4 { margin: 0.9em 0 0.35em; font-size: 0.92rem; font-weight: 600; color: #334155; }
+.markdown-view p { margin: 0.55em 0; line-height: 1.65; }
+.markdown-view ul, .markdown-view ol { margin: 0.55em 0; padding-left: 1.5em; }
+.markdown-view ul { list-style: disc; }
+.markdown-view ol { list-style: decimal; }
+.markdown-view li { margin: 0.25em 0; line-height: 1.6; }
+.markdown-view li > input[type='checkbox'] { margin-right: 0.4em; }
+.markdown-view a { color: #047857; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.markdown-view strong { color: #0f172a; }
+.markdown-view code { background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 4px; padding: 0.05em 0.35em; font-size: 0.85em; }
+.markdown-view pre { background: #0e1b2c; color: #dbe7f3; border-radius: 8px; padding: 0.9em 1.1em; overflow-x: auto; margin: 0.7em 0; line-height: 1.55; }
+.markdown-view pre code { background: transparent; border: 0; padding: 0; color: inherit; font-size: 0.85em; }
+.markdown-view blockquote { border-left: 3px solid #cbd5e1; padding: 0.1em 0 0.1em 1em; margin: 0.7em 0; color: #64748b; }
+.markdown-view hr { border: 0; border-top: 1px solid #e2e8f0; margin: 1.2em 0; }
+.markdown-view table { border-collapse: collapse; margin: 0.8em 0; width: 100%; display: block; overflow-x: auto; }
+.markdown-view th, .markdown-view td { border: 1px solid #e2e8f0; padding: 0.4em 0.7em; text-align: left; vertical-align: top; font-size: 0.88em; }
+.markdown-view th { background: #f8fafc; font-weight: 600; color: #334155; }
+
+/* Тёмная тема markdown — чат ИИ-помощника (класс markdown-view-dark).
+   Чат оформлен как чёрный терминал, а базовые правила .markdown-view выше
+   светлые: жирный текст (#0f172a), ссылки (#047857), заголовки, шапки таблиц
+   и фон code — на чёрном фоне всё это растворяется. Здесь переопределяем
+   палитру тёмной zinc-темой с изумрудными ссылками (как кнопки #nav:). */
+.markdown-view.markdown-view-dark h1 { color: #f4f4f5; border-bottom-color: #27272a; }
+.markdown-view.markdown-view-dark h2 { color: #f4f4f5; }
+.markdown-view.markdown-view-dark h3 { color: #e4e4e7; }
+.markdown-view.markdown-view-dark h4 { color: #d4d4d8; }
+.markdown-view.markdown-view-dark a { color: #6ee7b7; }
+.markdown-view.markdown-view-dark strong { color: #fafafa; }
+.markdown-view.markdown-view-dark code { background: #18181b; border-color: #27272a; color: #e4e4e7; }
+.markdown-view.markdown-view-dark blockquote { border-left-color: #3f3f46; color: #a1a1aa; }
+.markdown-view.markdown-view-dark hr { border-top-color: #27272a; }
+.markdown-view.markdown-view-dark th, .markdown-view.markdown-view-dark td { border-color: #27272a; }
+.markdown-view.markdown-view-dark th { background: #18181b; color: #d4d4d8; }
+
+/* ——— Подсветка цели перехода из ленты «Требует внимания» ———
+   Клик по чипу («не подтверждено», «фото ожидается», «без ставок»…)
+   приводит не просто в раздел, а к самой строке-проблеме: строка коротко
+   вспыхивает янтарной рамкой и сама гаснет. Анимация одна на всё:
+   строки таблиц, карточки очередей и черновиков — одинаковый язык. */
+@keyframes attention-flash {
+  0%, 65% { background-color: #fef3c7; box-shadow: inset 0 0 0 2px #f59e0b; }
+  100% { background-color: transparent; box-shadow: inset 0 0 0 0 transparent; }
+}
+.attention-flash {
+  animation: attention-flash 3.2s ease-out 1 both;
+}
+
+/* ——— Мигающие маркеры выбранной заявки/заказа на карте «АЭМЗ поток» ———
+   Значок с тем же цветом роли (жёлтый — погрузка, зелёный — выгрузка),
+   но кружок пульсирует, чтобы точку заявки было видно на фоне статичного
+   слоя выгрузки 1С. Пульс мягкий: масштаб 0.88–1 + просвет прозрачности. */
+@keyframes intake-pin-blink {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+.intake-pin-blink {
+  animation: intake-pin-blink 1.15s ease-in-out infinite;
+}
+/* мягкое сияние-«подсветка» выбранной точки: базовая яркость 15% —
+   выбранная карточка не «режет» глаз, но точку видно сразу; дышит
+   в диапазоне 15–25% (база — 15%) */
+@keyframes intake-pin-glow {
+  0%, 100% { opacity: 0.15; }
+  50% { opacity: 0.25; }
+}
+.intake-pin-glow {
+  position: absolute;
+  inset: -16px;
+  border-radius: 9999px;
+  filter: blur(10px);
+  animation: intake-pin-glow 1.15s ease-in-out infinite;
+}
+/* кольцо-«пинг» вокруг мигающего маркера: расходится и гаснет;
+   стартует с базовой яркости 15% (было 75% — слишком ярко) */
+@keyframes intake-pin-ring {
+  0% { transform: scale(0.55); opacity: 0.15; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+.intake-pin-ring {
+  animation: intake-pin-ring 1.15s ease-out infinite;
+}
+
+/* ——— «АЭМЗ поток»: карточки заявок «падают» в левую колонку ———
+   Заявки приезжают в колонку сверху — опускаются с лёгким подскоком и
+   каскадом (задержка по номеру): глаз логиста сразу ловит движение,
+   новая заявка не теряется среди прочитанных. */
+@keyframes intake-card-drop {
+  0%   { opacity: 0; transform: translateY(-18px) scale(0.97); }
+  60%  { opacity: 1; transform: translateY(3px)  scale(1.01); }
+  100% { opacity: 1; transform: translateY(0)    scale(1); }
+}
+.intake-card-drop {
+  animation: intake-card-drop 0.45s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+/* подсветка внимания сильнее «падения» карточки: оба класса задают
+   animation, каскадом побеждает вспышка (чип «Требует распределения») */
+.intake-card-drop.attention-flash {
+  animation: attention-flash 3.2s ease-out 1 both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .intake-card-drop { animation: none; }
+}

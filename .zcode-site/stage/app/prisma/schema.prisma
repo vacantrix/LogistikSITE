@@ -1,0 +1,987 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============ Directory: carriers, drivers, vehicles ============
+
+model Carrier {
+  id           String    @id @default(cuid())
+  name         String
+  inn          String
+  // собственный парк АЭМЗ (справочники внутреннего контура): такая «компания» —
+  // не контрагент площадки — она не участвует в торгах, заявках, отчётах
+  ownFleet     Boolean   @default(false)
+  // роль исполнителя рейса: CARRIER — перевозит сам (заказ-заявка на перевозку),
+  // FORWARDER — экспедитор, организует перевозку (поручение экспедитору)
+  role         String    @default("CARRIER")
+  kpp          String    @default("") // КПП — для поиска ящика в Диадоке (ИНН + КПП)
+  phone        String    @default("") // контактный телефон перевозчика — в ЭТрН
+  diadocBoxId  String    @default("") // ящик перевозчика в Диадоке (находится по ИНН при отправке ЭТрН)
+  contractNo   String
+  contractDate String
+  access       Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @default(now()) @updatedAt // для инкрементальной синхронизации
+  drivers      Driver[]
+  trucks       Truck[]
+  trailers     Trailer[]
+  bids         Bid[]
+  wonRequests  Request[] @relation("winner")
+  users        User[]    @relation("carrierUser")
+}
+
+// ============ Auth: пользователи платформы (логин + пароль) ============
+
+/**
+ * Пользователи для входа на платформу (экран входа + /api/auth/*).
+ * Роль задаёт права на платформе (система прав, Task 109):
+ * 'admin'  — администрация: профили и доступы, прямое редактирование базы данных;
+ * 'logist' — логист АЭМЗ: площадка, торги, сверка, реестры;
+ * 'carrier'— перевозчик/экспедитор: кабинет компании.
+ * У перевозчика carrierId связывает учётку с его кабинетом.
+ */
+model User {
+  id             String          @id @default(cuid())
+  login          String          @unique
+  name           String
+  passwordHash   String // scrypt: "salt:hash"
+  // версия сессий: растёт при сбросе пароля, смене роли или компании — прежние входы сразу недействительны
+  sessionVersion Int             @default(0)
+  role           String // 'admin' | 'logist' | 'carrier'
+  carrierId      String?
+  // специализация логиста по типу транспорта: all | tent | board (можно несколько через запятую).
+  // Ограничивает видимость и действия по заявкам с соответствующим truckType. Администрацию не ограничивает.
+  transportScope String          @default("all")
+  // должность (набор прав внутри контура роли); null — должность контура по умолчанию
+  templateId     String?
+  template       AccessTemplate? @relation(fields: [templateId], references: [id])
+  // личные исключения сверх должности (разрешить / запретить одно право)
+  exceptions     PermException[]
+  // УСТАРЕЛО (Task 112/113): прежние личные права. Читаются только один раз — при переносе
+  // в должности и исключения (src/lib/permissions.ts → ensureAccess); удалить в следующей версии.
+  profileEditOwn String?
+  permOverrides  String?
+  carrier        Carrier?        @relation("carrierUser", fields: [carrierId], references: [id])
+  createdAt      DateTime        @default(now())
+  notifications  Notification[]
+  profile        Profile?
+  tickets        Ticket[]
+  ticketMessages TicketMessage[]
+  /** доступы к записям архива, выданные пользователю (ArchiveAccess) */
+  archiveAccess  ArchiveAccess[]
+}
+
+/**
+ * Должность — набор прав внутри контура (роли учётной записи): «Ведущий логист»,
+ * «Диспетчер», «Аудитор»… Настраивается администрацией в «Профилях и доступах».
+ * Права вне контура в должность не попадают (проверка на сервере).
+ */
+model AccessTemplate {
+  id          String         @id @default(cuid())
+  contour     String // 'admin' | 'logist' | 'carrier'
+  name        String
+  description String         @default("")
+  // должность для новых учёток контура (ровно одна на контур)
+  isDefault   Boolean        @default(false)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  perms       TemplatePerm[]
+  users       User[]
+
+  @@unique([contour, name])
+}
+
+model TemplatePerm {
+  templateId String
+  key        String // ключ права из каталога src/lib/perm-catalog.ts
+  template   AccessTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@id([templateId, key])
+}
+
+/**
+ * Личное исключение: одно право разрешено (allow) или запрещено (deny) пользователю
+ * сверх его должности. Причина обязательна; после expiresAt исключение не действует.
+ */
+model PermException {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key       String
+  effect    String // 'allow' | 'deny'
+  reason    String
+  expiresAt DateTime?
+  createdBy String
+  createdAt DateTime  @default(now())
+
+  @@unique([userId, key])
+}
+
+/**
+ * Проформа учётной записи (Task 109): персональные данные пользователя —
+ * заполняются самим пользователем в разделе «Профиль», редактируются администрацией.
+ * У перевозчика companyName/inn/kpp/phone синхронизируются с карточкой компании (Carrier).
+ */
+model Profile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id])
+  fullName    String   @default("") // ФИО (как в документах)
+  position    String   @default("") // должность
+  phone       String   @default("") // рабочий телефон
+  email       String   @default("") // рабочая почта
+  // — проформа перевозчика/экспедитора (реквизиты кабинета компании) —
+  companyName String   @default("") // наименование организации
+  inn         String   @default("") // ИНН
+  kpp         String   @default("") // КПП
+  address     String   @default("") // юридический адрес
+  director    String   @default("") // руководитель (подписант документов)
+  contactName String   @default("") // контактное лицо по заявкам и обращениям
+  note        String   @default("") // примечание (реквизиты договора, банковские детали и пр.)
+  // Закреплённая точка профиля (пусто — база АЭМЗ «Абинск (АЭМЗ)»): точка,
+  // к которой платформа считает пробег — возвраты составов в «Планировании",
+  // «до точки N км» в заявках ATI.SU и якорь карты «АЭМЗ потока». Выбор
+  // пользователя, закрепление за профилем: у каждого логиста своя.
+  pinnedPoint String   @default("")
+  updatedAt   DateTime @updatedAt
+}
+
+/**
+ * Персональное уведомление пользователя (Task 69). Создаётся сервером при событиях,
+ * значимых для конкретной роли: логисту — о ставках, экипажах и готовых документах;
+ * перевозчику — о победе, перебитой ставке, возврате/подтверждении документов и закрытии рейса.
+ * Доставляется колокольчиком в шапке; реал-тайм — через шину ws-service (notifyLive).
+ */
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  type      String // полный словарь типов — как в lib/notify-users.ts (NotifyType):
+            // BID_PLACED | BID_OUTBID | AUCTION_FINISHED | WINNER_AWARDED | CREW_ASSIGNED
+            // | DOCS_READY | DOCS_RETURNED | DOCS_CONFIRMED | DOCS_EXCHANGED | TRIP_CLOSED
+            // | REQUEST_DELETED | MOVED_TO_DRAFT | EDO_READY | EDO_SIGNED | DOC_EXPIRY
+            // | TICKET_NEW | TICKET_REPLY | TICKET_CLOSED | REQUEST_QUARANTINED | REQUEST_RELEASED
+  title     String
+  body      String
+  requestId String?
+  request   Request? @relation(fields: [requestId], references: [id])
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, read])
+}
+
+model Driver {
+  id                 String   @id @default(cuid())
+  carrierId          String
+  carrier            Carrier  @relation(fields: [carrierId], references: [id])
+  fullName           String
+  // дефолт "" — для записей собственного парка АЭМЗ (единый справочник),
+  // где паспорт не обязателен; формы привлечённого контура заполняют всегда
+  birthDate          String   @default("")
+  passport           String   @default("")
+  phone              String   @default("—") // телефон водителя
+  birthPlace         String   @default("—") // место рождения (для кадрового учёта и пропуска в порт)
+  address            String   @default("—") // адрес регистрации / место жительства (для пропуска в порт)
+  citizenship        String   @default("—") // гражданство (для кадрового учёта)
+  passportIssuedBy   String   @default("—") // кем выдан паспорт (для кадрового учёта)
+  passportIssuedDate String   @default("—") // дата выдачи паспорта (для кадрового учёта)
+  position           String   @default("—") // должность (для кадрового учёта)
+  // ——— справочник собственного парка АЭМЗ (единый справочник: одна таблица Driver
+  // на оба контура; собственный парк лежит у Carrier-«АЭМЗ» с ownFleet = true) ———
+  licenseUntil       String? // ВУ действительно до, ДД.ММ.ГГГГ
+  status             String   @default("active") // active/vacation/sick/other — состояние водителя парка
+  statusComment      String? // комментарий к состоянию (болеет до 15.01, в отпуске…)
+  // принадлежность (Task 62): OWNED — собственный штат, HIRED — наёмный от ИП/ООО, LEASE — аренда/лизинг
+  ownershipType      String   @default("OWNED")
+  ownerName          String   @default("—") // собственник / контрагент (ИП / ООО «Название»)
+  leaseContract      String   @default("—") // договор-основание (для аренды/лизинга)
+  // нейропроверка паспорта (единый справочник): загрузить запись можно без проверки,
+  // но окончательно выбрать водителя в рейс без нейропроверки нельзя —
+  // approve-crew/confirm в привлечённом контуре и состав рейса парка проверяют статус
+  verifyStatus      String    @default("NONE") // NONE — не проверен, PASSED — проверен, FAILED — не прошёл
+  verifiedAt        DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @default(now()) @updatedAt
+  verifications     DriverVerification[]
+}
+
+model Truck {
+  id            String   @id @default(cuid())
+  carrierId     String
+  carrier       Carrier  @relation(fields: [carrierId], references: [id])
+  brand         String
+  plate         String
+  // дефолты "" — для техники собственного парка АЭМЗ (единый справочник),
+  // где VIN/СТС не обязательны; формы привлечённого контура заполняют всегда
+  vin           String   @default("")
+  sts           String   @default("")
+  techTill      String   @default("—") // техосмотр (диагностическая карта) до
+  owner         String   @default("—")
+  color         String   @default("—") // цвет кабины/тягача
+  // принадлежность (Task 62): OWNED — собственный парк, HIRED — наёмный (ИП/ООО), LEASE — аренда/лизинг
+  ownershipType String   @default("OWNED")
+  leaseContract String   @default("—") // договор-основание (для аренды/лизинга)
+  // ——— справочник собственного парка АЭМЗ (единый справочник: одна таблица Truck) ———
+  isRepair      Boolean  @default(false) // в ремонте — недоступен для планирования
+  capacityT     Float? // грузоподъёмность, т
+  volumeM3      Float? // объём кузова, м³
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now()) @updatedAt
+}
+
+model Trailer {
+  id            String   @id @default(cuid())
+  carrierId     String
+  carrier       Carrier  @relation(fields: [carrierId], references: [id])
+  plate         String
+  // дефолт "" — для прицепов собственного парка АЭМЗ (единый справочник);
+  // формы привлечённого контура заполняют СТС всегда
+  sts           String   @default("")
+  type          String
+  techTill      String   @default("—") // техосмотр до
+  color         String   @default("—") // цвет прицепа
+  owner         String   @default("—") // собственник прицепа
+  // принадлежность (Task 62): OWNED — собственный парк, HIRED — наёмный (ИП/ООО), LEASE — аренда/лизинг
+  ownershipType String   @default("OWNED")
+  leaseContract String   @default("—") // договор-основание (для аренды/лизинга)
+  // ——— справочник собственного парка АЭМЗ (единый справочник: одна таблица Trailer) ———
+  brand          String   @default("") // марка прицепа
+  isRepair       Boolean  @default(false) // в ремонте — недоступен для планирования
+  volumeM3       Float? // объём, м³
+  sideLoadHeightM Float? // высота боковой загрузки, м
+  beltsCount     Int? // количество ремней
+  workingBoards   Boolean  @default(false) // рабочие борта
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now()) @updatedAt
+}
+
+/**
+ * Фото/документы записей справочника (Task 54): паспорт и регистрация водителя,
+ * фото ТС и СТС, фото прицепа и СТС. Сохраняются при допуске записи через
+ * «Подать документы», показываются в «Справочниках» по иконке фото
+ * в модальном окне предосмотра с кнопкой «Скачать фото».
+ */
+model DirectoryPhoto {
+  id        String   @id @default(cuid())
+  kind      String // driver | truck | trailer
+  refId     String // id записи справочника (Driver/Truck/Trailer)
+  label     String // человекочитаемое название слота («Паспорт: стр. с фото», «Фото ТС»…)
+  fileName  String
+  dataUri   String
+  /**
+   * статус документа записи (Task 62): LOADED — загружен, NEEDS_REVIEW — требует проверки
+   */
+  status    String   @default("LOADED")
+  createdAt DateTime @default(now())
+
+  @@index([kind, refId])
+}
+
+/**
+ * Нейропроверка паспорта водителя (PaddleOCR): история сверок фото паспорта
+ * с данными справочника. Последняя проверка задаёт Driver.verifyStatus.
+ * Проверки выполняются на экране «Проверка документов» → «Водители» (выбор
+ * водителей галочками, загрузка фото, сверка) и автоматически при подтверждении
+ * заявки (сверка паспорта заявки = нейропроверка водителя).
+ */
+model DriverVerification {
+  id         String   @id @default(cuid())
+  driverId   String
+  driver     Driver   @relation(fields: [driverId], references: [id])
+  fileName   String   @default("")
+  status     String // PASSED | FAILED
+  engine     String? // движок распознавания (paddle-ocr…)
+  quality    Float? // качество фото 0..100
+  fields     String? // JSON: распознанные поля паспорта
+  confidence String? // JSON: уверенность по полям 0..1
+  issues     String? // JSON: список проблем распознавания
+  rows       String? // JSON: сверка со справочником [{label, expected, actual, kind, match}]
+  message    String? // человекочитаемый итог проверки
+  source     String   @default("manual") // manual — экран проверки, request — сверка заявки
+  checkedBy  String // кто выполнил проверку (имя из сессии)
+  checkedAt  DateTime @default(now())
+
+  @@index([driverId, checkedAt])
+}
+
+// ============ Directory: cargos (единый справочник грузов) ============
+
+/**
+ * Справочник грузов — единственный источник названий груза для заявок.
+ * Раньше груз писали вручную в каждой заявке («Труба стальная», «трубы»…),
+ * из-за чего один и тот же груз встречался под разными именами.
+ * Теперь заявка ссылается на запись справочника (cargoTypeId), а `Request.cargo`
+ * хранит денормализованное имя из этой записи — оно всегда одинаковое.
+ */
+model CargoType {
+  id        String    @id @default(cuid())
+  name      String    @unique // «Металлоконструкции» — эталонное имя груза
+  category  String    @default("Прочее") // группа груза: Металлопрокат, Оборудование…
+  truckType String    @default("Тент") // рекомендуемый тип ТС (Тент/Реф/Изотерм/Борт)
+  dangerous Boolean   @default(false) // опасный груз (ADR) — признак для документов
+  createdAt DateTime  @default(now())
+  requests  Request[]
+}
+
+// ============ Requests (auctions) / trips ============
+
+model Request {
+  id                 String         @id @default(cuid())
+  number             String         @unique
+  fromPoint          String
+  toPoint            String
+  cargo              String // денормализованное имя груза из справочника (CargoType.name)
+  cargoTypeId        String?
+  cargoType          CargoType?     @relation(fields: [cargoTypeId], references: [id])
+  /**
+   * комментарий для исполнителя (Task 64)
+   */
+  comment            String         @default("")
+  /**
+   * логист, создавший заявку (Task 66 — колонка «Логист / Создатель» в реестре заявок)
+   */
+  createdBy          String         @default("—")
+  tonnage            Float
+  truckType          String
+  mode               String // AUCTION | CLOSED
+  startRate          Float
+  bestRate           Float?
+  status             String         @default("PUBLISHED") // DRAFT | PUBLISHED | AWARDED | DOCS_REVIEW | AT_LOGIST | QUARANTINE | CONFIRMED | CLOSED | DELETED
+  // карантин заявки: причина, автор и статус до помещения в карантин (для возврата)
+  quarantineReason   String?
+  quarantinedAt      DateTime?
+  quarantinedBy      String?
+  statusBeforeQuarantine String?
+  loadDate           String
+  loadWindow         String
+  deadline           DateTime?
+  winnerId           String?
+  winner             Carrier?       @relation("winner", fields: [winnerId], references: [id])
+  driverId           String?
+  truckId            String?
+  trailerId          String?
+  /**
+   * Исполнитель по данной заявке (Task 109): CARRIER — перевозчик (заказ-заявка),
+   * FORWARDER — экспедитор (поручение). Выбирает перевозчик при назначении экипажа;
+   * null — работает роль компании-победителя (Carrier.role).
+   */
+  executorRole       String?
+  /**
+   * Транспорт по заявке (Task 109): OWNED — транспорт в собственности (по умолчанию),
+   * HIRED — наёмный, LEASE — аренда/лизинг. Указывает перевозчик при назначении экипажа.
+   */
+  transportOwnership String         @default("OWNED")
+  passPackage        Boolean        @default(false)
+  etrnStatus         String         @default("NONE") // NONE | SENT | SIGNED
+  /**
+   * комментарий логиста к сверке/отклонению (Task 62)
+   */
+  verifyComment      String?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  bids               Bid[]
+  documents          Document[]
+  files              RequestFile[]
+  edoDocuments       EdoDocument[]
+  events             Event[]
+  notifications      Notification[]
+}
+
+/**
+ * Обмен документами по заявке без почты (Task 109):
+ * — перевозчик/экспедитор загружает логисту «Доверенность» (POA) и «Заявку» (REQUEST_DOC);
+ * — логист выкладывает документы для перевозчика (FOR_CARRIER) — например, комплект
+ * для экспедитора, которому нужны документы от АЭМЗ.
+ * Файлы отдаются защищённой ссылкой /api/files/request-file/<id> с проверкой прав.
+ */
+model RequestFile {
+  id             String   @id @default(cuid())
+  requestId      String
+  request        Request  @relation(fields: [requestId], references: [id])
+  kind           String // POA | REQUEST_DOC | FOR_CARRIER
+  fileName       String
+  dataUri        String
+  sizeBytes      Int      @default(0)
+  uploadedBy     String // carrier | logist
+  uploadedByName String
+  createdAt      DateTime @default(now())
+
+  @@index([requestId])
+}
+
+/**
+ * Обращение в поддержку платформы (Task 109): перевозчик/экспедитор описывает
+ * проблему, логист и администрация отвечают в ветке сообщений.
+ * Вложения (документы и медиа) — на сообщения обращения, суммарный лимит 10 МБ на обращение.
+ */
+model Ticket {
+  id            String          @id @default(cuid())
+  // сквозной номер обращения (назначается при создании: max+1 — SQLite не умеет autoincrement вне @id)
+  number        Int             @unique
+  subject       String
+  category      String          @default("other") // docs | auction | payment | edo | tech | other
+  status        String          @default("OPEN") // OPEN | ANSWERED | CLOSED
+  authorId      String
+  author        User            @relation(fields: [authorId], references: [id])
+  authorName    String // денормализованно — для списка без join
+  carrierId     String? // кабинет перевозчика, если автор из компании
+  carrierName   String?
+  sizeTotal     Int             @default(0) // суммарный размер вложений обращения, байт (лимит 10 МБ)
+  lastMessageAt DateTime        @default(now())
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  messages      TicketMessage[]
+}
+
+/**
+ * Сообщение в обращении: вопрос автора или ответ платформы (логист/администрация)
+ */
+model TicketMessage {
+  id          String             @id @default(cuid())
+  ticketId    String
+  ticket      Ticket             @relation(fields: [ticketId], references: [id])
+  authorId    String
+  author      User               @relation(fields: [authorId], references: [id])
+  authorName  String
+  authorRole  String // carrier | logist | admin
+  staff       Boolean            @default(false) // ответ платформы
+  body        String
+  createdAt   DateTime           @default(now())
+  attachments TicketAttachment[]
+}
+
+/**
+ * Вложение сообщения обращения: документ или медиа (данные в dataUri, отдаётся ссылкой)
+ */
+model TicketAttachment {
+  id        String        @id @default(cuid())
+  messageId String
+  message   TicketMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  fileName  String
+  mime      String        @default("")
+  isImage   Boolean       @default(false)
+  sizeBytes Int           @default(0)
+  dataUri   String
+  createdAt DateTime      @default(now())
+
+  @@index([messageId])
+}
+
+model Bid {
+  id        String   @id @default(cuid())
+  requestId String
+  request   Request  @relation(fields: [requestId], references: [id])
+  carrierId String
+  carrier   Carrier  @relation(fields: [carrierId], references: [id])
+  amount    Float
+  isWinner  Boolean  @default(false)
+  /**
+   * ставка отозвана — агент добровольно снялся с заявки (Task 52)
+   */
+  withdrawn Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model Document {
+  id         String   @id @default(cuid())
+  requestId  String
+  request    Request  @relation(fields: [requestId], references: [id])
+  type       String // PASSPORT_PHOTO | PASSPORT_REG | STS | REQUEST_DOC | POA | ATTACHMENT
+  fileName   String
+  dataUri    String
+  status     String   @default("PENDING") // PENDING | PASSED | REUPLOAD | REJECTED | MANUAL
+  quality    Float?
+  engine     String?
+  fields     String? // JSON: recognized fields
+  confidence String? // JSON: per-field confidence 0..1
+  issues     String? // JSON: list of issue strings
+  message    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+/**
+ * Документ ЭДО рейса (Task 76, раздел «Подписать ЭДО»).
+ * Наш случай — цепочка АЭМЗ (грузоотправитель) → экспедитор → перевозчик:
+ * — kind POA («Доверенность экспедитору») и ORDER («Поручение экспедитору»)
+ * создаёт АЭМЗ — это его обязанность перед экспедитором;
+ * — kind ETRN («Транспортная накладная / ЭТрН») появляется при подтверждении
+ * рейса, kind ACT («Акт оказанных услуг») — после закрытия рейса.
+ * Каждая сторона подписывает своей КЭП: aemz* — КЭП логиста АЭМЗ,
+ * party* — подпись контрагента (экспедитор или перевозчик) через ЭДО-оператора.
+ */
+model EdoDocument {
+  id              String    @id @default(cuid())
+  requestId       String
+  request         Request   @relation(fields: [requestId], references: [id])
+  kind            String // POA | ORDER | ETRN | ACT
+  party           String // EXPEDITOR | CARRIER
+  number          String // номер документа (ДОВ-1042, ПОР-1042, ЭТрН 1042, АКТ-1042)
+  payload         String // JSON: реквизиты для рендера скана и подписантов
+  aemzSigned      Boolean   @default(false)
+  aemzSignedAt    DateTime?
+  aemzSigner      String?
+  partySigned     Boolean   @default(false)
+  partySignedAt   DateTime?
+  partySigner     String?
+  // ——— Диадок: ЭТрН через API оператора ЭДО (src/lib/diadoc) ———
+  diadocBoxId     String? // ящик АЭМЗ, из которого отправлен титул Т1
+  diadocMessageId String? // MessageId сообщения с титулами Т1/Т2 (он же kl-id перевозки)
+  diadocEntityId  String? // EntityId титула Т1
+  diadocStage     String? // kl-status — этап перевозки по данным Диадока (r-wait-carrier-sign, on-the-way, completed…)
+  etrnUid         String? // УИД ТрН (mt-id) — присваивает ГИС ЭПД после регистрации Т1
+  gisStatus       String? // последний статус обработки в ГИС ЭПД
+  gisError        String? // текст ошибки Диадока или ГИС ЭПД, если она была
+  etrnInput       String? // JSON: данные ЭТрН, которые логист подтвердил при отправке Т1
+  diadocSentAt    DateTime?
+  diadocSyncedAt  DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([requestId])
+}
+
+/**
+ * Состояние интеграции с Диадоком (одна запись id = "main").
+ * refresh_token ротируется при каждом обмене — новое значение сохраняется здесь,
+ * иначе через 30 дней интеграция остановится. Переменная DIADOC_REFRESH_TOKEN
+ * нужна только для первого запуска.
+ */
+model DiadocState {
+  id                   String    @id @default("main")
+  refreshToken         String?
+  accessToken          String?
+  accessTokenExpiresAt DateTime?
+  eventsIndexKey       String? // позиция в ленте событий ящика АЭМЗ (BoxEvent.IndexKey)
+  lastSyncAt           DateTime?
+  lastError            String?
+  updatedAt            DateTime  @updatedAt
+}
+
+/**
+ * Журнал событий платформы (Task 76, раздел «Журнал событий» у логиста).
+ * Сюда пишутся: бизнес-события всех заявок и кабинетов (вход/выход, ставки,
+ * документы, ЭДО, интеграции), предупреждения и ошибки сервера —
+ * в том числе необработанные (через instrumentation.ts → onRequestError)
+ * и ошибки клиентской части (эндпоинт /api/platform-log/client).
+ * level: INFO | WARN | ERROR.
+ */
+model PlatformLog {
+  id            String   @id @default(cuid())
+  level         String   @default("INFO") // INFO | WARN | ERROR
+  type          String // вид события: LOGIN | LOGOUT | REQUEST_CREATED | BID_PLACED | … | SERVER_ERROR | CLIENT_ERROR
+  source        String   @default("platform") // источник: api/requests/action, auth/login, browser, kontur/api/orders…
+  actorLogin    String? // кто выполнил действие (логин учётки)
+  actorName     String? // имя пользователя
+  actorRole     String? // logist | carrier
+  requestId     String?
+  requestNumber String? // денормализованно, для ленты без join
+  carrierName   String? // перевозчик, которого касается событие
+  message       String
+  meta          String? // JSON: подробности (стек ошибки, параметры, код статуса)
+  // единый журнал контура: платформа или диспетчерская, сквозной идентификатор и объект действия
+  contour       String   @default("platform") // platform | dispatcher
+  correlationId String?
+  objectType    String?
+  objectId      String?
+  before        String?
+  after         String?
+  ip            String?
+  userAgent     String?
+  createdAt     DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([level, createdAt])
+}
+
+/**
+ * Журнал событий. carrierId — чьё это событие (ставка, отзыв, победа): перевозчик
+ * видит только свои события и общие (публикация, продление, повышение ставки),
+ * логист — все.
+ */
+model Event {
+  id        String   @id @default(cuid())
+  requestId String?
+  request   Request? @relation(fields: [requestId], references: [id])
+  carrierId String?
+  type      String
+  message   String
+  createdAt DateTime @default(now())
+
+  @@index([requestId])
+  @@index([carrierId])
+}
+
+// ============ Settings: confidence thresholds and rules ============
+
+model Setting {
+  id           String @id @default("main")
+  confReupload Float  @default(0.6) // ниже — поле не принимается, решает человек
+  confReject   Float  @default(0.6) // от этой уверенности расхождение с заявкой = отказ (отдельно от confReupload)
+  confAuto     Float  @default(0.95)
+  minQuality   Float  @default(60)
+  rules        String @default("{}")
+  // --- Нейросеть: пропуск документов (админ) ---
+  nnParallel   Int    @default(2)   // сколько сканов платформа отправляет движку одновременно (1–8)
+  nnTimeoutSec Int    @default(180) // таймаут ожидания распознавания одного документа, сек (30–300)
+  nnCacheMin   Int    @default(30)  // кэш повторных сканов по хэшу, минут (0 — выключен, 5–1440)
+  nnMaxSide    Int    @default(0)   // уменьшение длинной стороны фото до N px перед отправкой (0 — как есть, 1200–3000)
+  // --- PaddleOCR: параметры движка (конструктор администратора, применяются к каждому запросу) ---
+  nnDetConf    Float  @default(0.3)   // порог уверенности детекции текста (0.2–0.9) — ниже: фрагмент не считается текстом
+  nnRecConf    Float  @default(0.75)   // порог уверенности чтения поля (0.3–0.99) — ниже: значение уходит «на проверку» человека
+  nnAutoRotate Boolean @default(true) // авто-поворот/выравнивание документа перед распознаванием
+  nnLang       String @default("ru")  // язык модели чтения: ru | en | ch — выбирает recognition-модель движка
+  nnModelSet   String @default("server") // набор моделей детекции: server (точность) | mobile (скорость)
+}
+
+/**
+ * УСТАРЕЛО (Task 111): прежняя матрица «роль × право». Заменена должностями
+ * (AccessTemplate); читается только один раз — при переносе (ensureAccess).
+ * Удалить в следующей версии вместе с User.permOverrides и User.profileEditOwn.
+ */
+model RolePerm {
+  role      String // 'admin' | 'logist' | 'carrier'
+  key       String // ключ права из каталога (draft:create, request:delete, edo:sign…)
+  allowed   Boolean
+  updatedAt DateTime @updatedAt
+
+  @@id([role, key])
+}
+
+// ============ Память контактов: с кем работали и какие сделки заключались ============
+
+/**
+ * Контакт из рабочей тетради логиста/экспедитора: перевозчик, грузовладелец,
+ * водитель, менеджер биржи. Хранится отдельно от справочника Carrier (допущенные
+ * компании платформы): сюда попадают все, с кем хотя бы разговаривали по сделке,
+ * в том числе «отказные» — чтобы не звонить повторно в пустоту.
+ */
+model MemoryContact {
+  id        String        @id @default(cuid())
+  name      String // ФИО контактного лица
+  company   String        @default("") // организация (перевозчик/грузовладелец)
+  kind      String        @default("carrier") // carrier=перевозчик | shipper=грузовладелец | driver=водитель | other
+  phone     String        @default("")
+  email     String        @default("")
+  source    String        @default("manual") // manual=внесён вручную | ati=с биржи ATI.SU | ai=записала нейросеть
+  atiRef    String? // привязка к грузу/машине ATI.SU (номер или ссылка)
+  atiFirmId String? // ID фирмы на ATI.SU — переход на страницу перевозчика на бирже (кнопка и клик по компании)
+  recordFormat String     @default("card") // card|list|table|text — формат записи (помечается у записей ИИ)
+  rating    Int           @default(0) // как отработали вместе: 0..5
+  notes     String        @default("") // чем запомнился: возит аккуратно, платит в срок…
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  deals     MemoryDeal[]
+
+  @@index([kind])
+}
+
+/** Сделка с контактом: переговоры по грузу (нашли груз) или машине (нашли перевозчика). */
+model MemoryDeal {
+  id        String         @id @default(cuid())
+  contactId String
+  contact   MemoryContact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  direction String         @default("load") // load=нашли груз | truck=нашли машину
+  route     String         @default("") // «Скопин → Ростов-на-Дону»
+  cargo     String         @default("") // что возили/что искали
+  amount    Float? // сумма, ₽ (без НДС у ИП — как договорились)
+  status    String         @default("talks") // talks=переговоры | done=заключена и выполнена | refuse=отказ | lost=не вышло
+  dealDate  String? // дата, ДД.ММ.ГГГГ (строкой — календарный день без сдвига поясов)
+  notes     String         @default("") // условия и нюансы
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([contactId])
+  @@index([status])
+}
+
+// ============ ИИ-помощник: собственный список нейросети и её журнал ============
+
+/**
+ * Запись из списка, который ведёт нейросеть-консультант: разбор поискового запроса
+ * по грузам/машинам ATI.SU или консультация. Человек может посмотреть список
+ * в любой момент; после выполнения запроса последний разбор выводится сразу.
+ * Это ЕДИНСТВЕННЫЕ таблицы, в которые нейросети позволено писать (жёсткое
+ * ограничение прав: остальное — частичное чтение, контакты и заявки только
+ * через серверный контекст без телефонов).
+ */
+model AiListItem {
+  id        String   @id @default(cuid())
+  kind      String // load=грузы | truck=машины | both=грузы и машины | chat=консультация
+  query     String // что искали / о чём консультация
+  answer    String // разбор (markdown) — то, что нейросеть выводит по запросу
+  bestJson  String? // лучшие предложения подбора (JSON массив: rank, title, route, rate, note)
+  cardsJson String? // карточки фактов из блока ai-card (JSON массив: kind, title, badges, fields, note)
+  reportJson String? // отчёт из блока ai-report (JSON объект: title, period, summary, kpis, sections)
+  linksJson String? // ссылки на разделы платформы из блока ai-links (JSON массив: tab, label)
+  engine    String? // каким движком дан ответ: gigachat | reserve
+  status    String   @default("done") // done | error
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/** Избранное: варианты, отобранные человеком из списков ИИ (ai-best).
+ *  Ключ — подпись title|route|rate: один и тот же вариант не дублируется. */
+model AiFavorite {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  query       String // запрос, по которому построен список
+  rank        Int      @default(1) // номер варианта в списке ИИ
+  title       String
+  route       String   @default("")
+  rate        String   @default("")
+  date        String   @default("")
+  company     String   @default("")
+  contact     String   @default("")
+  note        String   @default("")
+  engine      String? // какой движок дал ответ: gigachat (старые записи: ultra | reserve)
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/** Переговоры по избранному: чат «Договориться» — человек и модель GigaChat. */
+model AiFavoriteMessage {
+  id          String   @id @default(cuid())
+  favoriteKey String
+  role        String // user | assistant
+  content     String
+  createdAt   DateTime @default(now())
+
+  @@index([favoriteKey, createdAt])
+}
+
+/** Избранное агента: ответы чата, сохранённые человеком, — календарь в «Избранном».
+ *  messageId (если ответ из истории) уникален — повторное сохранение обновляет копию. */
+model AiSavedMessage {
+  id        String   @id @default(cuid())
+  userId    String // чьё сохранение (auth.id)
+  messageId String?  @unique // исходное сообщение чата (AiChatMessage.id)
+  question  String // вопрос, на который агент дал ответ
+  answer    String // текст сохранённого ответа
+  modelKey  String? // уровень модели: GigaChat-2-Max | GigaChat-2-Pro | GigaChat-Max | GigaChat-Plus | GigaChat
+  engine    String? // движок, ответивший (gigachat)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+/** Журнал нейросети: что она делала и когда — видно человеку в разделе «ИИ-помощник». */
+model AiLog {
+  id        String   @id @default(cuid())
+  level     String   @default("info") // info | warn | error
+  action    String // chat_start | chat_done | search_start | search_done | search_error | list_write | list_clear
+  message   String
+  details   String? // JSON: параметры запроса, объём контекста и т.п.
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/** Чат с нейросетью: отдельный диалог («Новый чат» начинает новый, прошлые остаются —
+ *  переключение между ними в панели «Прошлые чаты»; удаление чата удаляет и его сообщения,
+ *  сохранённые в «Избранное» копии ответов остаются — это отдельные записи). */
+model AiChatSession {
+  id        String          @id @default(cuid())
+  userId    String // чей чат (auth.id)
+  title     String           @default("Новый чат") // название = первый вопрос (первые 60 симв)
+  messages  AiChatMessage[]
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@index([userId, updatedAt])
+}
+
+/** Чат с нейросетью: полная история переписки per-пользователя (в отличие от AiListItem —
+ *  это именно диалог: сообщения человека и модели, шаги работы, прикреплённые файлы
+ *  и виджеты, чтобы после перезагрузки страницы чат оставался на месте).
+ *  Сообщения сгруппированы по чатам (AiChatSession); sessionId NULL — только у старых
+ *  записей до появления чатов, они переносятся в архивный чат при первом чтении. */
+model AiChatMessage {
+  id          String          @id @default(cuid())
+  userId      String // чей вопрос/ответ (auth.id)
+  sessionId   String? // чат, к которому принадлежит сообщение (AiChatSession.id)
+  session     AiChatSession?  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role        String // user | assistant
+  content     String // текст сообщения (у assistant — итоговый разбор после вырезания блоков)
+  modelKey    String? // выбранный уровень модели: GigaChat-2-Max | GigaChat-2-Pro | GigaChat-Max | GigaChat-Plus | GigaChat
+  engine      String? // движок, ответивший на сообщение (gigachat)
+  stepsJson   String? // ход работы текстом (harness-лог): [{at, text}] — «что я сейчас делаю»
+  filesJson   String? // прикреплённые файлы: [{name, size, excerpt}] — метаданные для показа в истории
+  widgetsJson String? // виджеты ответа для повторного показа истории: {best, cards, report, links, saved}
+  createdAt   DateTime        @default(now())
+
+  @@index([userId, createdAt])
+  @@index([sessionId, createdAt])
+}
+
+// ============ PaddleOCR: конструктор шаблонов документов (админ, UI «Управление → PaddleOCR») ============
+
+/** Шаблон документа для распознавания: какие поля движок ищет и как.
+ *  Администратор правит шаблоны из интерфейса — очередь распознавания берёт
+ *  поля из БД перед каждым документом (кэш 5 с), поэтому правки применяются сразу.
+ *  docType совпадает с видами документов платформы (PASSPORT_PHOTO, STS, …). */
+model OcrTemplate {
+  id        String     @id @default(cuid())
+  docType   String     @unique
+  title     String
+  enabled   Boolean    @default(true)
+  order     Int        @default(0)
+  fields    OcrField[]
+  updatedAt DateTime   @updatedAt
+  createdAt DateTime   @default(now())
+}
+
+/** Поле шаблона: как нейросеть ищет значение в документе. */
+model OcrField {
+  id        String      @id @default(cuid())
+  template  OcrTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  templateId String
+  /** имя поля в документе — передаётся движку (совпадает с подписью в документе) */
+  label     String
+  /** как искать и проверять значение: fio | date | passport | plate | vin | code | text */
+  kind      String      @default("text")
+  /** необязательное поле: не найдено — не повод для ручной проверки */
+  optional  Boolean     @default(false)
+  /** подсказка извлечения (регулярное выражение) — применяется после движка */
+  pattern   String?
+  /** как нейросеть должна искать поле (пояснение движку/оператору) */
+  hint      String?
+  order     Int         @default(0)
+
+  @@index([templateId, order])
+}
+
+/** Права ИИ-помощника — переопределения администратора. Ключ совпадает с AI_RIGHTS
+ *  из rights.ts; строка здесь означает, что администратор изменил режим права.
+ *  Нет строки — действует значение по умолчанию из кода. */
+model AiRight {
+  key       String   @id
+  mode      String // write | read-partial | denied — режим, выставленный администратором
+  updatedBy String // login администратора, последним тронувшего право
+  updatedAt DateTime @updatedAt
+
+  @@index([mode])
+}
+
+// ============ Archive: архив платформы (снимки удалённого) ============
+
+/**
+ * Архив платформы — снимок любой записи, покидающей платформу (удаление заявки,
+ * удаление записи справочника, замена документа или фото). Снимок хранит запись
+ * целиком со связями: у водителя — история нейропроверок и комплект фото,
+ * у заявки — ставки, документы и события.
+ *
+ * Просмотр содержимого (снимка) — только по выданному доступу (ArchiveAccess):
+ * персонально, с причиной и сроком. Управление доступом — право archive:manage
+ * (администрация): видит все записи, содержимое и выдаёт/отзывает доступы.
+ */
+model ArchiveEntry {
+  id            String   @id @default(cuid())
+  /** тип исходной записи: request | driver | truck | trailer | carrier | cargo | document | photo | file */
+  entityType    String
+  /** id исходной записи (для поиска/дедупликации) */
+  entityId      String
+  /** человекочитаемое название: «Заявка №А-123», ФИО водителя, госномер… */
+  title         String
+  /** пояснение: маршрут, перевозчик, тип документа… */
+  subtitle      String   @default("")
+  /** JSON-снимок: запись + связи (фото, проверки, ставки, документы, события) */
+  snapshot      String
+  /** причина удаления (если указана) */
+  reason        String?
+  /** кто удалил */
+  deletedBy     String
+  deletedByName String
+  deletedByRole String
+  /** когда создана исходная запись (для сортировки «что существовало») */
+  createdAt     DateTime @default(now())
+  deletedAt     DateTime @default(now())
+  access        ArchiveAccess[]
+
+  @@unique([entityType, entityId])
+  @@index([entityType, deletedAt])
+  @@index([deletedAt])
+  @@index([entityType])
+}
+
+/**
+ * Персональный доступ к записи архива: администрация (archive:manage) выдаёт
+ * конкретному пользователю право смотреть конкретную запись — с причиной и,
+ * при необходимости, сроком. Пользователь без доступа видит только наличие
+ * записи в списке (метаданные), но не её содержимое.
+ */
+model ArchiveAccess {
+  id            String       @id @default(cuid())
+  entryId       String
+  entry         ArchiveEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /** кто выдал доступ */
+  grantedBy     String
+  grantedByName String
+  reason        String       @default("")
+  /** срок действия доступа; null — бессрочно */
+  expiresAt     DateTime?
+  createdAt     DateTime     @default(now())
+
+  @@unique([entryId, userId])
+  @@index([userId])
+}
+
+// ============ АЭМЗ поток: входящие заявки ============
+
+/**
+ * Входящая заявка «АЭМЗ поток». В будущем её присылает 1С (кнопка
+ * «Передать заявку на АЭМЗ поток» — интеграция отложена), пока заявки
+ * заводятся вручную и демо-приёмом. Логист распределяет заявку между
+ * контурами: черновик привлечённого транспорта (Request со статусом DRAFT)
+ * или заказ собственного парка (DispatchOrder). Подсказки планирования
+ * («кто скоро вернётся на АЭМЗ») платформа считает по рейсам собственного
+ * парка тем же движком, что и «Планирование».
+ */
+model IntakeRequest {
+  id          String    @id @default(cuid())
+  /** сквозной номер заявки потока (P-1, P-2…), уникален */
+  number      String    @unique
+  customer    String
+  cargo       String
+  tonnage     Float     @default(0)
+  truckType   String    @default("Тент")
+  fromPoint   String
+  toPoint     String
+  /** дата погрузки ДД.ММ.ГГГГ (пусто — не задана) */
+  loadDate    String    @default("")
+  loadWindow  String    @default("")
+  comment     String    @default("")
+  /** стартовая ставка, ₽/т (для черновика привлечённого транспорта; null — не задана) */
+  rate        Float?
+  // pending — ждёт распределения; attracted — ушла в черновики привлечённого
+  // транспорта (targetId = Request.id); own — заказ собственного парка (targetId = DispatchOrder.id)
+  status      String    @default("pending")
+  routedBy    String?
+  routedAt    DateTime?
+  /** созданный объект: Request (привлечённый) или DispatchOrder (собственный) */
+  targetId    String?
+  /** откуда пришла заявка: manual — введена логистом, demo — демо-приём «из 1С», api — внешний вызов */
+  source      String    @default("manual")
+  // изоляция профилей логистов действует на заявки ATI.SU (AtiDeal),
+  // НЕ на поток: заявки потока — общая очередь на распределение, полей
+  // владельца не заполняем («закреплён человек» в потоке читался бы как
+  // назначенный водитель — а это уже собственный транспорт). Поля оставлены
+  // в схеме для совместимости, всегда NULL.
+  ownerId     String?
+  ownerName   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status])
+}

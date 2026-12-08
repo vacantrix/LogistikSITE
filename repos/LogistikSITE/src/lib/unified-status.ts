@@ -1,0 +1,184 @@
+/**
+ * ЕДИНАЯ СИСТЕМА СТАТУСОВ — РОМБОВАЯ СХЕМА (Task: статусы заказов по датам).
+ *
+ * Трек перестал быть прямой линией из восьми «общих» этапов: от «Заявки» линии
+ * РАСХОДЯТСЯ ДВУМЯ ДИАГОНАЛЯМИ РОМБОМ, и у каждой грани — свои, контурные узлы:
+ *
+ *            верхняя грань, стрелка ↑ — СОБСТВЕННЫЙ транспорт парка АЭМЗ
+ *   Заявка ─╦─► Новый заказ → Состав назначен → Водитель подтвердил → В рейсе ─╫
+ *           ╚─► Торги → Перевозчик выбран → Документы → Подтверждено → Рейс ─────┤
+ *            нижняя грань, стрелка ↓ — ПРИВЛЁЧННЫЙ транспорт (площадка заявок)
+ *
+ *   … обе грани сходятся ромбом в общий финал: Выполнено → Архив.
+ *
+ * Узлов стало больше (12 вместо 8), названия — из реальных словарей статусов
+ * (REQUEST_STATUS_META / ORDER_STATUS_META / ack водителя), без «косвенной»
+ * подмены одного этапа другим: каждая грань читается своим языком.
+ *
+ * Цвета граней — по доктрине платформы: собственный транспорт — изумрудный,
+ * привлечённый — sky, очередь «АЭМЗ потока» — фиолетовая.
+ */
+
+/** Узел ромбовой схемы */
+export interface UnifiedNode {
+  /** ключ узла (иконки/подсказки) */
+  key: string
+  /** подпись узла */
+  label: string
+  /** цвет круга узла (tailwind bg-*) */
+  dot: string
+  /** подсказка при наведении */
+  tip: string
+}
+
+/** Общий старт: заявка пришла в «АЭМЗ поток» и ждёт распределения */
+export const UNIFIED_START: UnifiedNode = {
+  key: 'intake',
+  label: 'Заявка',
+  dot: 'bg-violet-500',
+  tip: 'Заявка поступила в «АЭМЗ поток» (из 1С, файла или вручную) и ждёт распределения в контур',
+}
+
+/** Верхняя ветка — СОБСТВЕННЫЙ транспорт (стрелка вверх): 4 узла */
+export const UNIFIED_OWN: UnifiedNode[] = [
+  {
+    key: 'own_new',
+    label: 'Новый заказ',
+    dot: 'bg-sky-500',
+    tip: 'Заказ создан в контуре «Собственный транспорт» и ждёт назначения состава',
+  },
+  {
+    key: 'own_crew',
+    label: 'Состав назначен',
+    dot: 'bg-blue-600',
+    tip: 'Логист назначил водителя и технику на заказ; водитель ещё не подтвердил рейс в приложении',
+  },
+  {
+    key: 'own_ack',
+    label: 'Водитель подтвердил',
+    dot: 'bg-teal-500',
+    tip: 'Водитель принял рейс в приложении (подтверждение ACK) — можно выезжать',
+  },
+  {
+    key: 'own_trip',
+    label: 'В рейсе',
+    dot: 'bg-emerald-500',
+    tip: 'Рейс выполняется: машина на маршруте, события рейса пишутся в журнал',
+  },
+]
+
+/** Нижняя ветка — ПРИВЛЁЧЁННЫЙ транспорт (стрелка вниз): 5 узлов */
+export const UNIFIED_ATTRACTED: UnifiedNode[] = [
+  {
+    key: 'at_market',
+    label: 'Торги',
+    dot: 'bg-sky-500',
+    tip: 'Заявка опубликована на площадке: торги на понижение ставки',
+  },
+  {
+    key: 'at_selected',
+    label: 'Перевозчик выбран',
+    dot: 'bg-violet-500',
+    tip: 'Победитель торгов определён — по лучшей ставке на понижение',
+  },
+  {
+    key: 'at_docs',
+    label: 'Документы',
+    dot: 'bg-amber-500',
+    tip: 'Документы экипажа загружаются и проверяются: нейросеть + сверка логиста',
+  },
+  {
+    key: 'at_confirmed',
+    label: 'Подтверждено',
+    dot: 'bg-emerald-500',
+    tip: 'Заявка подтверждена: пропуск оформлен, рейс готов к выполнению',
+  },
+  {
+    key: 'at_trip',
+    label: 'Рейс',
+    dot: 'bg-emerald-600',
+    tip: 'Рейс выполняется: исполнитель на маршруте, статус «Рейс выполняется»',
+  },
+]
+
+/** Общий финал обеих веток */
+export const UNIFIED_END: UnifiedNode[] = [
+  {
+    key: 'done',
+    label: 'Выполнено',
+    dot: 'bg-teal-600',
+    tip: 'Рейс выполнен: документы закрыты, заявка завершена',
+  },
+  {
+    key: 'archive',
+    label: 'Архив',
+    dot: 'bg-slate-500',
+    tip: 'Заявка в архиве платформы: история сохранена, доступ — по правам',
+  },
+]
+
+/** Где заказ на ромбовой схеме */
+export interface UnifiedPosition {
+  /** грань ромба, в которую ушла заявка: own — верхняя, attracted — нижняя;
+   *  pending — ещё в очереди «АЭМЗ потока», развилка впереди */
+  rail: 'own' | 'attracted' | 'pending'
+  /** индекс ТЕКУЩЕГО узла своей ветки (0..n-1); -1 — до ветки ещё не дошла (черновик) */
+  railStage: number
+  /** финал: 0 — «Выполнено» текущий, 1 — «Архив» текущий; -1 — финал не достигнут */
+  endStage: number
+  /** застряла: карантин (янтарный пульс) или черновик (серый) — текущий узел подсвечивается */
+  stuck?: 'QUARANTINE' | 'DRAFT' | null
+}
+
+/** Заявка «АЭМЗ потока» (IntakeDTO.status): pending — ждёт распределения (развилка впереди);
+ *  attracted/own — уже ушла в контур (в списке статусов такие не показываются: живут там). */
+export function unifiedPositionOfIntake(status: string): UnifiedPosition {
+  const rail = status === 'own' ? 'own' : status === 'attracted' ? 'attracted' : 'pending'
+  return { rail, railStage: -1, endStage: -1 }
+}
+
+/** Заявка ПРИВЛЁЧЁННОГО контура (RequestStatus) на нижней грани ромба */
+export function unifiedPositionOfRequest(status: string): UnifiedPosition {
+  switch (status) {
+    case 'DRAFT':
+      return { rail: 'attracted', railStage: -1, endStage: -1, stuck: 'DRAFT' }
+    case 'PUBLISHED':
+      return { rail: 'attracted', railStage: 0, endStage: -1 }
+    case 'AWARDED':
+      return { rail: 'attracted', railStage: 1, endStage: -1 }
+    case 'DOCS_REVIEW':
+    case 'AT_LOGIST':
+      return { rail: 'attracted', railStage: 2, endStage: -1 }
+    case 'QUARANTINE':
+      return { rail: 'attracted', railStage: 2, endStage: -1, stuck: 'QUARANTINE' }
+    case 'CONFIRMED':
+      return { rail: 'attracted', railStage: 4, endStage: -1 }
+    case 'CLOSED':
+      return { rail: 'attracted', railStage: 4, endStage: 0 }
+    case 'DELETED':
+      return { rail: 'attracted', railStage: 4, endStage: 1 }
+    default:
+      return { rail: 'attracted', railStage: -1, endStage: -1 }
+  }
+}
+
+/** Заказ СОБСТВЕННОГО контура (OrderDisplayStatus + подтверждение водителя рейса) */
+export function unifiedPositionOfOwnOrder(
+  display: string,
+  ackStatus?: string | null,
+): UnifiedPosition {
+  switch (display) {
+    case 'new':
+      return { rail: 'own', railStage: 0, endStage: -1 }
+    case 'planned':
+      // подтверждение водителя (ACK): ожидается — стоим на «Состав назначен»,
+      // получено — узел пройден, ждём начала рейса
+      return { rail: 'own', railStage: ackStatus === 'acknowledged' ? 2 : 1, endStage: -1 }
+    case 'in_trip':
+      return { rail: 'own', railStage: 3, endStage: -1 }
+    case 'done':
+      return { rail: 'own', railStage: 3, endStage: 0 }
+    default:
+      return { rail: 'own', railStage: 0, endStage: -1 }
+  }
+}

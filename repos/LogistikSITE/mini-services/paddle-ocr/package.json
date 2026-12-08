@@ -1,0 +1,7 @@
+{
+  "name": "aemz-paddle-ocr",
+  "private": true,
+  "scripts": {
+    "dev": "PADDLE_PDX_CACHE_HOME=.models OCR_UPSCALE_BELOW=1100 .venv/bin/python server.py"
+  }
+}

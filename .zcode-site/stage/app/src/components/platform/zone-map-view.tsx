@@ -1,0 +1,754 @@
+'use client'
+
+/**
+ * Карта зон заказов (Leaflet + OpenStreetMap) — вид «Карта заказов» контура
+ * собственного транспорта и рабочее место «АЭМЗ поток».
+ *
+ * На карте — ТОЧКИ погрузок (маршруты пока не строим): база АЭМЗ в Абинске,
+ * текущие заказы парка и заявки АЭМЗ потока (из 1С). Модуль подключается
+ * через next/dynamic с ssr:false — Leaflet работает только в браузере;
+ * тайлы идут через прокси /api/map-tile (см. delivery-map.tsx).
+ *
+ * Скорость и обзор:
+ *  — тайлы не перезапрашиваются при щелчке зума (updateWhenZooming: false),
+ *    держится запас уже показанных тайлов (keepBuffer), мир не клонируется в
+ *    стороны (noWrap), тайлы появляются без анимации прозрачности — панорама
+ *    и отдаление не «дёргаются»;
+ *  — ВИДИМЫЙ ЭКРАН: рисуются только маркеры в текущей рамке (плюс запас 20%)
+ *    — при панорамировании DOM содержит десятки маркеров, а не сотни;
+ *  — РАЗМЕР КРУЖКА — по счётчику (больше рейсов — больше кружок,
+ *    меньше — меньше): корневая шкала в lib/pin-scale.ts, кластеры
+ *    далёких зумов масштабируются суммой; мигающая точка заявки и значок
+ *    базы/завода — фиксированного размера;
+ *  — КЛАСТЕРИЗАЦИЯ (проп cluster, «АЭМЗ поток»): на далёких зумах (<= 8)
+ *    соседние точки сливаются в один кружок с общим числом рейсов — страна
+ *    без «скрипа»; на близких зумах кружки разделяются. Мигающие точки
+ *    выбранной заявки никогда не сливаются;
+ *  — вид подгоняется по маркерам только при первой отрисовке (fitOnce):
+ *    фильтры, календарь и выбор заявки не сбрасывают панораму пользователя;
+ *  — затемнение слоя «прошлых заказов» идёт CSS-переменной на контейнере:
+ *    ползунок яркости не перестраивает маркеры вообще.
+ *
+ * Область на карте («АЭМЗ поток»): круг или произвольный контур рисуется
+ * прямо по карте (drawMode: 'circle' | 'polygon') — родитель фильтрует маркеры
+ * точкой-в-области (pointInArea), здесь остаётся только нарисованная рамка.
+ * Esc во время рисования снимает область.
+ *
+ * Рамка карты (maxBounds + minZoom): «за пределы РФ мы не катаемся» —
+ * «АЭМЗ поток» ограничивает обзор рабочим поясом перевозок (Кубань и Кавказ —
+ * юг, Москва и Петербург — север, Урал — восток).
+ */
+
+import { useCallback, useEffect, useRef } from 'react'
+import type { CSSProperties } from 'react'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+import { MapCredit } from '@/components/platform/delivery-map'
+import { pointInArea, type MapArea } from '@/lib/map-area'
+import { pinFont, pinSize } from '@/lib/pin-scale'
+
+export type { MapArea } from '@/lib/map-area'
+export { pointInArea } from '@/lib/map-area'
+
+export interface ZoneMarker {
+  id: string
+  lat: number
+  lng: number
+  /** подпись маркера («Челябинск», «База АЭМЗ») */
+  label: string
+  color: string
+  /** число в кружке маркера (погрузки/заказы) */
+  count: number
+  /** значок вместо числа (база — «» */
+  icon?: string
+  /** горизонтальный сдвиг кружка в пикселях: в городе несколько ролей —
+   * маркеры раскладываются рядом, чтобы цвета читались без смешивания */
+  dx?: number
+  /** мигающий маркер (точки выбранной заявки): кружок пульсирует */
+  blink?: boolean
+  /** маркер слоя «прошлых заказов»: яркость регулируется ползунком —
+   * прозрачность берётся из CSS-переменной контейнера (dim-проп вида),
+   * сам маркер не перестраивается */
+  dim?: boolean
+  /** кружок из двух половин (раздел «ATI.SU»): заказы «от людей» и «по API» в
+   *  одном городе не смешиваются — каждая половина своего цвета со своим числом;
+   *  поля color/count — доминанта (для кластеров и совместимости) */
+  halves?: { color: string; count: number }[]
+  /** заголовок карточки маркера */
+  title: string
+  /** подпись под заголовком («Юг · 4 погрузки») */
+  subtitle?: string
+  /** строки карточки: даты погрузок, номера заказов и т.п. */
+  rows?: string[]
+  /** строка-подводка в конце карточки (примечание) */
+  note?: string
+  /** строка-паспорт для родителя (карта «Распределения и поиска»): код фирмы
+   *  АТИ и подсказки сделки для догрузки карточки — приходит в onMarkerClick */
+  payload?: string
+}
+
+/** Грузовой поток между городами: дуга от погрузки к выгрузке. Толщина дуги —
+ *  по числу рейсов (больше рейсов — толще), пунктир — потенциальный поток
+ *  (заявки из 1С, ждущие распределения; обратные плечи ATI.SU) */
+export interface ZoneFlow {
+  id: string
+  from: [number, number]
+  to: [number, number]
+  color: string
+  /** число рейсов по потоку — толщина дуги */
+  count: number
+  /** пунктирная дуга — потенциальный поток, ещё не работа парка */
+  dashed?: boolean
+  /** множитель размера стрелки направления у конца дуги (1 — обычная).
+     Карта парка «Планирования» просит БОЛЬШИЕ стрелки: 1.8–2 */
+  arrowScale?: number
+  title: string
+  subtitle?: string
+  rows?: string[]
+  note?: string
+}
+
+/** Маркер движения водителя — позиция из мобильного приложения (телеметрия):
+ *  значок-машина цвета статуса, курс — стрелка по направлению движения,
+ *  трек — пунктирная линия пройденного пути */
+export interface DriverPin {
+  id: string
+  lat: number
+  lng: number
+  /** ФИО водителя (в тултипе значка) */
+  label: string
+  /** цвет значка по статусу (едет / погрузка / поломка…) */
+  color: string
+  /** курс движения, градусы по компасу — поворачивает стрелку */
+  headingDeg?: number | null
+  /** БОЛЬШАЯ стрелка курса (карта парка «Планирования»): заметнее обычной,
+     вынесена дальше от значка и подсвечена сиянием цвета состояния */
+  bigArrow?: boolean
+  /** ВЫБРАННАЯ машина консоли планирования: инвариант доктрины — пульсирующее
+     *  синее кольцо + сияние 15–25% (blue #2563eb = выбор), сверх цвета задания */
+  blink?: boolean
+  /** пройденный трек — линия движения позади машины */
+  track?: [number, number][]
+  title: string
+  subtitle?: string
+  rows?: string[]
+  note?: string
+}
+
+/** Область на карте: круг или произвольный контур — фильтр «что отрисовывать»
+ * (реализация в lib/map-area.ts — без Leaflet, доступна и на сервере) */
+
+/** Публичные пропсы вида карты */
+export interface ZoneMapViewProps {
+  markers: ZoneMarker[]
+  /** грузовые потоки между городами (город → город, толщина — по числу рейсов) */
+  flows?: ZoneFlow[]
+  /** движение водителей из мобильного приложения: позиции, курс, треки */
+  drivers?: DriverPin[]
+  /** яркость dim-маркеров (0.15–1): CSS-переменная контейнера, маркеры не перестраиваются */
+  dim?: number
+  /** рамка карты [[юг, запад], [север, восток]] — жёсткий предел панорамирования (РФ) */
+  maxBounds?: [[number, number], [number, number]]
+  /** минимальный зум: вместе с рамкой не даёт уйти «в целый мир» */
+  minZoom?: number
+  /** подгонять вид по маркерам только при первой отрисовке — панорама
+   * пользователя не сбрасывается фильтрами, календарём и выбором заявки */
+  fitOnce?: boolean
+  /** кластеризация соседних маркеров на далёких зумах (<= 8): «АЭМЗ поток» —
+   * страна без сотни кружков; мигающие точки выбранной заявки не сливаются */
+  cluster?: boolean
+  /** кружки из двух половин (halves) рисуются разделёнными, а кластеры
+   *  суммируют половинки по цветам и тоже делятся пополам — вид «ATI.SU»;
+   *  карты с ролями («АЭМЗ поток») вид не меняют */
+  splitHalves?: boolean
+  /** позиция кнопок зума Leaflet (по умолчанию topleft — как всегда; карта парка
+   *  «Планирования» несёт свою плавающую панель слева сверху — зум уходит вниз) */
+  zoomPosition?: 'topleft' | 'topright' | 'bottomleft' | 'bottomright'
+  /** активный инструмент рисования области: 'circle' | 'polygon' | null */
+  drawMode?: 'circle' | 'polygon' | null
+  /** клик по значку машины (консоль планирования: выбор машины связывает
+   *  пул ↔ карту ↔ инспектор ↔ ленту); id — DriverPin.id родителя */
+  onDriverClick?: (id: string) => void
+  /** клик по кружку-точке слоя (карта «Распределения и поиска»: точка ATI.SU
+   *  догружает карточку фирмы в открытый попап); id — ZoneMarker.id.
+   *  Маркер должен нести marker.payload — строка с данными для родителя */
+  onMarkerClick?: (id: string, payload?: string) => void
+  /** нарисованная область — показывается рамкой на карте (маркеры фильтрует родитель) */
+  area?: MapArea | null
+  /** область готова (или снята Esc'ом) — родитель сохраняет и фильтрует слой */
+  onAreaChange?: (area: MapArea | null) => void
+}
+
+/** Экранирование HTML в подписях маркеров */
+function esc(v: string): string {
+  return v.replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
+  )
+}
+
+/** данные попапа — общие для точек, потоков и водителей */
+type PopupItem = Pick<ZoneMarker, 'title' | 'subtitle' | 'rows' | 'note'>
+
+/** Карточка маркера: заголовок, подпись, строки (до 12) и примечание */
+function popupHtml(m: PopupItem): string {
+  const shown = m.rows?.slice(0, 12) ?? []
+  const rest = (m.rows?.length ?? 0) - shown.length
+  const rows = shown
+    .map((r) => `<li style="font-size:12px;color:#0f172a">${esc(r)}</li>`)
+    .join('')
+  const more = rest > 0 ? `<li style="font-size:11px;color:#64748b">и ещё ${rest}…</li>` : ''
+  return (
+    `<div style="min-width:210px">` +
+    `<div style="font-size:14px;font-weight:700;color:#0f172a">${esc(m.title)}</div>` +
+    (m.subtitle ? `<div style="font-size:11px;color:#475569;margin-top:2px">${esc(m.subtitle)}</div>` : '') +
+    (shown.length > 0
+      ? `<ul style="list-style:none;display:flex;flex-direction:column;gap:3px;margin:6px 0 0;padding:6px 0 0;border-top:1px solid #e2e8f0">${rows}${more}</ul>`
+      : '') +
+    (m.note ? `<div style="margin-top:5px;font-size:11px;color:#94a3b8">${esc(m.note)}</div>` : '') +
+    `</div>`
+  )
+}
+
+/** Зум, начиная с которого кластеры распадаются на отдельные кружки */
+const CLUSTER_MAX_ZOOM = 8
+/** сторона ячейки сетки кластеризации в пикселях */
+const CLUSTER_CELL_PX = 64
+/** запас рамки видимости за края экрана (доля от размера экрана) */
+const VIEWPORT_PAD = 0.2
+/** минимальный радиус круга области (м) — случайный щелчок не срывает слой */
+const AREA_MIN_RADIUS_M = 1000
+/** стиль рамки области */
+const AREA_STYLE = { color: '#0f172a', weight: 2, dashArray: '6 6', fillColor: '#0f172a', fillOpacity: 0.06 } as const
+
+export default function ZoneMapView({
+  markers, flows, drivers, dim = 1, maxBounds, minZoom, fitOnce = false, cluster = false,
+  splitHalves = false, drawMode = null, area = null, onAreaChange, onDriverClick, onMarkerClick, zoomPosition = 'topleft',
+}: ZoneMapViewProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const mapRef = useRef<L.Map | null>(null)
+  const layerRef = useRef<L.LayerGroup | null>(null)
+  // слои потоков и водителей: дуги — под кружками городов, машины — поверх;
+  // треки — под дугами. Порядок добавления = порядок отрисовки (ниже = глубже)
+  const flowLayerRef = useRef<L.LayerGroup | null>(null)
+  const trackLayerRef = useRef<L.LayerGroup | null>(null)
+  const driverLayerRef = useRef<L.LayerGroup | null>(null)
+  const areaLayerRef = useRef<L.LayerGroup | null>(null)
+  // вид уже подгонялся по маркерам: при fitOnce панораму пользователя не трогаем
+  const fittedRef = useRef(false)
+  // опции инициализации фиксируются при монтировании (эффект с [] читает их
+  // один раз): рамка и минимальный зум в «АЭМЗ потоке» — константы модуля
+  const initRef = useRef({ maxBounds, minZoom, zoomPosition })
+  // последние маркеры и флаг кластеризации — рендер слоя читает их по требованию
+  // (обновление в эффекте: lint запрещает писать ref во время рендера)
+  const markersRef = useRef(markers)
+  const clusterRef = useRef(cluster)
+  const splitRef = useRef(splitHalves)
+  // потоки и водители — так же по требованию: тексты попапов меняются без
+  // перестройки геометрии, позиция/курс водителей — с перестройкой
+  const flowsRef = useRef(flows)
+  const driversRef = useRef(drivers)
+  // колбэк области и клики по точкам/машинам тоже читаются по требованию —
+  // эффекты рисования живут, пока активен инструмент/карта
+  const onAreaChangeRef = useRef(onAreaChange)
+  const onDriverClickRef = useRef(onDriverClick)
+  const onMarkerClickRef = useRef(onMarkerClick)
+  useEffect(() => {
+    markersRef.current = markers
+    clusterRef.current = cluster
+    splitRef.current = splitHalves
+    flowsRef.current = flows
+    driversRef.current = drivers
+    onAreaChangeRef.current = onAreaChange
+    onDriverClickRef.current = onDriverClick
+    onMarkerClickRef.current = onMarkerClick
+  })
+
+  // стабильная подпись набора маркеров: без изменений маркеры не перерисовываются.
+  // dim-проп намеренно НЕ входит в подпись — яркость меняется CSS-переменной
+  // КООРДИНАТЫ обязаны входить: мигающие точки заявок имеют постоянные id
+  // (req-from/req-to), и при переключении заявки с тем же счётчиком цвета
+  // (Волгоград и Подольск — green 1; Москва, Курск, СПб — green 0) подпись
+  // без координат не менялась бы — точка «залипала» в старом городе
+  const signature = markers
+    .map((m) => `${m.id}:${m.count}:${m.dx ?? 0}:${m.blink ? 1 : 0}:${m.dim ? 1 : 0}:${m.color}:${m.halves ? m.halves.map((h) => `${h.color}~${h.count}`).join(';') : '-'}:${m.lat.toFixed(5)}:${m.lng.toFixed(5)}`)
+    .join('|')
+
+  // подписи потоков и водителей: геометрия и цвет — в подписи, тексты попапов — нет
+  const flowsSignature = (flows ?? [])
+    .map((f) => `${f.id}:${f.count}:${f.color}:${f.dashed ? 1 : 0}:${f.from[0].toFixed(4)}:${f.from[1].toFixed(4)}:${f.to[0].toFixed(4)}:${f.to[1].toFixed(4)}`)
+    .join('|')
+  const driversSignature = (drivers ?? [])
+    .map((d) => `${d.id}:${d.color}:${d.blink ? 1 : 0}:${Math.round(d.headingDeg ?? 0)}:${d.lat.toFixed(4)}:${d.lng.toFixed(4)}:${d.track?.length ?? 0}`)
+    .join('|')
+
+  // ——— потоки и водители —————————————————————————————————————————
+
+  /** Точка квадратичной дуги Безье: P(t) = (1-t)²·A + 2t(1-t)·C + t²·B */
+  const qPoint = useCallback((a: [number, number], c: [number, number], b: [number, number], t: number): [number, number] => {
+    const u = 1 - t
+    return [u * u * a[0] + 2 * t * u * c[0] + t * t * b[0], u * u * a[1] + 2 * t * u * c[1] + t * t * b[1]]
+  }, [])
+
+  /** Грузовой поток: дуга от погрузки к выгрузке + стрелка направления.
+   *  Толщина — по числу рейсов, пунктир — потенциальный поток */
+  const drawFlow = useCallback((f: ZoneFlow, layer: L.LayerGroup) => {
+    const a = f.from
+    const b = f.to
+    // контрольная точка: середина + перпендикулярный сдвиг — дуга «дугой»
+    const mLat = (a[0] + b[0]) / 2
+    const mLng = (a[1] + b[1]) / 2
+    const c: [number, number] = [mLat - (b[1] - a[1]) * 0.18, mLng + (b[0] - a[0]) * 0.18]
+    const path: [number, number][] = []
+    const N = 36
+    for (let i = 0; i <= N; i++) path.push(qPoint(a, c, b, i / N))
+    const weight = Math.min(9, 2 + Math.sqrt(f.count) * 1.3)
+    const line = L.polyline(path, {
+      color: f.color,
+      weight,
+      opacity: 0.65,
+      ...(f.dashed ? { dashArray: '7 7' } : {}),
+    })
+    line.bindPopup(popupHtml(f), { maxWidth: 320 })
+    line.addTo(layer)
+    // стрелка направления у конца дуги — курс по касательной; размер — обычный,
+    // карта парка просит большие (arrowScale)
+    const t = 0.92
+    const u = 1 - t
+    const p = qPoint(a, c, b, t)
+    const tanLat = 2 * u * (c[0] - a[0]) + 2 * t * (b[0] - c[0])
+    const tanLng = 2 * u * (c[1] - a[1]) + 2 * t * (b[1] - c[1])
+    const heading = (Math.atan2(tanLng, tanLat) * 180) / Math.PI
+    const arrowSize = Math.round(16 * (f.arrowScale ?? 1))
+    const icon = L.divIcon({
+      className: 'zone-flow-arrow',
+      html: `<span style="display:flex;align-items:center;justify-content:center;width:${arrowSize}px;height:${arrowSize}px;transform:rotate(${heading.toFixed(1)}deg)"><svg width="${arrowSize}" height="${arrowSize}" viewBox="0 0 16 16"><path d="M8 1.5 L12.5 13 L8 10.2 L3.5 13 Z" fill="${f.color}" stroke="#fff" stroke-width="1"/></svg></span>`,
+      iconSize: [arrowSize, arrowSize],
+      iconAnchor: [arrowSize / 2, arrowSize / 2],
+    })
+    L.marker([p[0], p[1]], { icon, interactive: false, keyboard: false }).addTo(layer)
+  }, [qPoint])
+
+  /** Машина водителя: значок цвета статуса + стрелка курса на ободе + трек позади.
+   *  bigArrow — заметная большая стрелка (карта парка): вынесена за значок
+   *  и «дышит» пульсом цвета состояния. blink — ВЫБРАННАЯ машина консоли
+   *  планирования: инвариант доктрины — синее кольцо с пульсом и сияние
+   *  15–25% (blue #2563eb = выбор) сверх цвета задания. */
+  const drawDriver = useCallback((d: DriverPin, layer: L.LayerGroup) => {
+    const size = 30
+    const heading = d.headingDeg != null ? Math.round(d.headingDeg) : null
+    const truck =
+      `<svg width="18" height="18" viewBox="0 0 24 24" fill="#fff">` +
+      `<rect x="2" y="7" width="12" height="9" rx="1"/><path d="M14 9.5h4.6l3.4 3.4V16a1 1 0 0 1-1 1H14z"/>` +
+      `<circle cx="7" cy="18.5" r="2.1"/><circle cx="18" cy="18.5" r="2.1"/></svg>`
+    const arrowHtml =
+      heading == null ? '' : d.bigArrow
+        ? `<span style="position:absolute;left:50%;top:50%;width:0;height:0;filter:drop-shadow(0 1px 2px rgba(15,23,42,.45));border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:20px solid ${d.color};transform:translate(-50%,-50%) rotate(${heading}deg) translateY(-32px)"></span>`
+        : `<span style="position:absolute;left:50%;top:50%;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid ${d.color};transform:translate(-50%,-50%) rotate(${heading}deg) translateY(-19px)"></span>`
+    // синее кольцо выбора — ДО значка (под ним), сияние — ещё глубже
+    const selectHtml = d.blink
+      ? `<span class="intake-pin-glow" style="background:#2563eb"></span>` +
+        `<span class="intake-pin-blink" style="position:absolute;inset:-7px;border-radius:9999px;border:3px solid #2563eb"></span>`
+      : ''
+    const html =
+      `<div style="position:relative;display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px">` +
+      arrowHtml + selectHtml +
+      `<span class="${d.blink ? 'intake-pin-blink' : ''}" style="display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:9999px;background:${d.color};border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45)">${truck}</span>` +
+      `</div>`
+    const icon = L.divIcon({
+      className: 'zone-driver-pin',
+      html,
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2],
+      popupAnchor: [0, -size / 2 - 2],
+    })
+    const marker = L.marker([d.lat, d.lng], { icon, title: d.label, keyboard: false, zIndexOffset: d.blink ? 900 : 500 }).addTo(layer)
+    marker.bindPopup(popupHtml(d), { maxWidth: 320 })
+    // клик по машине — выбор в консоли планирования (пул ↔ карта ↔ инспектор)
+    marker.on('click', () => onDriverClickRef.current?.(d.id))
+  }, [])
+
+  // перестроение потоков и водителей — по подписям (геометрия/цвет/позиция)
+  const renderFlowsDrivers = useCallback(() => {
+    const flowLayer = flowLayerRef.current
+    const trackLayer = trackLayerRef.current
+    const driverLayer = driverLayerRef.current
+    if (!flowLayer || !trackLayer || !driverLayer) return
+    flowLayer.clearLayers()
+    trackLayer.clearLayers()
+    driverLayer.clearLayers()
+    for (const f of flowsRef.current ?? []) drawFlow(f, flowLayer)
+    for (const d of driversRef.current ?? []) {
+      if (d.track && d.track.length >= 2) {
+        L.polyline(d.track, { color: d.color, weight: 2, opacity: 0.45, dashArray: '3 7' }).addTo(trackLayer)
+      }
+      drawDriver(d, driverLayer)
+    }
+  }, [drawFlow, drawDriver])
+
+  // ——— отрисовка одного маркера (кружок роли, мигающая точка заявки) ———
+  const renderPin = useCallback((m: ZoneMarker, map: L.Map, layer: L.LayerGroup) => {
+    // размер кружка — по числу рейсов (lib/pin-scale); мигающая точка
+    // заявки и значок базы/завода — фиксированные, читаются поверх слоя
+    const size = m.blink ? 32 : m.icon ? Math.max(34, pinSize(m.count)) : pinSize(m.count)
+    // кружок из двух половин: «от людей» и «по API» в одном городе НЕ
+    // смешиваются — левая и правая половина своего цвета, число на каждой
+    // половине — сколько каких заказов этого рода в городе
+    if (m.halves && m.halves.length === 2 && !m.blink && !m.icon) {
+      const [left, right] = m.halves
+      const halfFont = (n: number): number => {
+        const digits = Math.max(1, String(n).length)
+        const fit = (size / 2 - 5) / (0.58 * digits)
+        return Math.round(Math.min(15, Math.max(9, Math.min(size * 0.42, fit))))
+      }
+      const splitHtml =
+        `<div style="display:flex;${m.dx ? `transform:translateX(${m.dx}px);` : ''}width:${size}px;height:${size}px;` +
+        `border-radius:9999px;overflow:hidden;border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45)">` +
+        `<span style="flex:1;display:flex;align-items:center;justify-content:center;` +
+        `background:${left.color};color:#fff;font-weight:700;font-size:${halfFont(left.count)}px;line-height:1">${left.count}</span>` +
+        `<span style="flex:1;display:flex;align-items:center;justify-content:center;` +
+        `background:${right.color};color:#fff;font-weight:700;font-size:${halfFont(right.count)}px;line-height:1">${right.count}</span>` +
+        `</div>`
+      const splitIcon = L.divIcon({
+        className: 'zone-map-pin',
+        html: splitHtml,
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
+        popupAnchor: [0, -size / 2 - 2],
+      })
+      const splitPin = L.marker([m.lat, m.lng], { icon: splitIcon, title: m.label, keyboard: false }).addTo(layer)
+      splitPin.bindPopup(popupHtml(m), { maxWidth: 320 })
+      // клик по точке слоя — наружу (карта «Распределения и поиска» догружает
+      // карточку фирмы ATI.SU в уже открытый попап)
+      if (m.payload) splitPin.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
+      return
+    }
+    const label = m.icon ?? String(m.count)
+    const fontSize = m.blink ? 13 : m.icon ? 16 : pinFont(size, label)
+    const circleStyle =
+      `display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;` +
+      `border-radius:9999px;background:${m.color};color:#fff;font-size:${fontSize};` +
+      `font-weight:700;line-height:1;border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45)` +
+      (m.dx ? `;transform:translateX(${m.dx}px)` : '') +
+      // слой «прошлых заказов» затемняется ползунком яркости (CSS-переменная
+      // контейнера) — маркеры при этом не перестраиваются
+      (m.dim && !m.blink ? ';opacity:var(--zone-pin-dim,1)' : '')
+    // мигающая точка заявки: мягкая подсветка-сияние (базовая яркость 15%) +
+    // расходящееся кольцо того же цвета роли + пульсирующий кружок
+    const html = m.blink
+      ? `<div style="position:relative;display:flex;align-items:center;justify-content:center;` +
+        `width:${size + 16}px;height:${size + 16}px">` +
+        `<span class="intake-pin-glow" style="background:${m.color}"></span>` +
+        `<span class="intake-pin-ring" style="position:absolute;inset:0;border-radius:9999px;` +
+        `border:3px solid ${m.color}"></span>` +
+        `<span class="intake-pin-blink" style="${circleStyle}">${esc(label)}</span>` +
+        `</div>`
+      : `<span style="${circleStyle}">${esc(label)}</span>`
+    const box = m.blink ? size + 16 : size
+    const icon = L.divIcon({
+      className: 'zone-map-pin',
+      html,
+      iconSize: [box, box],
+      iconAnchor: [box / 2, box / 2],
+      popupAnchor: [0, -box / 2 - 2],
+    })
+    const marker = L.marker([m.lat, m.lng], { icon, title: m.label, keyboard: false }).addTo(layer)
+    marker.bindPopup(popupHtml(m), { maxWidth: 320 })
+    // клик по точке слоя — наружу (payload несёт код фирмы ATI для догрузки)
+    if (m.payload) marker.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
+  }, [])
+
+  // ——— перестроение слоя: видимый экран + кластеризация ———
+  const renderLayer = useCallback(() => {
+    const map = mapRef.current
+    const layer = layerRef.current
+    if (!map || !layer) return
+    layer.clearLayers()
+    const all = markersRef.current
+    // рамка видимости с запасом: за экран рисовать незачем; мигающие точки
+    // выбранной заявки показываем всегда
+    const pad = map.getBounds().pad(VIEWPORT_PAD)
+    const visible: ZoneMarker[] = []
+    for (const m of all) {
+      if (m.blink || pad.contains([m.lat, m.lng])) visible.push(m)
+    }
+    // кластеризация — только на далёких зумах: страна без «скрипа»,
+    // при приближении кружки разделяются (в т.ч. по ролям одного города)
+    const zoom = map.getZoom()
+    const useCluster = clusterRef.current && zoom <= CLUSTER_MAX_ZOOM
+    if (!useCluster) {
+      for (const m of visible) renderPin(m, map, layer)
+      return
+    }
+    // сетка в пикселях слоя: соседи по ячейке сливаются в один кружок
+    const grid = new Map<string, ZoneMarker[]>()
+    for (const m of visible) {
+      if (m.blink) {
+        renderPin(m, map, layer)
+        continue
+      }
+      const pt = map.latLngToLayerPoint([m.lat, m.lng])
+      const key = `${Math.floor(pt.x / CLUSTER_CELL_PX)}:${Math.floor(pt.y / CLUSTER_CELL_PX)}`
+      const cell = grid.get(key)
+      if (cell) cell.push(m)
+      else grid.set(key, [m])
+    }
+    for (const cell of grid.values()) {
+      if (cell.length === 1) {
+        renderPin(cell[0], map, layer)
+        continue
+      }
+      // кластер: общий кружок цвета доминирующей роли, число — сумма рейсов
+      const totals = new Map<string, { total: number; color: string }>()
+      let all = 0
+      let latSum = 0
+      let lngSum = 0
+      for (const m of cell) {
+        all += m.count
+        latSum += m.lat
+        lngSum += m.lng
+        // половинки считаются по своим цветам: кластер из двух источников
+        // тоже делится на две половины с числами каждого цвета (splitHalves)
+        const parts = splitRef.current && m.halves ? m.halves : [{ color: m.color, count: m.count }]
+        for (const h of parts) {
+          const t = totals.get(h.color) ?? { total: 0, color: h.color }
+          t.total += h.count
+          totals.set(h.color, t)
+        }
+      }
+      let dominant = { total: -1, color: '#475569' }
+      for (const t of totals.values()) if (t.total > dominant.total) dominant = t
+      const ranked = [...totals.values()].sort((x, y) => y.total - x.total)
+      const clusterMarker: ZoneMarker = {
+        id: `cluster-${cell.length}-${all}`,
+        lat: latSum / cell.length,
+        lng: lngSum / cell.length,
+        label: `${cell.length} точки рядом`,
+        color: dominant.color,
+        count: all,
+        halves: splitRef.current && ranked.length >= 2
+          ? [{ color: ranked[0].color, count: ranked[0].total }, { color: ranked[1].color, count: ranked[1].total }]
+          : undefined,
+        dim: cell.every((m) => m.dim),
+        title: `${cell.length} ${cell.length === 1 ? 'точка' : cell.length < 5 ? 'точки' : 'точек'} рядом`,
+        subtitle: `${all} рейсов · приблизьте карту, чтобы разделить`,
+        rows: cell.slice(0, 10).map((m) => `${m.title} — ${m.subtitle ?? m.count + ' рейсов'}`),
+        note: 'кружок показывает доминирующую роль района; при приближении точки разделяются по цветам',
+      }
+      renderPin(clusterMarker, map, layer)
+    }
+  }, [renderPin])
+
+  // инициализация карты — один раз на монтирование (как в delivery-map)
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || mapRef.current) return
+    const { maxBounds: bounds, minZoom: zMin, zoomPosition: zoomPos } = initRef.current
+    const map = L.map(el, {
+      center: [47.5, 41.0],
+      zoom: 5,
+      attributionControl: false,
+      // зум-кнопки: topleft — дефолт Leaflet в L.map; иначе добавляем сами позицией
+      // zoomPosition (карта парка держит свою панель слева сверху — зум уходит вниз)
+      zoomControl: zoomPos === 'topleft',
+      // «за пределы РФ не катаемся»: панорамирование упирается в рамку
+      ...(bounds ? { maxBounds: L.latLngBounds(bounds[0], bounds[1]), maxBoundsViscosity: 1.0 } : {}),
+      ...(zMin != null ? { minZoom: zMin } : {}),
+      // ускорение: векторные слои (рамка области) рисуются канвасом, маркеры
+      // не анимируются при зуме — экран с сотнями кружков не «плывёт»
+      preferCanvas: true,
+      markerZoomAnimation: false,
+    })
+    if (zoomPos !== 'topleft') L.control.zoom({ position: zoomPos }).addTo(map)
+    // ускорение: при зуме тайлы не перезапрашиваются, вокруг держится запас,
+    // мир не клонируется по горизонтали, тайлы появляются без затухания
+    L.tileLayer('/api/map-tile/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      updateWhenZooming: false,
+      keepBuffer: 6,
+      noWrap: true,
+    }).addTo(map)
+    new MapCredit({ position: 'bottomright' }).addTo(map)
+    // порядок слоёв — глубина отрисовки: дуги потоков и треки — под кружками
+    // городов, машины водителей — поверх, рамка области — сверху
+    flowLayerRef.current = L.layerGroup().addTo(map)
+    trackLayerRef.current = L.layerGroup().addTo(map)
+    layerRef.current = L.layerGroup().addTo(map)
+    driverLayerRef.current = L.layerGroup().addTo(map)
+    areaLayerRef.current = L.layerGroup().addTo(map)
+    mapRef.current = map
+    const ro = new ResizeObserver(() => map.invalidateSize())
+    ro.observe(el)
+    return () => {
+      ro.disconnect()
+      map.remove()
+      mapRef.current = null
+      layerRef.current = null
+      flowLayerRef.current = null
+      trackLayerRef.current = null
+      driverLayerRef.current = null
+      areaLayerRef.current = null
+    }
+  }, [])
+
+  // потоки и водители перестраиваются по своим подписям — эффект стоит ПОСЛЕ
+  // инициализации карты (при монтировании слои уже существуют). Порядок эффектов
+  // в React — сверху вниз: раньше инициализации эффект не видел бы слоёв
+  useEffect(() => {
+    renderFlowsDrivers()
+  }, [flowsSignature, driversSignature, renderFlowsDrivers])
+
+  // маркеры точек — перестраиваются при смене состава слоёв (signature);
+  // движение и зум карты пересобирают слой по новому видимому экрану
+  useEffect(() => {
+    renderLayer()
+    const map = mapRef.current
+    if (!map) return
+    // вид подгоняется по маркерам только пока его ни разу не подгоняли
+    // (fitOnce): переключение фильтров, календарь и выбор заявки не сбрасывают
+    // панораму — карта не дёргается и не грузит тайлы заново
+    if (!fitOnce || !fittedRef.current) {
+      const bounds = L.latLngBounds([])
+      for (const m of markersRef.current) bounds.extend([m.lat, m.lng])
+      if (bounds.isValid()) {
+        map.fitBounds(bounds.pad(0.25), { maxZoom: 8 })
+        fittedRef.current = true
+      }
+    }
+  }, [signature])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    const rerender = () => renderLayer()
+    map.on('moveend', rerender)
+    map.on('zoomend', rerender)
+    return () => {
+      map.off('moveend', rerender)
+      map.off('zoomend', rerender)
+    }
+  }, [])
+
+  // рамка выбранной области: круг или произвольный контур поверх карты
+  useEffect(() => {
+    const map = mapRef.current
+    const areaLayer = areaLayerRef.current
+    if (!map || !areaLayer) return
+    areaLayer.clearLayers()
+    if (!area) return
+    if (area.kind === 'circle') {
+      L.circle([area.center[0], area.center[1]], { radius: area.radiusM, ...AREA_STYLE }).addTo(areaLayer)
+    } else if (area.points.length >= 3) {
+      L.polygon(area.points.map(([lat, lng]) => [lat, lng]), AREA_STYLE).addTo(areaLayer)
+    }
+  }, [area])
+
+  // рисование области: круг (клик — центр, клик — радиус) или произвольный
+  // контур (клики — вершины, двойной клик или клик по первой вершине — замкнуть)
+  useEffect(() => {
+    const map = mapRef.current
+    const el = containerRef.current
+    if (!map || !el || !drawMode) return
+
+    el.style.cursor = 'crosshair'
+    let center: L.LatLng | null = null
+    let previewCircle: L.Circle | null = null
+    const verts: L.LatLng[] = []
+    let previewLine: L.Polyline | null = null
+    const vertexDots: L.CircleMarker[] = []
+
+    const stop = () => {
+      el.style.cursor = ''
+      map.off('click', onClick)
+      map.off('mousemove', onMouseMove)
+      map.off('dblclick', onDblClick)
+      previewCircle?.remove()
+      previewLine?.remove()
+      vertexDots.forEach((d) => d.remove())
+    }
+
+    const finish = (a: MapArea) => {
+      stop()
+      onAreaChangeRef.current?.(a)
+    }
+
+    const onClick = (e: L.LeafletMouseEvent) => {
+      if (drawMode === 'circle') {
+        if (!center) {
+          center = e.latlng
+          previewCircle = L.circle(center, { radius: AREA_MIN_RADIUS_M, ...AREA_STYLE }).addTo(map)
+        } else {
+          const radiusM = Math.max(center.distanceTo(e.latlng), AREA_MIN_RADIUS_M)
+          finish({ kind: 'circle', center: [center.lat, center.lng], radiusM })
+        }
+        return
+      }
+      // полигон: клик рядом с первой вершиной замыкает контур
+      if (verts.length >= 3) {
+        const metersPerPixel =
+          (156543.03392 * Math.cos((e.latlng.lat * Math.PI) / 180)) / 2 ** map.getZoom()
+        if (e.latlng.distanceTo(verts[0]) < 15 * metersPerPixel) {
+          finish({ kind: 'polygon', points: verts.map((v) => [v.lat, v.lng] as [number, number]) })
+          return
+        }
+      }
+      verts.push(e.latlng)
+      vertexDots.push(
+        L.circleMarker(e.latlng, { radius: 4, color: '#0f172a', fillColor: '#fff', fillOpacity: 1 }).addTo(map),
+      )
+      const path: [number, number][] = verts.map((v) => [v.lat, v.lng])
+      if (previewLine) previewLine.setLatLngs(path)
+      else previewLine = L.polyline(path, AREA_STYLE).addTo(map)
+    }
+
+    const onMouseMove = (e: L.LeafletMouseEvent) => {
+      if (drawMode === 'circle' && center && previewCircle) {
+        previewCircle.setRadius(Math.max(center.distanceTo(e.latlng), AREA_MIN_RADIUS_M))
+      } else if (drawMode === 'polygon' && verts.length > 0 && previewLine) {
+        const path: [number, number][] = [...verts.map((v) => [v.lat, v.lng] as [number, number]), [e.latlng.lat, e.latlng.lng] as [number, number]]
+        previewLine.setLatLngs(path)
+      }
+    }
+
+    const onDblClick = () => {
+      if (drawMode !== 'polygon') return
+      // двойной клик добавляет лишнюю вершину в точке второго щелчка — убираем её
+      if (verts.length >= 2) {
+        const last = verts[verts.length - 1]
+        const prev = verts[verts.length - 2]
+        if (last.equals(prev)) verts.pop()
+      }
+      if (verts.length >= 3) {
+        finish({ kind: 'polygon', points: verts.map((v) => [v.lat, v.lng] as [number, number]) })
+      }
+    }
+
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        stop()
+        onAreaChangeRef.current?.(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+
+    map.on('click', onClick)
+    map.on('mousemove', onMouseMove)
+    map.on('dblclick', onDblClick)
+    map.doubleClickZoom?.disable()
+
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      map.doubleClickZoom?.enable()
+      stop()
+    }
+  }, [drawMode])
+
+  return (
+    <div
+      ref={containerRef}
+      className="h-full w-full"
+      role="application"
+      aria-label="Карта зон заказов"
+      style={{ '--zone-pin-dim': String(dim) } as CSSProperties}
+    />
+  )
+}
