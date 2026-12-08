@@ -145,54 +145,89 @@ async function saveState(patch: StatePatch): Promise<void> {
 
 // кэш процесса: город → название (между съёмами не дёргаем ни БД, ни API)
 const cityMemory = new Map<number, string>()
+// город → координаты (geo_point словаря ATI) — для карты грузов площадок
+const cityGeoMemory = new Map<number, { lat: number; lng: number }>()
 
 /**
- * Названия городов по кодам ATI. Порядок: память → кэш БД (AtiCity) → словарь
- * API POST /gw/gis-dict/v1/cities/by-ids (пачками до 1000; cities[].city_id —
- * код ATI, поле подтверждено OpenAPI-схемой словаря) → кэш обновляется.
+ * Города по кодам ATI: название + координаты. Порядок: память → кэш БД
+ * (AtiCity) → словарь API POST /gw/gis-dict/v1/cities/by-ids (пачками до
+ * 1000; city_id подтверждён OpenAPI-схемой, geo_point {lat,lon} — тоже).
  * Без ключа биржи (вебхук без API) неизвестных городов не будет — вернётся
  * «Город N», а при первом съёме с ключом названия подтянутся.
+ * Координаты нужны карте грузов: города вне локального справочника платформы
+ * без них не разрешаются в точки (resolveGeoPoint) и пропадают с карты.
  */
-export async function resolveCityNames(ids: number[]): Promise<Map<number, string>> {
-  const out = new Map<number, string>()
+export type CityGeo = { name: string; lat: number | null; lng: number | null }
+
+export async function resolveCityGeos(ids: number[]): Promise<Map<number, CityGeo>> {
+  const out = new Map<number, CityGeo>()
   const missing = new Set<number>()
   for (const id of ids) {
     const mem = cityMemory.get(id)
-    if (mem) { out.set(id, mem); continue }
+    const geo = cityGeoMemory.get(id)
+    // имя в кэше и координаты известны — отдаём сразу; имя без координат
+    // НЕ считаем решённым (geo_point подтянется из словаря ATI ниже),
+    // иначе город навсегда останется без lat/lng и выпадет с карты
+    if (mem && geo) { out.set(id, { name: mem, lat: geo.lat, lng: geo.lng }); continue }
     missing.add(id)
   }
   if (missing.size > 0) {
     const rows = await db.atiCity.findMany({ where: { id: { in: [...missing] } } })
     for (const r of rows) {
-      out.set(r.id, r.name)
+      out.set(r.id, { name: r.name, lat: r.lat, lng: r.lng })
       cityMemory.set(r.id, r.name)
+      if (r.lat != null && r.lng != null) cityGeoMemory.set(r.id, { lat: r.lat, lng: r.lng })
+      // без координат строка не считается решённой: geo_point подтянется
+      // из словаря ATI ниже, а пустые lat/lng здесь допишутся update'ом
+      if (r.lat == null || r.lng == null) continue
       missing.delete(r.id)
     }
   }
   if (missing.size > 0 && (await atisuConfiguredAsync())) {
     const chunk = [...missing].slice(0, 1000)
     try {
-      const res = await atiPost<{ cities?: { city_id?: number; name?: string }[] }>('/gw/gis-dict/v1/cities/by-ids', { ids: chunk })
-      const found: { id: number; name: string }[] = []
+      const res = await atiPost<{ cities?: { city_id?: number; name?: string; geo_point?: { lat?: number; lon?: number } }[] }>('/gw/gis-dict/v1/cities/by-ids', { ids: chunk })
+      const found: { id: number; name: string; lat: number | null; lng: number | null }[] = []
       for (const c of res?.cities ?? []) {
-        if (typeof c?.city_id === 'number' && c?.name) found.push({ id: c.city_id, name: c.name })
+        if (typeof c?.city_id !== 'number' || !c?.name) continue
+        const lat = typeof c.geo_point?.lat === 'number' ? c.geo_point.lat : null
+        const lng = typeof c.geo_point?.lon === 'number' ? c.geo_point.lon : null
+        found.push({ id: c.city_id, name: c.name, lat, lng })
       }
       if (found.length > 0) {
         for (const f of found) {
-          out.set(f.id, f.name)
+          out.set(f.id, { name: f.name, lat: f.lat, lng: f.lng })
           cityMemory.set(f.id, f.name)
+          if (f.lat != null && f.lng != null) cityGeoMemory.set(f.id, { lat: f.lat, lng: f.lng })
           missing.delete(f.id)
         }
-        // ids уникальны (Map) и отсутствовали в БД (фильтр missing) — createMany
-        // без skipDuplicates (SQLite в этом Prisma его не поддерживает)
-        const unique = [...new Map(found.map((f) => [f.id, f])).values()]
-        await db.atiCity.createMany({ data: unique }).catch(() => { /* гонка с параллельным съёмом — кэш в памяти уже обновлён */ })
+        // новых нет (createMany упирается в существующие id) — координаты
+        // дописываем в уже сохранённые строки AtiCity: иначе города, попавшие
+        // в кэш раньше geo_point, остаются без lat/lng навсегда
+        const upserts = [...new Map(found.map((f) => [f.id, f])).values()]
+        for (const f of upserts) {
+          await db.atiCity
+            .update({ where: { id: f.id }, data: { lat: f.lat, lng: f.lng } })
+            .catch(() => { /* строки может не быть — createMany ниже её создаст */ })
+        }
+        await db.atiCity.createMany({ data: upserts.filter((f) => f.lat != null && f.lng != null) }).catch(() => { /* гонка с параллельным съёмом — кэш в памяти уже обновлён */ })
       }
     } catch {
       // словарь недоступен — названия останутся «Город N», приём не останавливаем
     }
   }
-  for (const id of ids) if (!out.has(id)) out.set(id, `Город ${id}`)
+  for (const id of ids) if (!out.has(id)) out.set(id, { name: `Город ${id}`, lat: null, lng: null })
+  return out
+}
+
+/**
+ * Названия городов по кодам ATI (обёртка над resolveCityGeos — только имена).
+ * Старые вызовы (заказы/вебхук) не меняются.
+ */
+export async function resolveCityNames(ids: number[]): Promise<Map<number, string>> {
+  const geos = await resolveCityGeos(ids)
+  const out = new Map<number, string>()
+  for (const [id, g] of geos) out.set(id, g.name)
   return out
 }
 

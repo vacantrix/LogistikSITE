@@ -190,6 +190,24 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
   // после назначения показываем строку-подводку в консоль «Планирования»
   const [assignedHint, setAssignedHint] = useState<string | null>(null)
 
+  // гео-словарь городов ATI (name → координаты): карта ставит точки по нему,
+  // когда локальный справочник платформы города не знает (грузы площадок
+  // ходят по всей стране); тянем один раз вместе с грузами
+  const [atiCities, setAtiCities] = useState<Map<string, { lat: number; lng: number }>>(new Map())
+  useEffect(() => {
+    let alive = true
+    fetch('/kontur/api/atisu/cities')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { cities?: { name: string; lat: number; lng: number }[] } | null) => {
+        if (!alive || !j?.cities) return
+        const m = new Map<string, { lat: number; lng: number }>()
+        for (const c of j.cities) m.set(c.name.toLowerCase(), { lat: c.lat, lng: c.lng })
+        setAtiCities(m)
+      })
+      .catch(() => { /* словарь недоступен — карта деградирует до локальных справочников */ })
+    return () => { alive = false }
+  }, [])
+
   // ——— фильтры: одна и та же выборка кормит карточки и карту ———
   const [stageFilter, setStageFilter] = useState<StageFilter>('all')
   const [dateFilter, setDateFilter] = useState<DateFilter>('all')
@@ -481,10 +499,30 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
     const outOfRf = new Set<string>()
     const noGeo = new Set<string>()
 
-    // рамка России: точки за рамкой на карту не идут (честный счётчик)
-    const geoOf = (point: string) => {
+    // рамка России: точки за рамкой на карту не идут (честный счётчик).
+    // Координаты приоритетно от биржи (lat/lng города груза из словаря ATI —
+    // грузы площадок ходят по всей стране, локальный справочник платформы их
+    // не знает); запасной путь — старый resolveGeoPoint по названию.
+    const geoOf = (point: string, lat?: number | null, lng?: number | null) => {
+      if (typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)) {
+        if (!inRf(lat, lng)) {
+          outOfRf.add(point)
+          return null
+        }
+        return { label: point, lat, lng }
+      }
       const g = resolveGeoPoint(point)
       if (!g) {
+        // словарь городов ATI (съёмы биржи): и там города нет — вот теперь
+        // честно «без координат»
+        const ati = atiCities.get(point.trim().toLowerCase())
+        if (ati) {
+          if (!inRf(ati.lat, ati.lng)) {
+            outOfRf.add(point)
+            return null
+          }
+          return { label: point, lat: ati.lat, lng: ati.lng }
+        }
         noGeo.add(point)
         return null
       }
@@ -495,8 +533,8 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
       return g
     }
 
-    const addCity = (role: 'from' | 'to', point: string, kind: 'human' | 'api', sample: string) => {
-      const g = geoOf(point)
+    const addCity = (role: 'from' | 'to', point: string, kind: 'human' | 'api', sample: string, lat?: number | null, lng?: number | null) => {
+      const g = geoOf(point, lat, lng)
       if (!g) return
       const cur = byCity.get(g.label) ?? {
         lat: g.lat, lng: g.lng, label: g.label,
@@ -528,8 +566,8 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
     for (const l of visibleLoads) {
       const shortId = l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))
       const sample = `${shortId} · по API${l.boardName ? ` · «${l.boardName}»` : ''}`
-      addCity('from', l.from, 'api', sample)
-      addCity('to', l.to, 'api', sample)
+      addCity('from', l.from, 'api', sample, l.fromLat, l.fromLng)
+      addCity('to', l.to, 'api', sample, l.toLat, l.toLng)
     }
 
     // город → РЯД кружков ролей (погрузка/выгрузка раскладываются рядом по dx,
@@ -607,7 +645,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
       })
     }
     return { markers, outOfRf: outOfRf.size, noGeo: noGeo.size }
-  }, [visibleDeals, visibleLoads, selectedId, basePoint])
+  }, [visibleDeals, visibleLoads, selectedId, basePoint, atiCities])
 
   const candidates = useMemo<Trip[]>(
     () => [...state.trips].filter((t) => t.status === 'active' || t.status === 'draft'),

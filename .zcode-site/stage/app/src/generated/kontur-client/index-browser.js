@@ -417,8 +417,12 @@ exports.Prisma.AtiBoardLoadScalarFieldEnum = {
   boardName: 'boardName',
   from: 'from',
   fromRegion: 'fromRegion',
+  fromLat: 'fromLat',
+  fromLng: 'fromLng',
   to: 'to',
   toRegion: 'toRegion',
+  toLat: 'toLat',
+  toLng: 'toLng',
   km: 'km',
   bodies: 'bodies',
   cargo: 'cargo',
@@ -474,7 +478,9 @@ exports.Prisma.AtiOrderSyncScalarFieldEnum = {
 
 exports.Prisma.AtiCityScalarFieldEnum = {
   id: 'id',
-  name: 'name'
+  name: 'name',
+  lat: 'lat',
+  lng: 'lng'
 };
 
 exports.Prisma.PlanEntryScalarFieldEnum = {

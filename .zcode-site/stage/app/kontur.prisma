@@ -398,8 +398,12 @@ model AtiBoardLoad {
   boardName    String? // её название (из списка площадок)
   from         String
   fromRegion   String?
+  fromLat      Float? // координаты города погрузки (словарь ATI) — точка на карте без локального справочника
+  fromLng      Float?
   to           String
   toRegion     String?
+  toLat        Float? // координаты города выгрузки — как fromLat/fromLng
+  toLng        Float?
   km           Int?
   bodies       String? // строка типов кузова для карточки
   cargo        String
@@ -477,8 +481,10 @@ model AtiOrderSync {
 // имена подтягиваются из POST /gw/gis-dict/v1/cities/by-ids и кэшируются здесь
 // (вебхук работает и без ключа API — названия остаются доступными из кэша).
 model AtiCity {
-  id   Int    @id // код города ATI.SU
+  id   Int     @id // код города ATI.SU
   name String
+  lat  Float? // широта города (geo_point официального словаря ATI.SU)
+  lng  Float? // долгота города — по ним карта грузов ставит точки без локального справочника
   @@map("DispatchAtiCity")
 }
 

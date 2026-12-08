@@ -1,0 +1,536 @@
+// Прототип правил B5 (ТЗ v5.0) — подмножество модели B4.
+// Продакшн-схема (PostgreSQL/Flyway, все 25 таблиц B4) — в этапе 2, db/migration.
+//
+// ЕДИНЫЙ СПРАВОЧНИК ПАРКА (одна база — одна таблица на сущность):
+// водители/тягачи/прицепы собственного парка АЭМЗ живут в платформенных таблицах
+// Driver/Truck/Trailer (у Carrier-«АЭМЗ» с ownFleet=true); этот клиент маппит
+// свои модели на те же таблицы (имя модели — привычное контуру: vehicle → таблица
+// Truck) и видит ТОЛЬКО собственный парк — скоуп carrierId зашит в клиенте
+// (src/lib/kontur/db.ts, $extends). Прежние таблицы DispatchDriver/DispatchVehicle/
+// DispatchTrailer — архив: данные переехали с сохранением id, ссылки рейсов,
+// планов и закреплений не менялись.
+//
+// Учётные записи контура — тоже платформенные (таблица User платформы):
+// отдельного DispatchUser-зеркала больше нет — сессия контура подхватывает
+// платформенную. Журнал аудита — единый PlatformLog (contour = dispatcher).
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/kontur-client"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// B4.2 — штатный водитель АЭМЗ. Единый справочник водителей (таблица Driver
+// платформы): контур видит только собственный парк (скоуп carrierId в db.ts),
+// поля — подмножество платформенной таблицы + поля парка (licenseUntil, status).
+model Driver {
+  id            String    @id @default(uuid())
+  carrierId     String
+  fullName      String
+  phone         String
+  birthDate     String?
+  passport      String?
+  licenseUntil  String? // ВУ действительно до, ДД.ММ.ГГГГ
+  status        String    @default("active") // active/vacation/sick/other
+  statusComment String?
+  // нейропроверка паспорта (единый справочник платформы): NONE — не проверен,
+  // PASSED — проверен нейросетью, FAILED — не прошёл; без PASSED водителя
+  // нельзя окончательно выбрать в рейс (состав рейса парка проверяет статус)
+  verifyStatus  String    @default("NONE")
+  verifiedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@map("Driver")
+}
+
+// B4.3 — транспорт принадлежит АЭМЗ: тягачи собственного парка. Единый
+// справочник техники (таблица Truck платформы), скоуп — carrierId парка;
+// ownershipType — общий словарь платформы: OWNED / HIRED / LEASE.
+model Vehicle {
+  id            String   @id @default(uuid())
+  carrierId     String
+  brand         String
+  plate         String
+  vin           String?
+  sts           String? // СТС: серия и номер
+  techTill      String? // техосмотр до, ДД.ММ.ГГГГ
+  capacityT     Float?
+  volumeM3      Float?
+  ownershipType String   @default("OWNED") // OWNED = собственный ТС АЭМЗ
+  isRepair      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("Truck")
+}
+
+// B4.4 — прицепы собственного парка АЭМЗ. Единый справочник (таблица Trailer
+// платформы), скоуп — carrierId парка; ownershipType — общий словарь платформы.
+model Trailer {
+  id              String   @id @default(uuid())
+  carrierId       String
+  brand           String
+  plate           String
+  type            String
+  sts             String? // СТС: серия и номер
+  techTill        String? // техосмотр до, ДД.ММ.ГГГГ
+  volumeM3        Float?
+  sideLoadHeightM Float?
+  beltsCount      Int?
+  workingBoards   Boolean  @default(false)
+  ownershipType   String   @default("OWNED")
+  isRepair        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("Trailer")
+}
+
+// B4.5
+model Order {
+  id             String    @id @default(uuid())
+  externalId     String    @unique
+  number         String
+  customer       String
+  product        String
+  loadPoint      String
+  unloadPoint    String
+  loadDatePlan   DateTime?
+  unloadDatePlan DateTime?
+  tariff         Float?
+  kp             String?
+  source         String    @default("manual") // manual/csv/intake (АЭМЗ поток)/api (ATI.SU, резерв)
+  extra          String?
+  status         String    @default("new") // new/ready_to_plan/planned
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@map("DispatchOrder")
+}
+
+// B4.6
+model Trip {
+  id               String    @id @default(uuid())
+  vehicleId        String
+  trailerId        String?
+  driverId         String
+  startedAt        DateTime?
+  endedAt          DateTime?
+  status           String    @default("draft") // draft/active/completed/cancelled
+  ackStatus        String    @default("pending") // pending/acknowledged/problem
+  ackAt            DateTime?
+  ackProblemReason String?
+  waitingReturn    Boolean   @default(false)
+  reviewAt         DateTime?
+  incidentOpen     Boolean   @default(false)
+  notes            String?
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@map("DispatchTrip")
+}
+
+// B4.7 (с полями барьера корректировки B5.6: statusSource/statusSetAt)
+model Leg {
+  id             String    @id @default(uuid())
+  tripId         String
+  seq            Int
+  type           String    @default("main") // main/return/empty_return
+  cargoSource    String? // ati/manual
+  loadPoint      String
+  unloadPoint    String
+  loadDatePlan   DateTime?
+  unloadDatePlan DateTime?
+  loadDateFact   DateTime?
+  unloadDateFact DateTime?
+  status         String    @default("assigned")
+  statusSource   String    @default("driver") // driver/logist
+  statusSetAt    DateTime  @default(now())
+  docsPending    Boolean   @default(false)
+  docsLost       Boolean   @default(false)
+  rate           Float?
+  paymentType    String?
+  cargoDesc      String?
+  weightT        Float?
+  volumeM3       Float?
+  kmPlan         Int?
+  odometerStart  Int?
+  odometerEnd    Int?
+  kmFact         Int?
+  dealId         String?
+  orderId        String?
+  // Маршрут офиса из Яндекс.Карт: ссылка + точки в порядке маршрута.
+  // routeGeometry — дорожная линия через эти точки (OSRM), чтобы водитель
+  // получил готовый маршрут сразу и без обращения к внешнему сервису.
+  routeLink      String?
+  routeWaypoints String? // JSON [[lat,lng],…]
+  routeGeometry  String? // GeoJSON LineString
+  routeSource    String? // yandex — точная линия Яндекса; osrm — линия по точкам
+  routeDistanceM Int?
+  routeDurationS Int?
+  routeUpdatedAt DateTime?
+  version        Int       @default(1)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([tripId, seq])
+  @@map("DispatchLeg")
+}
+
+// B4.14 — со всеми флагами B5
+model StatusEvent {
+  id                 String    @id @default(uuid())
+  legId              String
+  status             String
+  type               String    @default("normal") // normal/correction
+  actorId            String?
+  actorRole          String // driver/logist/system
+  clientId           String?   @unique
+  deviceId           String?
+  seqNo              Int?
+  clientTs           DateTime?
+  serverTs           DateTime  @default(now())
+  receivedOffline    Boolean   @default(false)
+  clockSkew          Boolean   @default(false)
+  superseded         Boolean   @default(false)
+  lateArrival        Boolean   @default(false)
+  needsReview        Boolean   @default(false)
+  legacy             Boolean   @default(false)
+  appliedByReview    Boolean   @default(false)
+  skippedConflict    Boolean   @default(false)
+  parentCorrectionId String?
+  comment            String?
+  requiredFiles      String? // JSON [{clientId, kind}]
+  reviewState        String? // pending/applied/rejected
+  result             String? // applied/superseded/needs_review/rejected/skipped_conflict
+  rejectReason       String?
+  createdAt          DateTime  @default(now())
+
+  @@map("DispatchStatusEvent")
+}
+
+// B4.15
+model TripEvent {
+  id      String   @id @default(uuid())
+  tripId  String
+  type    String // assigned/ack/problem/composition_change/incident_opened/incident_closed/waiting_return/cancelled/confirmed
+  actorId String?
+  payload String? // JSON
+  at      DateTime @default(now())
+
+  @@map("DispatchTripEvent")
+}
+
+// Онлайн-мониторинг водителя/машины (телеметрия из приложения водителя).
+// Контур тестовый: реальные статусы шлёт приложение водителя через
+// POST /api/driver/telemetry; до подключения приложения работает симулятор.
+model DriverOnline {
+  id           String    @id @default(uuid())
+  driverId     String    @unique
+  tripId       String? // текущий рейс (для контекста статуса)
+  vehicleId    String?
+  status       String    @default("offline") // см. MONITOR_STATUSES
+  statusSetAt  DateTime  @default(now())
+  statusSource String    @default("app") // app/test_sim/system
+  comment      String?
+  lat          Float?
+  lng          Float?
+  speedKmh     Float?
+  headingDeg   Float?
+  pointAt      DateTime? // время фиксации точки от устройства
+  lastSeenAt   DateTime? // последний выход на связь
+  appInstalled Boolean   @default(false) // приложение установлено (виден на карте)
+  appVersion   String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@map("DispatchDriverOnline")
+}
+
+// История GPS-точек водителя — трек на карте (хвост ограничен)
+model DriverGeoPoint {
+  id       String   @id @default(uuid())
+  driverId String
+  tripId   String?
+  lat      Float
+  lng      Float
+  speedKmh Float?
+  status   String?
+  at       DateTime @default(now())
+
+  @@index([driverId, at])
+  @@map("DispatchDriverGeoPoint")
+}
+
+// B4.23
+model Device {
+  id                String    @id
+  driverId          String?
+  appVersion        String    @default("2.4.0")
+  isLegacy          Boolean   @default(false)
+  lastSeenAt        DateTime?
+  clockSkewCount24h Int       @default(0)
+  systematicSkew    Boolean   @default(false)
+  fcmAvailable      Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@map("DispatchDevice")
+}
+
+// B4.19 (файлы без байтов — состояние доставки)
+model FileRec {
+  id            String   @id @default(uuid())
+  ownerType     String // leg/communication/deal/message/incident
+  ownerId       String
+  kind          String // tttn/odometer/other
+  clientId      String   @unique
+  state         String   @default("uploaded") // uploaded/confirmed/lost/rejected
+  eventClientId String?
+  lateArrival   Boolean  @default(false)
+  sizeBytes     Int      @default(1200000)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("DispatchFileRec")
+}
+
+// Задача звонка — контур «моста на телефон» логиста. Клик «Позвонить» в кабинете
+// на ПК создаёт задачу; лёгкое приложение на телефоне логиста забирает её
+// (GET /api/call?poll=1) и показывает заявку с кнопкой вызова — номер вводить
+// вручную не нужно. До релиза нативного приложения работает веб-демо
+// /phone-bridge/index.html тем же контрактом.
+model CallTask {
+  id          String    @id @default(uuid())
+  userId      String // логист, инициировавший звонок
+  orderId     String?
+  driverId    String?
+  driverName  String?
+  driverPhone String
+  orderNumber String?
+  orderRoute  String? // «Абинск (АЭМЗ) → Краснодар»
+  orderInfo   String? // заявка · заказчик · груз · дата погрузки
+  status      String    @default("pending") // pending/delivered/called/dismissed
+  deviceId    String? // устройство-мост, забравшее задачу
+  createdAt   DateTime  @default(now())
+  deliveredAt DateTime?
+  finishedAt  DateTime?
+
+  @@map("DispatchCallTask")
+}
+
+// Закрепление состава: водитель ↔ тягач ↔ прицеп. Водители АЭМЗ почти всегда
+// работают на «своих» машине и прицепе; подбор и планирование предлагают
+// закреплённый состав в первую очередь, смена — редкое явление (перекрепить
+// можно в любой момент — кнопка «Закрепить» в подборе и диалоге планирования).
+model VehicleBinding {
+  id        String   @id @default(uuid())
+  driverId  String   @unique // у водителя одно закрепление
+  vehicleId String
+  trailerId String?
+  pinnedAt  DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("DispatchVehicleBinding")
+}
+
+// Заявка на груз с биржи ATI.SU, по которому АЭМЗ договорилась с грузовладельцем.
+// Отделяет согласованные грузы от общего подбора витрины. Две стадии:
+//   stage=preliminary — предварительное согласование: договорились по телефону
+//                       (ставка, дата погрузки), документы ещё не обменяны;
+//   stage=full        — полное согласование: документы обменяны (заявка на
+//                       перевозку подписана), заявка вступила в силу.
+// status=cancelled — договорённость не состоялась (отказ до/после документов).
+// Данные груза сохраняются снимком: даже когда груз исчезнет с биржи, заявка
+// остаётся в кабинете с контактами и условиями.
+model AtiDeal {
+  id            String    @id @default(uuid())
+  loadId        String    @unique // id груза из выдачи биржи (снимок привязки)
+  atiId         Int? // номер груза на ATI.SU
+  from          String
+  fromRegion    String?
+  to            String
+  toRegion      String?
+  km            Int?
+  bodies        String? // «тент / реф» — строка для карточки
+  cargo         String
+  weightT       Float?
+  volumeM3      Float?
+  loadDateFrom  String? // окно погрузки, ДД.ММ
+  loadDateTo    String?
+  rate          Float?
+  perKm         Float?
+  payment       String? // id формы оплаты (cashless_vat …)
+  ndsPct        Int?
+  carrierFirm   String // грузовладелец
+  carrierRating Float?
+  contactName   String?
+  contactPhone  String?
+  stage         String    @default("preliminary") // preliminary / full
+  status        String    @default("active") // active / cancelled
+  // откуда заявка попала на платформу: manual — логист согласовал руками в витрине;
+  // auto — автоприём по расписанию из ATI.SU API; webhook — вебхук биржи (мгновенно);
+  // demo — демо-приём (проверка канала без ключа биржи); board — взята из грузов
+  // закрытых площадок (раздел ATI.SU → «Площадки»: логист увидел груз и взял в заявки)
+  source        String    @default("manual")
+  // изоляция профилей логистов: заявку ведёт один логист (ownerId — id
+  // платформенной учётной записи, ownerName — подпись для реестра); null —
+  // новая нераспределённая (общая очередь до первого действия логиста).
+  // Логист видит свои заявки и новые; чужие — нет; администрация — все.
+  ownerId       String?
+  ownerName     String?
+  comment       String? // условия договорённости (ставка, время, нюансы)
+  cancelReason  String?
+  agreedAt      DateTime  @default(now()) // момент предварительного согласования
+  docsAt        DateTime? // момент обмена документами (полное согласование)
+  createdById   String?
+  createdByName String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@map("DispatchAtiDeal")
+}
+
+// Грузы с закрытых площадок ATI.SU, доступных контакту — бесплатный поисковый
+// канал (GET /gw/search_loads/integration/v1/loads/search/by-boards, проверено
+// живым токеном: списаний нет, баланс не меняется). Хранится снимок груза на
+// момент последнего съёма; груз, исчезнувший из выдачи, помечается removedAt
+// («снят с площадки»), чтобы логист видел и историю. Взяв груз в заявки
+// (action claim), логист создаёт AtiDeal с source='board'.
+model AtiBoardLoad {
+  id           String    @id @default(uuid())
+  loadId       String    @unique // cargo_id из выдачи биржи
+  atiId        Int? // номер объявления на ATI.SU
+  cargoNumber  String? // № груза (OSX…)
+  boardId      String? // площадка, на которой висит груз
+  boardName    String? // её название (из списка площадок)
+  from         String
+  fromRegion   String?
+  fromLat      Float? // координаты города погрузки (словарь ATI) — точка на карте без локального справочника
+  fromLng      Float?
+  to           String
+  toRegion     String?
+  toLat        Float? // координаты города выгрузки — как fromLat/fromLng
+  toLng        Float?
+  km           Int?
+  bodies       String? // строка типов кузова для карточки
+  cargo        String
+  weightT      Float?
+  volumeM3     Float?
+  loadDateFrom String? // окно погрузки YYYY-MM-DD
+  loadDateTo   String?
+  rate         Float?
+  perKm        Float?
+  payment      String? // форма оплаты (with-bargaining …)
+  note         String?
+  offerCount   Int? // встречных предложений на груз
+  seenAt       DateTime // последний съём, где груз был в выдаче
+  removedAt    DateTime? // исчез из выдачи — снят с площадки
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@map("DispatchAtiBoardLoad")
+}
+
+// Автоприём заявок ATI.SU — состояние и настройки канала, которым заказы биржи
+// (АЭМЗ — перевозчик) попадают в «Мои заявки» без ручного внесения: опрос API
+// по расписанию (orders.ts + таймер instrumentation) и вебхук биржи. Одна строка.
+model AtiOrderSync {
+  id                  String    @id @default("main")
+  enabled             Boolean   @default(true)
+  // интервал съёма заказов из ATI.SU API — секунды (минимум 5 с: заказы,
+  // по которым приняли встречное, появляются на платформе почти сразу;
+  // вебхук доставляет их мгновенно и не дожидается съёма)
+  intervalSec         Int       @default(5)
+  lastSyncAt          DateTime?
+  lastOk              Boolean   @default(false)
+  lastTrigger         String    @default("manual") // manual | auto | webhook | demo
+  lastCreated         Int       @default(0)
+  lastUpdated         Int       @default(0)
+  totalImported       Int       @default(0)
+  lastError           String?
+  // Токен API ATI.SU, введённый в разделе «Функции» → «Токен ATI.SU» (админи-
+  // страция): используется, когда переменная окружения ATISU_TOKEN не задана.
+  // В ответы API токен не попадает — наружу отдаётся маска и срок действия.
+  apiToken            String?
+  apiTokenExpiresAt   DateTime?
+  apiTokenSetAt       DateTime?
+  apiTokenSetBy       String?
+  // Зарегистрированный в ATI.SU вебхук темы «orders» (мгновенный канал):
+  // id подписки из POST /webhooks/v1/create, ключ подписи запросов (hook.key
+  // из GET /webhooks/v1/status/{id}) и состояние проверки. Ключ — секрет:
+  // в UI показывается замаскированным, в ответы API не попадает целиком.
+  webhookId           String?
+  webhookKey          String?
+  webhookCallback     String?
+  webhookStatus       String? // created | active | verification | failed…
+  webhookError        String?
+  webhookRegisteredAt DateTime?
+  webhookLastActionAt DateTime? // action_date последнего сообщения (порядок событий)
+  // ——— грузы с закрытых площадок (бесплатный канал) ———
+  // Канал по умолчанию выключен: логист включает осознанно в разделе ATI.SU →
+  // «Площадки» — площадочных грузов много, платформа не наполняется без решения.
+  // Бесплатность страховкой: баланс проверяется до и после каждого съёма;
+  // если уменьшился (ATI начал списывать) — канал отключается сам и пишет ошибку.
+  boardsEnabled       Boolean   @default(false)
+  boardsIntervalSec   Int       @default(180)
+  boardsLastSyncAt    DateTime?
+  boardsLastOk        Boolean   @default(false)
+  boardsLastError     String?
+  boardsSeen          Int       @default(0) // грузов в последнем съёме
+  boardsRemoved       Int       @default(0)
+  boardsTotalImported Int       @default(0)
+  boardsBalanceRub    Float? // баланс после последнего съёма (проверка бесплатности)
+  boardsCharged       Boolean   @default(false) // обнаружено списание — канал отключён
+  updatedAt           DateTime  @updatedAt
+
+  @@map("DispatchAtiOrderSync")
+}
+
+// Кэш словаря городов ATI.SU: заказы биржи приходят с city_id, а не с названием —
+// имена подтягиваются из POST /gw/gis-dict/v1/cities/by-ids и кэшируются здесь
+// (вебхук работает и без ключа API — названия остаются доступными из кэша).
+model AtiCity {
+  id   Int    @id // код города ATI.SU
+  name String
+  lat  Float? // широта города (geo_point официального словаря ATI.SU)
+  lng  Float? // долгота города — по ним карта грузов ставит точки без локального справочника
+
+  @@map("DispatchAtiCity")
+}
+
+// Ручной план логиста — запись календаря «Планирования» на любую дату.
+// Отличается от расчётных событий (они выводятся из плеч рейсов и грузов
+// ATI.SU движком planner.ts): логист сам планирует работу состава —
+// погрузку, выгрузку, возврат на базу АЭМЗ или заметку — на любой день.
+// date «YYYY-MM-DD» и time «HH:MM» — строки, а не DateTime: календарный
+// день важен, сдвиг часовых поясов исключён.
+model PlanEntry {
+  id            String    @id @default(uuid())
+  driverId      String
+  vehicleId     String? // тягач на момент планирования (для подсказки в календаре)
+  date          String // YYYY-MM-DD
+  time          String? // HH:MM; не задано — «в течение дня»
+  kind          String    @default("load") // load/unload/return/note
+  point         String? // пункт погрузки/выгрузки (для return — база АЭМЗ)
+  note          String?
+  createdById   String?
+  createdByName String?
+  closedAt      DateTime? // когда событие закрыто (выполнено) — до этого просрочка пульсирует красным
+  closedByName  String? // кто закрыл событие
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([date])
+  @@map("DispatchPlanEntry")
+}
+
+// B4.24 — журнал аудита диспетчерской. Модель удалена: все действия контура
+// пишутся напрямую в единый журнал платформы PlatformLog (contour = dispatcher)
+// через src/lib/kontur/audit.ts. DispatchAuditLog — архивная таблица (данные
+// перенесены в PlatformLog идемпотентной миграцией data-fixes).

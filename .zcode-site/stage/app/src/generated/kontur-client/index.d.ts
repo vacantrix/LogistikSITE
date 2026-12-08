@@ -20092,6 +20092,10 @@ export namespace Prisma {
 
   export type AtiBoardLoadAvgAggregateOutputType = {
     atiId: number | null
+    fromLat: number | null
+    fromLng: number | null
+    toLat: number | null
+    toLng: number | null
     km: number | null
     weightT: number | null
     volumeM3: number | null
@@ -20102,6 +20106,10 @@ export namespace Prisma {
 
   export type AtiBoardLoadSumAggregateOutputType = {
     atiId: number | null
+    fromLat: number | null
+    fromLng: number | null
+    toLat: number | null
+    toLng: number | null
     km: number | null
     weightT: number | null
     volumeM3: number | null
@@ -20119,8 +20127,12 @@ export namespace Prisma {
     boardName: string | null
     from: string | null
     fromRegion: string | null
+    fromLat: number | null
+    fromLng: number | null
     to: string | null
     toRegion: string | null
+    toLat: number | null
+    toLng: number | null
     km: number | null
     bodies: string | null
     cargo: string | null
@@ -20148,8 +20160,12 @@ export namespace Prisma {
     boardName: string | null
     from: string | null
     fromRegion: string | null
+    fromLat: number | null
+    fromLng: number | null
     to: string | null
     toRegion: string | null
+    toLat: number | null
+    toLng: number | null
     km: number | null
     bodies: string | null
     cargo: string | null
@@ -20177,8 +20193,12 @@ export namespace Prisma {
     boardName: number
     from: number
     fromRegion: number
+    fromLat: number
+    fromLng: number
     to: number
     toRegion: number
+    toLat: number
+    toLng: number
     km: number
     bodies: number
     cargo: number
@@ -20201,6 +20221,10 @@ export namespace Prisma {
 
   export type AtiBoardLoadAvgAggregateInputType = {
     atiId?: true
+    fromLat?: true
+    fromLng?: true
+    toLat?: true
+    toLng?: true
     km?: true
     weightT?: true
     volumeM3?: true
@@ -20211,6 +20235,10 @@ export namespace Prisma {
 
   export type AtiBoardLoadSumAggregateInputType = {
     atiId?: true
+    fromLat?: true
+    fromLng?: true
+    toLat?: true
+    toLng?: true
     km?: true
     weightT?: true
     volumeM3?: true
@@ -20228,8 +20256,12 @@ export namespace Prisma {
     boardName?: true
     from?: true
     fromRegion?: true
+    fromLat?: true
+    fromLng?: true
     to?: true
     toRegion?: true
+    toLat?: true
+    toLng?: true
     km?: true
     bodies?: true
     cargo?: true
@@ -20257,8 +20289,12 @@ export namespace Prisma {
     boardName?: true
     from?: true
     fromRegion?: true
+    fromLat?: true
+    fromLng?: true
     to?: true
     toRegion?: true
+    toLat?: true
+    toLng?: true
     km?: true
     bodies?: true
     cargo?: true
@@ -20286,8 +20322,12 @@ export namespace Prisma {
     boardName?: true
     from?: true
     fromRegion?: true
+    fromLat?: true
+    fromLng?: true
     to?: true
     toRegion?: true
+    toLat?: true
+    toLng?: true
     km?: true
     bodies?: true
     cargo?: true
@@ -20402,8 +20442,12 @@ export namespace Prisma {
     boardName: string | null
     from: string
     fromRegion: string | null
+    fromLat: number | null
+    fromLng: number | null
     to: string
     toRegion: string | null
+    toLat: number | null
+    toLng: number | null
     km: number | null
     bodies: string | null
     cargo: string
@@ -20450,8 +20494,12 @@ export namespace Prisma {
     boardName?: boolean
     from?: boolean
     fromRegion?: boolean
+    fromLat?: boolean
+    fromLng?: boolean
     to?: boolean
     toRegion?: boolean
+    toLat?: boolean
+    toLng?: boolean
     km?: boolean
     bodies?: boolean
     cargo?: boolean
@@ -20479,8 +20527,12 @@ export namespace Prisma {
     boardName?: boolean
     from?: boolean
     fromRegion?: boolean
+    fromLat?: boolean
+    fromLng?: boolean
     to?: boolean
     toRegion?: boolean
+    toLat?: boolean
+    toLng?: boolean
     km?: boolean
     bodies?: boolean
     cargo?: boolean
@@ -20508,8 +20560,12 @@ export namespace Prisma {
     boardName?: boolean
     from?: boolean
     fromRegion?: boolean
+    fromLat?: boolean
+    fromLng?: boolean
     to?: boolean
     toRegion?: boolean
+    toLat?: boolean
+    toLng?: boolean
     km?: boolean
     bodies?: boolean
     cargo?: boolean
@@ -20537,8 +20593,12 @@ export namespace Prisma {
     boardName?: boolean
     from?: boolean
     fromRegion?: boolean
+    fromLat?: boolean
+    fromLng?: boolean
     to?: boolean
     toRegion?: boolean
+    toLat?: boolean
+    toLng?: boolean
     km?: boolean
     bodies?: boolean
     cargo?: boolean
@@ -20557,7 +20617,7 @@ export namespace Prisma {
     updatedAt?: boolean
   }
 
-  export type AtiBoardLoadOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "loadId" | "atiId" | "cargoNumber" | "boardId" | "boardName" | "from" | "fromRegion" | "to" | "toRegion" | "km" | "bodies" | "cargo" | "weightT" | "volumeM3" | "loadDateFrom" | "loadDateTo" | "rate" | "perKm" | "payment" | "note" | "offerCount" | "seenAt" | "removedAt" | "createdAt" | "updatedAt", ExtArgs["result"]["atiBoardLoad"]>
+  export type AtiBoardLoadOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "loadId" | "atiId" | "cargoNumber" | "boardId" | "boardName" | "from" | "fromRegion" | "fromLat" | "fromLng" | "to" | "toRegion" | "toLat" | "toLng" | "km" | "bodies" | "cargo" | "weightT" | "volumeM3" | "loadDateFrom" | "loadDateTo" | "rate" | "perKm" | "payment" | "note" | "offerCount" | "seenAt" | "removedAt" | "createdAt" | "updatedAt", ExtArgs["result"]["atiBoardLoad"]>
 
   export type $AtiBoardLoadPayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     name: "AtiBoardLoad"
@@ -20571,8 +20631,12 @@ export namespace Prisma {
       boardName: string | null
       from: string
       fromRegion: string | null
+      fromLat: number | null
+      fromLng: number | null
       to: string
       toRegion: string | null
+      toLat: number | null
+      toLng: number | null
       km: number | null
       bodies: string | null
       cargo: string
@@ -21020,8 +21084,12 @@ export namespace Prisma {
     readonly boardName: FieldRef<"AtiBoardLoad", 'String'>
     readonly from: FieldRef<"AtiBoardLoad", 'String'>
     readonly fromRegion: FieldRef<"AtiBoardLoad", 'String'>
+    readonly fromLat: FieldRef<"AtiBoardLoad", 'Float'>
+    readonly fromLng: FieldRef<"AtiBoardLoad", 'Float'>
     readonly to: FieldRef<"AtiBoardLoad", 'String'>
     readonly toRegion: FieldRef<"AtiBoardLoad", 'String'>
+    readonly toLat: FieldRef<"AtiBoardLoad", 'Float'>
+    readonly toLng: FieldRef<"AtiBoardLoad", 'Float'>
     readonly km: FieldRef<"AtiBoardLoad", 'Int'>
     readonly bodies: FieldRef<"AtiBoardLoad", 'String'>
     readonly cargo: FieldRef<"AtiBoardLoad", 'String'>
@@ -22826,50 +22894,70 @@ export namespace Prisma {
 
   export type AtiCityAvgAggregateOutputType = {
     id: number | null
+    lat: number | null
+    lng: number | null
   }
 
   export type AtiCitySumAggregateOutputType = {
     id: number | null
+    lat: number | null
+    lng: number | null
   }
 
   export type AtiCityMinAggregateOutputType = {
     id: number | null
     name: string | null
+    lat: number | null
+    lng: number | null
   }
 
   export type AtiCityMaxAggregateOutputType = {
     id: number | null
     name: string | null
+    lat: number | null
+    lng: number | null
   }
 
   export type AtiCityCountAggregateOutputType = {
     id: number
     name: number
+    lat: number
+    lng: number
     _all: number
   }
 
 
   export type AtiCityAvgAggregateInputType = {
     id?: true
+    lat?: true
+    lng?: true
   }
 
   export type AtiCitySumAggregateInputType = {
     id?: true
+    lat?: true
+    lng?: true
   }
 
   export type AtiCityMinAggregateInputType = {
     id?: true
     name?: true
+    lat?: true
+    lng?: true
   }
 
   export type AtiCityMaxAggregateInputType = {
     id?: true
     name?: true
+    lat?: true
+    lng?: true
   }
 
   export type AtiCityCountAggregateInputType = {
     id?: true
     name?: true
+    lat?: true
+    lng?: true
     _all?: true
   }
 
@@ -22962,6 +23050,8 @@ export namespace Prisma {
   export type AtiCityGroupByOutputType = {
     id: number
     name: string
+    lat: number | null
+    lng: number | null
     _count: AtiCityCountAggregateOutputType | null
     _avg: AtiCityAvgAggregateOutputType | null
     _sum: AtiCitySumAggregateOutputType | null
@@ -22986,24 +23076,32 @@ export namespace Prisma {
   export type AtiCitySelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
     id?: boolean
     name?: boolean
+    lat?: boolean
+    lng?: boolean
   }, ExtArgs["result"]["atiCity"]>
 
   export type AtiCitySelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
     id?: boolean
     name?: boolean
+    lat?: boolean
+    lng?: boolean
   }, ExtArgs["result"]["atiCity"]>
 
   export type AtiCitySelectUpdateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
     id?: boolean
     name?: boolean
+    lat?: boolean
+    lng?: boolean
   }, ExtArgs["result"]["atiCity"]>
 
   export type AtiCitySelectScalar = {
     id?: boolean
     name?: boolean
+    lat?: boolean
+    lng?: boolean
   }
 
-  export type AtiCityOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "name", ExtArgs["result"]["atiCity"]>
+  export type AtiCityOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "name" | "lat" | "lng", ExtArgs["result"]["atiCity"]>
 
   export type $AtiCityPayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     name: "AtiCity"
@@ -23011,6 +23109,8 @@ export namespace Prisma {
     scalars: $Extensions.GetPayloadResult<{
       id: number
       name: string
+      lat: number | null
+      lng: number | null
     }, ExtArgs["result"]["atiCity"]>
     composites: {}
   }
@@ -23436,6 +23536,8 @@ export namespace Prisma {
   interface AtiCityFieldRefs {
     readonly id: FieldRef<"AtiCity", 'Int'>
     readonly name: FieldRef<"AtiCity", 'String'>
+    readonly lat: FieldRef<"AtiCity", 'Float'>
+    readonly lng: FieldRef<"AtiCity", 'Float'>
   }
     
 
@@ -25265,8 +25367,12 @@ export namespace Prisma {
     boardName: 'boardName',
     from: 'from',
     fromRegion: 'fromRegion',
+    fromLat: 'fromLat',
+    fromLng: 'fromLng',
     to: 'to',
     toRegion: 'toRegion',
+    toLat: 'toLat',
+    toLng: 'toLng',
     km: 'km',
     bodies: 'bodies',
     cargo: 'cargo',
@@ -25328,7 +25434,9 @@ export namespace Prisma {
 
   export const AtiCityScalarFieldEnum: {
     id: 'id',
-    name: 'name'
+    name: 'name',
+    lat: 'lat',
+    lng: 'lng'
   };
 
   export type AtiCityScalarFieldEnum = (typeof AtiCityScalarFieldEnum)[keyof typeof AtiCityScalarFieldEnum]
@@ -27078,8 +27186,12 @@ export namespace Prisma {
     boardName?: StringNullableFilter<"AtiBoardLoad"> | string | null
     from?: StringFilter<"AtiBoardLoad"> | string
     fromRegion?: StringNullableFilter<"AtiBoardLoad"> | string | null
+    fromLat?: FloatNullableFilter<"AtiBoardLoad"> | number | null
+    fromLng?: FloatNullableFilter<"AtiBoardLoad"> | number | null
     to?: StringFilter<"AtiBoardLoad"> | string
     toRegion?: StringNullableFilter<"AtiBoardLoad"> | string | null
+    toLat?: FloatNullableFilter<"AtiBoardLoad"> | number | null
+    toLng?: FloatNullableFilter<"AtiBoardLoad"> | number | null
     km?: IntNullableFilter<"AtiBoardLoad"> | number | null
     bodies?: StringNullableFilter<"AtiBoardLoad"> | string | null
     cargo?: StringFilter<"AtiBoardLoad"> | string
@@ -27107,8 +27219,12 @@ export namespace Prisma {
     boardName?: SortOrderInput | SortOrder
     from?: SortOrder
     fromRegion?: SortOrderInput | SortOrder
+    fromLat?: SortOrderInput | SortOrder
+    fromLng?: SortOrderInput | SortOrder
     to?: SortOrder
     toRegion?: SortOrderInput | SortOrder
+    toLat?: SortOrderInput | SortOrder
+    toLng?: SortOrderInput | SortOrder
     km?: SortOrderInput | SortOrder
     bodies?: SortOrderInput | SortOrder
     cargo?: SortOrder
@@ -27139,8 +27255,12 @@ export namespace Prisma {
     boardName?: StringNullableFilter<"AtiBoardLoad"> | string | null
     from?: StringFilter<"AtiBoardLoad"> | string
     fromRegion?: StringNullableFilter<"AtiBoardLoad"> | string | null
+    fromLat?: FloatNullableFilter<"AtiBoardLoad"> | number | null
+    fromLng?: FloatNullableFilter<"AtiBoardLoad"> | number | null
     to?: StringFilter<"AtiBoardLoad"> | string
     toRegion?: StringNullableFilter<"AtiBoardLoad"> | string | null
+    toLat?: FloatNullableFilter<"AtiBoardLoad"> | number | null
+    toLng?: FloatNullableFilter<"AtiBoardLoad"> | number | null
     km?: IntNullableFilter<"AtiBoardLoad"> | number | null
     bodies?: StringNullableFilter<"AtiBoardLoad"> | string | null
     cargo?: StringFilter<"AtiBoardLoad"> | string
@@ -27168,8 +27288,12 @@ export namespace Prisma {
     boardName?: SortOrderInput | SortOrder
     from?: SortOrder
     fromRegion?: SortOrderInput | SortOrder
+    fromLat?: SortOrderInput | SortOrder
+    fromLng?: SortOrderInput | SortOrder
     to?: SortOrder
     toRegion?: SortOrderInput | SortOrder
+    toLat?: SortOrderInput | SortOrder
+    toLng?: SortOrderInput | SortOrder
     km?: SortOrderInput | SortOrder
     bodies?: SortOrderInput | SortOrder
     cargo?: SortOrder
@@ -27205,8 +27329,12 @@ export namespace Prisma {
     boardName?: StringNullableWithAggregatesFilter<"AtiBoardLoad"> | string | null
     from?: StringWithAggregatesFilter<"AtiBoardLoad"> | string
     fromRegion?: StringNullableWithAggregatesFilter<"AtiBoardLoad"> | string | null
+    fromLat?: FloatNullableWithAggregatesFilter<"AtiBoardLoad"> | number | null
+    fromLng?: FloatNullableWithAggregatesFilter<"AtiBoardLoad"> | number | null
     to?: StringWithAggregatesFilter<"AtiBoardLoad"> | string
     toRegion?: StringNullableWithAggregatesFilter<"AtiBoardLoad"> | string | null
+    toLat?: FloatNullableWithAggregatesFilter<"AtiBoardLoad"> | number | null
+    toLng?: FloatNullableWithAggregatesFilter<"AtiBoardLoad"> | number | null
     km?: IntNullableWithAggregatesFilter<"AtiBoardLoad"> | number | null
     bodies?: StringNullableWithAggregatesFilter<"AtiBoardLoad"> | string | null
     cargo?: StringWithAggregatesFilter<"AtiBoardLoad"> | string
@@ -27420,11 +27548,15 @@ export namespace Prisma {
     NOT?: AtiCityWhereInput | AtiCityWhereInput[]
     id?: IntFilter<"AtiCity"> | number
     name?: StringFilter<"AtiCity"> | string
+    lat?: FloatNullableFilter<"AtiCity"> | number | null
+    lng?: FloatNullableFilter<"AtiCity"> | number | null
   }
 
   export type AtiCityOrderByWithRelationInput = {
     id?: SortOrder
     name?: SortOrder
+    lat?: SortOrderInput | SortOrder
+    lng?: SortOrderInput | SortOrder
   }
 
   export type AtiCityWhereUniqueInput = Prisma.AtLeast<{
@@ -27433,11 +27565,15 @@ export namespace Prisma {
     OR?: AtiCityWhereInput[]
     NOT?: AtiCityWhereInput | AtiCityWhereInput[]
     name?: StringFilter<"AtiCity"> | string
+    lat?: FloatNullableFilter<"AtiCity"> | number | null
+    lng?: FloatNullableFilter<"AtiCity"> | number | null
   }, "id">
 
   export type AtiCityOrderByWithAggregationInput = {
     id?: SortOrder
     name?: SortOrder
+    lat?: SortOrderInput | SortOrder
+    lng?: SortOrderInput | SortOrder
     _count?: AtiCityCountOrderByAggregateInput
     _avg?: AtiCityAvgOrderByAggregateInput
     _max?: AtiCityMaxOrderByAggregateInput
@@ -27451,6 +27587,8 @@ export namespace Prisma {
     NOT?: AtiCityScalarWhereWithAggregatesInput | AtiCityScalarWhereWithAggregatesInput[]
     id?: IntWithAggregatesFilter<"AtiCity"> | number
     name?: StringWithAggregatesFilter<"AtiCity"> | string
+    lat?: FloatNullableWithAggregatesFilter<"AtiCity"> | number | null
+    lng?: FloatNullableWithAggregatesFilter<"AtiCity"> | number | null
   }
 
   export type PlanEntryWhereInput = {
@@ -29589,8 +29727,12 @@ export namespace Prisma {
     boardName?: string | null
     from: string
     fromRegion?: string | null
+    fromLat?: number | null
+    fromLng?: number | null
     to: string
     toRegion?: string | null
+    toLat?: number | null
+    toLng?: number | null
     km?: number | null
     bodies?: string | null
     cargo: string
@@ -29618,8 +29760,12 @@ export namespace Prisma {
     boardName?: string | null
     from: string
     fromRegion?: string | null
+    fromLat?: number | null
+    fromLng?: number | null
     to: string
     toRegion?: string | null
+    toLat?: number | null
+    toLng?: number | null
     km?: number | null
     bodies?: string | null
     cargo: string
@@ -29647,8 +29793,12 @@ export namespace Prisma {
     boardName?: NullableStringFieldUpdateOperationsInput | string | null
     from?: StringFieldUpdateOperationsInput | string
     fromRegion?: NullableStringFieldUpdateOperationsInput | string | null
+    fromLat?: NullableFloatFieldUpdateOperationsInput | number | null
+    fromLng?: NullableFloatFieldUpdateOperationsInput | number | null
     to?: StringFieldUpdateOperationsInput | string
     toRegion?: NullableStringFieldUpdateOperationsInput | string | null
+    toLat?: NullableFloatFieldUpdateOperationsInput | number | null
+    toLng?: NullableFloatFieldUpdateOperationsInput | number | null
     km?: NullableIntFieldUpdateOperationsInput | number | null
     bodies?: NullableStringFieldUpdateOperationsInput | string | null
     cargo?: StringFieldUpdateOperationsInput | string
@@ -29676,8 +29826,12 @@ export namespace Prisma {
     boardName?: NullableStringFieldUpdateOperationsInput | string | null
     from?: StringFieldUpdateOperationsInput | string
     fromRegion?: NullableStringFieldUpdateOperationsInput | string | null
+    fromLat?: NullableFloatFieldUpdateOperationsInput | number | null
+    fromLng?: NullableFloatFieldUpdateOperationsInput | number | null
     to?: StringFieldUpdateOperationsInput | string
     toRegion?: NullableStringFieldUpdateOperationsInput | string | null
+    toLat?: NullableFloatFieldUpdateOperationsInput | number | null
+    toLng?: NullableFloatFieldUpdateOperationsInput | number | null
     km?: NullableIntFieldUpdateOperationsInput | number | null
     bodies?: NullableStringFieldUpdateOperationsInput | string | null
     cargo?: StringFieldUpdateOperationsInput | string
@@ -29705,8 +29859,12 @@ export namespace Prisma {
     boardName?: string | null
     from: string
     fromRegion?: string | null
+    fromLat?: number | null
+    fromLng?: number | null
     to: string
     toRegion?: string | null
+    toLat?: number | null
+    toLng?: number | null
     km?: number | null
     bodies?: string | null
     cargo: string
@@ -29734,8 +29892,12 @@ export namespace Prisma {
     boardName?: NullableStringFieldUpdateOperationsInput | string | null
     from?: StringFieldUpdateOperationsInput | string
     fromRegion?: NullableStringFieldUpdateOperationsInput | string | null
+    fromLat?: NullableFloatFieldUpdateOperationsInput | number | null
+    fromLng?: NullableFloatFieldUpdateOperationsInput | number | null
     to?: StringFieldUpdateOperationsInput | string
     toRegion?: NullableStringFieldUpdateOperationsInput | string | null
+    toLat?: NullableFloatFieldUpdateOperationsInput | number | null
+    toLng?: NullableFloatFieldUpdateOperationsInput | number | null
     km?: NullableIntFieldUpdateOperationsInput | number | null
     bodies?: NullableStringFieldUpdateOperationsInput | string | null
     cargo?: StringFieldUpdateOperationsInput | string
@@ -29763,8 +29925,12 @@ export namespace Prisma {
     boardName?: NullableStringFieldUpdateOperationsInput | string | null
     from?: StringFieldUpdateOperationsInput | string
     fromRegion?: NullableStringFieldUpdateOperationsInput | string | null
+    fromLat?: NullableFloatFieldUpdateOperationsInput | number | null
+    fromLng?: NullableFloatFieldUpdateOperationsInput | number | null
     to?: StringFieldUpdateOperationsInput | string
     toRegion?: NullableStringFieldUpdateOperationsInput | string | null
+    toLat?: NullableFloatFieldUpdateOperationsInput | number | null
+    toLng?: NullableFloatFieldUpdateOperationsInput | number | null
     km?: NullableIntFieldUpdateOperationsInput | number | null
     bodies?: NullableStringFieldUpdateOperationsInput | string | null
     cargo?: StringFieldUpdateOperationsInput | string
@@ -30031,36 +30197,50 @@ export namespace Prisma {
   export type AtiCityCreateInput = {
     id: number
     name: string
+    lat?: number | null
+    lng?: number | null
   }
 
   export type AtiCityUncheckedCreateInput = {
     id: number
     name: string
+    lat?: number | null
+    lng?: number | null
   }
 
   export type AtiCityUpdateInput = {
     id?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    lat?: NullableFloatFieldUpdateOperationsInput | number | null
+    lng?: NullableFloatFieldUpdateOperationsInput | number | null
   }
 
   export type AtiCityUncheckedUpdateInput = {
     id?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    lat?: NullableFloatFieldUpdateOperationsInput | number | null
+    lng?: NullableFloatFieldUpdateOperationsInput | number | null
   }
 
   export type AtiCityCreateManyInput = {
     id: number
     name: string
+    lat?: number | null
+    lng?: number | null
   }
 
   export type AtiCityUpdateManyMutationInput = {
     id?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    lat?: NullableFloatFieldUpdateOperationsInput | number | null
+    lng?: NullableFloatFieldUpdateOperationsInput | number | null
   }
 
   export type AtiCityUncheckedUpdateManyInput = {
     id?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    lat?: NullableFloatFieldUpdateOperationsInput | number | null
+    lng?: NullableFloatFieldUpdateOperationsInput | number | null
   }
 
   export type PlanEntryCreateInput = {
@@ -31442,8 +31622,12 @@ export namespace Prisma {
     boardName?: SortOrder
     from?: SortOrder
     fromRegion?: SortOrder
+    fromLat?: SortOrder
+    fromLng?: SortOrder
     to?: SortOrder
     toRegion?: SortOrder
+    toLat?: SortOrder
+    toLng?: SortOrder
     km?: SortOrder
     bodies?: SortOrder
     cargo?: SortOrder
@@ -31464,6 +31648,10 @@ export namespace Prisma {
 
   export type AtiBoardLoadAvgOrderByAggregateInput = {
     atiId?: SortOrder
+    fromLat?: SortOrder
+    fromLng?: SortOrder
+    toLat?: SortOrder
+    toLng?: SortOrder
     km?: SortOrder
     weightT?: SortOrder
     volumeM3?: SortOrder
@@ -31481,8 +31669,12 @@ export namespace Prisma {
     boardName?: SortOrder
     from?: SortOrder
     fromRegion?: SortOrder
+    fromLat?: SortOrder
+    fromLng?: SortOrder
     to?: SortOrder
     toRegion?: SortOrder
+    toLat?: SortOrder
+    toLng?: SortOrder
     km?: SortOrder
     bodies?: SortOrder
     cargo?: SortOrder
@@ -31510,8 +31702,12 @@ export namespace Prisma {
     boardName?: SortOrder
     from?: SortOrder
     fromRegion?: SortOrder
+    fromLat?: SortOrder
+    fromLng?: SortOrder
     to?: SortOrder
     toRegion?: SortOrder
+    toLat?: SortOrder
+    toLng?: SortOrder
     km?: SortOrder
     bodies?: SortOrder
     cargo?: SortOrder
@@ -31532,6 +31728,10 @@ export namespace Prisma {
 
   export type AtiBoardLoadSumOrderByAggregateInput = {
     atiId?: SortOrder
+    fromLat?: SortOrder
+    fromLng?: SortOrder
+    toLat?: SortOrder
+    toLng?: SortOrder
     km?: SortOrder
     weightT?: SortOrder
     volumeM3?: SortOrder
@@ -31672,24 +31872,34 @@ export namespace Prisma {
   export type AtiCityCountOrderByAggregateInput = {
     id?: SortOrder
     name?: SortOrder
+    lat?: SortOrder
+    lng?: SortOrder
   }
 
   export type AtiCityAvgOrderByAggregateInput = {
     id?: SortOrder
+    lat?: SortOrder
+    lng?: SortOrder
   }
 
   export type AtiCityMaxOrderByAggregateInput = {
     id?: SortOrder
     name?: SortOrder
+    lat?: SortOrder
+    lng?: SortOrder
   }
 
   export type AtiCityMinOrderByAggregateInput = {
     id?: SortOrder
     name?: SortOrder
+    lat?: SortOrder
+    lng?: SortOrder
   }
 
   export type AtiCitySumOrderByAggregateInput = {
     id?: SortOrder
+    lat?: SortOrder
+    lng?: SortOrder
   }
 
   export type PlanEntryCountOrderByAggregateInput = {
