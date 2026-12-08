@@ -225,8 +225,12 @@ export type AtiBoardLoadDto = {
   boardName: string | null
   from: string
   fromRegion: string | null
+  fromLat: number | null
+  fromLng: number | null
   to: string
   toRegion: string | null
+  toLat: number | null
+  toLng: number | null
   km: number | null
   bodies: string | null
   cargo: string
