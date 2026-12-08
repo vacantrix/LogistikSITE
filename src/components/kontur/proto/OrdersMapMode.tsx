@@ -3,7 +3,9 @@
 /**
  * «Распределение и поиск» — вид «Карта» (контур собственного транспорта).
  *
- * ОДНА карта (без колонки карточек), КЛАСТЕРИЗАЦИИ НЕТ: каждая точка на виду.
+ * ОДНА карта (без колонки карточек). Сотни точек по всей стране — соседи
+ * на далёком зуме сливаются в КЛАСТЕРЫ (как «АЭМЗ поток»), при
+ * приближении разделяются по цветам; каждая точка — на виду с зума 9.
  * Чтобы данные не захламляли обзор: попап точки краток (город + список
  * заявок), детали — в БОКОВОЙ карточке справа, и только по клику.
  *
@@ -20,6 +22,9 @@
  *    выгрузки текущего плеча, изумрудный «Ф» свободных на базе.
  *  — точки-фильтры над картой (как «АЭМЗ поток») включают/выключают слои;
  *    обводка кругом/контуром фильтрует точки области; ползунок — яркость.
+ *  — РАМКА РФ УРЕЗАНА до рабочего пояса России (rf-bounds.ts): карта стоит
+ *    на России (юг — Кавказ, север — Петербург, запад — Псков, восток —
+ *    Урал/Тюмень), за рамку не уехать, начальный вид — по точкам.
  *
  *  — КЛИК ПО ТОЧКЕ ATI.SU — БОКОВАЯ карточка (не попап, не
  *    поверх карты): 1) ЗАЯВКА — данные приходят автоматически с закрытых
@@ -106,6 +111,39 @@ const PAYMENT_LABEL: Record<string, string> = {
   cashless: 'безнал.',
   cash: 'нал.',
   combi: 'комбинир.',
+}
+
+/** источник заявки биржи — подпись для карточки (кто принёс заявку) */
+const DEAL_SOURCE_LABEL: Record<string, string> = {
+  board: 'автоматически · с закрытой площадки по API',
+  webhook: 'автоматически · вебхук биржи',
+  auto: 'автоматически · автоприём по расписанию',
+  demo: 'демо-канал (проверка)',
+  manual: 'добавил человек (встречное/вручную)',
+}
+
+/** дата «2026-12-05» → «05.12.2026» (окна погрузки и даты в карточке) */
+const fmtDay = (iso?: string | null): string => {
+  if (!iso) return '—'
+  const [y, m, d] = iso.slice(0, 10).split('-')
+  return d && m && y ? `${d}.${m}.${y}` : iso
+}
+
+/** дата-время ISO → «05.12.2026 14:20» (кто и когда вёл заявку) */
+const fmtWhen = (iso?: string | null): string =>
+  iso
+    ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : '—'
+
+/** рейтинг-звёзды 0–5 с дробной заливкой (карточка фирмы) */
+function Stars({ score }: { score: number }) {
+  const pct = Math.max(0, Math.min(100, (score / 5) * 100))
+  return (
+    <span className="relative inline-flex items-baseline font-mono text-xs leading-none" title={`рейтинг ${score.toFixed(1)} из 5`}>
+      <span className="text-slate-300" aria-hidden>★★★★★</span>
+      <span className="absolute inset-0 overflow-hidden text-amber-500" style={{ width: `${pct}%` }} aria-hidden>★★★★★</span>
+    </span>
+  )
 }
 
 /** Слои карты — «выбрать, что отображается»: значки с точками цветов */
@@ -243,12 +281,15 @@ export function OrdersMapMode({
     () => (atiCard ? state.deals.find((d) => d.id === atiCard.dealId) ?? null : null),
     [atiCard, state.deals],
   )
-  // ——— история работы с фирмой заявки: все СДЕЛКИ той же фирмы в контуре ———
-  // (активные и закрытые: «работали ли ранее» — по прошлым сделкам биржи,
-  // назначавшимся в рейсы; связь сделки с рейсом — leg.dealId)
+  // ——— история работы с фирмой заявки: последние заявки ТОЙ ЖЕ фирмы ———
+  // (активные и закрытые: «работали ли ранее» — по прошлым заявкам биржи;
+  // назначенные в рейсы видны по связи leg.dealId; сверху — самые свежие)
   const firmHistory = useMemo(() => {
     if (!atiDeal) return []
-    return state.deals.filter((d) => d.carrierFirm === atiDeal.carrierFirm && d.id !== atiDeal.id)
+    return state.deals
+      .filter((d) => d.carrierFirm === atiDeal.carrierFirm && d.id !== atiDeal.id)
+      .slice()
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
   }, [atiDeal, state.deals])
   // рейсы с плечами по сделкам фирмы (назначенные — «работа с фирмой шла»)
   const legByDealId = useMemo(() => {
@@ -965,6 +1006,7 @@ export function OrdersMapMode({
               maxBounds={RF_BOUNDS}
               minZoom={RF_MIN_ZOOM}
               fitOnce
+              cluster
               drawMode={drawMode}
               area={area}
               onAreaChange={handleArea}
@@ -1253,8 +1295,9 @@ export function OrdersMapMode({
             )}
 
             {atiDeal && (
-              <aside className="absolute right-2.5 top-2.5 z-[900] flex max-h-[calc(100%-1.25rem)] w-[300px] max-w-[calc(100%-1.25rem)] flex-col overflow-y-auto rounded-xl border border-violet-200 bg-white/97 p-3 shadow-lg backdrop-blur [scrollbar-width:thin]">
-                {/* 1. ЗАЯВКА */}
+              <aside className="absolute right-2.5 top-2.5 z-[900] flex max-h-[calc(100%-1.25rem)] w-[340px] max-w-[calc(100%-1.25rem)] flex-col overflow-y-auto rounded-xl border border-violet-200 bg-white/97 p-3 shadow-lg backdrop-blur [scrollbar-width:thin]">
+                {/* 1. ЗАЯВКА — полная информация для логиста: груз, даты, ставка,
+                    требования, оплата, стадия, контакт, кто и когда вёл */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
@@ -1265,9 +1308,17 @@ export function OrdersMapMode({
                       <span className="rounded-full bg-violet-50 px-1.5 py-px text-[10px] font-bold text-violet-700">
                         заявка биржи
                       </span>
+                      {atiDeal.carrierRating != null && (
+                        <span
+                          className="rounded-full bg-amber-50 px-1.5 py-px text-[10px] font-bold text-amber-700"
+                          title="Рейтинг грузовладельца на бирже (из данных заявки)"
+                        >
+                          {atiDeal.carrierRating.toFixed(1)} ★
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 text-[10px] text-slate-500" title="Грузы ATI.SU и площадок — одно и то же; различие — кто добавил: человек или канал площадки (автоматически)">
-                      {atiDeal.source === 'board' ? 'автоматически · с площадки по API' : atiDeal.source === 'webhook' ? 'автоматически · вебхук биржи' : atiDeal.source === 'demo' ? 'демо-канал' : atiDeal.source === 'auto' ? 'автоматически' : 'добавил человек (встречное/вручную)'}
+                      {DEAL_SOURCE_LABEL[atiDeal.source ?? 'manual'] ?? atiDeal.source}
                     </div>
                   </div>
                   <Button
@@ -1288,46 +1339,85 @@ export function OrdersMapMode({
                   <div className="text-[10px] text-slate-500">
                     {atiDeal.fromRegion ?? ''}{atiDeal.fromRegion && atiDeal.toRegion ? ' → ' : ''}{atiDeal.toRegion ?? ''}
                     {atiDeal.km != null && ` · ${atiDeal.km} км`}
+                    {` · груз № ${atiDeal.loadId.slice(0, 12)}`}
                   </div>
-                  <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
+                  <div className="mt-1.5 grid grid-cols-[max-content_1fr] gap-x-2.5 gap-y-1 text-[11px]">
                     <span className="text-slate-500">груз</span>
                     <span className="truncate font-medium text-slate-800" title={atiDeal.cargo}>{atiDeal.cargo}</span>
                     <span className="text-slate-500">вес / объём</span>
                     <span className="font-mono text-slate-800">{atiDeal.weightT ?? '—'} т · {atiDeal.volumeM3 ?? '—'} м³</span>
-                    <span className="text-slate-500">кузов</span>
-                    <span className="text-slate-800">{atiDeal.bodies ?? '—'}</span>
+                    <span className="text-slate-500" title="Требования к машине: типы кузова из заявки биржи">требования</span>
+                    <span className="font-medium text-slate-800" title={atiDeal.bodies ?? undefined}>{atiDeal.bodies ?? '—'}</span>
                     <span className="text-slate-500">погрузка</span>
-                    <span className="font-mono text-slate-800">{atiDeal.loadDateFrom ?? '—'}{atiDeal.loadDateTo ? `–${atiDeal.loadDateTo}` : ''}</span>
+                    <span className="font-mono text-slate-800">{fmtDay(atiDeal.loadDateFrom)}{atiDeal.loadDateTo ? `–${fmtDay(atiDeal.loadDateTo)}` : ''}</span>
                     <span className="text-slate-500">ставка</span>
                     <span className="font-mono font-semibold text-slate-900">
                       {atiDeal.rate != null ? `${atiDeal.rate.toLocaleString('ru-RU')} ₽` : '—'}
                       {atiDeal.perKm != null && <span className="font-normal text-slate-500"> · {atiDeal.perKm} ₽/км</span>}
                     </span>
                     <span className="text-slate-500">оплата</span>
-                    <span className="text-slate-800">{PAYMENT_LABEL[atiDeal.payment ?? ''] ?? atiDeal.payment ?? '—'}</span>
+                    <span className="text-slate-800">
+                      {PAYMENT_LABEL[atiDeal.payment ?? ''] ?? atiDeal.payment ?? '—'}
+                      {atiDeal.ndsPct != null && <span className="text-slate-500"> · НДС {atiDeal.ndsPct}%</span>}
+                    </span>
                   </div>
                   {atiDeal.comment && (
-                    <div className="mt-1.5 text-[11px] leading-snug text-slate-600" title={atiDeal.comment}>{atiDeal.comment}</div>
-                  )}
-                </div>
-
-                {/* стадия и контакт */}
-                <div className="mt-2 space-y-1 text-[11px] text-slate-600">
-                  <div className="flex items-center gap-1.5">
-                    <span className={`rounded-full px-1.5 py-px text-[10px] font-bold ${atiDeal.stage === 'full' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
-                      {atiDeal.stage === 'full' ? 'вступила в силу' : 'предварительная'}
-                    </span>
-                    {atiDeal.status === 'cancelled' && <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-500">отменена</span>}
-                  </div>
-                  {atiDeal.contactName && (
-                    <div title="Контакт по заявке (из данных биржи)">
-                      контакт: <span className="font-medium text-slate-800">{atiDeal.contactName}</span>
-                      {atiDeal.contactPhone && <span className="font-mono"> · {atiDeal.contactPhone}</span>}
+                    <div className="mt-1.5 rounded-md bg-slate-50 px-2 py-1 text-[11px] leading-snug text-slate-600" title={atiDeal.comment}>
+                      <span className="font-semibold text-slate-500">условия: </span>{atiDeal.comment}
                     </div>
                   )}
                 </div>
 
-                {/* 2. ФИРМА — официальное API ATI.SU */}
+                {/* стадия, контакт и «кто и когда вёл заявку» */}
+                <div className="mt-2 space-y-1 text-[11px] text-slate-600">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`rounded-full px-1.5 py-px text-[10px] font-bold ${atiDeal.stage === 'full' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                      {atiDeal.stage === 'full' ? 'вступила в силу' : 'предварительная'}
+                    </span>
+                    {atiDeal.status === 'cancelled' && (
+                      <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-500">отменена</span>
+                    )}
+                  </div>
+                  {atiDeal.status === 'cancelled' && atiDeal.cancelReason && (
+                    <div className="text-[10px] text-slate-500" title={atiDeal.cancelReason}>причина: {atiDeal.cancelReason}</div>
+                  )}
+                  {atiDeal.contactName && (
+                    <div className="flex flex-wrap items-baseline gap-x-1.5" title="Контакт по заявке (из данных биржи)">
+                      <span className="text-slate-500">контакт:</span>
+                      <span className="font-medium text-slate-800">{atiDeal.contactName}</span>
+                      {atiDeal.contactPhone && (
+                        <a
+                          className="font-mono text-sky-700 hover:underline"
+                          href={`tel:${atiDeal.contactPhone.replace(/[^\d+]/g, '')}`}
+                          title="Позвонить — набор пойдёт с устройства логиста"
+                        >
+                          {atiDeal.contactPhone}
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-[max-content_1fr] gap-x-2.5 gap-y-0.5 text-[10px] text-slate-500">
+                    <span>согласовано</span>
+                    <span className="font-mono">{fmtWhen(atiDeal.agreedAt)}</span>
+                    {atiDeal.docsAt != null && (
+                      <>
+                        <span>документы</span>
+                        <span className="font-mono">{fmtWhen(atiDeal.docsAt)}</span>
+                      </>
+                    )}
+                    <span>создал</span>
+                    <span>
+                      {atiDeal.createdByName ?? atiDeal.ownerName ?? '—'}
+                      {atiDeal.ownerName && atiDeal.createdByName && atiDeal.ownerName !== atiDeal.createdByName
+                        ? ` · ведёт ${atiDeal.ownerName}`
+                        : ''}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 2. ФИРМА-грузовладелец — официальное API ATI.SU: реквизиты
+                    (ИНН/КПП/ОГРН), рейтинг-звёзды, «Светофор», рекомендации
+                    и претензии, адрес, ссылки на карточку и паспорт фирмы */}
                 <div className="mt-3 border-t border-slate-100 pt-2.5">
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
                     <Gavel className="h-3.5 w-3.5 shrink-0 text-violet-600" aria-hidden />
@@ -1344,47 +1434,97 @@ export function OrdersMapMode({
                   )}
                   {firm && (
                     <div className="mt-2">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-baseline justify-between gap-2">
                         <span className="truncate text-xs font-bold text-slate-900" title={firm.firmName}>{firm.firmName}</span>
+                        <span className="shrink-0 text-[10px] text-slate-400" title="Тип и форма фирмы">{[firm.firmType, firm.ownership].filter(Boolean).join(' · ') || undefined}</span>
                       </div>
                       <div className="mt-0.5 text-[10px] text-slate-500">
                         ATI.SU · код {firm.atiId}
                         {firm.source === 'stub' && ' · демо-снимок (нет live-токена)'}
                       </div>
-                      <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
+                      <div className="mt-2 grid grid-cols-[max-content_1fr] gap-x-2.5 gap-y-1 text-[11px]">
                         <span className="text-slate-500">рейтинг</span>
-                        <span className="font-mono font-semibold text-slate-800">
-                          {firm.score != null ? `${firm.score.toFixed(1)} ★` : '—'}
+                        <span className="flex items-center gap-1.5">
+                          {firm.score != null ? <Stars score={firm.score} /> : <span className="text-slate-400">—</span>}
+                          {firm.score != null && <span className="font-mono font-semibold text-slate-700">{firm.score.toFixed(1)}/5</span>}
                         </span>
                         <span className="text-slate-500">«Светофор»</span>
-                        <span className={`inline-flex w-fit rounded border px-1.5 font-medium ${tfTone(firm.tfFirmColor).cls}`}>
+                        <span className={`inline-flex w-fit rounded border px-1.5 font-medium ${tfTone(firm.tfFirmColor).cls}`} title="Светофор грузовладельца на бирже ATI.SU">
                           {tfTone(firm.tfFirmColor).label}
+                          {firm.tfHasSignals ? ' · есть сигналы' : ''}
                         </span>
                         <span className="text-slate-500">ИНН</span>
                         <span className="font-mono text-slate-800">{firm.inn ?? '—'}</span>
+                        {firm.kpp && (
+                          <>
+                            <span className="text-slate-500">КПП</span>
+                            <span className="font-mono text-slate-800">{firm.kpp}</span>
+                          </>
+                        )}
+                        <span className="text-slate-500" title="ОГРН — государственный регистрационный номер фирмы">ОГРН</span>
+                        <span className="font-mono text-slate-800">{firm.ogrn ?? '—'}</span>
                         <span className="text-slate-500">город</span>
-                        <span className="truncate text-slate-800" title={firm.city}>{firm.city ?? '—'}</span>
+                        <span className="truncate text-slate-800" title={[firm.city, firm.region].filter(Boolean).join(', ')}>
+                          {firm.city ?? '—'}{firm.region ? `, ${firm.region}` : ''}
+                        </span>
                         <span className="text-slate-500">рекомендации</span>
                         <span className="font-mono text-emerald-700">{firm.recommendationsCount ?? 0}</span>
                         <span className="text-slate-500">претензии</span>
                         <span className={`font-mono ${(firm.claimsCount ?? 0) > 0 ? 'text-amber-700' : 'text-slate-600'}`}>
                           {firm.claimsCount ?? 0}
+                          {(firm.badPartnerMentions ?? 0) > 0 && <span className="text-red-600" title="Упоминаний плохого партнёра"> · плохих {firm.badPartnerMentions}</span>}
                         </span>
+                        {firm.verifiedTrucks != null && (
+                          <>
+                            <span className="text-slate-500">машин проверено</span>
+                            <span className="font-mono text-slate-800">{firm.verifiedTrucks}</span>
+                          </>
+                        )}
+                        {firm.registrationDate && (
+                          <>
+                            <span className="text-slate-500">на бирже с</span>
+                            <span className="font-mono text-slate-800">{fmtDay(firm.registrationDate)}</span>
+                          </>
+                        )}
                       </div>
                       {firm.address && (
                         <div className="mt-1.5 truncate text-[11px] text-slate-500" title={firm.address}>{firm.address}</div>
                       )}
-                      {firm.infoReference && (
-                        <a
-                          href={firm.infoReference}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-violet-700 hover:text-violet-900"
-                          title="Карточка фирмы на ATI.SU (открывается на сайте биржи)"
-                        >
-                          карточка на ATI.SU ↗
-                        </a>
-                      )}
+                      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+                        {firm.infoReference && (
+                          <a
+                            href={firm.infoReference}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-violet-700 hover:text-violet-900"
+                            title="Карточка фирмы на ATI.SU (открывается на сайте биржи)"
+                          >
+                            карточка на ATI.SU ↗
+                          </a>
+                        )}
+                        {firm.passportReference && (
+                          <a
+                            href={firm.passportReference}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-violet-700 hover:text-violet-900"
+                            title="Паспорт фирмы на ATI.SU (сводная карточка с отзывами)"
+                          >
+                            паспорт фирмы ↗
+                          </a>
+                        )}
+                        {firm.webSite && (
+                          <a
+                            href={firm.webSite.startsWith('http') ? firm.webSite : `https://${firm.webSite}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                            title="Сайт фирмы"
+                          >
+                            сайт ↗
+                          </a>
+                        )}
+                      </div>
                       <div className="mt-1 text-[10px] leading-snug text-slate-400">
                         {firm.source === 'live'
                           ? 'живые данные официального API биржи (GET /v1.0/firms/summary)'
@@ -1394,22 +1534,38 @@ export function OrdersMapMode({
                   )}
                 </div>
 
-                {/* 3. работали ли ранее — история сделок этой фирмы в контуре */}
+                {/* 3. ПОСЛЕДНИЕ 3 ЗАЯВКИ этой фирмы — работали ли ранее: свежие
+                    сверху (история — те же заявки, что в «АЭМЗ потоке» и разделе
+                    «История заказов»); статус — по связи leg.dealId с рейсами */}
                 <div className="mt-3 border-t border-slate-100 pt-2.5">
-                  <div className="text-[11px] font-semibold text-slate-700">Работали ли ранее</div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                    Работали ли ранее
+                    {firmHistory.length > 0 && (
+                      <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-500">
+                        {firmHistory.length} {plural(firmHistory.length, ['заявка', 'заявки', 'заявок'])} · последние 3
+                      </span>
+                    )}
+                  </div>
                   {firmHistory.length === 0 ? (
                     <div className="mt-1.5 text-[11px] text-slate-400">первая заявка этой фирмы — истории нет</div>
                   ) : (
                     <div className="mt-1.5 space-y-1.5">
-                      {firmHistory.slice(0, 6).map((d) => {
+                      {firmHistory.slice(0, 3).map((d) => {
                         const leg = legByDealId.get(d.id)
+                        const chip =
+                          d.status === 'cancelled'
+                            ? { cls: 'bg-slate-100 text-slate-500', label: 'отменена' }
+                            : leg?.status === 'completed'
+                              ? { cls: 'bg-emerald-50 text-emerald-700', label: 'выполнена' }
+                              : leg
+                                ? { cls: 'bg-blue-50 text-blue-700', label: 'в рейсе' }
+                                : { cls: 'bg-sky-50 text-sky-700', label: 'активна' }
                         return (
                           <div key={d.id} className="rounded-lg border border-slate-100 bg-white px-2 py-1.5 text-[11px]">
                             <div className="flex items-center gap-1.5">
                               <span className="font-mono font-semibold text-slate-800">{d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)}</span>
-                              <span className={`rounded-full px-1.5 py-px text-[10px] font-bold ${d.status === 'cancelled' ? 'bg-slate-100 text-slate-500' : leg ? 'bg-emerald-50 text-emerald-700' : 'bg-sky-50 text-sky-700'}`}>
-                                {d.status === 'cancelled' ? 'отменена' : leg ? 'в работе/выполнена' : 'активна'}
-                              </span>
+                              <span className={`rounded-full px-1.5 py-px text-[10px] font-bold ${chip.cls}`}>{chip.label}</span>
+                              <span className="ml-auto font-mono text-[10px] text-slate-400">{fmtDay(d.loadDateFrom ?? d.agreedAt.slice(0, 10))}</span>
                             </div>
                             <div className="mt-0.5 text-slate-600">
                               {d.from} → {d.to} · {d.cargo}
@@ -1418,8 +1574,8 @@ export function OrdersMapMode({
                           </div>
                         )
                       })}
-                      {firmHistory.length > 6 && (
-                        <div className="text-[10px] text-slate-400">и ещё {firmHistory.length - 6}…</div>
+                      {firmHistory.length > 3 && (
+                        <div className="text-[10px] text-slate-400">и ещё {firmHistory.length - 3} — вся история: «АЭМЗ поток» и «Функции → История заказов»</div>
                       )}
                     </div>
                   )}
@@ -1464,6 +1620,9 @@ export function OrdersMapMode({
               )}
               {show.board && boardAgg.noGeo > 0 && (
                 <span className="text-slate-400" title="Грузы площадок с городами без координат — на карту не идут">грузы без координат: {boardAgg.noGeo}</span>
+              )}
+              {show.board && boardAgg.outOfRf > 0 && (
+                <span className="text-slate-400" title="Грузы с погрузкой вне рамки России (заграничные города) — на карту не идут">грузов вне рамки РФ: {boardAgg.outOfRf}</span>
               )}
               {show.contacts && contactAgg.noGeo > 0 && (
                 <span className="text-slate-400" title="Города сделок тетради без координат — на карту не идут">города тетради без координат: {contactAgg.noGeo}</span>

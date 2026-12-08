@@ -18,7 +18,9 @@
  * Раздел — рабочее место на одном экране: слева карточки заявок («падают» в
  * колонку, клик раскрывает детали и показывает точки заявки на карте), в центре
  * карта во весь экран, справа фильтры точек, ползунок яркости прошлых заказов
- * и сворачиваемая легенда — компонент intake-flow-map.tsx.
+ * и сворачиваемая легенда — компонент intake-flow-map.tsx. ПОД рабочим местом —
+ * панель истории заказов ATI.SU (по API и добавленных вручную): после
+ * выполнения заказы остаются в потоке как история (intake-ati-history.tsx).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -32,6 +34,7 @@ import { DriverPhoto } from '@/components/platform/driver-photo'
 import { useCan } from '@/components/platform/perms'
 import { PointSelect } from '@/components/platform/point-autocomplete'
 import IntakeFlowWorkspace from '@/components/platform/intake-flow-map'
+import { IntakeAtiHistory } from '@/components/platform/intake-ati-history'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -267,6 +270,13 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
           flashPending={flashPending}
           anchorPoint={basePoint}
         />
+      )}
+
+      {/* ——— история заказов ATI.SU (по API и добавленных вручную): заказы
+          биржи после выполнения остаются в потоке для истории; выполняется по
+          связи плеча рейса с сделкой (leg.dealId) ——— */}
+      {state && state.deals.length > 0 && (
+        <IntakeAtiHistory deals={state.deals} trips={state.trips} />
       )}
 
       {/* ——— создание заявки вручную: точка погрузки предзаполняется закреплённой точкой профиля ——— */}
