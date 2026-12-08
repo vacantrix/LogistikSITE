@@ -4,8 +4,9 @@
  * «Распределение и поиск» — вид «Карта» (контур собственного транспорта).
  *
  * ОДНА карта (без колонки карточек). Сотни точек по всей стране — соседи
- * на далёком зуме сливаются в КЛАСТЕРЫ (как «АЭМЗ поток»), при
- * приближении разделяются по цветам; каждая точка — на виду с зума 9.
+ * на далёком зуме сливаются в ОДИН КРУЖОК, поделённый на СЕКТОРЫ по цветам
+ * с числами (как «АЭМЗ поток»); клик по кластеру приближает и разделяет
+ * точки, каждая точка — на виду с зума 9.
  * Чтобы данные не захламляли обзор: попап точки краток (город + список
  * заявок), детали — в БОКОВОЙ карточке справа, и только по клику.
  *
@@ -208,7 +209,9 @@ export function OrdersMapMode({
   const [contacts, setContacts] = useState<ContactPointDTO[]>([])
   useEffect(() => {
     let alive = true
-    fetch(withBasePath('/kontur/api/atisu/boards'))
+    // «лёгкий» запрос карты: только грузы из БД, без live-списка площадок
+    // ATI и состояния канала — слой площадок приходит на карту быстрее
+    fetch(withBasePath('/kontur/api/atisu/boards?lite=1'))
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { loads?: AtiBoardLoadDto[] } | null) => {
         if (alive && j?.loads) setBoardLoads(j.loads.filter((l) => !l.removedAt))
@@ -578,7 +581,7 @@ export function OrdersMapMode({
     // родами видно ПАПОЧКАМИ ПОЛОВИНКАМИ в кружке города — небесная
     // «добавил человек» (встречное/вручную: manual/auto/webhook), фиолетовая
     // «автоматически» (с закрытой площадки по API: source=board), как в
-    // подвкладке «Биржа» (splitHalves). payload точки — id сделки + код АТИ
+    // подвкладке «Биржа» (кружок из половинок). payload точки — id сделки + код АТИ
     // и грузовладелец: клик открывает БОКОВУЮ карточку (заявка из
     // state.deals + фирма GET /v1.0/firms/summary)
     if (show.atisu) {
@@ -1083,6 +1086,12 @@ export function OrdersMapMode({
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />заказы АЭМЗ — бирюзовые точки выгрузки (размер — по числу заказов)</span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_BASE }} aria-hidden />завод АЭМЗ — зелёный значок «АЭ» (погрузка)</span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />ATI.SU — фиолетовые точки заявок биржи: клик — карточка заявки и фирмы</span>
+                  <span className="flex items-center gap-2" title="Соседние точки на далёком зуме — один кружок, поделённый на секторы цветов ролей с числами; клик — приблизить и разделить">
+                    <span className="shrink-0" aria-hidden>
+                      <svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6.5" fill={C_HUMAN} /><path d="M7 7 L7 0.5 A6.5 6.5 0 0 1 13.5 7 Z" fill={C_ATI} /><path d="M7 7 L13.5 7 A6.5 6.5 0 0 1 7 13.5 Z" fill={C_UNLOAD} /></svg>
+                    </span>
+                    кластер соседних точек — секторы цветов с числами, клик — приблизить
+                  </span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_TRIP }} aria-hidden />состав в рейсе — точка выгрузки текущего плеча</span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_FREE }} aria-hidden />свободные составы — на базе, значок «Ф»</span>
                   <span className="flex items-center gap-2"><span className="intake-pin-blink h-3 w-3 shrink-0 rounded-full border-2 border-white" style={{ background: C_LOAD }} aria-hidden />выбранный заказ — точки мигают (яркость 15%)</span>

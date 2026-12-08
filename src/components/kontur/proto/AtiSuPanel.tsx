@@ -1158,7 +1158,6 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
               maxBounds={RF_BOUNDS}
               minZoom={RF_MIN_ZOOM}
               cluster
-              splitHalves
               fitOnce
             />
           </div>

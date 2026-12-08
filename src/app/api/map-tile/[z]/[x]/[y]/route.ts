@@ -13,9 +13,11 @@ import { NextRequest } from 'next/server'
 const UPSTREAM = 'https://tile.openstreetmap.org'
 const UA = 'AEMZ-Logistics-Demo/1.0 (internal logistics platform demo)'
 
-/** Памятный кэш тайлов: ограничен по числу записей, TTL сутки */
-const MAX_CACHE = 600
-const TTL_MS = 24 * 60 * 60 * 1000
+/** Памятный кэш тайлов: ограничен по числу записей, TTL неделя — тайлы
+ *  меняются редко, а тёплый кэш (весь рабочий пояс РФ на малых зумах)
+ *  делает повторные загрузки карты мгновенными */
+const MAX_CACHE = 1500
+const TTL_MS = 7 * 24 * 60 * 60 * 1000
 const cache = new Map<string, { buf: ArrayBuffer; expires: number; type: string }>()
 
 const PNG = 'image/png'
