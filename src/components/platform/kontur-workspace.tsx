@@ -112,8 +112,16 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   const [focusOrders, setFocusOrders] = useState<{ ids: string[]; ts: number } | null>(null)
   const [error, setError] = useState('')
   // ——— подвкладки «Распределения и поиска»: карта / список / биржа ATI.SU /
-  // тетрадь контактов — бывшие отдельные пункты меню. Изначально — «карта»
-  const [ownSub, setOwnSub] = useState<'map' | 'list' | 'atisu' | 'contacts'>('map')
+  // тетрадь контактов — бывшие отдельные пункты меню. Изначально — «карта»;
+  // старая гиперссылка (?tab=own-atisu / own-contacts) оставила подсказку в
+  // localStorage — сразу открываем нужную подвкладку
+  const [ownSub, setOwnSub] = useState<'map' | 'list' | 'atisu' | 'contacts'>(() => {
+    try {
+      const v = localStorage.getItem('aemz.own.sub')
+      if (v === 'list' || v === 'atisu' || v === 'contacts') { localStorage.removeItem('aemz.own.sub'); return v }
+    } catch { /* приватный режим */ }
+    return 'map'
+  })
   // переход от нейросети с фильтрами (ai-links → filters): own-requests — поиск q
   // в рабочем реестре (общий state), own-registry — поиск передаётся панели реестра
   useEffect(() => {
