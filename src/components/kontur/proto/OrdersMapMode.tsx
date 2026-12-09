@@ -36,7 +36,10 @@
  *    ЗАКЛАДКУ (чип с крестиком — открепить по желанию, «снять все» —
  *    разом); у закладки с началом и концом маршрута рисуется дуга со
  *    СТРЕЛКОЙ у конца — КУДА едет груз (активная сущность — яркая дуга с
- *    большой стрелкой). Выключить ВСЕ дуги — тумблер «Дуги направления»
+ *    большой стрелкой), а КОНЕЦ МАРШРУТА — ТОЧКА ВЫГРУЗКИ «В»: отдельный
+ *    маркер на конце дуги, виден С ЛЮБОГО зума (не кластеризуется), клик —
+ *    карточка сущности (2+ дуги в одном городе — «паутинка» выбора).
+ *    Выключить ВСЕ дуги — тумблер «Дуги направления»
  *    в тулбаре; закладки живут в localStorage и переживают перезагрузку.
  *  — КНОПКИ «ОТКРЫТЬ В ЯНДЕКС.КАРТАХ» (как реестр заявок): точки А и Б
  *    (и промежуточные, если есть) подставляются в rtext автоматически —
@@ -979,6 +982,74 @@ export function OrdersMapMode({
     return out
   }, [show.aemz, show.atisu, show.fleet, show.contacts, selected, cities, atiAgg, fleet, boardAgg, contactAgg, area, geoOf, atiDeal, suCard, boardDeal, contactCard, contactDeal])
 
+  // ——— ТОЧКИ ВЫГРУЗКИ ЗАКЛАДОК (директива «точка выгрузки тоже должна
+  //     быть видна, когда кликаешь на точку»): у каждой дуги закладки КОНЕЦ
+  //     маршрута — ОТДЕЛЬНЫЙ МАРКЕР «В» — виден С ЛЮБОГО зума (не
+  //     кластеризуется, как мигающие точки выбора), цвет — цвет дуги.
+  //     Дуги в одном городе-конце — ОДИН маркер: 1 — клик открывает карточку
+  //     сущности сразу, 2+ — «паутинка» выбора по сущностям (клик по кружку
+  //     — карточка); попап — маршрут и список сущностей. Отдельный memo —
+  //     помимо сохранения deps основного массива, точки обновляются при
+  //     любом изменении закладок и тумблера «Дуги направления» ———
+  const pinEnds = useMemo<ZoneMarker[]>(() => {
+    if (!showDirs) return []
+    const entityPayload = (p: SuPin, toLabel: string): string | undefined => {
+      switch (p.kind) {
+        case 'aemz': return JSON.stringify({ kind: 'aemz', orderId: p.refId })
+        case 'board': return JSON.stringify({ kind: 'board', loadId: p.refId })
+        case 'contact': return JSON.stringify({ kind: 'contact', contactId: p.refId })
+        case 'deal': {
+          const d = state.deals.find((x) => x.id === p.refId)
+          return d && d.atiId != null
+            ? JSON.stringify({ dealId: p.refId, atiId: d.atiId, firm: d.carrierFirm ?? '', city: toLabel })
+            : undefined
+        }
+      }
+    }
+    // дуги в один город-конец — ОДИН маркер «В» (агрегат по координатам)
+    const ends = new Map<string, { lat: number; lng: number; label: string; list: SuPin[] }>()
+    for (const p of pins) {
+      if (!p.from || !p.to) continue // контакты — без маршрута, дуги нет — и точки выгрузки нет
+      if (p.from.lat === p.to.lat && p.from.lng === p.to.lng) continue // маршрут в тот же город — дуги нет
+      const k = `${p.to.lat.toFixed(3)}:${p.to.lng.toFixed(3)}:${p.to.label}`
+      const e = ends.get(k)
+      if (e) e.list.push(p)
+      else ends.set(k, { lat: p.to.lat, lng: p.to.lng, label: p.to.label, list: [p] })
+    }
+    const out: ZoneMarker[] = []
+    for (const [k, e] of ends) {
+      const items = e.list.slice(0, 16).map((p) => ({
+        id: `pinend-${p.key}`,
+        label: p.label,
+        sub: p.sub,
+        color: p.color,
+        payload: entityPayload(p, e.label),
+      }))
+      const single = e.list.length === 1 ? e.list[0] : null
+      out.push({
+        id: `pinend-${k}`,
+        lat: e.lat, lng: e.lng, label: `Выгрузка · ${e.label}`,
+        color: single ? single.color : C_UNLOAD,
+        count: e.list.length,
+        icon: 'В',
+        pinned: true,
+        payload: single ? entityPayload(single, e.label) : undefined,
+        items: items.length >= 2 ? items : undefined,
+        title: `Выгрузка · ${e.label}`,
+        subtitle: single
+          ? `конечная точка дуги ${single.label} · ${single.from!.label} → ${e.label}`
+          : `конечная точка ${e.list.length} дуг закладок · города, куда едет груз`,
+        rows: e.list.slice(0, 8).map((p) => `${p.label} — ${p.sub ?? (p.from && p.to ? `${p.from.label} → ${p.to.label}` : 'без маршрута')}`),
+        note: 'точка выгрузки выбранной сущности (закладки): видна с любого зума, пока её дуга на карте; открепить — крестик на чипе вверху',
+      })
+    }
+    return out
+  }, [showDirs, pins, state.deals])
+
+  /** маркеры карты: слои + мигающие точки выбранных карточек + точки
+   *  выгрузки закладок «В» (конкатенация — единый массив для ZoneMapView) */
+  const mapMarkers = useMemo<ZoneMarker[]>(() => [...markers, ...pinEnds], [markers, pinEnds])
+
   /** ——— ДУГИ НАПРАВЛЕНИЯ — ТОЛЬКО У ВЫБРАННЫХ ПОЛЬЗОВАТЕЛЕМ сущностей
    *  (ЗАКЛАДКИ вверху карты), не «все сразу»: клик по точке запоминает
    *  сущность закладкой — у неё и рисуется дуга со СТРЕЛКОЙ у конца —
@@ -1392,7 +1463,7 @@ export function OrdersMapMode({
               мигающие точки маршрута, остальное не спорит с выбором */}
           <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
             <ZoneMapView
-              markers={markers}
+              markers={mapMarkers}
               flows={flows}
               dim={dimNow}
               maxBounds={RF_BOUNDS}
@@ -1558,6 +1629,10 @@ export function OrdersMapMode({
                       <svg width="14" height="14" viewBox="0 0 14 14"><path d="M1.5 11.5 Q6.5 2.5 12 5" fill="none" stroke="#0d9488" strokeWidth="1.8" /><path d="M12 5 L9 4.6 L11.7 7.6 Z" fill="#0d9488" /></svg>
                     </span>
                     дуги — только у выбранных сущностей (закладки): стрелка у конца — конечная точка
+                  </span>
+                  <span className="flex items-center gap-2" title="Точка выгрузки дуги закладки: маркер «В» на конце маршрута — виден С ЛЮБОГО зума, не сливаётся в кластер; 1 дуга — клик открывает карточку сущности, 2+ в одном городе — кружки-выборы; исчезает вместе с дугой (крестик на чипе или тумблер «Дуги направления»)">
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[8px] font-bold text-white" style={{ background: C_UNLOAD }} aria-hidden>В</span>
+                    точка выгрузки «В» — конец дуги закладки, видна с любого зума
                   </span>
                   <span className="flex items-center gap-2" title="Закладки выбранных сущностей — вверху карты: клик по сущности запоминает её закладкой, крестик открепляет, «снять все» чистит разом; клик по чипу снова открывает карточку">
                     <Bookmark className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
