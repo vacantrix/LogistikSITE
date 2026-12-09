@@ -27,14 +27,16 @@
  *    на России (юг — Кавказ, север — Петербург, запад — Псков, восток —
  *    Урал/Тюмень), за рамку не уехать, начальный вид — по точкам.
  *
- *  — ДУГИ НАПРАВЛЕНИЯ ДВИЖЕНИЯ (как «АЭМЗ поток»): стрелка у конца дуги
- *    показывает, КУДА едет груз — от погрузки к КОНЕЧНОЙ точке (выгрузке).
- *    Дуги агрегируются по парам городов, толщина — по числу заказов/заявок:
- *    заказы АЭМЗ — бирюзовые сплошные (завод → заказчик), заявки и грузы
- *    биржи — пунктирные (потенциальный поток); выбранный заказ — яркая
- *    синяя дуга с большой стрелкой; тумблер в тулбаре прячет дуги.
- *    Дуги следуют за слоями (точки-фильтры), календарями и обведённой
- *    областью: пара видна, только если обе её точки в области.
+ *  — ДУГИ НАПРАВЛЕНИЯ ДВИЖЕНИЯ — ТОЛЬКО ПО КЛИКУ (как «АЭМЗ поток»):
+ *    стрелка у конца дуги показывает, КУДА едет груз — от погрузки к
+ *    КОНЕЧНОЙ точке (выгрузке). БЕЗ клика дуг на карте НЕТ — автоматически
+ *    ничего не рисуется. КЛИК по точке заказа ATI.SU (фиолетовая «по API» /
+ *    небесная «добавил человек») рисует дугу направления ЭТОГО заказа с
+ *    большой стрелкой + карточку заявки; клик по бирюзовой точке — яркая
+ *    синяя дуга выбранного заказа АЭМЗ (мигающие точки, плашка,
+ *    Яндекс.Карты). ГРУЗЫ ПЛОЩАДОК (розовые — автоматический срез) дуг НЕ
+ *    рисуют вообще: срез — витрина ждущих грузов, а не движение.
+ *    Тумблер в тулбаре прячет дуги.
  *  — КНОПКИ «ОТКРЫТЬ В ЯНДЕКС.КАРТАХ» (как реестр заявок): точки А и Б
  *    (и промежуточные, если есть) подставляются в rtext автоматически —
  *    в плашке выбранного заказа, в карточках заявки биржи и груза
@@ -64,6 +66,8 @@ import { Calendar } from '@/components/ui/calendar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { withBasePath } from '@/lib/kontur/base-path'
+import { authFetch } from '@/lib/kontur/session-token'
+import { getSessionToken } from '@/lib/api'
 import { BASE_CITY } from '@/lib/zone-map-data'
 import { pinSize } from '@/lib/pin-scale'
 import { pointInArea } from '@/lib/map-area'
@@ -234,22 +238,41 @@ export function OrdersMapMode({
   const [contacts, setContacts] = useState<ContactPointDTO[]>([])
   useEffect(() => {
     let alive = true
+    // ЗАПРОСЫ С ТОКЕНОМ ВКЛАДКИ (authFetch / Authorization: Bearer): карта
+    // раньше ходила «голым» fetch и жила только на cookie-сессии — в iframe-превью
+    // (сторонние cookie блокируются) и при просроченной куке слой грузов получал
+    // 401 и «пропадал» — заказы ATI.SU не были видны. Теперь токен вкладки идёт
+    // заголовком, как у остальных панелей Контура.
+    // Повтор неудачного запроса — только для сетевых сбоев/5xx (до 3 попыток):
+    // холодный старт не должен опустошать слой; 401/403 повторять бессмысленно.
+    const fetchJson = async <T,>(doFetch: () => Promise<Response>, tries = 3): Promise<T | null> => {
+      for (let i = 0; i < tries; i++) {
+        try {
+          const r = await doFetch()
+          if (r.ok) return (await r.json()) as T
+          if (r.status === 401 || r.status === 403) return null // авторизацию повтором не починить
+        } catch { /* сеть/сбой — ниже повтор */ }
+        if (!alive) return null
+        await new Promise((res) => setTimeout(res, 2500))
+      }
+      return null
+    }
     // «лёгкий» запрос карты: только грузы из БД, без live-списка площадок
-    // ATI и состояния канала — слой площадок приходит на карту быстрее
-    fetch(withBasePath('/kontur/api/atisu/boards?lite=1'))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { loads?: AtiBoardLoadDto[] } | null) => {
+    // ATI и состояния канала — слой площадок приходит на карту быстрее.
+    // authFetch шлёт Bearer-токен вкладки и сам ставит префикс /kontur
+    fetchJson<{ loads?: AtiBoardLoadDto[] }>(() => authFetch('/kontur/api/atisu/boards?lite=1'))
+      .then((j) => {
         if (alive && j?.loads) setBoardLoads(j.loads.filter((l) => !l.removedAt))
       })
-      .catch(() => { /* канал площадок недоступен — слой просто пуст */ })
-    // тетрадь — ПЛАТФОРМЕННЫЙ API (/api/contacts), без префикса /kontur
-    // (withBasePath здесь не годится: он дал бы /kontur/api/contacts → 404)
-    fetch('/api/contacts')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { contacts?: ContactPointDTO[] } | null) => {
+    // тетрадь — ПЛАТФОРМЕННЫЙ API (/api/contacts) БЕЗ префикса /kontur:
+    // токен платформы вкладки — заголовком Authorization (cookie нет — не беда)
+    fetchJson<{ contacts?: ContactPointDTO[] }>(async () => {
+      const t = getSessionToken()
+      return fetch('/api/contacts', t ? { headers: { Authorization: `Bearer ${t}` } } : undefined)
+    })
+      .then((j) => {
         if (alive && j?.contacts) setContacts(j.contacts)
       })
-      .catch(() => { /* тетрадь недоступна — слой пуст */ })
     return () => { alive = false }
   }, [liveTick])
 
@@ -563,147 +586,24 @@ export function OrdersMapMode({
     return { activeTrips, freeDrivers, byCity, noGeo }
   }, [state.trips, state.drivers, dateBy.fleet])
 
-  /** ——— ДУГИ НАПРАВЛЕНИЯ ДВИЖЕНИЯ (как «АЭМЗ поток»): стрелка у конца
-   *  дуги показывает, КУДА едет груз — от погрузки к конечной точке
-   *  (выгрузке). Дуги агрегируются по парам городов: толщина — по числу
-   *  заказов/заявок. Заказы АЭМЗ — бирюзовые сплошные (завод → заказчик),
-   *  заявки и грузы биржи — пунктирные (потенциальный поток, ещё не работа
-   *  парка). Выбранный заказ — яркая дуга с БОЛЬШОЙ стрелкой поверх слоя.
-   *  Дуги следуют за слоями (точки-фильтры) и обведённой областью: пара
-   *  видна, только если обе её точки в области ——— */
+  /** ——— ДУГИ НАПРАВЛЕНИЯ ДВИЖЕНИЯ — ТОЛЬКО ПО КЛИКУ (как «АЭМЗ поток»):
+   *  стрелка у конца дуги показывает, КУДА едет груз — от погрузки к
+   *  КОНЕЧНОЙ точке (выгрузке). БЕЗ клика дуг на карте НЕТ: автоматический
+   *  срез площадок (розовые грузы) и агрегаты слоёв ничего не рисуют —
+   *  раньше дуги рисовались сами на все слои, теперь только по клику:
+   *    — КЛИК по точке заказа ATI.SU (фиолетовая «по API» / небесная
+   *      «добавил человек») — дуга направления ЭТОГО заказа с БОЛЬШОЙ
+   *      стрелкой к конечной точке + боковая карточка заявки;
+   *    — клик по бирюзовой/синей точке заказа АЭМЗ — яркая синяя дуга
+   *      выбранного заказа с БОЛЬШОЙ стрелкой (мигающие точки, плашка).
+   *  Повторный клик по той же точке — дуга и карточка снимаются.
+   *  Тумблер в тулбаре прячет дуги, если они мешают обзору точек ——— */
   const flows = useMemo<ZoneFlow[]>(() => {
     if (!showDirs) return []
     const out: ZoneFlow[] = []
-    const dayMs = 86400000
-    const inAreaPair = (latA: number, lngA: number, latB: number, lngB: number): boolean =>
-      !area || (pointInArea(latA, lngA, area) && pointInArea(latB, lngB, area))
 
-    // 1) заказы АЭМЗ: погрузка (завод — от базы) → выгрузка заказчика
-    if (show.aemz) {
-      const byPair = new Map<string, { from: CityAgg; to: CityAgg; n: number; nums: string[] }>()
-      for (const o of aemzOrders) {
-        const l = geoOf.loads.get(o.id)
-        const u = geoOf.unloads.get(o.id)
-        if (!l || !u || (l.lat === u.lat && l.lng === u.lng)) continue
-        const key = `${l.key}~${u.key}`
-        const cur = byPair.get(key) ?? { from: l, to: u, n: 0, nums: [] as string[] }
-        cur.n += 1
-        if (cur.nums.length < 8) cur.nums.push(o.number)
-        byPair.set(key, cur)
-      }
-      for (const p of byPair.values()) {
-        if (!inAreaPair(p.from.lat, p.from.lng, p.to.lat, p.to.lng)) continue
-        out.push({
-          id: `aemz-${p.from.key}-${p.to.key}`,
-          from: [p.from.lat, p.from.lng],
-          to: [p.to.lat, p.to.lng],
-          color: C_UNLOAD,
-          count: p.n,
-          title: `${p.from.label} → ${p.to.label}`,
-          subtitle: `направление движения · ${p.n} ${plural(p.n, ['заказ', 'заказа', 'заказов'])}`,
-          rows: p.nums,
-          note: 'стрелка у конца дуги — конечная точка движения: выгрузка у заказчика',
-        })
-      }
-    }
-
-    // 2) заявки ATI.SU: погрузка → выгрузка биржи (пунктир — потенциал)
-    if (show.atisu) {
-      type PairAgg = { from: [number, number]; to: [number, number]; fl: string; tl: string; human: number; api: number; samples: string[] }
-      const byPair = new Map<string, PairAgg>()
-      const r = dateBy.atisu
-      for (const d of state.deals) {
-        if (d.status === 'cancelled') continue
-        if ((r.from || r.to) && d.loadDateFrom) {
-          const from = new Date(d.loadDateFrom).getTime()
-          const to = d.loadDateTo ? new Date(d.loadDateTo).getTime() : from
-          const selFrom = r.from ? r.from.getTime() : -Infinity
-          const selTo = r.to ? r.to.getTime() + dayMs : Infinity
-          if (!(from < selTo && to + dayMs > selFrom)) continue
-        }
-        const gf = resolveGeoPoint(String(d.from))
-        const gt = resolveGeoPoint(String(d.to))
-        if (!gf || !gt || !inRf(gf.lat, gf.lng) || !inRf(gt.lat, gt.lng)) continue
-        if (gf.lat === gt.lat && gf.lng === gt.lng) continue
-        const key = `${gf.label}~${gt.label}`
-        const cur = byPair.get(key) ?? {
-          from: [gf.lat, gf.lng] as [number, number], to: [gt.lat, gt.lng] as [number, number],
-          fl: gf.label, tl: gt.label, human: 0, api: 0, samples: [] as string[],
-        }
-        if (isHumanSource(d.source)) cur.human += 1
-        else cur.api += 1
-        if (cur.samples.length < 8) cur.samples.push(`${d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)} · ${d.cargo}`)
-        byPair.set(key, cur)
-      }
-      for (const p of byPair.values()) {
-        if (!inAreaPair(p.from[0], p.from[1], p.to[0], p.to[1])) continue
-        const total = p.human + p.api
-        out.push({
-          id: `ati-${p.fl}-${p.tl}`,
-          from: p.from,
-          to: p.to,
-          color: p.human > p.api ? C_HUMAN : C_ATI,
-          count: total,
-          dashed: true,
-          title: `${p.fl} → ${p.tl}`,
-          subtitle: `направление заявки · ${total} ${plural(total, ['заявка', 'заявки', 'заявок'])}${p.human > 0 ? ` (человек ${p.human} · автоматически ${p.api})` : ''}`,
-          rows: p.samples,
-          note: 'пунктир — потенциальный поток: заявки биржи ещё не в работе парка; стрелка — куда поедет груз',
-        })
-      }
-    }
-
-    // 3) грузы площадок (розовые, ещё НЕ взятые в заявки): погрузка → выгрузка
-    if (show.board) {
-      const claimed = new Set(state.deals.filter((d) => d.status === 'active').map((d) => d.loadId))
-      type PairAgg = { from: [number, number]; to: [number, number]; fl: string; tl: string; n: number; samples: string[] }
-      const byPair = new Map<string, PairAgg>()
-      const r = dateBy.board
-      const boardGeo = (lat: number | null, lng: number | null, fallback: string): { geo: [number, number]; label: string } | null => {
-        if (typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)) {
-          if (!inRf(lat, lng)) return null
-          return { geo: [lat, lng], label: fallback }
-        }
-        const g = resolveGeoPoint(fallback)
-        if (!g || !inRf(g.lat, g.lng)) return null
-        return { geo: [g.lat, g.lng], label: g.label }
-      }
-      for (const l of boardLoads) {
-        if (claimed.has(l.loadId)) continue
-        if ((r.from || r.to) && l.loadDateFrom) {
-          const from = new Date(l.loadDateFrom).getTime()
-          const to = l.loadDateTo ? new Date(l.loadDateTo).getTime() : from
-          const selFrom = r.from ? r.from.getTime() : -Infinity
-          const selTo = r.to ? r.to.getTime() + dayMs : Infinity
-          if (!(from < selTo && to + dayMs > selFrom)) continue
-        }
-        const gf = boardGeo(l.fromLat, l.fromLng, l.from)
-        const gt = boardGeo(l.toLat, l.toLng, l.to)
-        if (!gf || !gt || (gf.geo[0] === gt.geo[0] && gf.geo[1] === gt.geo[1])) continue
-        const key = `${gf.label}~${gt.label}`
-        const cur = byPair.get(key) ?? { from: gf.geo, to: gt.geo, fl: gf.label, tl: gt.label, n: 0, samples: [] as string[] }
-        cur.n += 1
-        if (cur.samples.length < 8) cur.samples.push(`${l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))} · ${l.cargo}`)
-        byPair.set(key, cur)
-      }
-      for (const p of byPair.values()) {
-        if (!inAreaPair(p.from[0], p.from[1], p.to[0], p.to[1])) continue
-        out.push({
-          id: `board-${p.fl}-${p.tl}`,
-          from: p.from,
-          to: p.to,
-          color: C_BOARD,
-          count: p.n,
-          dashed: true,
-          title: `${p.fl} → ${p.tl}`,
-          subtitle: `направление груза · ${p.n} ${plural(p.n, ['груз', 'груза', 'грузов'])} ждут заявки`,
-          rows: p.samples,
-          note: 'пунктир — грузы площадок ещё не взяты в заявки; стрелка — куда повезут груз',
-        })
-      }
-    }
-
-    // 4) выбранный заказ — яркая дуга с БОЛЬШОЙ стрелкой поверх всех слоёв
+    // 1) выбранный заказ АЭМЗ (клик по бирюзовой/синей точке) — яркая дуга
+    //    с БОЛЬШОЙ стрелкой поверх всех слоёв
     if (selected) {
       const l = geoOf.loads.get(selected.id)
       const u = geoOf.unloads.get(selected.id)
@@ -722,8 +622,38 @@ export function OrdersMapMode({
         })
       }
     }
+
+    // 2) ЗАКАЗ ATI.SU (клик по фиолетовой «по API» / небесной «добавил
+    //    человек»): дуга направления движения груза этого заказа от
+    //    погрузки к выгрузке с БОЛЬШОЙ стрелкой; рядом — карточка заявки с
+    //    кнопкой «Яндекс.Карты». Цвет дуги — род заявки: небесный «добавил
+    //    человек» / фиолетовый «по API». Розовые грузы площадок
+    //    (автоматический срез) дуг не рисуют — их клик открывает карточку
+    //    груза с «Взять в заявки», без дуги.
+    if (atiDeal) {
+      const gf = resolveGeoPoint(String(atiDeal.from))
+      const gt = resolveGeoPoint(String(atiDeal.to))
+      if (gf && gt && inRf(gf.lat, gf.lng) && inRf(gt.lat, gt.lng) && (gf.lat !== gt.lat || gf.lng !== gt.lng)) {
+        const human = isHumanSource(atiDeal.source)
+        const rows = [atiDeal.cargo, `погрузка ${fmtDay(atiDeal.loadDateFrom)}${atiDeal.loadDateTo && atiDeal.loadDateTo !== atiDeal.loadDateFrom ? `..${fmtDay(atiDeal.loadDateTo)}` : ''}`]
+        if (atiDeal.rate != null) rows.push(`${atiDeal.rate.toLocaleString('ru-RU')} ₽`)
+        out.push({
+          id: 'ati-sel-dir',
+          from: [gf.lat, gf.lng],
+          to: [gt.lat, gt.lng],
+          color: human ? C_HUMAN : C_ATI,
+          count: 3,
+          dashed: true,
+          arrowScale: 1.8,
+          title: `${atiDeal.atiId != null ? `ATI ${atiDeal.atiId}` : 'Заявка ATI.SU'} · ${gf.label} → ${gt.label}`,
+          subtitle: `направление движения заказа ATI.SU · ${human ? 'добавил человек' : 'по API'}`,
+          rows,
+          note: 'пунктир с большой стрелкой — куда поедет груз заявки (точка клика); кнопка «Яндекс.Карты» в карточке заявки строит маршрут в навигаторе',
+        })
+      }
+    }
     return out
-  }, [showDirs, show.aemz, show.atisu, show.board, aemzOrders, geoOf, state.deals, dateBy.atisu, boardLoads, dateBy.board, selected, area])
+  }, [showDirs, selected, geoOf, atiDeal])
 
   /** маркеры слоёв: точки агрегируются по городам, кружки одного города
    *  раскладываются в ряд по своим размерам (крупный не наезжает на соседа) */
@@ -992,7 +922,10 @@ export function OrdersMapMode({
     firmReqId.current = reqId
     setFirm(null)
     setFirmPending(true)
-    fetch(withBasePath(`/kontur/api/atisu/firm?atiId=${data.atiId}${data.firm ? `&firm=${encodeURIComponent(data.firm)}` : ''}${data.city ? `&city=${encodeURIComponent(data.city)}` : ''}`))
+    // фирма выбранной заявки — данные официального API ATI.SU (загружается кликом;
+    // null пока ответ не пришёл), firmPending — индикатор догрузи. authFetch — с
+    // токеном вкладки: в iframe-превью cookie-сессии нет, карточка фирмы не должна зависеть от cookie
+    authFetch(`/kontur/api/atisu/firm?atiId=${data.atiId}${data.firm ? `&firm=${encodeURIComponent(data.firm)}` : ''}${data.city ? `&city=${encodeURIComponent(data.city)}` : ''}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((res: { firm: AtiFirmSummary | null; source: 'live' | 'stub' }) => {
         if (firmReqId.current !== reqId) return // пришёл позднее другого клика
@@ -1174,7 +1107,7 @@ export function OrdersMapMode({
                 onClick={() => { setShowDirs((v) => !v); if (drawMode) setDrawMode(null) }}
                 aria-pressed={showDirs}
                 aria-label="Дуги направления движения"
-                title={`Дуги направления: стрелки от погрузки к выгрузке — куда едет груз (толщина дуги — по числу заказов/заявок; выбранный заказ — яркая дуга с большой стрелкой). Сейчас дуг: ${showDirs ? flows.length : 0}`}
+                title={`Дуги направления — только по клику: клик по точке заказа ATI.SU (фиолетовая «по API» / небесная «добавил человек») или бирюзовой точке заказа АЭМЗ рисует дугу со стрелкой к конечной точке; грузы площадок (розовый автоматический срез) дуг не рисуют. Сейчас дуг: ${showDirs ? flows.length : 0}`}
               >
                 <MoveUpRight className="h-3.5 w-3.5" aria-hidden />
               </Button>
@@ -1426,10 +1359,9 @@ export function OrdersMapMode({
                     disabled={claimBusy === boardDeal.loadId}
                     onClick={() => {
                       setClaimBusy(boardDeal.loadId)
-                      fetch(withBasePath('/kontur/api/atisu/boards'), {
+                      authFetch('/kontur/api/atisu/boards', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        credentials: 'include',
                         body: JSON.stringify({ action: 'claim', loadId: boardDeal.loadId }),
                       })
                         .then((r) => (r.ok ? r.json() : r.json().then((e) => Promise.reject(new Error(e?.error?.message ?? `HTTP ${r.status}`)))))
@@ -1437,7 +1369,7 @@ export function OrdersMapMode({
                           setBoardCard(null)
                           // груз уйдёт с розового слоя, заявка появится среди фиолетовых:
                           // перечитываем и площадку, и state
-                          fetch(withBasePath('/kontur/api/atisu/boards')).then((r) => (r.ok ? r.json() : null)).then((j) => {
+                          authFetch('/kontur/api/atisu/boards').then((r) => (r.ok ? r.json() : null)).then((j) => {
                             if (j?.loads) setBoardLoads(j.loads.filter((l: AtiBoardLoadDto) => !l.removedAt))
                           }).catch(() => {})
                         })
@@ -1893,10 +1825,10 @@ export function OrdersMapMode({
               <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_BOARD }} aria-hidden />
               грузы биржи — ждут заявки (розовый): клик — груз + «Взять в заявки»
             </span>
-            <span className="inline-flex items-center gap-1" title="Дуги направления движения — стрелка у конца показывает конечную точку (выгрузку); толщина — по числу заказов/заявок; пунктир — потенциальный поток биржи">
+            <span className="inline-flex items-center gap-1" title="Дуги направления — ТОЛЬКО ПО КЛИКУ на заказ ATI.SU (фиолетовый «по API» / небесный «добавил человек») или бирюзовый заказ АЭМЗ: стрелка у конца показывает конечную точку (выгрузку); грузы площадок — розовый автоматический срез — дуг не рисуют">
               <MoveUpRight className="h-3.5 w-3.5" style={{ color: C_UNLOAD }} aria-hidden />
               {showDirs
-                ? <>дуги: {flows.length} {plural(flows.length, ['направление', 'направления', 'направлений'])} — стрелка — конечная точка</>
+                ? <>дуги — по клику: {flows.length} {plural(flows.length, ['направление', 'направления', 'направлений'])} — стрелка — конечная точка</>
                 : <span className="text-slate-400">дуги направления выключены</span>}
             </span>
             <span className="inline-flex items-center gap-1" title="Слой «Контакты» — сине-циановые точки городов сделок из тетради контактов; клик — карточка контакта, телефон и сделки">
@@ -1905,6 +1837,10 @@ export function OrdersMapMode({
             </span>
             <span className="inline-flex items-center gap-1" title="Клик по бирюзовой точке выгрузки (или синей погрузке) — заказ выбирается: точки мигают, рисуется яркая дуга направления и плашка с кнопкой Яндекс.Карт; повторный клик — снять выбор">
               <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранный заказ — мигает синим (клик по точке)
+            </span>
+            <span className="inline-flex items-center gap-1" title="Клик по фиолетовой (по API) или небесной (добавил человек) точке заказа ATI.SU — рисуется дуга направления со стрелкой к конечной точке и открывается карточка заявки; розовые грузы площадок (автоматический срез) дуг не рисуют">
+              <MoveUpRight className="h-3.5 w-3.5" style={{ color: C_ATI }} aria-hidden />
+              дуга заказа ATI.SU — по клику (фиолетовая «по API» / небесная «человек»)
             </span>
             <span className="ml-auto flex items-center gap-2">
               {unresolvable > 0 && (
