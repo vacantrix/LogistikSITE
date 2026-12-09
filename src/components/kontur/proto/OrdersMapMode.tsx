@@ -50,13 +50,20 @@
  *    в плашке выбранного заказа, в карточках заявки и груза, в сделках
  *    контакта.
  *
+ *  — КАРТОЧКИ-ОВЕРЛЕИ ПЕРЕТАСКИВАЮТСЯ ПО КАРТЕ (Task 173, директива
+ *    «карточку — двигать по экрану в пределах карты»): единая карточка
+ *    «ATI.su» и карточка контакта — ПЛАВАЮЩИЕ: ручка «⋮⋮⋮» над шапкой
+ *    (мышь и палец) или шапка с кодом/бейджами (мышью) двигает карточку
+ *    В ПРЕДЕЛАХ рамки карты (за границы не выезжает); двойной клик по
+ *    ручке — вернуть в правый верхний угол.
+ *
  * Назначение водителя с тягачом и прицепом на точку заказа — кнопкой
  * «Назначить состав» в реестре (режим «Список» раздела).
  */
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import {
-  Bookmark, CalendarDays, Circle, Gavel, Info, Lasso, Loader2, MapPin, MoveUpRight, Route, Sun, SunDim, X,
+  Bookmark, CalendarDays, Circle, Gavel, GripHorizontal, Info, Lasso, Loader2, MapPin, MoveUpRight, Route, Sun, SunDim, X,
 } from 'lucide-react'
 import { ru } from 'react-day-picker/locale'
 import { Button } from '@/components/kontur/ui/button'
@@ -172,6 +179,101 @@ function Stars({ score }: { score: number }) {
       <span className="text-slate-300" aria-hidden>★★★★★</span>
       <span className="absolute inset-0 overflow-hidden text-amber-500" style={{ width: `${pct}%` }} aria-hidden>★★★★★</span>
     </span>
+  )
+}
+
+/** ПЛАВАЮЩАЯ КАРТОЧКА НАД КАРТОЙ (Task 173, директива «карточку — двигать
+ *  по экрану в пределах карты»): карточку можно ПЕРЕТАСКИВАТЬ — за ручку
+ *  «⋮⋮⋮» над шапкой (мышь и палец) или прямо за шапку с кодом и бейджами
+ *  (мышью; кнопки и ссылки внутри шапки перетаскивание не начинают). Двигается
+ *  ТОЛЬКО В ПРЕДЕЛАХ рамки карты — за её границы не выезжает (кламп по
+ *  родителю-контейнеру карты); двойной клик по ручке возвращает карточку
+ *  в правый верхний угол. Содержимое при перетаскивании не перерисовывается:
+ *  дети — стабильные элементы, state позиции живёт внутри обёртки.
+ */
+function FloatingCard({ cardClass, label, children }: { cardClass: string; label: string; children: ReactNode }) {
+  /** позиция карточки ВНУТРИ рамки карты: null — правый верхний угол */
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
+  const ref = useRef<HTMLElement | null>(null)
+  /** параметры активного перетаскивания (в ref — без лишних рендеров) */
+  const drag = useRef<{ dx: number; dy: number; w: number; h: number; grip: boolean } | null>(null)
+  /** предыдущий тап по ручке: двойной тап/клик — вернуть карточку в угол
+   *  (нативный dblclick не ловим: preventDefault на pointerdown гасит
+   *  генерируемые браузером mouse-события — считаем два тапа сами, мышь и палец) */
+  const lastTap = useRef<{ x: number; y: number; t: number } | null>(null)
+
+  const onDown = (e: ReactPointerEvent<HTMLElement>) => {
+    const t = e.target as HTMLElement
+    // тащим за ручку «⋮⋮⋮» (мышь и палец) или за шапку — только мышью:
+    // на таче шапка остаётся свободной для прокрутки карточки
+    const gripHit = t.closest('[data-fc-grip]') != null
+    const head = t.closest('[data-fc-drag]') != null
+    if (!gripHit && !(head && e.pointerType === 'mouse')) return
+    // кнопки/ссылки/поля внутри зоны захвата перетаскивание не начинают
+    if (t.closest('button, a, input, textarea, select')) return
+    const card = ref.current
+    const wrap = card?.parentElement
+    if (!card || !wrap) return
+    const r = card.getBoundingClientRect()
+    const wr = wrap.getBoundingClientRect()
+    drag.current = { dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height, grip: gripHit }
+    // стартовая позиция фиксируется в state: карточка «снимается» с угла
+    // и встаёт на те же экранные координаты — без визуального скачка
+    setPos({ x: Math.max(0, r.left - wr.left), y: Math.max(0, r.top - wr.top) })
+    e.currentTarget.setPointerCapture(e.pointerId)
+    e.preventDefault()
+  }
+
+  const onMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const d = drag.current
+    const card = ref.current
+    const wrap = card?.parentElement
+    if (!d || !card || !wrap) return
+    // кнопка уже отпущена «мимо» (захват потерян) — перетаскивание закончено
+    if (e.buttons === 0) { drag.current = null; return }
+    const wr = wrap.getBoundingClientRect()
+    // КЛАМП «В ПРЕДЕЛАХ КАРТЫ»: карточка не выезжает за рамку карты
+    const x = Math.min(Math.max(e.clientX - d.dx - wr.left, 0), Math.max(0, wr.width - d.w))
+    const y = Math.min(Math.max(e.clientY - d.dy - wr.top, 0), Math.max(0, wr.height - d.h))
+    setPos({ x, y })
+  }
+
+  const endDrag = (e: ReactPointerEvent<HTMLElement>) => {
+    const d = drag.current
+    drag.current = null
+    if (!d || !d.grip) return
+    // двойной тап/клик по РУЧКЕ (≤ 500 мс, ≤ 9 px) — вернуть карточку в угол
+    const tap = { x: e.clientX, y: e.clientY, t: Date.now() }
+    const prev = lastTap.current
+    if (prev && Math.abs(tap.x - prev.x) < 9 && Math.abs(tap.y - prev.y) < 9 && tap.t - prev.t < 500) {
+      lastTap.current = null
+      setPos(null)
+    } else {
+      lastTap.current = tap
+    }
+  }
+
+  return (
+    <aside
+      ref={ref}
+      className={`absolute z-[900] flex max-h-[calc(100%-1.25rem)] max-w-[calc(100%-1.25rem)] flex-col overflow-y-auto rounded-xl shadow-lg backdrop-blur [scrollbar-width:thin] ${pos == null ? 'right-2.5 top-2.5' : ''} ${cardClass}`}
+      style={pos != null ? { left: pos.x, top: pos.y } : undefined}
+      onPointerDown={onDown}
+      onPointerMove={onMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      aria-label={label}
+    >
+      {/* ручка перетаскивания: полоска «⋮⋮⋮» — тащить карточку по карте */}
+      <div
+        data-fc-grip
+        className="mb-1 flex h-5 shrink-0 cursor-grab touch-none select-none items-center justify-center text-slate-300 hover:text-slate-500 active:cursor-grabbing"
+        title="Перетащить карточку — она двигается в пределах карты; двойной клик — вернуть в правый верхний угол"
+      >
+        <GripHorizontal className="h-4 w-4" aria-hidden />
+      </div>
+      {children}
+    </aside>
   )
 }
 
@@ -1658,10 +1760,12 @@ export function OrdersMapMode({
             )}
 
             {/* ——— КАРТОЧКА КОНТАКТА ТЕТРАДИ (клик по сине-циановой точке):
-                кто, фирма, телефон (звонок tel:), почта, сделки с городами ——— */}
+                кто, фирма, телефон (звонок tel:), почта, сделки с городами.
+                ПЛАВАЮЩАЯ: ручка «⋮⋮⋮» над шапкой — перетащить карточку
+                в пределах карты (двойной клик — вернуть в угол) ——— */}
             {contactDeal && (
-              <aside className="absolute right-2.5 top-2.5 z-[900] flex max-h-[calc(100%-1.25rem)] w-[300px] max-w-[calc(100%-1.25rem)] flex-col overflow-y-auto rounded-xl border border-cyan-200 bg-white/97 p-3 shadow-lg backdrop-blur [scrollbar-width:thin]">
-                <div className="flex items-start justify-between gap-2">
+              <FloatingCard cardClass="w-[300px] border border-cyan-200 bg-white/97 p-3" label="Карточка контакта — перетащите за ручку-полоску сверху">
+                <div data-fc-drag className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="h-2 w-2 shrink-0 rounded-full bg-cyan-600" aria-hidden />
@@ -1741,7 +1845,7 @@ export function OrdersMapMode({
                     </div>
                   </div>
                 )}
-              </aside>
+              </FloatingCard>
             )}
 
             {/* ——— ЕДИНАЯ КАРТОЧКА «ATI.su» (правый верх, клик по любой
@@ -1752,7 +1856,9 @@ export function OrdersMapMode({
                     (небесная заявка). Маршрут, груз, ставки — общий блок;
                     ниже — фирма по официальному API ATI.SU и история работы;
                     полезные функции: груз площадки — «Взять в заявки», обе
-                    категории — «Открыть на ATI.SU» и Яндекс.Карты ——— */}
+                    категории — «Открыть на ATI.SU» и Яндекс.Карты. Карточка
+                    ПЛАВАЮЩАЯ: ручка «⋮⋮⋮» над шапкой — перетащить
+                    в пределах карты, двойной клик — вернуть в угол ——— */}
             {(atiDeal || boardDeal) && (() => {
               const d = atiDeal // заявка биржи (уже в работе платформы)
               const l = boardDeal // груз площадки (ещё не взят в заявки)
@@ -1764,9 +1870,9 @@ export function OrdersMapMode({
                 ? (d!.atiId != null ? `ATI ${d!.atiId}` : d!.loadId.slice(0, 8))
                 : (l!.atiId != null ? `ATI ${l!.atiId}` : (l!.cargoNumber ?? l!.loadId.slice(0, 8)))
               return (
-              <aside className="absolute right-2.5 top-2.5 z-[900] flex max-h-[calc(100%-1.25rem)] w-[340px] max-w-[calc(100%-1.25rem)] flex-col overflow-y-auto rounded-xl border border-violet-200 bg-white/97 p-3 shadow-lg backdrop-blur [scrollbar-width:thin]">
+              <FloatingCard cardClass="w-[340px] border border-violet-200 bg-white/97 p-3" label="Карточка ATI.su — перетащите за ручку-полоску сверху">
                 {/* шапка: код + КАТЕГОРИЯ ДОБАВЛЕНИЯ (бейдж) + вид сущности */}
-                <div className="flex items-start justify-between gap-2">
+                <div data-fc-drag className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: pointColor }} aria-hidden />
@@ -2175,7 +2281,7 @@ export function OrdersMapMode({
                     </div>
                   )
                 })()}
-              </aside>
+              </FloatingCard>
               )
             })()}
 
