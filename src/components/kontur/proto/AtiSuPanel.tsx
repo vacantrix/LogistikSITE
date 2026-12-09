@@ -196,7 +196,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
   const [atiCities, setAtiCities] = useState<Map<string, { lat: number; lng: number }>>(new Map())
   useEffect(() => {
     let alive = true
-    fetch('/kontur/api/atisu/cities')
+    authFetch('/kontur/api/atisu/cities')
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { cities?: { name: string; lat: number; lng: number }[] } | null) => {
         if (!alive || !j?.cities) return
@@ -223,7 +223,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
   const loadStatus = useCallback(async () => {
     setStatusLoading(true)
     try {
-      const res = await fetch('/api/atisu/status')
+      const res = await authFetch('/api/atisu/status')
       setStatus(await res.json())
     } catch {
       setStatus(null)
