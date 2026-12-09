@@ -30,6 +30,14 @@
  *  — затемнение слоя «прошлых заказов» идёт CSS-переменной на контейнере:
  *    ползунок яркости не перестраивает маркеры вообще.
  *
+ * ВЫБОР ПО ТОЧКЕ (маркеры с items: 2+ сущностей в одной точке): клик по
+ * такому маркеру раскрывает вокруг него «паутинку» — маленькие кружки-точки
+ * с номерами и подсказками на САМОЙ карте (не текстом в попапе и не справа):
+ * клик по кружку выбирает ИМЕННО эту сущность (заказ/заявку/груз/контакт),
+ * её id и payload уходят родителю в onMarkerClick. До 8 кружков — кольцо
+ * вокруг точки, больше — спираль наружу; при панораме/зуме паутинка
+ * пересчитывается, клик по фону карты или Esc — закрыть.
+ *
  * Область на карте («АЭМЗ поток»): круг или произвольный контур рисуется
  * прямо по карте (drawMode: 'circle' | 'polygon') — родитель фильтрует маркеры
  * точкой-в-области (pointInArea), здесь остаётся только нарисованная рамка.
@@ -50,6 +58,23 @@ import { pinFont, pinSize } from '@/lib/pin-scale'
 
 export type { MapArea } from '@/lib/map-area'
 export { pointInArea } from '@/lib/map-area'
+
+/** ВЫБОР ПО ТОЧКЕ: сущность внутри маркера-города (заказ / заявка / груз /
+ *  контакт). Когда в точке таких 2 и больше, клик по маркеру раскрывает
+ *  ВОКРУГ точки маленькие кружки-точки («паутинка» на самой карте): клик
+ *  по кружку выбирает именно эту сущность — id и payload уходят родителю
+ *  в onMarkerClick (как у клика по самому маркеру) */
+export interface ZoneMarkerItem {
+  id: string
+  /** подпись кружка (номер заказа «Z-1042», код «ATI 511907», ФИО контакта) */
+  label: string
+  /** расшифровка в подсказке кружка (груз, маршрут, фирма) */
+  sub?: string
+  /** цвет кружка (по умолчанию — цвет родительского маркера) */
+  color?: string
+  /** строка-паспорт сущности для родителя (уходит в onMarkerClick) */
+  payload?: string
+}
 
 export interface ZoneMarker {
   id: string
@@ -93,6 +118,11 @@ export interface ZoneMarker {
   /** строка-паспорт для родителя (карта «Распределения и поиска»): код фирмы
    *  АТИ и подсказки сделки для догрузки карточки — приходит в onMarkerClick */
   payload?: string
+  /** ВЫБОР ПО ТОЧКЕ: сущности точки (заказы/заявки/грузы/контакты города).
+   *  2 и больше — клик по маркеру раскрывает «паутинку» кружков-выборов
+   *  прямо на карте (текстовый список в попапе больше не нужен); клик по
+   *  кружку — onMarkerClick с id и payload конкретной сущности */
+  items?: ZoneMarkerItem[]
 }
 
 /** Грузовой поток между городами: дуга от погрузки к выгрузке. Толщина дуги —
@@ -213,6 +243,9 @@ function popupHtml(m: PopupItem): string {
   )
 }
 
+/** в маркере 2+ сущностей — клик раскрывает паутинку выбора (1 — прямой выбор) */
+const multi = (m: ZoneMarker): boolean => !!m.items && m.items.length >= 2
+
 /** Зум, начиная с которого кластеры распадаются на отдельные кружки */
 const CLUSTER_MAX_ZOOM = 8
 /** сторона ячейки сетки кластеризации в пикселях */
@@ -237,6 +270,10 @@ export default function ZoneMapView({
   const trackLayerRef = useRef<L.LayerGroup | null>(null)
   const driverLayerRef = useRef<L.LayerGroup | null>(null)
   const areaLayerRef = useRef<L.LayerGroup | null>(null)
+  // ВЫБОР ПО ТОЧКЕ («паутинка»): кружки-выборы сущностей вокруг маркера с 2+
+  // сущностями — отдельный слой ПОВЕРХ точек; сам раскрытый маркер хранится в ref
+  const spiderLayerRef = useRef<L.LayerGroup | null>(null)
+  const spiderRef = useRef<{ id: string; lat: number; lng: number; color: string; items: ZoneMarkerItem[] } | null>(null)
   // вид уже подгонялся по маркерам: при fitOnce панораму пользователя не трогаем
   const fittedRef = useRef(false)
   // опции инициализации фиксируются при монтировании (эффект с [] читает их
@@ -255,6 +292,8 @@ export default function ZoneMapView({
   const onAreaChangeRef = useRef(onAreaChange)
   const onDriverClickRef = useRef(onDriverClick)
   const onMarkerClickRef = useRef(onMarkerClick)
+  // закрытие паутинки — тоже по требованию (инициализация карты слушает клик фона)
+  const closeSpiderRef = useRef<(() => void) | null>(null)
   useEffect(() => {
     markersRef.current = markers
     clusterRef.current = cluster
@@ -272,7 +311,7 @@ export default function ZoneMapView({
   // (Волгоград и Подольск — green 1; Москва, Курск, СПб — green 0) подпись
   // без координат не менялась бы — точка «залипала» в старом городе
   const signature = markers
-    .map((m) => `${m.id}:${m.count}:${m.dx ?? 0}:${m.blink ? 1 : 0}:${m.dim ? 1 : 0}:${m.color}:${m.halves ? m.halves.map((h) => `${h.color}~${h.count}`).join(';') : '-'}:${m.sectors ? m.sectors.map((s) => `${s.color}~${s.count}`).join(';') : '-'}:${m.spread ? 1 : 0}:${m.lat.toFixed(5)}:${m.lng.toFixed(5)}`)
+    .map((m) => `${m.id}:${m.count}:${m.dx ?? 0}:${m.blink ? 1 : 0}:${m.dim ? 1 : 0}:${m.color}:${m.halves ? m.halves.map((h) => `${h.color}~${h.count}`).join(';') : '-'}:${m.sectors ? m.sectors.map((s) => `${s.color}~${s.count}`).join(';') : '-'}:${m.spread ? 1 : 0}:${m.items?.length ?? 0}:${m.lat.toFixed(5)}:${m.lng.toFixed(5)}`)
     .join('|')
 
   // подписи потоков и водителей: геометрия и цвет — в подписи, тексты попапов — нет
@@ -387,6 +426,81 @@ export default function ZoneMapView({
     }
   }, [drawFlow, drawDriver])
 
+  // ——— ВЫБОР ПО ТОЧКЕ («паутинка»): сущности маркера — кружками на карте ———
+  // Клик по маркеру с 2+ сущностями раскрывает вокруг него маленькие кружки:
+  // каждый — своя сущность (заказ/заявка/груз/контакт) с номером и подсказкой.
+  // Клик по кружку выбирает ИМЕННО её (onMarkerClick с её id и payload).
+  // Раскладка: до 8 — кольцо вокруг точки, больше — спираль наружу (не слипаются);
+  // при панораме/зуме паутинка пересчитывается, клик по карте или Esc — закрыть.
+
+  /** снять паутинку (кружки выбора уходят с карты) */
+  const closeSpider = useCallback(() => {
+    spiderRef.current = null
+    spiderLayerRef.current?.clearLayers()
+  }, [])
+  // ссылка на закрытие — для клика по фону карты (инициализация слушает его)
+  useEffect(() => { closeSpiderRef.current = closeSpider }, [closeSpider])
+
+  /** перерисовать паутинку по текущей геометрии экрана (moveend/zoomend) */
+  const renderSpider = useCallback(() => {
+    const layer = spiderLayerRef.current
+    const map = mapRef.current
+    if (!layer || !map) return
+    layer.clearLayers()
+    const s = spiderRef.current
+    if (!s) return
+    const center = map.latLngToLayerPoint([s.lat, s.lng])
+    const n = s.items.length
+    // позиция i-го кружка: кольцо при n<=8, дальше — спираль золотого угла
+    const dotPos = (i: number): L.Point => {
+      if (n <= 8) {
+        const a = -Math.PI / 2 + (i * 2 * Math.PI) / n
+        const r = Math.max(40, 20 + n * 3)
+        return L.point(center.x + Math.cos(a) * r, center.y + Math.sin(a) * r)
+      }
+      const a = -Math.PI / 2 + i * 2.399963
+      const r = 34 + Math.sqrt(i + 1) * 15
+      return L.point(center.x + Math.cos(a) * r, center.y + Math.sin(a) * r)
+    }
+    s.items.forEach((it, i) => {
+      const p = dotPos(i)
+      const pos = map.layerPointToLatLng(p)
+      // «нить» от точки-города к кружку выбора — паутинка читается пучком
+      L.polyline([[s.lat, s.lng], [pos.lat, pos.lng]], {
+        color: '#0f172a', weight: 1.2, opacity: 0.4, dashArray: '2 4', interactive: false,
+      }).addTo(layer)
+      const size = 24
+      const html =
+        `<div style="display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;` +
+        `border-radius:9999px;background:${it.color ?? s.color};color:#fff;font-size:11px;font-weight:700;` +
+        `border:2px solid #fff;box-shadow:0 1px 5px rgba(15,23,42,.5);cursor:pointer">${i + 1}</div>`
+      const icon = L.divIcon({
+        className: 'zone-spider-dot',
+        html,
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
+      })
+      const dot = L.marker([pos.lat, pos.lng], { icon, keyboard: false, zIndexOffset: 1200, title: it.label }).addTo(layer)
+      dot.bindTooltip(`<b>${esc(it.label)}</b>${it.sub ? `<br>${esc(it.sub)}` : ''}`, {
+        direction: 'top', offset: [0, -14],
+      })
+      dot.on('click', (ev) => {
+        L.DomEvent.stopPropagation(ev)
+        closeSpider()
+        if (it.payload) onMarkerClickRef.current?.(it.id, it.payload)
+      })
+    })
+  }, [closeSpider])
+
+  /** раскрыть маркер паутинкой (клик по точке с 2+ сущностями) */
+  const openSpider = useCallback((m: ZoneMarker) => {
+    if (!m.items || m.items.length < 2) return
+    // повторный клик по уже раскрытой точке — закрыть (переключение)
+    if (spiderRef.current?.id === m.id) { closeSpider(); return }
+    spiderRef.current = { id: m.id, lat: m.lat, lng: m.lng, color: m.color, items: m.items }
+    renderSpider()
+  }, [closeSpider, renderSpider])
+
   // ——— отрисовка одного маркера (кружок роли, мигающая точка заявки) ———
   const renderPin = useCallback((m: ZoneMarker, map: L.Map, layer: L.LayerGroup) => {
     // размер кружка — по числу рейсов (lib/pin-scale); мигающая точка
@@ -452,8 +566,14 @@ export default function ZoneMapView({
           })
           return
         }
-        pieMarker.bindPopup(popupHtml(m), { maxWidth: 320 })
-        if (m.payload) pieMarker.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
+        if (multi(m)) {
+          // ВЫБОР ПО ТОЧКЕ: 2+ сущностей — клик раскрывает паутинку кружков
+          // выбора на карте (текстовый список попапа больше не нужен)
+          pieMarker.on('click', () => openSpider(m))
+        } else {
+          pieMarker.bindPopup(popupHtml(m), { maxWidth: 320 })
+          if (m.payload) pieMarker.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
+        }
         return
       }
     }
@@ -483,10 +603,16 @@ export default function ZoneMapView({
         popupAnchor: [0, -size / 2 - 2],
       })
       const splitPin = L.marker([m.lat, m.lng], { icon: splitIcon, title: m.label, keyboard: false }).addTo(layer)
-      splitPin.bindPopup(popupHtml(m), { maxWidth: 320 })
-      // клик по точке слоя — наружу (карта «Распределения и поиска» догружает
-      // карточку фирмы ATI.SU в уже открытый попап)
-      if (m.payload) splitPin.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
+      if (multi(m)) {
+        // ВЫБОР ПО ТОЧКЕ: паутинка кружков-выборов (каждая половина города —
+        // свои заявки/грузы, клик по кружку — конкретная сущность)
+        splitPin.on('click', () => openSpider(m))
+      } else {
+        splitPin.bindPopup(popupHtml(m), { maxWidth: 320 })
+        // клик по точке слоя — наружу (карта «Распределения и поиска» догружает
+        // карточку фирмы ATI.SU в уже открытый попап)
+        if (m.payload) splitPin.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
+      }
       return
     }
     const label = m.icon ?? String(m.count)
@@ -519,10 +645,15 @@ export default function ZoneMapView({
       popupAnchor: [0, -box / 2 - 2],
     })
     const marker = L.marker([m.lat, m.lng], { icon, title: m.label, keyboard: false }).addTo(layer)
-    marker.bindPopup(popupHtml(m), { maxWidth: 320 })
-    // клик по точке слоя — наружу (payload несёт код фирмы ATI для догрузки)
-    if (m.payload) marker.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
-  }, [])
+    if (multi(m)) {
+      // ВЫБОР ПО ТОЧКЕ: 2+ сущностей в точке — паутинка кружков-выборов
+      marker.on('click', () => openSpider(m))
+    } else {
+      marker.bindPopup(popupHtml(m), { maxWidth: 320 })
+      // клик по точке слоя — наружу (payload несёт код фирмы ATI для догрузки)
+      if (m.payload) marker.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
+    }
+  }, [openSpider])
 
   // ——— перестроение слоя: видимый экран + кластеризация ———
   const renderLayer = useCallback(() => {
@@ -637,13 +768,18 @@ export default function ZoneMapView({
     }).addTo(map)
     new MapCredit({ position: 'bottomright' }).addTo(map)
     // порядок слоёв — глубина отрисовки: дуги потоков и треки — под кружками
-    // городов, машины водителей — поверх, рамка области — сверху
+    // городов, машины водителей — поверх, паутинка выбора — ещё поверх, рамка
+    // области — сверху
     flowLayerRef.current = L.layerGroup().addTo(map)
     trackLayerRef.current = L.layerGroup().addTo(map)
     layerRef.current = L.layerGroup().addTo(map)
     driverLayerRef.current = L.layerGroup().addTo(map)
+    spiderLayerRef.current = L.layerGroup().addTo(map)
     areaLayerRef.current = L.layerGroup().addTo(map)
     mapRef.current = map
+    // клик по «фону» карты — закрыть паутинку выбора (кружки живут, пока
+    // пользователь выбирает; клики по маркерам не всплывают до карты)
+    map.on('click', () => closeSpiderRef.current?.())
     const ro = new ResizeObserver(() => map.invalidateSize())
     ro.observe(el)
     return () => {
@@ -654,6 +790,7 @@ export default function ZoneMapView({
       flowLayerRef.current = null
       trackLayerRef.current = null
       driverLayerRef.current = null
+      spiderLayerRef.current = null
       areaLayerRef.current = null
     }
   }, [])
@@ -666,8 +803,11 @@ export default function ZoneMapView({
   }, [flowsSignature, driversSignature, renderFlowsDrivers])
 
   // маркеры точек — перестраиваются при смене состава слоёв (signature);
-  // движение и зум карты пересобирают слой по новому видимому экрану
+  // движение и зум карты пересобирают слой по новому видимому экрану.
+  // Смена состава (выбор/фильтр/данные) — паутинку выбора закрыть: её маркер
+  // уже отработал или ушёл из набора
   useEffect(() => {
+    closeSpider()
     renderLayer()
     const map = mapRef.current
     if (!map) return
@@ -687,13 +827,22 @@ export default function ZoneMapView({
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    const rerender = () => renderLayer()
+    // при панораме/зуме паутинка выбора пересчитывается по новой геометрии
+    // (кружки держат пиксельные расстояния от точки-города)
+    const rerender = () => { renderLayer(); renderSpider() }
     map.on('moveend', rerender)
     map.on('zoomend', rerender)
     return () => {
       map.off('moveend', rerender)
       map.off('zoomend', rerender)
     }
+  }, [renderLayer, renderSpider])
+
+  // Esc — закрыть паутинку выбора (вместе с кликом по фону карты)
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') closeSpiderRef.current?.() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
   // рамка выбранной области: круг или произвольный контур поверх карты
