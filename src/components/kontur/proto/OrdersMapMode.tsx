@@ -28,8 +28,12 @@
  *    составы парка (выкл по умолчанию): янтарные в рейсе, изумрудный «Ф».
  *  — точки-фильтры над картой включают/выключают слои; обводка кругом/
  *    контуром фильтрует точки области; ползунок — яркость.
- *  — РАМКА РФ УРЕЗАНА до рабочего пояса России (rf-bounds.ts): за рамку
- *    не уехать, начальный вид — по точкам.
+ *  — КАРТА СВОБОДНАЯ (Task 172, директива «карта прикручена к 1 точке —
+ *    не требуется; восток не открывается и обрезан»): рамки-привязи НЕТ,
+ *    панорамирование свободное, ВОСТОК ОТКРЫВАЕТСЯ (Сибирь, Дальний
+ *    Восток до 180°); минимальный зум 4 — страна целиком; точки и
+ *    маршруты принимаются по ВСЕЙ России (широкая рамка rf-bounds.ts);
+ *    начальный вид — по точкам.
  *
  *  — ДУГИ НАПРАВЛЕНИЯ — ТОЛЬКО У ВЫБРАННЫХ ПОЛЬЗОВАТЕЛЕМ сущностей (не
  *    «все сразу»): клик по точке запоминает сущность ВВЕРХУ карты, как
@@ -66,7 +70,7 @@ import { getSessionToken } from '@/lib/api'
 import { BASE_CITY } from '@/lib/zone-map-data'
 import { pinSize } from '@/lib/pin-scale'
 import { pointInArea } from '@/lib/map-area'
-import { RF_BOUNDS, RF_MIN_ZOOM, inRf } from '@/lib/rf-bounds'
+import { RF_WIDE_MIN_ZOOM, inRfWide } from '@/lib/rf-bounds'
 import { openAtiBackhaulSearch, cityOfPoint } from '@/lib/kontur/atisu/ati-link'
 import type { AtiBoardLoadDto, StateResponse } from '@/lib/kontur/client-types'
 
@@ -536,7 +540,7 @@ export function OrdersMapMode({
     const geoOf = (point: string) => {
       const g = resolveGeoPoint(point)
       if (!g) { noGeo.add(point); return null }
-      if (!inRf(g.lat, g.lng)) { outOfRf.add(g.label); return null }
+      if (!inRfWide(g.lat, g.lng)) { outOfRf.add(g.label); return null }
       return g
     }
     const add = (role: 'from' | 'to', deal: { point: string; kind: 'human' | 'api'; sample: string; firm: string; dealId: string; atiId: number | null; shortId: string; cargo: string }) => {
@@ -595,13 +599,13 @@ export function OrdersMapMode({
     const outOfRf = new Set<string>()
     const geoOf = (lat: number | null, lng: number | null, fallback: string): { lat: number; lng: number; label: string } | null => {
       if (typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)) {
-        if (!inRf(lat, lng)) { outOfRf.add(fallback); return null }
+        if (!inRfWide(lat, lng)) { outOfRf.add(fallback); return null }
         return { lat, lng, label: fallback }
       }
       // запасной путь — старый справочник по названию города
       const g = resolveGeoPoint(fallback)
       if (!g) { noGeo.add(fallback); return null }
-      if (!inRf(g.lat, g.lng)) { outOfRf.add(g.label); return null }
+      if (!inRfWide(g.lat, g.lng)) { outOfRf.add(g.label); return null }
       return g
     }
     let total = 0
@@ -638,7 +642,7 @@ export function OrdersMapMode({
       for (const city of citiesOf) {
         const g = resolveGeoPoint(city)
         if (!g) { noGeo.add(city); continue }
-        if (!inRf(g.lat, g.lng)) continue
+        if (!inRfWide(g.lat, g.lng)) continue
         const cur = byCity.get(g.label) ?? { lat: g.lat, lng: g.lng, label: g.label, contacts: [] as ContactPointDTO[] }
         cur.contacts.push(c)
         byCity.set(g.label, cur)
@@ -934,7 +938,7 @@ export function OrdersMapMode({
       const human = isHumanSource(atiDeal.source)
       const c = human ? C_HUMAN : C_ATI
       const rows = [`заявка ${atiDeal.atiId != null ? `ATI ${atiDeal.atiId}` : atiDeal.loadId.slice(0, 8)}`, atiDeal.cargo]
-      if (gf && inRf(gf.lat, gf.lng)) {
+      if (gf && inRfWide(gf.lat, gf.lng)) {
         out.push({
           id: 'ati-sel-from', lat: gf.lat, lng: gf.lng, label: gf.label,
           color: c, count: 1, blink: true,
@@ -944,7 +948,7 @@ export function OrdersMapMode({
           note: `мигающая точка — погрузка выбранной заявки (${human ? 'добавил пользователь' : 'через API'})`,
         })
       }
-      if (gt && inRf(gt.lat, gt.lng)) {
+      if (gt && inRfWide(gt.lat, gt.lng)) {
         out.push({
           id: 'ati-sel-to', lat: gt.lat, lng: gt.lng, label: gt.label,
           color: c, count: 1, blink: true,
@@ -1166,8 +1170,8 @@ export function OrdersMapMode({
           key: `board-${ld.loadId}`, kind: 'board', refId: ld.loadId, color: C_BOARD, category: 'api',
           label: ld.atiId != null ? `ATI ${ld.atiId}` : (ld.cargoNumber ?? ld.loadId.slice(0, 8)),
           sub: `${ld.from} → ${ld.to}`,
-          from: gf && inRf(gf.lat, gf.lng) ? { lat: gf.lat, lng: gf.lng, label: gf.label } : null,
-          to: gt && inRf(gt.lat, gt.lng) ? { lat: gt.lat, lng: gt.lng, label: gt.label } : null,
+          from: gf && inRfWide(gf.lat, gf.lng) ? { lat: gf.lat, lng: gf.lng, label: gf.label } : null,
+          to: gt && inRfWide(gt.lat, gt.lng) ? { lat: gt.lat, lng: gt.lng, label: gt.label } : null,
         })
       }
       // фирма груза площадки — тоже грузится карточкой (у груза есть код АТИ)
@@ -1201,8 +1205,8 @@ export function OrdersMapMode({
         key: `deal-${d.id}`, kind: 'deal', refId: d.id, color: human ? C_HUMAN : C_ATI, category: human ? 'human' : 'api',
         label: d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8),
         sub: `${d.from} → ${d.to}`,
-        from: gf && inRf(gf.lat, gf.lng) ? { lat: gf.lat, lng: gf.lng, label: gf.label } : null,
-        to: gt && inRf(gt.lat, gt.lng) ? { lat: gt.lat, lng: gt.lng, label: gt.label } : null,
+        from: gf && inRfWide(gf.lat, gf.lng) ? { lat: gf.lat, lng: gf.lng, label: gf.label } : null,
+        to: gt && inRfWide(gt.lat, gt.lng) ? { lat: gt.lat, lng: gt.lng, label: gt.label } : null,
       })
     }
     // фирма грузовладельца — официальное API ATI.SU (загружается кликом;
@@ -1456,18 +1460,22 @@ export function OrdersMapMode({
             </Button>
           </div>
 
-          {/* карта: карточка заявки открывается ОВЕРЛЕЕМ НА КАРТЕ (правый
-              верх, внутри рамки карты) — рядом с точкой и её попапом.
-              ВЫБРАНА любая сущность (заказ/заявка/груз/контакт) — ВСЕ
-              остальные точки «тухнут» до минимума (15%): выбранное —
-              мигающие точки маршрута, остальное не спорит с выбором */}
+          {/* карта СВОБОДНАЯ (Task 172): maxBounds НЕ передаём — карта не
+              «прикручена» рамкой к одному поясу, панорамирование свободное,
+              ВОСТОК ОТКРЫВАЕТСЯ (Сибирь и Дальний Восток); минимальный зум
+              4 — вся страна в кадре; точки и маршруты принимаются по всей
+              стране (inRfWide, широкая рамка rf-bounds.ts). Карточка заявки
+              открывается ОВЕРЛЕЕМ НА КАРТЕ (правый верх, внутри рамки
+              карты) — рядом с точкой и её попапом. ВЫБРАНА любая сущность
+              (заказ/заявка/груз/контакт) — ВСЕ остальные точки «тухнут» до
+              минимума (15%): выбранное — мигающие точки маршрута,
+              остальное не спорит с выбором */}
           <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
             <ZoneMapView
               markers={mapMarkers}
               flows={flows}
               dim={dimNow}
-              maxBounds={RF_BOUNDS}
-              minZoom={RF_MIN_ZOOM}
+              minZoom={RF_WIDE_MIN_ZOOM}
               fitOnce
               cluster
               drawMode={drawMode}
@@ -2218,13 +2226,13 @@ export function OrdersMapMode({
                 <span className="text-slate-400" title={cities.miss.join('; ')}>без координат: {unresolvable}</span>
               )}
               {show.atisu && atiAgg.outOfRf > 0 && (
-                <span className="text-slate-400" title="Заявки ATI.SU за рамкой России на карту не идут">вне рамки РФ: {atiAgg.outOfRf}</span>
+                <span className="text-slate-400" title="Заявки ATI.SU за широкой рамкой России (заграничные города) — на карту не идут">вне рамки РФ: {atiAgg.outOfRf}</span>
               )}
               {show.atisu && boardAgg.noGeo > 0 && (
                 <span className="text-slate-400" title="Грузы площадок с городами без координат — на карту не идут">грузы без координат: {boardAgg.noGeo}</span>
               )}
               {show.atisu && boardAgg.outOfRf > 0 && (
-                <span className="text-slate-400" title="Грузы с погрузкой вне рамки России (заграничные города) — на карту не идут">грузов вне рамки РФ: {boardAgg.outOfRf}</span>
+                <span className="text-slate-400" title="Грузы с погрузкой за широкой рамкой России (заграничные города) — на карту не идут">грузов вне рамки РФ: {boardAgg.outOfRf}</span>
               )}
               {show.contacts && contactAgg.noGeo > 0 && (
                 <span className="text-slate-400" title="Города сделок тетради без координат — на карту не идут">города тетради без координат: {contactAgg.noGeo}</span>
