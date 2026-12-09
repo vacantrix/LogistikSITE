@@ -111,6 +111,10 @@ export interface ZoneMarker {
   /** клик по кластеру открывает попап с КНОПКАМИ заявок (выбор без
    *  приближения) и действием «Раскрыть точки» — кружки-выборы на любом зуме */
   spread?: boolean
+  /** ТОЧКА ВЫГРУЗКИ дуги закладки (маркер «В»): видна С ЛЮБОГО зума —
+   *  НЕ кластеризуется и не режется рамкой видимости (как мигающие точки
+   *  выбора), рисуется поверх городских кружков; клик — карточка сущности */
+  pinned?: boolean
   /** заголовок карточки маркера */
   title: string
   /** подпись под заголовком («Юг · 4 погрузки») */
@@ -587,7 +591,7 @@ export default function ZoneMapView({
   const renderPin = useCallback((m: ZoneMarker, map: L.Map, layer: L.LayerGroup) => {
     // размер кружка — по числу рейсов (lib/pin-scale); мигающая точка
     // заявки и значок базы/завода — фиксированные, читаются поверх слоя
-    const size = m.blink ? 32 : m.icon ? Math.max(34, pinSize(m.count)) : pinSize(m.count)
+    const size = m.blink ? 32 : m.pinned ? 38 : m.icon ? Math.max(34, pinSize(m.count)) : pinSize(m.count)
     // ——— КЛАСТЕР СЕКТОРАМИ («АЭМЗ поток»): соседние точки — ОДИН кружок,
     // поделённый на секторы по цветам ролей со своими числами; клик —
     // приблизить и разделить (попап не нужен: секторы уже показывают числа) ———
@@ -706,8 +710,9 @@ export default function ZoneMapView({
       `font-weight:700;line-height:1;border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.45)` +
       (m.dx ? `;transform:translateX(${m.dx}px)` : '') +
       // слой «прошлых заказов» затемняется ползунком яркости (CSS-переменная
-      // контейнера) — маркеры при этом не перестраиваются
-      (m.dim && !m.blink ? ';opacity:var(--zone-pin-dim,1)' : '')
+      // контейнера) — маркеры при этом не перестраиваются; мигающие и точки
+      // выгрузки закладок НЕ димятся — как дуги, к которым они принадлежат
+      (m.dim && !m.blink && !m.pinned ? ';opacity:var(--zone-pin-dim,1)' : '')
     // мигающая точка заявки: мягкая подсветка-сияние (базовая яркость 15%) +
     // расходящееся кольцо того же цвета роли + пульсирующий кружок
     const html = m.blink
@@ -727,7 +732,7 @@ export default function ZoneMapView({
       iconAnchor: [box / 2, box / 2],
       popupAnchor: [0, -box / 2 - 2],
     })
-    const marker = L.marker([m.lat, m.lng], { icon, title: m.label, keyboard: false }).addTo(layer)
+    const marker = L.marker([m.lat, m.lng], { icon, title: m.label, keyboard: false, ...(m.pinned ? { zIndexOffset: 700 } : {}) }).addTo(layer)
     ;(marker as L.Marker & { _zid?: string })._zid = m.id // попап переживёт перестройку слоя
     if (m.spread) {
       // КЛАСТЕР (одноцветный): клик — ПОПАП С КНОПКАМИ ЗАЯВОК — выбор
@@ -737,7 +742,9 @@ export default function ZoneMapView({
       // ВЫБОР ПО ТОЧКЕ: 2+ сущностей в точке — паутинка кружков-выборов
       marker.on('click', () => openSpider(m))
     } else {
-      marker.bindPopup(popupHtml(m), { maxWidth: 320 })
+      // ТОЧКА ВЫГРУЗКИ с payload — БЕЗ попапа: клик сразу открывает карточку
+      // сущности (двойного действия нет); остальные — попап карточки маркера
+      if (!(m.pinned && m.payload)) marker.bindPopup(popupHtml(m), { maxWidth: 320 })
       // клик по точке слоя — наружу (payload несёт код фирмы ATI для догрузки)
       if (m.payload) marker.on('click', () => onMarkerClickRef.current?.(m.id, m.payload))
     }
@@ -761,7 +768,7 @@ export default function ZoneMapView({
     const pad = map.getBounds().pad(VIEWPORT_PAD)
     const visible: ZoneMarker[] = []
     for (const m of all) {
-      if (m.blink || pad.contains([m.lat, m.lng])) visible.push(m)
+      if (m.blink || m.pinned || pad.contains([m.lat, m.lng])) visible.push(m)
     }
     // кластеризация — только на далёких зумах: страна без «скрипа»,
     // при приближении кружки разделяются (в т.ч. по ролям одного города)
@@ -815,7 +822,9 @@ export default function ZoneMapView({
     // сетка в пикселях слоя: соседи по ячейке сливаются в один кружок
     const grid = new Map<string, ZoneMarker[]>()
     for (const m of visible) {
-      if (m.blink) {
+      if (m.blink || m.pinned) {
+        // мигающие точки выбранной сущности и ТОЧКИ ВЫГРУЗКИ закладок — всегда
+        // отдельными кружками (не сливаются в кластер, видны с любого зума)
         renderPin(m, map, layer)
         continue
       }
