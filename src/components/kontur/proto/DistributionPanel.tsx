@@ -22,12 +22,15 @@ import type { StateResponse } from '@/lib/kontur/client-types'
 import { RequestsPanel } from '@/components/kontur/proto/RequestsPanel'
 
 export function DistributionPanel({
-  state, onChanged, query, view = 'map', focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed,
+  state, onChanged, query, liveTick, view = 'map', focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed,
 }: {
   state: StateResponse
   onChanged: () => void
   /** общий поиск контура (из шапки раздела) — фильтрует заказы в обоих видах */
   query: string
+  /** общий «пульс» платформы + события WS-шины: доходит до карты — её слои
+   *  грузов площадок и контактов живые (раньше не передавался — находка аудита) */
+  liveTick?: number
   /** вид раздела управляется подвкладками «Распределения и поиска» (workspace):
    *  Карта/Список там же, где «Биржа» и «Контакты» — переключатель НЕ дублируем */
   view?: 'map' | 'list'
@@ -49,6 +52,7 @@ export function DistributionPanel({
         onChanged={onChanged}
         query={query}
         view={view}
+        liveTick={liveTick}
         focusTrip={focusTrip}
         onFocusTripConsumed={onFocusTripConsumed}
         focusOrders={focusOrders}
