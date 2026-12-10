@@ -144,9 +144,15 @@ if (process.env.NODE_ENV !== 'production') globalForPrisma.konturPrisma = db
  *  Driver/Truck/Trailer (ownFleet = true, доступ к площадке закрыт — не контрагент).
  *  Идемпотентно: создаётся один раз, дальше только подтверждается флаг. */
 export async function ensureOwnFleetCarrier(): Promise<void> {
-  await db.$executeRawUnsafe(
-    `INSERT INTO Carrier (id, name, inn, ownFleet, role, kpp, phone, diadocBoxId, contractNo, contractDate, access, createdAt, updatedAt)
+  try {
+    await db.$executeRawUnsafe(
+      `INSERT INTO Carrier (id, name, inn, ownFleet, role, kpp, phone, diadocBoxId, contractNo, contractDate, access, createdAt, updatedAt)
      VALUES ('${OWN_CARRIER_ID}', 'АЭМЗ — собственный парк', 'AEMZ-OWN', 1, 'CARRIER', '', '', '', '—', '—', 0, datetime('now'), datetime('now'))
      ON CONFLICT(id) DO UPDATE SET ownFleet = 1, access = 0`,
-  )
+    )
+  } catch {
+    // платформенной таблицы Carrier в этой БД может не быть (сплит-база:
+    // таблицы платформы живут в другом файле): контур собственного парка
+    // работает через Driver/Truck/Trailer — служебная строка не критична
+  }
 }

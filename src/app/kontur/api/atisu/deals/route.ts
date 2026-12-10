@@ -36,6 +36,11 @@ export const dynamic = 'force-dynamic'
 //                                                → вернуть отменённую к предварительной
 //   POST /api/atisu/deals { action:'note', dealId, comment }
 //                                                → обновить условия договорённости
+//   POST /api/atisu/deals { action:'call', dealId, result:'noanswer'|'reached'
+//                           |'agreed', contactName?, comment? }
+//                                                → шаг звонка в журнал + стадия
+//   POST /api/atisu/deals { action:'pipeline', dealId, pipeline, comment? }
+//                                                → сменить линейную стадию работы
 
 type LoadSnapshot = {
   id?: string
@@ -62,14 +67,47 @@ type LoadSnapshot = {
 
 async function listDeals(userId: string, role: 'logist' | 'admin') {
   const rows = await db.atiDeal.findMany()
+  // ——— журнал работы по каждой заявке (лента шагов: дозвоны, стадии,
+  // заметки) — последние 30 событий, свежие сверху ———
+  const events = await db.atiDealEvent.findMany({ orderBy: { createdAt: 'desc' } })
+  const byDeal = new Map<string, typeof events>()
+  for (const e of events) {
+    const arr = byDeal.get(e.dealId) ?? []
+    if (arr.length < 30) arr.push(e)
+    byDeal.set(e.dealId, arr)
+  }
   // ——— изоляция профилей логистов: заявка ведёт один логист ———
   // логист видит свои заявки и новые (без владельца — общая очередь до первого
   // действия); чужие заявки закрыты; администрация видит все
   const visible = role === 'admin' ? rows : rows.filter((d) => d.ownerId == null || d.ownerId === userId)
-  const stageOf = (d: (typeof rows)[number]) => (d.status === 'cancelled' ? 2 : d.stage === 'full' ? 1 : 0)
+  const stageOf = (d: (typeof rows)[number]) =>
+    d.status === 'cancelled' ? 2 : d.stage === 'full' ? 1 : 0
   return visible
     .slice()
     .sort((a, b) => stageOf(a) - stageOf(b) || b.updatedAt.getTime() - a.updatedAt.getTime())
+    .map((d) => ({ ...d, events: byDeal.get(d.id) ?? [] }))
+}
+
+/** Записать шаг в журнал заявки (директива «видно до кого дозвонился, с кем
+ *  связался и на что договорился»): каждая запись — род шага, автор, контакт
+ *  и исход/комментарий. Огонь и из действий логиста, и из автоприёма. */
+async function logDealEvent(dealId: string, data: {
+  kind: string
+  userName?: string | null
+  contactName?: string | null
+  result?: string | null
+  comment?: string | null
+}): Promise<void> {
+  await db.atiDealEvent.create({
+    data: {
+      dealId,
+      kind: data.kind,
+      userName: data.userName ?? null,
+      contactName: data.contactName ?? null,
+      result: data.result ?? null,
+      comment: data.comment?.trim() ? data.comment.trim() : null,
+    },
+  })
 }
 
 // Отмена назначенных плеч сделки (каскад при отмене/снятии с плана):
@@ -185,6 +223,11 @@ export async function POST(req: Request) {
       where: { id: dealId },
       data: { ownerId: user.id, ownerName: user.fullName },
     })
+    await logDealEvent(deal.id, {
+      kind: 'claim',
+      userName: actor,
+      comment: `Заявка взята логистом (изоляция профилей)`,
+    })
     await audit({
       actorRole: 'logist', actorName: actor, object: 'ati_deal', objectId: deal.id,
       field: 'claimed', became: `${deal.from} → ${deal.to}`,
@@ -231,6 +274,9 @@ export async function POST(req: Request) {
       contactPhone: load.contact_phone ?? null,
       stage: 'preliminary',
       status: 'active',
+      // ручное согласование — заявка уже «договорились» (до этого этапа —
+      // только у взятых с площадки/биржи грузов, они стартуют с «взята»)
+      pipeline: 'agreed',
       comment: typeof body.comment === 'string' && body.comment.trim() ? body.comment.trim() : null,
       cancelReason: null,
       docsAt: null,
@@ -246,6 +292,11 @@ export async function POST(req: Request) {
       ? await db.atiDeal.update({ where: { loadId: load.id }, data })
       : await db.atiDeal.create({ data })
 
+    await logDealEvent(deal.id, {
+      kind: 'create',
+      userName: actor,
+      comment: `Предварительное согласование: ставка ${load.rate != null ? `${load.rate} ₽` : '—'}, погрузка ${load.date_from ?? '—'}`,
+    })
     await audit({
         actorRole: 'logist',
         actorName: actor,
@@ -281,7 +332,12 @@ export async function POST(req: Request) {
     const closed = dealForbidden(deal)
     if (closed) return NextResponse.json({ error: { code: 'FORBIDDEN', message: closed } }, { status: 403 })
     await claimDealIfNeeded(deal)
-    const updated = await db.atiDeal.update({ where: { id: dealId }, data: { stage: 'full', docsAt: new Date() } })
+    const updated = await db.atiDeal.update({ where: { id: dealId }, data: { stage: 'full', docsAt: new Date(), pipeline: 'agreed' } })
+    await logDealEvent(deal.id, {
+      kind: 'docs',
+      userName: actor,
+      comment: 'Документы обменяны — заявка вступила в силу',
+    })
     await audit({
         actorRole: 'logist',
         actorName: actor,
@@ -373,6 +429,11 @@ export async function POST(req: Request) {
       await db.tripEvent.create({
         data: { tripId: trip.id, type: 'leg_appended', actorId: actor, payload: JSON.stringify({ dealId: deal.id, legId: leg.id, source: 'ati', return: true }) },
       })
+      await logDealEvent(deal.id, {
+        kind: 'plan',
+        userName: actor,
+        comment: `Назначен состав: ${driver.fullName} — плечо (обратка) к рейсу`,
+      })
       // обратка запланирована — рейс больше не «ждёт обратный маршрут»
       if (trip.waitingReturn) {
         await db.trip.update({ where: { id: trip.id }, data: { waitingReturn: false } })
@@ -422,6 +483,11 @@ export async function POST(req: Request) {
     await db.tripEvent.create({
       data: { tripId: trip.id, type: 'assigned', actorId: actor, payload: JSON.stringify({ dealId: deal.id, source: 'ati' }) },
     })
+    await logDealEvent(deal.id, {
+      kind: 'plan',
+      userName: actor,
+      comment: `Назначен состав: ${driver.fullName} на ${vehicle.plate} — новый рейс`,
+    })
     await audit({
         actorRole: 'logist', actorName: actor, object: 'ati_deal', objectId: deal.id,
         field: 'planned', became: `новый рейс ${trip.id.slice(0, 8)} · ${driver.fullName} · ${vehicle.brand} (${vehicle.plate})`,
@@ -453,6 +519,11 @@ export async function POST(req: Request) {
     const closedUnplan = dealForbidden(deal)
     if (closedUnplan) return NextResponse.json({ error: { code: 'FORBIDDEN', message: closedUnplan } }, { status: 403 })
     const res = await cancelPlannedLegs(deal.id, 'Груз ATI.SU снят с состава')
+    await logDealEvent(deal.id, {
+      kind: 'plan',
+      userName: actor,
+      comment: 'Снят с состава — заявка снова ждёт назначения',
+    })
     await audit({
         actorRole: 'logist', actorName: actor, object: 'ati_deal', objectId: deal.id,
         field: 'unplanned', was: 'planned', became: 'снят с состава',
@@ -483,6 +554,11 @@ export async function POST(req: Request) {
     })
     // каскад: назначенное по сделке плечо отменяется — занятость и график обновляются
     const cascade = await cancelPlannedLegs(deal.id, 'Сделка ATI.SU отменена')
+    await logDealEvent(deal.id, {
+      kind: 'cancel',
+      userName: actor,
+      comment: typeof reason === 'string' && reason.trim() ? reason.trim() : 'Договорённость не состоялась',
+    })
     await audit({
         actorRole: 'logist',
         actorName: actor,
@@ -517,7 +593,12 @@ export async function POST(req: Request) {
     if (closedRestore) return NextResponse.json({ error: { code: 'FORBIDDEN', message: closedRestore } }, { status: 403 })
     const updated = await db.atiDeal.update({
       where: { id: dealId },
-      data: { status: 'active', stage: 'preliminary', cancelReason: null, docsAt: null, agreedAt: new Date(), ownerId: user.id, ownerName: user.fullName },
+      data: { status: 'active', stage: 'preliminary', cancelReason: null, docsAt: null, agreedAt: new Date(), pipeline: 'agreed', ownerId: user.id, ownerName: user.fullName },
+    })
+    await logDealEvent(deal.id, {
+      kind: 'restore',
+      userName: actor,
+      comment: 'Заявка возвращена в работу (предварительное согласование)',
     })
     await audit({
         actorRole: 'logist',
@@ -549,7 +630,101 @@ export async function POST(req: Request) {
       where: { id: dealId },
       data: { comment: typeof comment === 'string' && comment.trim() ? comment.trim() : null },
     })
+    await logDealEvent(deal.id, {
+      kind: 'note',
+      userName: actor,
+      comment: typeof comment === 'string' ? comment : null,
+    })
     return NextResponse.json({ ok: true, deal: updated, message: 'Условия договорённости обновлены' })
+  }
+
+  // --- шаг работы по заявке: дозвон / связались / договорились (журнал +
+  //     стадия пайплайна). «Может быть, что я не смог дозвониться, а потерять
+  //     не хочу» — шаг не дозвон НЕ закрывает заявку, а оставляет её в
+  //     категории «Не дозвонились» с записью «кому звонили» ---
+  if (body.action === 'call') {
+    const { dealId, result, contactName, comment } = body as {
+      dealId?: string; result?: string; contactName?: string; comment?: string
+    }
+    if (!dealId) {
+      return NextResponse.json({ error: { code: 'VALIDATION', message: 'Укажите заявку' } }, { status: 400 })
+    }
+    const RESULT_TO_PIPELINE: Record<string, { pipeline: string; label: string }> = {
+      noanswer: { pipeline: 'noanswer', label: 'не дозвонились' },
+      reached: { pipeline: 'reached', label: 'связались' },
+      agreed: { pipeline: 'agreed', label: 'договорились' },
+    }
+    const mapped = result ? RESULT_TO_PIPELINE[result] : undefined
+    if (!mapped) {
+      return NextResponse.json({ error: { code: 'VALIDATION', message: 'Исход шага: noanswer / reached / agreed' } }, { status: 400 })
+    }
+    const deal = await db.atiDeal.findUnique({ where: { id: dealId } })
+    if (!deal) {
+      return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заявка не найдена' } }, { status: 404 })
+    }
+    if (deal.status !== 'active') {
+      return NextResponse.json({ error: { code: 'CONFLICT', message: 'Заявка отменена — сначала верните её в работу' } }, { status: 409 })
+    }
+    const closedCall = dealForbidden(deal)
+    if (closedCall) return NextResponse.json({ error: { code: 'FORBIDDEN', message: closedCall } }, { status: 403 })
+    await claimDealIfNeeded(deal)
+    // «договорились» — тоже предварительное согласование (как прежде)
+    const updated = await db.atiDeal.update({
+      where: { id: dealId },
+      data: {
+        pipeline: mapped.pipeline,
+        ...(mapped.pipeline === 'agreed' ? { stage: 'preliminary', agreedAt: new Date() } : {}),
+        ...(contactName && contactName.trim() ? { contactName: contactName.trim() } : {}),
+      },
+    })
+    await logDealEvent(deal.id, {
+      kind: 'call',
+      userName: actor,
+      contactName: contactName && contactName.trim() ? contactName.trim() : deal.contactName,
+      result: mapped.pipeline,
+      comment: typeof comment === 'string' ? comment : null,
+    })
+    return NextResponse.json({
+      ok: true,
+      deal: updated,
+      message: `Шаг записан: ${mapped.label}${contactName && contactName.trim() ? ` · ${contactName.trim()}` : ''}`,
+    })
+  }
+
+  // --- смена линейной стадии работы без звонка (шаг назад/вперёд вручную) ---
+  if (body.action === 'pipeline') {
+    const { dealId, pipeline, comment } = body as { dealId?: string; pipeline?: string; comment?: string }
+    if (!dealId) {
+      return NextResponse.json({ error: { code: 'VALIDATION', message: 'Укажите заявку' } }, { status: 400 })
+    }
+    const PIPELINES = ['new', 'noanswer', 'reached', 'agreed'] as const
+    if (!pipeline || !(PIPELINES as readonly string[]).includes(pipeline)) {
+      return NextResponse.json({ error: { code: 'VALIDATION', message: 'Стадия: new / noanswer / reached / agreed' } }, { status: 400 })
+    }
+    const deal = await db.atiDeal.findUnique({ where: { id: dealId } })
+    if (!deal) {
+      return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заявка не найдена' } }, { status: 404 })
+    }
+    if (deal.status !== 'active') {
+      return NextResponse.json({ error: { code: 'CONFLICT', message: 'Заявка отменена — сначала верните её в работу' } }, { status: 409 })
+    }
+    const closedPipe = dealForbidden(deal)
+    if (closedPipe) return NextResponse.json({ error: { code: 'FORBIDDEN', message: closedPipe } }, { status: 403 })
+    await claimDealIfNeeded(deal)
+    const updated = await db.atiDeal.update({
+      where: { id: dealId },
+      data: {
+        pipeline,
+        ...(pipeline === 'agreed' ? { stage: 'preliminary', agreedAt: new Date() } : {}),
+      },
+    })
+    await logDealEvent(deal.id, {
+      kind: 'stage',
+      userName: actor,
+      result: pipeline,
+      comment: typeof comment === 'string' ? comment : null,
+    })
+    return NextResponse.json({ ok: true, deal: updated, message: 'Стадия заявки обновлена' })
   }
 
   return NextResponse.json({ error: { code: 'VALIDATION', message: 'Неизвестное действие' } }, { status: 400 })
