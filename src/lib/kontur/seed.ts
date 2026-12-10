@@ -363,7 +363,7 @@ export async function seedDemo() {
         rate: 43800, perKm: 61.7, payment: 'cashless_vat', ndsPct: 22,
         carrierFirm: 'ООО «ВоронежТрансГрупп»', carrierRating: 4.6,
         contactName: 'Полянский Артём Игоревич', contactPhone: '+7 917 555-28-14',
-        stage: 'preliminary', status: 'active',
+        stage: 'preliminary', status: 'active', pipeline: 'reached',
         comment: 'Ставка 43 800 ₽, погрузка с 8:00, тент 82 м³, ремни обязательны',
         agreedAt: minutesAgo(75), createdById: 'seed', createdByName: 'Соколов Д. А.',
       },
@@ -427,7 +427,7 @@ export async function seedDemo() {
         rate: 87500, perKm: 73.5, payment: 'cashless_vat', ndsPct: 22,
         carrierFirm: 'ООО «МосПромЛогистика»', carrierRating: 4.8,
         contactName: 'Ерёмин Денис Валерьевич', contactPhone: '+7 495 555-17-02',
-        stage: 'preliminary', status: 'active',
+        stage: 'preliminary', status: 'active', pipeline: 'noanswer',
         comment: 'Погрузка в Люблино, съём с заднего борта, ремни и поручни',
         agreedAt: minutesAgo(35), createdById: 'seed', createdByName: 'Соколов Д. А.',
       },
@@ -451,7 +451,7 @@ export async function seedDemo() {
         rate: 98000, perKm: 63.6, payment: 'cashless_vat', ndsPct: 22,
         carrierFirm: 'ООО «КазаньТрансЛайн»', carrierRating: 4.3,
         contactName: 'Сафин Рустэм Ринатович', contactPhone: '+7 843 555-24-18',
-        stage: 'preliminary', status: 'active',
+        stage: 'preliminary', status: 'active', pipeline: 'new',
         comment: 'Бортовая, крепление стяжками, коники на месте',
         agreedAt: minutesAgo(120), createdById: 'seed', createdByName: 'Соколов Д. А.',
       },
@@ -487,7 +487,7 @@ export async function seedDemo() {
         rate: 89400, perKm: 68.2, payment: 'cashless_vat', ndsPct: 22,
         carrierFirm: 'ООО «СамаТрансПеревозка»', carrierRating: 4.2,
         contactName: 'Якимов Артём Григорьевич', contactPhone: '+7 846 555-61-23',
-        stage: 'preliminary', status: 'active',
+        stage: 'preliminary', status: 'active', pipeline: 'new',
         comment: 'Паллеты 120×80, погрузка с 7:00, два ствола на выгрузке',
         agreedAt: minutesAgo(200), createdById: 'seed', createdByName: 'Соколов Д. А.',
       },
@@ -515,6 +515,30 @@ export async function seedDemo() {
         comment: 'Выгрузка на причале Новороссийска, паллеты в аренде',
         agreedAt: minutesAgo(55), createdById: 'seed', createdByName: 'Соколов Д. А.',
       },
+    ],
+  })
+
+  // ——— журнал работы по заявкам («до кого дозвонился, с кем связался и на
+  //      что договорился»): живые ленты шагов для демо-заявок разных стадий ———
+  await db.atiDealEvent.deleteMany()
+  const dealIdByLoad = new Map((await db.atiDeal.findMany()).map((d) => [d.loadId, d.id] as const))
+  const ev = (loadId: string, data: Omit<Parameters<typeof db.atiDealEvent.create>[0]['data'], 'dealId'>) => ({
+    dealId: dealIdByLoad.get(loadId)!, ...data,
+  })
+  await db.atiDealEvent.createMany({
+    data: [
+      // ВоронежТрансГрупп — «связались»: два недозвона, потом контакт
+      ev('2341-7702', { kind: 'call', userName: 'Соколов Д. А.', contactName: 'Полянский Артём', result: 'noanswer', comment: 'звонил в 10:12 — трубку не берёт, перезвонить после обеда', createdAt: minutesAgo(240) }),
+      ev('2341-7702', { kind: 'call', userName: 'Соколов Д. А.', contactName: 'Полянский Артём', result: 'reached', comment: 'связались: обсуждаем ставку 43 800 → 42 500 ₽ и время погрузки', createdAt: minutesAgo(75) }),
+      // МосПромЛогистика — «не дозвонились»: не теряем, вернёмся
+      ev('2342-1017', { kind: 'call', userName: 'Соколов Д. А.', contactName: 'Ерёмин Денис', result: 'noanswer', comment: 'звонили в 11:40 — без ответа', createdAt: minutesAgo(180) }),
+      ev('2342-1017', { kind: 'call', userName: 'Морозова А. С.', contactName: 'Ерёмин Денис', result: 'noanswer', comment: 'повторный звонок через час — тоже без ответа, попробовать завтра утром', createdAt: minutesAgo(35) }),
+      // СтавропольЛогистика — «договорились → документы»
+      ev('2341-6814', { kind: 'call', userName: 'Морозова А. С.', contactName: 'Кириченко Надежда', result: 'agreed', comment: 'договорились: 22 600 ₽, предоплата 40%, выгрузка двумя точками', createdAt: daysAgo(2) }),
+      ev('2341-6814', { kind: 'docs', userName: 'Морозова А. С.', comment: 'Заявка подписана через ATI.Docs — вступила в силу', createdAt: daysAgo(1) }),
+      // КазаньТрансЛайн, СамаТрансПеревозка — «взята»: работа ещё не начата
+      ev('2342-3088', { kind: 'claim', userName: 'Соколов Д. А.', comment: 'Заведена из витрины — звонить Сафину по ставке', createdAt: minutesAgo(120) }),
+      ev('2342-6044', { kind: 'claim', userName: 'Соколов Д. А.', comment: 'Заведена из витрины — работа не начата', createdAt: minutesAgo(200) }),
     ],
   })
 

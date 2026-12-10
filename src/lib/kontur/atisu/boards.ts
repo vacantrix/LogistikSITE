@@ -390,8 +390,10 @@ export async function boardsTick(): Promise<void> {
 // ---------- заявка из груза площадки ----------
 
 /** «Взять груз с площадки в заявки»: создаёт AtiDeal с source='board'
- *  (значок «с площадки» в реестре), стадия — предварительное согласование,
- *  заявка сразу закрепляется за логистом (изоляция профилей). */
+ *  (значок «с площадки» в реестре). Линейная стадия — «ВЗЯТА» (pipeline='new'):
+ *  взятие груза только начинает работу по заявке — дальше дозвон,
+ *  «связались» и «договорились» (шаги в журнале AtiDealEvent); заявка
+ *  сразу закрепляется за логистом (изоляция профилей). */
 export async function claimBoardLoad(loadId: string, actor: { id: string; fullName: string }): Promise<{ dealId: string }> {
   const load = await db.atiBoardLoad.findUnique({ where: { loadId } })
   if (!load) throw new Error('Груз с площадки не найден — обновите список')
@@ -429,6 +431,9 @@ export async function claimBoardLoad(loadId: string, actor: { id: string; fullNa
     contactPhone: null,
     stage: 'preliminary',
     status: 'active',
+    // ВЗЯТА: линейный пайплайн стартует с начала — до дозвона и
+    // договорённости; стадия согласования поднимется шагом «договорились»
+    pipeline: 'new',
     source: 'board',
     comment: load.note ? `${load.note} · груз ${boardNote}` : `Груз ${boardNote}`,
     cancelReason: null,
@@ -440,6 +445,16 @@ export async function claimBoardLoad(loadId: string, actor: { id: string; fullNa
   const deal = existing
     ? await db.atiDeal.update({ where: { loadId }, data })
     : await db.atiDeal.create({ data })
+
+  // первый шаг журнала: груз взят с площадки — заявка «взята» (работа не начата)
+  await db.atiDealEvent.create({
+    data: {
+      dealId: deal.id,
+      kind: 'claim',
+      userName: actor.fullName,
+      comment: `Груз ${boardNote} взят в заявки — стадия «взята», работа не начата`,
+    },
+  })
 
   await audit({
     actorRole: 'logist',

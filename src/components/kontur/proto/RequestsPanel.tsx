@@ -33,6 +33,7 @@ import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK } from '@/lib/kontur/o
 import { InfoTip, Pill, StatusChip, OrderStatusIcon, TripStatusIcon, AckStatusIcon } from './bits'
 import { TripView } from './TripView'
 import { OrdersMapMode, C_ATI, C_TAKEN, C_CONTACT } from './OrdersMapMode'
+import { PIPELINE_META, dealPipelineStep, type AtiPipelineStep } from '@/lib/kontur/atisu/pipeline'
 import { EditOrderDialog } from './EditOrderDialog'
 import { CallButton } from './CallButton'
 import { DriverPhoto } from '@/components/platform/driver-photo'
@@ -291,10 +292,12 @@ const suDay = (iso: string | null | undefined): string | null => {
  *  раздела. Цвет строки — цвет точки на карте (фиолетовая категория / ВЗЯТАЯ
  *  — изумрудная подсветка / контакт — циановая); кнопка «показать на карте»
  *  открывает сущность на карте (карточка + закладка-дуга + наведение вида) ——— */
-function SuListMirror({ deals, boardLoads, contacts, onOpenOnMap }: {
+function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap }: {
   deals: StateResponse['deals']
   boardLoads: AtiBoardLoadDto[]
   contacts: SuContactDTO[]
+  /** связь «заявка → плечо рейса»: линейная стадия «назначен состав» */
+  legByDealId: Map<string, { status: string }>
   onOpenOnMap: (e: { kind: 'deal' | 'board' | 'contact'; id: string }) => void
 }) {
   const [q, setQ] = useState('')
@@ -358,6 +361,11 @@ function SuListMirror({ deals, boardLoads, contacts, onOpenOnMap }: {
             {suDeals.map((d) => {
               const taken = d.source === 'board' && d.status === 'active'
               const code = d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)
+              // линейная стадия работы по заявке — как в «Бирже» (взята →
+              // не дозвонились → … → назначен состав): бейдж в строке зеркала
+              const leg = legByDealId.get(d.id)
+              const step: AtiPipelineStep = dealPipelineStep(d, { planned: !!leg, legCompleted: leg?.status === 'completed' })
+              const pMeta = PIPELINE_META[step]
               return (
                 <div key={d.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-slate-200">
                   <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: taken ? C_TAKEN : C_ATI }} aria-hidden title={taken ? 'ВЗЯТА с площадки — на карте подсвечена изумрудным, не пропадает' : 'Заявка биржи — фиолетовая точка на карте'} />
@@ -365,6 +373,12 @@ function SuListMirror({ deals, boardLoads, contacts, onOpenOnMap }: {
                   {taken && (
                     <span className="rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-bold text-emerald-700" title="Заявка создана взятием груза с закрытой площадки — ведёт логист">взята{d.ownerName ? ` · ${d.ownerName}` : ''}</span>
                   )}
+                  <span
+                    className={`shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ${d.status === 'cancelled' ? 'bg-slate-100 text-slate-500' : 'bg-slate-100 text-slate-600'}`}
+                    title={`Линейная стадия заявки (как в «Бирже»): ${pMeta.label} — ${pMeta.hint}`}
+                  >
+                    {pMeta.label}
+                  </span>
                   <span className="min-w-0 flex-1 truncate text-slate-700" title={`${d.from} → ${d.to}${d.km ? ` · ${Math.round(d.km)} км` : ''}`}>
                     {d.from} → {d.to}
                   </span>
@@ -492,25 +506,31 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
   // ——— ДАННЫЕ ЗЕРКАЛА КАРТЫ (вид «Список», директива «список отражает карту»):
   //  грузы площадок (lite-запрос карты) и тетрадь контактов — те же API, что
   //  кормят карту; заявки уже в state.deals. Живость — liveTick (пульс/WS) ———
+  //  ГОНКА (фикс «нажал — не получилось»): пульс liveTick может прийти РАНЬШЕ
+  //  ответа (~0,5 с на 400+ грузов), страж alive отменял УЖЕ ПРИШЕДШИЙ ответ —
+  //  и список оставался пустым. Поэтому: (1) дёргаем API не чаще раза в 5 с,
+  //  (2) ответ применяется ВСЕГДА — последний снимок просто выигрывает ———
   const [suLoads, setSuLoads] = useState<AtiBoardLoadDto[]>([])
   const [suContacts, setSuContacts] = useState<SuContactDTO[]>([])
+  const suFetchedAt = useRef(0)
   useEffect(() => {
     if (mode !== 'list') return
-    let alive = true
+    const now = Date.now()
+    if (now - suFetchedAt.current < 5_000) return
+    suFetchedAt.current = now
     authFetch('/kontur/api/atisu/boards?lite=1')
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { loads?: AtiBoardLoadDto[] } | null) => {
-        if (alive && j?.loads) setSuLoads(j.loads.filter((l) => !l.removedAt))
+        if (j?.loads) setSuLoads(j.loads.filter((l) => !l.removedAt))
       })
       .catch(() => {})
     const t = getSessionToken()
     fetch('/api/contacts', t ? { headers: { Authorization: `Bearer ${t}` } } : undefined)
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { contacts?: SuContactDTO[] } | null) => {
-        if (alive && j?.contacts) setSuContacts(j.contacts)
+        if (j?.contacts) setSuContacts(j.contacts)
       })
       .catch(() => {})
-    return () => { alive = false }
   }, [mode, liveTick])
 
   // ——— drill-down: карточка рейса внутри раздела ———
@@ -622,6 +642,19 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
 
   // карта заказ → рейс (плечо несёт orderId) — общий словарь с реестром
   const tripByOrder = useMemo(() => tripLinksByOrder(state.trips), [state.trips])
+  // связь «заявка ATI.SU → плечо рейса» — линейная стадия зеркала списка
+  // («назначен состав»/«выполнено» читается по назначенному плечу)
+  const legByDealId = useMemo(() => {
+    const m = new Map<string, { status: string }>()
+    for (const t of state.trips) {
+      for (const leg of t.legs) {
+        if (leg.dealId && leg.status !== 'cancelled' && !m.has(leg.dealId)) {
+          m.set(leg.dealId, { status: leg.status })
+        }
+      }
+    }
+    return m
+  }, [state.trips])
 
   // ——— счётчики сводки (по отображаемым статусам) ———
   const counts = useMemo(() => {
@@ -1016,6 +1049,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
           deals={state.deals}
           boardLoads={suLoads}
           contacts={suContacts}
+          legByDealId={legByDealId}
           onOpenOnMap={(e) => onOpenOnMap(e)}
         />
       )}

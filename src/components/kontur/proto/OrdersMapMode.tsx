@@ -91,6 +91,7 @@ import { pinSize } from '@/lib/pin-scale'
 import { pointInArea } from '@/lib/map-area'
 import { RF_WIDE_MIN_ZOOM, inRfWide } from '@/lib/rf-bounds'
 import { openAtiBackhaulSearch, cityOfPoint } from '@/lib/kontur/atisu/ati-link'
+import { PIPELINE_META, dealPipelineStep } from '@/lib/kontur/atisu/pipeline'
 import type { AtiBoardLoadDto, StateResponse } from '@/lib/kontur/client-types'
 
 /** контакт тетради для слоя «Контакты» (поля — как в /api/contacts) */
@@ -660,13 +661,24 @@ function AtiCardOverlay(props: {
         )}
       </div>
 
-      {/* стадия, контакт и «кто и когда вёл заявку» — только заявка */}
+      {/* стадия пайплайна, контакт и «кто и когда вёл заявку» — только заявка */}
       {d && (
       <div className="mt-2 space-y-1 text-[11px] text-slate-600">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className={`rounded-full px-1.5 py-px text-[10px] font-bold ${d.stage === 'full' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
-            {d.stage === 'full' ? 'вступила в силу' : 'предварительная'}
-          </span>
+          {/* линейная стадия работы по заявке (директива «статус идёт дальше
+              и попадает в категорию»): взята → не дозвонились → связались →
+              договорились → в силе → назначен состав / отказ */}
+          {(() => {
+            const leg = legByDealId.get(d.id)
+            const step = dealPipelineStep(d, { planned: !!leg, legCompleted: leg?.status === 'completed' })
+            const meta = PIPELINE_META[step]
+            return (
+              <span className={`inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-bold ${d.status === 'cancelled' ? 'bg-slate-100 text-slate-500' : d.stage === 'full' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`} title={`Линейная стадия заявки: ${meta.label} — ${meta.hint}`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} aria-hidden />
+                {meta.label}
+              </span>
+            )
+          })()}
           {d.status === 'cancelled' && (
             <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-500">отменена</span>
           )}

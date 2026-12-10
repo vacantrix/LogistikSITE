@@ -479,11 +479,22 @@ export async function upsertAutoDeal(snap: AtiOrderSnapshot, trigger: 'auto' | '
       contactPhone: snap.contactPhone,
       stage: snap.stage,
       status: snap.cancelled ? 'cancelled' : 'active',
+      // заказ пришёл от людей (встречное принято/согласовано) — линейная
+      // стадия сразу «договорились»; дозвон-шаги дальше — в журнале
+      pipeline: 'agreed',
       source: trigger,
       comment: snap.comment ?? `Заказ с биржи ATI.SU, по которому АЭМЗ заключилась как перевозчик, — принят автоматически (${stamp})`,
       agreedAt: new Date(),
       ...(snap.stage === 'full' ? { docsAt: new Date() } : {}),
       createdByName: stamp,
+    },
+  })
+  await db.atiDealEvent.create({
+    data: {
+      dealId: deal.id,
+      kind: 'create',
+      userName: stamp,
+      comment: `Заказ заведён автоматически — стадия «договорились» (${snap.stage === 'full' ? 'документы обменяны, в силе' : 'предварительное'})`,
     },
   })
   await audit({

@@ -1,7 +1,32 @@
 'use client'
 
+// ---------------------------------------------------------------------------
+// Раздел «Биржа» — ВНУТРЕННИЕ заявки ATI.SU: линейный пайплайн работы
+// (директива: «когда берём — статус идёт дальше и попадает в категорию;
+// не терять недозвоны и договорённости»). Карты здесь НЕТ — все ВНЕШНИЕ
+// заказы (грузы закрытых площадок, не взятые в работу) живут в «Карте» и
+// «Списке» раздела «Распределение и поиск»; здесь — только наша работа по
+// заявкам, чтобы понимать и не терять.
+//
+// Пайплайн ЛИНЕЕН (shared-модуль atisu/pipeline.ts):
+//   Взята → Не дозвонились → Связались → Договорились → В силе → Назначен
+//   состав → Выполнено / Отказ. Табы-категории сверху — фильтры пайплайна:
+//   «недозвон» — отдельная категория («не смог дозвониться, а потерять не
+//   хочу»), заявка из неё НЕ исчезает.
+//
+// ВНУТРИ карточки заявки:
+//   • степпер стадий — где заявка на линейке сейчас;
+//   • ЖУРНАЛ работы (AtiDealEvent): кто, кому и когда звонил, с кем связался
+//     и на что договорился — лента шагов с исходами;
+//   • «Ранее с фирмой» — последние 3 заявки того же грузовладельца;
+//   • шаги работы: «Не дозвонился» / «Дозвонился» / «Договорились» →
+//     «Документы» → «Назначить водителя» (диалог подбора состава) → рейс.
+//
+// Каналы приёма и настройки площадок — в шапке (как прежде): встречное
+// предложение (вебхук/съём), грузы площадок (бесплатный канал), ручное.
+// ---------------------------------------------------------------------------
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import dynamic from 'next/dynamic'
 import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Button } from '@/components/kontur/ui/button'
 import { Input } from '@/components/kontur/ui/input'
@@ -14,63 +39,23 @@ import { AttentionChip, useLiveTab } from '@/components/platform/common'
 import { kmBetween } from '@/lib/kontur/planner'
 import {
   fmtDateTime,
-  type AtiBoardLoadDto, type AtiDealDto, type BoardsSyncDto, type BoardInfoDto, type StateResponse, type Trip,
+  type AtiBoardLoadDto, type AtiDealDto, type AtiDealEventDto, type BoardsSyncDto, type BoardInfoDto, type StateResponse, type Trip,
 } from '@/lib/kontur/client-types'
-import { useToast } from '@/hooks/use-toast'
-import { resolveGeoPoint } from '@/lib/geo-point'
-import { pinSize } from '@/lib/pin-scale'
-import { RF_BOUNDS, RF_MIN_ZOOM, inRf } from '@/lib/rf-bounds'
-import type { ZoneMarker } from '@/components/platform/zone-map-view'
 import {
-  ArrowRight, ExternalLink, FileSignature, KeyRound, Loader2, MapPin, RefreshCw, Search, Truck, UserRoundCheck, Users,
-} from 'lucide-react'
+  PIPELINE_META, PIPELINE_ORDER, dealPipelineStep, type AtiPipelineStep,
+} from '@/lib/kontur/atisu/pipeline'
+import { useToast } from '@/hooks/use-toast'
 import { authFetch } from '@/lib/kontur/session-token'
-import { apiFetch as fetch } from '@/lib/kontur/base-path'
-import { openAtiBackhaulSearch } from '@/lib/kontur/atisu/ati-link'
-
-// Карта Leaflet работает только в браузере — без SSR (как «Карта заказов»)
-const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'), {
-  ssr: false,
-  loading: () => <div className="flex h-full items-center justify-center text-sm text-slate-500">Загружаем карту…</div>,
-})
-
-// ---------------------------------------------------------------------------
-// Раздел «ATI.SU» — единая рабочая карта грузов и заявок биржи.
-//
-// Устроен по принципам раздела «АЭМЗ поток»: слева карточки, справа карта на
-// весь экран, сверху чипы «Требует внимания» и фильтры (табы-статусы, поиск,
-// дата, роли-источники) — фильтры делят один набор: карточки и карта меняются
-// вместе. Карта — ТОЛЬКО ТОЧКИ (дуг и стрелок нет): клик по карточке — её
-// точки мигают синим (погрузка) и бирюзовым (выгрузка). Подгонка вида — один
-// раз (fitOnce): фильтры не сбрасывают панораму; на далёких зумах соседи
-// кластеризуются.
-//
-// ДВА ИСТОЧНИКА — одна карта, точки ЕДИНОГО ФИОЛЕТОВОГО цвета (директива
-// «обнови цвета точек ати су на фиолетовый»): заявки «от людей» (встречное
-// предложение — вебхук мгновенно + съём каждые 5 с; вручную) и «по API»
-// (грузы закрытых площадок, где состоит фирма — бесплатный съём каналом)
-// на карте НЕ различаются цветом — источник читается подписью карточки и
-// бейджем категории в списке. Кластеры далёких зумов суммируют заявки
-// города одним числом.
-//
-// Карта ограничена рамкой России (maxBounds + minZoom): «за пределы РФ мы не
-// катаемся»; точки вне рамки не рисуются — честный счётчик «вне рамки».
-//
-// Канал площадок (вкл/выкл, «Снять сейчас», интервал) — компактная строка в
-// шапке: списаний нет, страховка кошелька — баланс до/после каждого съёма,
-// при списании канал отключается сам.
-// ---------------------------------------------------------------------------
+import {
+  ArrowRight, CheckCircle2, FileSignature, KeyRound, Loader2, MapPin,
+  PhoneCall, PhoneOff, RefreshCw, RotateCcw, Search, Truck, UserRoundCheck, Users,
+} from 'lucide-react'
 
 type AtiStatus = {
   configured: boolean
   token: { configured?: boolean; source?: string | null; masked?: string | null; expiresAt: string | null; daysLeft: number | null }
   balance: number | null
   live: { ok: boolean; error: string | null }
-}
-
-const STAGE_META: Record<string, { dot: string; label: string }> = {
-  preliminary: { dot: 'bg-amber-500', label: 'Предварительное' },
-  full: { dot: 'bg-emerald-500', label: 'В силе' },
 }
 
 // Откуда заявка: «с площадки» — взята из грузов закрытых площадок (по API);
@@ -98,15 +83,7 @@ export function isHumanSource(source?: string | null): boolean {
   return source !== 'board'
 }
 
-// ——— ЕДИНЫЙ ЦВЕТ ТОЧЕК — ФИОЛЕТОВЫЙ (директива «обнови цвета точек ати су
-// на фиолетовый», синхронизировано с картой раздела «Распределение и поиск»):
-// заявки биржи (любыми способами) и грузы площадок — точки ОДНОГО цвета;
-// источник («от людей» / «по API») читается ПОДПИСЬЮ и бейджем категории
-// в карточках/списке, а не цветом точки ———
-const C_API = '#8b5cf6' // заявки биржи и грузы площадок — единый violet
-const C_PLAN = '#059669' // назначен состав — зелёная точка/чип «назначен»
-const C_LOAD = '#2563eb' // мигающая точка выбранной карточки: погрузка — синяя
-const C_UNLOAD = '#0d9488' // выгрузка выбранной — бирюзовая
+const C_API = '#8b5cf6' // категория «по API» (фильтр источников)
 
 /** «21.11» из ISO-даты; null, если даты нет */
 function fmtDay(iso: string | null): string | null {
@@ -115,16 +92,27 @@ function fmtDay(iso: string | null): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
 }
 
-// ——— фильтры: стадии заявок (табы), дата погрузки, поиск, источники ———
-type StageFilter = 'all' | 'awaiting' | 'preliminary' | 'planned' | 'cancelled'
+function plural(n: number, forms: [string, string, string]): string {
+  const d = n % 10
+  const h = n % 100
+  if (d === 1 && h !== 11) return forms[0]
+  if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return forms[1]
+  return forms[2]
+}
+
+// ——— фильтры: стадии пайплайна (табы-категории), дата погрузки, поиск ———
+type StageFilter = 'all' | AtiPipelineStep
 type DateFilter = 'all' | 'today' | 'tomorrow' | 'week'
 
 const STAGE_TABS: { value: StageFilter; label: string; dot?: string; hint: string }[] = [
-  { value: 'all', label: 'Все заявки', hint: 'Все заявки биржи — без фильтра стадии' },
-  { value: 'awaiting', label: 'Ждут водителя', dot: 'bg-emerald-500', hint: 'Заявки в силе без состава — назначьте водителя' },
-  { value: 'preliminary', label: 'Предварительные', dot: 'bg-amber-500', hint: 'Документы с грузовладельцем не обменяны' },
-  { value: 'planned', label: 'Назначены', dot: 'bg-emerald-600', hint: 'Назначен состав — плечо рейса в работе' },
-  { value: 'cancelled', label: 'Отменённые', dot: 'bg-red-500', hint: 'История отменённых заявок' },
+  { value: 'all', label: 'Все заявки', hint: 'Все заявки — без фильтра стадии' },
+  { value: 'new', label: 'Взяты', dot: 'bg-sky-500', hint: 'Заявки взяты — работа ещё не начата' },
+  { value: 'noanswer', label: 'Не дозвонились', dot: 'bg-amber-500', hint: 'Звонили — не дозвонились: заявки НЕ теряются, нужно повторить звонок' },
+  { value: 'reached', label: 'Связались', dot: 'bg-cyan-500', hint: 'Контакт установлен — обсуждаем условия' },
+  { value: 'agreed', label: 'Договорились', dot: 'bg-violet-500', hint: 'Условия согласованы — документы ещё не обменяны' },
+  { value: 'full', label: 'В силе', dot: 'bg-emerald-600', hint: 'Документы обменяны — заявки в силе' },
+  { value: 'planned', label: 'Назначены', dot: 'bg-emerald-500', hint: 'Назначен состав — плечо рейса в работе (включая выполненные)' },
+  { value: 'cancelled', label: 'Отказ', dot: 'bg-red-500', hint: 'История несостоявшихся договорённостей' },
 ]
 
 const DATE_FILTERS: { value: DateFilter; label: string }[] = [
@@ -149,15 +137,36 @@ function inDateRange(iso: string | null | undefined, f: DateFilter): boolean {
   return ts >= today && ts <= today + 7 * dayMs
 }
 
-const pluralPos = (n: number): string => {
-  const d = n % 10
-  const h = n % 100
-  if (d === 1 && h !== 11) return 'позиция'
-  if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return 'позиции'
-  return 'позиций'
+// ——— журнал заявки: подпись шага ленты («кто · что · комули звонили») ———
+const CALL_RESULT_LABEL: Record<string, string> = {
+  noanswer: 'не дозвонился',
+  reached: 'связался',
+  agreed: 'договорился',
 }
 
-export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveTick }: {
+function eventText(e: AtiDealEventDto): string {
+  const to = e.contactName ? ` (${e.contactName})` : ''
+  let text: string
+  switch (e.kind) {
+    case 'create': text = 'заявка заведена'; break
+    case 'claim': text = 'взята логистом'; break
+    case 'call': text = `звонок: ${CALL_RESULT_LABEL[e.result ?? ''] ?? ''}${to}`; break
+    case 'stage': {
+      const step = (e.result ?? '') as AtiPipelineStep
+      text = `стадия → ${PIPELINE_META[step]?.label ?? e.result ?? ''}`
+      break
+    }
+    case 'note': text = 'условия договорённости'; break
+    case 'docs': text = 'документы обменяны — заявка в силе'; break
+    case 'plan': text = 'состав назначен / снят'; break
+    case 'cancel': text = 'отказ'; break
+    case 'restore': text = 'возвращена в работу'; break
+    default: text = e.kind
+  }
+  return e.comment ? `${text} — ${e.comment}` : text
+}
+
+export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpenExternalBoards, liveTick }: {
   state: StateResponse
   /** обновление состояния после действий (назначение, документы) */
   onChanged?: () => void
@@ -165,6 +174,9 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
   onOpenTrip?: (tripId: string) => void
   /** переход в консоль «Планирования» — назначенный заказ виден в её пуле и графике */
   onOpenPlanning?: () => void
+  /** грузы с площадок — ВНЕШНИЕ заказы: показать их на «Карте» раздела
+   *  «Распределение и поиск» (в бирже карты нет — директива) */
+  onOpenExternalBoards?: () => void
   /** общий «пульс» платформы + мгновенные события WS-шины: реестр живой */
   liveTick: number
 }) {
@@ -177,10 +189,12 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
   const [statusLoading, setStatusLoading] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [flashIds, setFlashIds] = useState<Set<string>>(new Set())
-  // грузы с закрытых площадок + состояние бесплатного канала
+  // грузы с закрытых площадок: только для состояния канала в шапке (сами
+  // грузы — внешние заказы «Карты»/«Списка», здесь их карточек нет);
+  // «ещё не в заявках» считаем по связке с заявками клиента
   const [boardLoads, setBoardLoads] = useState<AtiBoardLoadDto[]>([])
-  const [boardsInfo, setBoardsInfo] = useState<BoardInfoDto[]>([])
   const [boardsSync, setBoardsSync] = useState<BoardsSyncDto | null>(null)
+  const [boardsInfo, setBoardsInfo] = useState<BoardInfoDto[]>([])
   const [boardsLoading, setBoardsLoading] = useState(false)
   const [boardsError, setBoardsError] = useState<string | null>(null)
   // «Назначить водителя»: диалог подбора состава для заявки в силе
@@ -193,34 +207,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
   // после назначения показываем строку-подводку в консоль «Планирования»
   const [assignedHint, setAssignedHint] = useState<string | null>(null)
 
-  // гео-словарь городов ATI (name → координаты): карта ставит точки по нему,
-  // когда локальный справочник платформы города не знает (грузы площадок
-  // ходят по всей стране); тянем один раз вместе с грузами
-  const [atiCities, setAtiCities] = useState<Map<string, { lat: number; lng: number }>>(new Map())
-  useEffect(() => {
-    let alive = true
-    authFetch('/kontur/api/atisu/cities')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { cities?: { name: string; lat: number; lng: number }[] } | null) => {
-        if (!alive || !j?.cities) return
-        const m = new Map<string, { lat: number; lng: number }>()
-        for (const c of j.cities) m.set(c.name.toLowerCase(), { lat: c.lat, lng: c.lng })
-        setAtiCities(m)
-      })
-      .catch(() => { /* словарь недоступен — карта деградирует до локальных справочников */ })
-    return () => { alive = false }
-  }, [])
-
-  // ——— фильтры: одна и та же выборка кормит карточки и карту ———
-  const [stageFilter, setStageFilter] = useState<StageFilter>('all')
-  const [dateFilter, setDateFilter] = useState<DateFilter>('all')
-  const [query, setQuery] = useState('')
-  const [showHuman, setShowHuman] = useState(true)
-  const [showApi, setShowApi] = useState(true)
-  // выбранная карточка — её точки мигают на карте синим
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-
-  // закреплённая точка профиля: к ней платформа считает «до точки N км»
+  // закреплённая точка профиля: к ней карточки считают «до точки N км»
   const basePoint = state.basePoint || 'Абинск (АЭМЗ)'
 
   const loadStatus = useCallback(async () => {
@@ -235,7 +222,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
     }
   }, [])
 
-  // ——— реестр заявок: тихое обновление, новые всплывают тостом ———
+  // ——— реестр заявок (с журналом шагов): тихое обновление, новые всплывают тостом ———
   const hasDataRef = useRef(false)
   const knownIdsRef = useRef<Set<string>>(new Set())
   const load = useCallback(async (opts?: { silent?: boolean }) => {
@@ -273,9 +260,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
     }
   }, [toast])
 
-  // ——— грузы с закрытых площадок (бесплатный канал) ———
-  const hasBoardsRef = useRef(false)
-  const knownLoadIdsRef = useRef<Set<string>>(new Set())
+  // ——— состояние канала площадок (внешние грузы: сколько ждёт на карте) ———
   const loadBoards = useCallback(async (opts?: { silent?: boolean }) => {
     const silent = !!opts?.silent
     if (!silent) setBoardsLoading(true)
@@ -283,34 +268,16 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
       const res = await authFetch('/api/atisu/boards')
       const json = await res.json()
       if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
-      const loads = (json.loads ?? []) as AtiBoardLoadDto[]
-      // новые грузы с площадок — тост и подсветка (как новые заявки)
-      if (hasBoardsRef.current) {
-        const fresh = loads.filter((l) => !l.removedAt && !knownLoadIdsRef.current.has(l.loadId))
-        if (fresh.length > 0) {
-          const ids = new Set(fresh.map((l) => `load:${l.loadId}`))
-          setFlashIds((prev) => new Set([...prev, ...ids]))
-          for (const l of fresh.slice(0, 3)) {
-            toast({
-              title: 'Груз с площадки',
-              description: `${l.from} → ${l.to} · ${l.cargo}${l.boardName ? ` · «${l.boardName}»` : ''}`,
-            })
-          }
-          window.setTimeout(() => setFlashIds(new Set()), 8000)
-        }
-      }
-      knownLoadIdsRef.current = new Set(loads.filter((l) => !l.removedAt).map((l) => l.loadId))
-      hasBoardsRef.current = true
-      setBoardLoads(loads)
-      setBoardsInfo((json.boards ?? []) as BoardInfoDto[])
+      setBoardLoads((json.loads ?? []) as AtiBoardLoadDto[])
       setBoardsSync((json.sync ?? null) as BoardsSyncDto | null)
+      setBoardsInfo((json.boards ?? []) as BoardInfoDto[])
       setBoardsError(null)
     } catch (e) {
       if (!silent) setBoardsError(e instanceof Error ? e.message : String(e))
     } finally {
       if (!silent) setBoardsLoading(false)
     }
-  }, [toast])
+  }, [])
 
   useEffect(() => {
     void load()
@@ -353,7 +320,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
     [dealAction, load, onChanged, toast],
   )
 
-  // действие по каналу площадок (съём / настройки / взять в заявки)
+  // действие по каналу площадок (съём / настройки) — грузы остаются внешними
   const boardsAction = useCallback(async (body: Record<string, unknown>): Promise<{ ok: boolean; message?: string }> => {
     try {
       const res = await authFetch('/api/atisu/boards', {
@@ -376,13 +343,9 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
       setBusy(null)
       toast({ title: r.ok ? okTitle : 'Не получилось', description: r.message })
       await loadBoards({ silent: true })
-      if (body.action === 'claim' && r.ok) {
-        await load({ silent: true })
-        onChanged?.()
-      }
       return r
     },
-    [boardsAction, load, loadBoards, onChanged, toast],
+    [boardsAction, loadBoards, toast],
   )
 
   // ——— связка заявок с плечами рейсов: по dealId видно назначение и статус ——
@@ -403,49 +366,64 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
     return m
   }, [state.trips])
 
-  // стадия заявки для табов-фильтров
-  const stageByDeal = useMemo(() => {
-    const m = new Map<string, StageFilter>()
+  // ——— линейная стадия каждой заявки (пайплайн: new → … → planned/cancelled) ———
+  const stepByDeal = useMemo(() => {
+    const m = new Map<string, AtiPipelineStep>()
     for (const d of deals) {
       const planned = plannedByDealId.get(d.id)
-      if (d.status === 'cancelled') m.set(d.id, 'cancelled')
-      else if (planned) m.set(d.id, 'planned')
-      else m.set(d.id, d.stage === 'full' ? 'awaiting' : 'preliminary')
+      m.set(d.id, dealPipelineStep(d, { planned: !!planned, legCompleted: planned?.status === 'completed' }))
     }
     return m
   }, [deals, plannedByDealId])
 
-  // счётчики табов (по всем заявкам, не по фильтру)
+  // счётчики табов-категорий (по всем заявкам, не по фильтру); «Назначены»
+  // включают выполненные, «Все» — общее число
   const counts = useMemo(() => {
     const c = new Map<StageFilter, number>()
     for (const t of STAGE_TABS) c.set(t.value, 0)
     for (const d of deals) {
-      const st = stageByDeal.get(d.id) ?? 'awaiting'
+      const st = stepByDeal.get(d.id) ?? 'agreed'
       c.set(st, (c.get(st) ?? 0) + 1)
+      if (st === 'done') c.set('planned', (c.get('planned') ?? 0) + 1)
     }
     c.set('all', deals.length)
     return c
-  }, [deals, stageByDeal])
+  }, [deals, stepByDeal])
 
   const active = deals.filter((d) => d.status === 'active')
   const awaitingDriver = active.filter((d) => d.stage === 'full' && !plannedByDealId.get(d.id))
+  const noAnswer = active.filter((d) => stepByDeal.get(d.id) === 'noanswer')
   const connected = !!status?.configured && status.live.ok
   const lostLink = !!status?.configured && !status.live.ok
 
-  // активные грузы с площадок (снятые — история)
-  const liveLoads = boardLoads.filter((l) => !l.removedAt)
-  const removedLoads = boardLoads.filter((l) => l.removedAt)
-  // грузы, которые уже в заявках (независимо от стадии) — не предлагаем снова
-  const claimedLoadIds = useMemo(() => new Set(deals.filter((d) => d.status === 'active').map((d) => d.loadId)), [deals])
-  const unclaimedLoads = liveLoads.filter((l) => !claimedLoadIds.has(l.loadId))
+  // внешние грузы площадок, ещё НЕ взятые в заявки (категория «по API»):
+  // их место — «Карта»/«Список»; в шапке — только счётчик с переходом
+  const claimedLoadIds = useMemo(() => new Set(active.map((d) => d.loadId)), [active])
+  const unclaimedCount = useMemo(
+    () => boardLoads.filter((l) => !l.removedAt && !claimedLoadIds.has(l.loadId)).length,
+    [boardLoads, claimedLoadIds],
+  )
 
-  // ——— выборка фильтров: одна и та же для карточек и карты ———
+  // ——— выборка фильтров ———
+  const [stageFilter, setStageFilter] = useState<StageFilter>('all')
+  const [dateFilter, setDateFilter] = useState<DateFilter>('all')
+  const [query, setQuery] = useState('')
+  const [showHuman, setShowHuman] = useState(true)
+  const [showApi, setShowApi] = useState(true)
+  // развёрнутая карточка (подробности, журнал, шаги)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+
   const visibleDeals = useMemo(() => {
     const q = query.trim().toLowerCase()
-    const RANK: Record<StageFilter, number> = { all: 0, awaiting: 0, preliminary: 0, planned: 1, cancelled: 2 }
+    // линейный порядок пайплайна сверху вниз, отказ — в конец истории
+    const RANK: Record<AtiPipelineStep, number> = { new: 0, noanswer: 1, reached: 2, agreed: 3, full: 4, planned: 5, done: 6, cancelled: 7 }
     return deals
       .filter((d) => {
-        if (stageFilter !== 'all' && stageByDeal.get(d.id) !== stageFilter) return false
+        const step = stepByDeal.get(d.id) ?? 'agreed'
+        if (stageFilter !== 'all') {
+          if (stageFilter === 'planned' && step !== 'planned' && step !== 'done') return false
+          if (stageFilter !== 'planned' && step !== stageFilter) return false
+        }
         if (!inDateRange(d.loadDateFrom, dateFilter)) return false
         if (isHumanSource(d.source) ? !showHuman : !showApi) return false
         if (q) {
@@ -461,225 +439,19 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
         return true
       })
       .sort((a, b) => {
-        const ra = RANK[stageByDeal.get(a.id) ?? 'awaiting']
-        const rb = RANK[stageByDeal.get(b.id) ?? 'awaiting']
+        const ra = RANK[stepByDeal.get(a.id) ?? 'agreed']
+        const rb = RANK[stepByDeal.get(b.id) ?? 'agreed']
         return ra - rb || b.updatedAt.localeCompare(a.updatedAt)
       })
-  }, [deals, stageByDeal, stageFilter, dateFilter, query, showHuman, showApi])
+  }, [deals, stepByDeal, stageFilter, dateFilter, query, showHuman, showApi])
 
-  const visibleLoads = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return liveLoads
-      .filter((l) => {
-        if (!showApi) return false
-        if (claimedLoadIds.has(l.loadId)) return false
-        if (!inDateRange(l.loadDateFrom, dateFilter)) return false
-        if (q) {
-          const hay = [
-            l.from, l.to, l.fromRegion, l.toRegion, l.cargo, l.boardName, l.cargoNumber,
-            l.atiId != null ? `ATI ${l.atiId}` : null,
-          ]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase()
-          if (!hay.includes(q)) return false
-        }
-        return true
-      })
-      .sort((a, b) => b.seenAt.localeCompare(a.seenAt))
-  }, [liveLoads, claimedLoadIds, showApi, dateFilter, query])
-
-  // ——— карта: города с половинками «от людей»/«по API» — только ТОЧКИ; рамка РФ ———
-  const atiMap = useMemo(() => {
-    const markers: ZoneMarker[] = []
-    // город → роли (погрузка/выгрузка); в каждой роли — счётчики двух родов
-    type RoleAgg = { human: { n: number; samples: string[] }; api: { n: number; samples: string[] } }
-    const byCity = new Map<string, {
-      lat: number; lng: number; label: string
-      from: RoleAgg | null
-      to: RoleAgg | null
-    }>()
-    const outOfRf = new Set<string>()
-    const noGeo = new Set<string>()
-
-    // рамка России: точки за рамкой на карту не идут (честный счётчик).
-    // Координаты приоритетно от биржи (lat/lng города груза из словаря ATI —
-    // грузы площадок ходят по всей стране, локальный справочник платформы их
-    // не знает); запасной путь — старый resolveGeoPoint по названию.
-    const geoOf = (point: string, lat?: number | null, lng?: number | null) => {
-      if (typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)) {
-        if (!inRf(lat, lng)) {
-          outOfRf.add(point)
-          return null
-        }
-        return { label: point, lat, lng }
-      }
-      const g = resolveGeoPoint(point)
-      if (!g) {
-        // словарь городов ATI (съёмы биржи): и там города нет — вот теперь
-        // честно «без координат»
-        const ati = atiCities.get(point.trim().toLowerCase())
-        if (ati) {
-          if (!inRf(ati.lat, ati.lng)) {
-            outOfRf.add(point)
-            return null
-          }
-          return { label: point, lat: ati.lat, lng: ati.lng }
-        }
-        noGeo.add(point)
-        return null
-      }
-      if (!inRf(g.lat, g.lng)) {
-        outOfRf.add(g.label)
-        return null
-      }
-      return g
-    }
-
-    const addCity = (role: 'from' | 'to', point: string, kind: 'human' | 'api', sample: string, lat?: number | null, lng?: number | null) => {
-      const g = geoOf(point, lat, lng)
-      if (!g) return
-      const cur = byCity.get(g.label) ?? {
-        lat: g.lat, lng: g.lng, label: g.label,
-        from: null as RoleAgg | null,
-        to: null as RoleAgg | null,
-      }
-      const agg = cur[role] ?? {
-        human: { n: 0, samples: [] as string[] },
-        api: { n: 0, samples: [] as string[] },
-      }
-      agg[kind].n += 1
-      if (agg[kind].samples.length < 6) agg[kind].samples.push(sample)
-      cur[role] = agg
-      byCity.set(g.label, cur)
-    }
-
-    // Дуги «откуда → куда» больше не рисуются: карта ATI.SU — ТОЛЬКО ТОЧКИ
-    // (город погрузки и город выгрузки — кружки ролей с числами). Направление
-    // читается по карточкам слева; мигание выбранной заявки — как было.
-
-    for (const d of visibleDeals) {
-      if (d.status === 'cancelled') continue // отмена — история, карту не загромождает
-      const kind: 'human' | 'api' = isHumanSource(d.source) ? 'human' : 'api'
-      const shortId = d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)
-      const sample = `${shortId} · ${kind === 'human' ? 'от людей' : 'по API'} · ${SOURCE_LABEL[d.source ?? ''] ?? d.source ?? ''}`
-      addCity('from', d.from, kind, sample)
-      addCity('to', d.to, kind, sample)
-    }
-    for (const l of visibleLoads) {
-      const shortId = l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))
-      const sample = `${shortId} · по API${l.boardName ? ` · «${l.boardName}»` : ''}`
-      addCity('from', l.from, 'api', sample, l.fromLat, l.fromLng)
-      addCity('to', l.to, 'api', sample, l.toLat, l.toLng)
-    }
-
-    // город → РЯД кружков ролей (погрузка/выгрузка раскладываются рядом по dx,
-    // как роли точек «АЭМЗ потока» — кружки не накрывают друг друга);
-    // заявки «от людей» и «по API» — точки ОДНОГО фиолетового цвета
-    // (источник — подпись с числами в тултипе, бейдж в списке)
-    const ROW_GAP = 6
-    for (const [label, agg] of byCity.entries()) {
-      const roles: ('from' | 'to')[] = (['from', 'to'] as const).filter((r) => agg[r])
-      const sizes = roles.map((r) => pinSize(agg[r]!.human.n + agg[r]!.api.n))
-      let cursor = -(sizes.reduce((s, v) => s + v, 0) + ROW_GAP * (roles.length - 1)) / 2
-      roles.forEach((role, i) => {
-        const a = agg[role]!
-        const total = a.human.n + a.api.n
-        const size = sizes[i]
-        const dx = Math.round(cursor + size / 2)
-        cursor += size + ROW_GAP
-        markers.push({
-          id: `pt-${role}-${label}`,
-          lat: agg.lat,
-          lng: agg.lng,
-          label: agg.label,
-          color: C_API,
-          count: total,
-          dx,
-          title: agg.label,
-          subtitle: `${role === 'from' ? 'погрузка' : 'выгрузка'} · ${total} ${pluralPos(total)}${a.human.n > 0 && a.api.n > 0 ? ` (от людей ${a.human.n} · по API ${a.api.n})` : a.human.n > 0 ? ' · от людей' : ' · по API'}`,
-          rows: [...a.human.samples, ...a.api.samples].slice(0, 8),
-          note: 'фиолетовая точка — заявки биржи (источник — в подписи и бейдже карточки слева)',
-        })
-      })
-    }
-
-    // выбранная карточка — её точки мигают СИНИМ (погрузка) и бирюзовым (выгрузка)
-    const selDeal = selectedId && !selectedId.startsWith('load:') ? visibleDeals.find((d) => d.id === selectedId) ?? null : null
-    if (selDeal) {
-      const from = resolveGeoPoint(selDeal.from)
-      const to = resolveGeoPoint(selDeal.to)
-      if (from) markers.push({
-        id: 'sel-from', lat: from.lat, lng: from.lng, label: from.label,
-        color: C_LOAD, count: 1, blink: true,
-        title: selDeal.from, subtitle: 'погрузка выбранной заявки',
-        rows: [selDeal.cargo, `грузовладелец: ${selDeal.carrierFirm}`],
-        note: 'синяя мигающая точка — «откуда отправляем»: погрузка этой заявки',
-      })
-      if (to) markers.push({
-        id: 'sel-to', lat: to.lat, lng: to.lng, label: to.label,
-        color: C_UNLOAD, count: 1, blink: true,
-        title: selDeal.to, subtitle: 'выгрузка выбранной заявки',
-        rows: [selDeal.cargo, `грузовладелец: ${selDeal.carrierFirm}`],
-        note: 'мигающая точка — выгрузка этой заявки',
-      })
-    }
-    const selLoad = selectedId?.startsWith('load:') ? visibleLoads.find((l) => `load:${l.loadId}` === selectedId) ?? null : null
-    if (selLoad) {
-      const from = resolveGeoPoint(selLoad.from)
-      const to = resolveGeoPoint(selLoad.to)
-      if (from) markers.push({
-        id: 'sel-from', lat: from.lat, lng: from.lng, label: from.label,
-        color: C_LOAD, count: 1, blink: true,
-        title: selLoad.from, subtitle: 'погрузка выбранного груза с площадки',
-        rows: [selLoad.cargo, ...(selLoad.boardName ? [`площадка «${selLoad.boardName}»`] : [])],
-        note: 'мигающая точка — погрузка этого груза',
-      })
-      if (to) markers.push({
-        id: 'sel-to', lat: to.lat, lng: to.lng, label: to.label,
-        color: C_UNLOAD, count: 1, blink: true,
-        title: selLoad.to, subtitle: 'выгрузка выбранного груза с площадки',
-        rows: [selLoad.cargo, selLoad.boardName ? `площадка «${selLoad.boardName}»` : ''],
-        note: 'мигающая точка — выгрузка этого груза',
-      })
-    }
-    return { markers, outOfRf: outOfRf.size, noGeo: noGeo.size }
-  }, [visibleDeals, visibleLoads, selectedId, basePoint, atiCities])
+  const humanShown = visibleDeals.filter((d) => isHumanSource(d.source)).length
+  const apiShown = visibleDeals.length - humanShown
 
   const candidates = useMemo<Trip[]>(
     () => [...state.trips].filter((t) => t.status === 'active' || t.status === 'draft'),
     [state.trips],
   )
-
-  // карточки на карте: заявки + грузы с площадок — одна выборка с картой
-  const cards = useMemo(() => {
-    type Card = { kind: 'deal'; d: AtiDealDto } | { kind: 'board'; b: AtiBoardLoadDto }
-    const out: Card[] = []
-    for (const d of visibleDeals) out.push({ kind: 'deal', d })
-    out.push(...visibleLoads.map((b) => ({ kind: 'board' as const, b })))
-    return out
-  }, [visibleDeals, visibleLoads])
-
-  const humanShown = visibleDeals.filter((d) => isHumanSource(d.source)).length
-  const apiShown = visibleDeals.length - humanShown + visibleLoads.length
-
-  const openBoardOnAti = useCallback((l: AtiBoardLoadDto) => {
-    void openAtiBackhaulSearch(l.from).then(({ copied }) => {
-      toast({
-        title: 'Биржа ATI.SU открыта',
-        description: `Город погрузки «${l.from}» ${copied ? 'скопирован в буфер — вставьте в поле «Загрузка» на бирже' : '— вставьте его в поле «Загрузка» на бирже'}`,
-      })
-    })
-  }, [toast])
-
-  // чип «грузы с площадок»: показать только канал по API
-  const focusBoards = useCallback(() => {
-    setStageFilter('all')
-    setDateFilter('all')
-    setQuery('')
-    setShowApi(true)
-    setShowHuman(false)
-  }, [])
 
   const hasFilters = stageFilter !== 'all' || dateFilter !== 'all' || query.trim() !== '' || !showHuman || !showApi
 
@@ -691,7 +463,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
               <Truck className="h-4 w-4 text-slate-400" aria-hidden />
-              Карта грузов и заявок ATI.SU
+              Заявки ATI.SU — линейный пайплайн
               {connected ? (
                 <Pill className="bg-slate-100 text-slate-700"><span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />Биржа подключена</Pill>
               ) : lostLink ? (
@@ -710,11 +482,22 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
                   ждут водителя: {awaitingDriver.length}
                 </span>
               )}
-              {unclaimedLoads.length > 0 && (
-                <span className="inline-flex items-center gap-1 font-medium text-violet-700" title="Грузы с закрытых площадок — бесплатный канал">
-                  <MapPin className="h-3.5 w-3.5" aria-hidden />
-                  с площадок: <b>{unclaimedLoads.length}</b>
+              {noAnswer.length > 0 && (
+                <span className="inline-flex items-center gap-1 font-medium text-amber-700" title="Не дозвонились — заявки не теряются: категория пайплайна «Не дозвонились»">
+                  <PhoneOff className="h-3.5 w-3.5" aria-hidden />
+                  не дозвонились: {noAnswer.length}
                 </span>
+              )}
+              {unclaimedCount > 0 && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 font-medium text-violet-700 hover:underline"
+                  title="Грузы с закрытых площадок — ВНЕШНИЕ заказы: открыть их на «Карте» раздела «Распределение и поиск»"
+                  onClick={() => onOpenExternalBoards?.()}
+                >
+                  <MapPin className="h-3.5 w-3.5" aria-hidden />
+                  с площадок (на карте): {unclaimedCount}
+                </button>
               )}
               <span className="inline-flex items-center gap-1" title={`Закреплённая точка профиля — расчёт «до точки» ведётся к ней (меню аккаунта → Профиль)`}>
                 <MapPin className="h-3 w-3" aria-hidden />
@@ -727,11 +510,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
               )}
             </div>
             <InfoTip>
-              Карта грузов и заявок ATI.SU. «От людей» — грузовладелец принял встречное предложение (вебхук — мгновенно,
-              съём заказов — каждые 5 с) или согласовано вручную; «по API» — грузы закрытых площадок, где состоит фирма:
-              бесплатный съём, списаний нет. Два рода — два цвета; в одном городе кружок делится пополам с числами
-              каждого рода. Карта ограничена рамкой России. Дальше логист назначает водителя — заказ становится плечом
-              рейса и виден в «Планировании». Токен — «Функции» → «Токен ATI.SU».
+              Внутренние заявки ATI.SU — линейный пайплайн работы: Взята → Не дозвонились → Связались → Договорились → В силе → Назначен состав. Категория «Не дозвонились» не даёт потерять заявку: видно, кому звонили и когда. В карточке — журнал шагов («до кого дозвонился, с кем связался и на что договорился») и последние заявки той же фирмы. Грузы закрытых площадок (внешние) — на «Карте» и в «Списке»: взять их в заявки можно там. Документы и назначение состава — как прежде: сначала «в силе», потом водитель.
             </InfoTip>
             <div className="ml-auto flex items-center gap-2">
               <Button
@@ -755,7 +534,8 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
                 : 'Токен ATI.SU не задан: реальные заказы появятся после подключения биржи (раздел «Функции» → «Токен ATI.SU»). Пока канал можно проверить демо-приёмом в «Токене ATI.SU».'}
             </div>
           )}
-          {/* канал площадок: компактная строка (управление не теряется без «Площадок») */}
+          {/* канал площадок: компактная строка — сами грузы остались внешними
+              (Карта/Список), здесь только состояние канала и управление съёмом */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 text-xs text-slate-600">
             <span className="inline-flex items-center gap-1 font-medium text-slate-700">
               <Users className="h-3.5 w-3.5 text-slate-400" aria-hidden />
@@ -777,7 +557,6 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
             <span title={boardsInfo.length > 0 ? boardsInfo.map((b) => `${b.name.trim()} (${b.contentCount})`).join(', ') : 'Закрытые площадки, где состоит фирма'}>
               площадок: <b className="text-slate-900">{boardsInfo.length}</b>
             </span>
-            <span>грузов: <b className="text-slate-900">{liveLoads.length}</b>{removedLoads.length > 0 && <span className="text-slate-400"> · снято с площадок: {removedLoads.length}</span>}</span>
             {boardsSync?.lastSyncAt && <span>съём: {fmtDateTime(boardsSync.lastSyncAt)}</span>}
             {(boardsSync?.balanceRub ?? status?.balance) != null && (
               <span className="font-medium text-emerald-700" title="Баланс ATI.SU на момент последнего съёма — списаний за канал нет">
@@ -802,7 +581,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
                 className="h-7 text-[11px]"
                 disabled={busy === 'boards-sync'}
                 onClick={() => void runBoardsAction('boards-sync', { action: 'sync' }, 'Съём площадок выполнен')}
-                title="Снять грузы с закрытых площадок сейчас (бесплатно)"
+                title="Снять грузы с закрытых площадок сейчас (бесплатно) — появятся на «Карте» и в «Списке»"
               >
                 {busy === 'boards-sync' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RefreshCw className="mr-1 h-3 w-3" />}
                 Снять сейчас
@@ -831,32 +610,31 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{boardsError}</div>
           )}
           <div className="text-[11px] leading-relaxed text-slate-400">
-            Каналы приёма: встречное предложение (вебхук — мгновенно, съём заказов — каждые 5 с), грузы с закрытых
-            площадок (бесплатный съём), ручное согласование. Карточки и карта обновляются сами — без обновления страницы.
+            Каналы приёма: встречное предложение (вебхук — мгновенно, съём заказов — каждые 5 с), грузы с закрытых площадок (бесплатный съём — на «Карте»), ручное согласование. Карточки и стадии обновляются сами — без обновления страницы.
           </div>
         </CardContent>
       </Card>
 
-      {/* ——— чипы «Требует внимания»: фильтруют карту, не переключают раздел ——— */}
-      {(awaitingDriver.length > 0 || unclaimedLoads.length > 0) && (
+      {/* ——— чипы «Требует внимания»: фильтруют пайплайн, не переключают раздел ——— */}
+      {(awaitingDriver.length > 0 || noAnswer.length > 0) && (
         <div className="flex flex-wrap items-center gap-2 border-y border-slate-200 py-2.5" role="status" aria-label="Требует внимания">
           <span className="mr-1 text-xs font-medium text-amber-700">Требует внимания:</span>
+          {noAnswer.length > 0 && (
+            <AttentionChip
+              dot="bg-amber-500" icon={PhoneOff} shape="circle"
+              label="не дозвонились"
+              count={noAnswer.length}
+              title="Заявки, по которым звонок не прошёл — НЕ теряются: показать категорию «Не дозвонились»"
+              onClick={() => setStageFilter('noanswer')}
+            />
+          )}
           {awaitingDriver.length > 0 && (
             <AttentionChip
               dot="bg-emerald-500" icon={UserRoundCheck} shape="circle"
               label="ждут водителя"
               count={awaitingDriver.length}
-              title="Заявки в силе без состава — показать их фильтром"
-              onClick={() => setStageFilter('awaiting')}
-            />
-          )}
-          {unclaimedLoads.length > 0 && (
-            <AttentionChip
-              dot="bg-violet-500" icon={MapPin} shape="square"
-              label="грузы с площадок"
-              count={unclaimedLoads.length}
-              title="Показать только грузы с закрытых площадок (по API)"
-              onClick={focusBoards}
+              title="Заявки в силе без состава — показать стадию «В силе»"
+              onClick={() => setStageFilter('full')}
             />
           )}
         </div>
@@ -875,7 +653,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
       )}
 
-      {/* ——— табы-стадии (как статусы заказов в «Заказах») ——— */}
+      {/* ——— табы-категории линейного пайплайна ——— */}
       <Tabs value={stageFilter} onValueChange={(v) => setStageFilter(v as StageFilter)}>
         <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
           {STAGE_TABS.map((t) => (
@@ -888,7 +666,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
         </TabsList>
       </Tabs>
 
-      {/* ——— фильтры: поиск + дата + источники (два цвета) ——— */}
+      {/* ——— фильтры: поиск + дата + источники ——— */}
       <Card className="rounded-xl border-slate-200 shadow-sm">
         <CardContent className="p-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -899,7 +677,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Город, груз, грузовладелец, ATI №…"
                 className="h-9 w-[280px] pl-8 text-xs"
-                aria-label="Поиск по заявкам и грузам"
+                aria-label="Поиск по заявкам"
               />
             </div>
             <Select value={dateFilter} onValueChange={(v) => setDateFilter(v as DateFilter)}>
@@ -913,8 +691,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
               </SelectContent>
             </Select>
             <span className="h-6 w-px bg-slate-200" aria-hidden />
-            {/* фильтр-источники: НЕ цвет точки (точки — единые фиолетовые),
-                а переключатель видимости с бейджем-категорией в кнопке */}
+            {/* фильтр-источники: заявки «от людей» и «по API» (с площадок) */}
             <Button
               variant="ghost" size="sm"
               className={`h-8 gap-1.5 px-2 ${showHuman ? '' : 'opacity-40'}`}
@@ -930,7 +707,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
               className={`h-8 gap-1.5 px-2 ${showApi ? '' : 'opacity-40'}`}
               onClick={() => setShowApi((v) => !v)}
               aria-pressed={showApi}
-              title={`${showApi ? 'Скрыть' : 'Показать'}: по API (грузы с площадок и заявки «с площадки») · ${deals.filter((d) => !isHumanSource(d.source)).length + unclaimedLoads.length} шт.`}
+              title={`${showApi ? 'Скрыть' : 'Показать'}: по API (заявки «с площадки») · ${deals.filter((d) => !isHumanSource(d.source)).length} шт.`}
             >
               <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_API }} aria-hidden />
               по API
@@ -940,238 +717,50 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
                 Сбросить
               </Button>
             )}
-            <div className="ml-auto text-xs text-slate-500">
-              Показано: <b className="text-slate-700">{visibleDeals.length + visibleLoads.length}</b> из {deals.length + liveLoads.length}
+            <div className="ml-auto flex items-center gap-2 text-xs text-slate-500">
+              <span>
+                от людей: <b className="text-slate-700">{humanShown}</b> · по API: <b className="text-slate-700">{apiShown}</b>
+              </span>
+              <span>
+                Показано: <b className="text-slate-700">{visibleDeals.length}</b> из {deals.length}
+              </span>
             </div>
           </div>
         </CardContent>
       </Card>
 
-      {/* ——— рабочее место: карточки слева + карта на весь экран справа ——— */}
-      <div className="flex h-[76vh] min-h-[560px] flex-col gap-3 xl:flex-row">
-        <aside className="flex w-full shrink-0 flex-col gap-1.5 overflow-hidden xl:w-[330px]">
-          <div className="flex flex-wrap items-center gap-2 px-1 pt-0.5 text-xs font-semibold text-slate-700">
-            <Truck className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-            Карточки · {cards.length}
-            <span className="rounded-full bg-sky-100 px-2 py-px text-[10px] font-bold text-sky-700" title="Заказы от людей: встречное предложение, вебхук, вручную">
-              от людей: {humanShown}
-            </span>
-            <span className="rounded-full bg-violet-100 px-2 py-px text-[10px] font-bold text-violet-700" title="По API: снятые с закрытых площадок и заявки «с площадки»">
-              по API: {apiShown}
-            </span>
-            <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
-              <MapPin className="h-3 w-3" aria-hidden />
-              клик — точки на карте
-            </span>
+      {/* ——— карточки заявок: линейный пайплайн, журнал, история фирмы ——— */}
+      <div className="grid gap-1.5">
+        {visibleDeals.map((d) => (
+          <DealCard
+            key={d.id}
+            d={d}
+            deals={deals}
+            step={stepByDeal.get(d.id) ?? 'agreed'}
+            planned={plannedByDealId.get(d.id) ?? null}
+            me={me}
+            busy={busy}
+            flash={flashIds.has(d.id)}
+            expanded={selectedId === d.id}
+            basePoint={basePoint}
+            onToggle={() => setSelectedId(selectedId === d.id ? null : d.id)}
+            runDealAction={runDealAction}
+            onOpenTrip={onOpenTrip}
+            planCandidates={candidates.length}
+            onPlan={() => setPlanDeal(d)}
+          />
+        ))}
+        {visibleDeals.length === 0 && !loading && !error && (
+          <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-3 py-8 text-center text-xs text-slate-400">
+            Пусто: по фильтрам ничего нет.
+            {hasFilters
+              ? ' Сбросьте фильтры — «Сбросить» в фильтрах выше.'
+              : ' Заказы приходят каналами: встречное предложение (вебхук/съём), грузы площадок — взять на «Карте», либо согласуйте груз вручную в витрине.'}
           </div>
-          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300">
-            {cards.map((card) => {
-              if (card.kind === 'deal') {
-                const d = card.d
-                const planned = plannedByDealId.get(d.id) ?? null
-                const stage = STAGE_META[d.stage] ?? STAGE_META.preliminary
-                const selected = selectedId === d.id
-                const flash = flashIds.has(d.id)
-                const toBase = kmBetween(d.to, basePoint)
-                const mineOrFree = !d.ownerId || d.ownerId === me?.id
-                const canClaim = me?.role === 'logist' && !d.ownerId && d.status === 'active'
-                return (
-                  <div
-                    key={d.id}
-                    className={`rounded-lg border bg-white p-2.5 transition-shadow ${selected ? 'border-slate-300 shadow-md' : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'} ${flash ? 'animate-in fade-in' : ''}`}
-                  >
-                    <button type="button" className="w-full text-left"
-                      onClick={() => setSelectedId(selected ? null : d.id)}
-                      aria-expanded={selected}
-                      title={selected ? 'Свернуть карточку и снять точки с карты' : 'Показать точки заявки на карте'}>
-                      {/* ОДНА строка маршрута: точки-источник, номер, «откуда → куда» и
-                          стадия сразу в ней — карточка не разворачивается в две строки */}
-                      <div className="flex items-center gap-2">
-                        <span className={`h-2 w-2 shrink-0 rounded-full ${d.status === 'cancelled' ? 'bg-slate-300' : isHumanSource(d.source) ? 'bg-sky-500' : 'bg-violet-500'}`} aria-hidden />
-                        <span className="font-mono text-xs font-bold text-slate-900">{d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)}</span>
-                        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-800" title={`${d.from} → ${d.to} · ${d.carrierFirm}`}>
-                          {d.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {d.to}
-                        </span>
-                        <span className="shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold text-slate-600" title={`Стадия: ${stage.label}`}>
-                          {stage.label}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
-                        <span className="max-w-full truncate">{d.cargo}</span>
-                        {d.weightT != null && <span>{d.weightT} т</span>}
-                        {d.rate != null && <span className="font-semibold text-slate-700">{d.rate.toLocaleString('ru-RU')} ₽</span>}
-                        {toBase != null && <span title={`Расстояние выгрузки → закреплённая точка «${basePoint}»`}>до точки: {toBase} км</span>}
-                        <span className={`ml-auto shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ${sourceBadgeClass(d.source)}`} title={d.source === 'board' ? 'Заявка началась с груза на закрытой площадке (по API)' : 'Заказ от людей: встречное/вручную'}>
-                          {isHumanSource(d.source) ? 'от людей' : 'по API'}
-                        </span>
-                      </div>
-                    </button>
-                    {selected && (
-                      <div className="mt-2 space-y-1.5 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-                        <div>погрузка: {d.loadDateFrom ?? '—'}{d.loadDateTo ? `–${d.loadDateTo}` : ''}</div>
-                        {d.ownerName && <div title="Логист, который ведёт заявку (профили заявок закрыты)">ведёт: {d.ownerName}</div>}
-                        {planned ? (
-                          <div className="flex items-center gap-1.5">
-                            <Truck className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
-                            рейс: {planned.driverName ?? '—'} · {planned.legType === 'return' ? 'обратное плечо' : 'плечо'} {planned.status === 'completed' ? 'выполнено' : 'в работе'}
-                          </div>
-                        ) : (
-                          <div className="italic text-slate-400">
-                            {d.status === 'cancelled' ? 'заявка отменена' : d.stage === 'full' ? 'ждёт назначения водителя' : 'документы не обменяны — стадия предварительная'}
-                          </div>
-                        )}
-                        <div className="flex flex-wrap gap-1.5">
-                          {canClaim && (
-                            <Button
-                              size="sm" variant="outline" className="h-7 w-full text-[11px]"
-                              disabled={busy === `claim-${d.id}`}
-                              onClick={() => void runDealAction(`claim-${d.id}`, { action: 'claim', dealId: d.id }, 'Заявка закреплена за вами')}
-                              title="Взять заявку себе — чужим логистам она станет невидима (изоляция профилей)"
-                            >
-                              {busy === `claim-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-                              Взять себе
-                            </Button>
-                          )}
-                          {d.status === 'active' && d.stage === 'preliminary' && mineOrFree && (
-                            <Button
-                              size="sm" variant="outline" className="h-7 w-full text-[11px]"
-                              disabled={busy === `docs-${d.id}`}
-                              onClick={() => void runDealAction(`docs-${d.id}`, { action: 'docs', dealId: d.id }, 'Заявка вступила в силу')}
-                              title="Документы с грузовладельцем обменяны — заявка вступает в силу"
-                            >
-                              {busy === `docs-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <FileSignature className="mr-1 h-3 w-3" />}
-                              Документы
-                            </Button>
-                          )}
-                          {d.status === 'active' && d.stage === 'full' && !planned && mineOrFree && (
-                            <Button size="sm" className="h-7 w-full text-[11px]" disabled={candidates.length === 0} onClick={() => setPlanDeal(d)}>
-                              <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />Назначить водителя
-                            </Button>
-                          )}
-                          {planned && (
-                            <Button size="sm" variant="outline" className="h-7 w-full text-[11px]" onClick={() => onOpenTrip?.(planned.tripId)}>
-                              <Truck className="mr-1 h-3 w-3" aria-hidden />Карточка рейса
-                            </Button>
-                          )}
-                          {d.status === 'active' && mineOrFree && (
-                            <Button
-                              size="sm" variant="ghost"
-                              className="h-7 w-full text-[11px] text-slate-400 hover:text-red-600"
-                              disabled={busy === `cancel-${d.id}`}
-                              onClick={() => void runDealAction(`cancel-${d.id}`, { action: 'cancel', dealId: d.id, reason: 'Договорённость не состоялась' }, 'Заявка отменена')}
-                              title="Отменить заявку (плечо снимается с плана)"
-                            >
-                              {busy === `cancel-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : 'Отменить'}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )
-              }
-              // карточка груза с площадки
-              const l = card.b
-              const selected = selectedId === `load:${l.loadId}`
-              const flash = flashIds.has(`load:${l.loadId}`)
-              const toBase = kmBetween(l.to, basePoint)
-              return (
-                <div
-                  key={`load-${l.loadId}`}
-                  className={`rounded-lg border bg-white p-2.5 transition-shadow ${selected ? 'border-violet-300 shadow-md' : 'border-slate-200 hover:border-violet-200 hover:shadow-sm'} ${flash ? 'animate-in fade-in' : ''}`}
-                >
-                  <button type="button" className="w-full text-left"
-                    onClick={() => setSelectedId(selected ? null : `load:${l.loadId}`)}
-                    aria-expanded={selected}
-                    title={selected ? 'Свернуть карточку и снять точки с карты' : 'Показать точки груза на карте'}>
-                    {/* ОДНА строка маршрута: источник-точка, номер и «откуда → куда» в ней же */}
-                    <div className="flex items-center gap-2">
-                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_API }} aria-hidden />
-                      <span className="font-mono text-xs font-bold text-slate-900">{l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))}</span>
-                      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-800" title={`${l.from} → ${l.to}${l.boardName ? ` · площадка «${l.boardName}»` : ''}`}>
-                        {l.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {l.to}
-                      </span>
-                      <span className="shrink-0 rounded-full bg-violet-100 px-1.5 py-px text-[10px] font-bold text-violet-700" title="Груз с закрытой площадки — бесплатный канал по API">
-                        с площадки
-                      </span>
-                    </div>
-                    <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
-                      <span className="max-w-full truncate">{l.cargo}</span>
-                      {l.weightT != null && <span>{l.weightT} т</span>}
-                      {l.rate != null && <span className="font-semibold text-slate-700">{l.rate.toLocaleString('ru-RU')} ₽</span>}
-                      {toBase != null && <span title={`Расстояние выгрузки → закреплённая точка «${basePoint}»`}>до точки: {toBase} км</span>}
-                    </div>
-                    {l.boardName && (
-                      <div className="mt-1 truncate text-[10px] text-violet-600/80" title={`Закрытая площадка, на которой висит груз: «${l.boardName}»`}>
-                        площадка «{l.boardName}»
-                      </div>
-                    )}
-                  </button>
-                  {selected && (
-                    <div className="mt-2 space-y-1.5 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-                      <div>погрузка: {l.loadDateFrom ?? '—'}{l.loadDateTo ? `–${l.loadDateTo}` : ''}{l.km != null ? ` · ~${l.km} км` : ''}</div>
-                      {l.perKm != null && <div>ставка: {l.rate?.toLocaleString('ru-RU')} ₽ (~{l.perKm} ₽/км)</div>}
-                      {l.offerCount != null && <div>встречных предложений на бирже: {l.offerCount}</div>}
-                      <div className="flex flex-wrap gap-1.5">
-                        <Button
-                          size="sm" className="h-7 w-full text-[11px]"
-                          disabled={busy === `claim-${l.loadId}`}
-                          onClick={() => void runBoardsAction(`claim-${l.loadId}`, { action: 'claim', loadId: l.loadId }, 'Груз с площадки взят в заявки')}
-                          title="Создать заявку (предварительное согласование) со значком «с площадки» — заявка закрепится за вами"
-                        >
-                          {busy === `claim-${l.loadId}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />}
-                          Взять в заявки
-                        </Button>
-                        <Button size="sm" variant="outline" className="h-7 w-full text-[11px]" onClick={() => openBoardOnAti(l)}
-                          title="Открыть биржу грузов ATI.SU в новой вкладке — город погрузки уйдёт в буфер обмена">
-                          <ExternalLink className="mr-1 h-3 w-3" aria-hidden />Открыть на ATI.SU
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-            {cards.length === 0 && !loading && !boardsLoading && !error && (
-              <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-3 py-6 text-center text-xs text-slate-400">
-                Пусто: по фильтрам ничего нет.
-                {hasFilters
-                  ? ' Сбросьте фильтры — «Сбросить» в фильтрах выше.'
-                  : boardsSync?.enabled
-                    ? ' Канал площадок включён — ближайший съём принесёт грузы; встречные заявки придёт сами (вебхук).'
-                    : ' Включите канал площадок или отправьте встречное предложение на ATI.SU.'}
-              </div>
-            )}
-            {(loading || boardsLoading) && cards.length === 0 && (
-              <div className="rounded-lg border border-slate-200 bg-white px-3 py-6 text-center text-xs text-slate-400">Загружаем заявки и грузы площадок…</div>
-            )}
-          </div>
-        </aside>
-
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-          <div className="relative min-h-0 flex-1 overflow-hidden rounded-lg border border-slate-200 bg-white">
-            {/* рамка России: панорамирование упирается в РФ, минимальный зум
-                держит обзор; кластеризация + подгонка один раз (fitOnce) —
-                принципы карты «АЭМЗ потока» */}
-            <ZoneMapView
-              markers={atiMap.markers}
-              maxBounds={RF_BOUNDS}
-              minZoom={RF_MIN_ZOOM}
-              cluster
-              fitOnce
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
-            <span className="inline-flex items-center gap-1" title="ЕДИНЫЙ фиолетовый цвет точек: заявки биржи (любыми способами) и грузы площадок — одним цветом (директива «обнови цвета точек ати су на фиолетовый»); источник — бейдж в карточках слева"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_API }} aria-hidden />заявки биржи и грузы площадок — фиолетовые</span>
-            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_PLAN }} aria-hidden />назначен состав</span>
-            <span className="inline-flex items-center gap-1" title="Клик по карточке слева — точки мигают синим (погрузка) и бирюзовым (выгрузка)">
-              <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранное — мигает синим
-            </span>
-            <span className="ml-auto text-slate-400" title="Карта ограничена рамкой России: точки за рамкой и без координат не рисуем — считаем честно">
-              рамка: РФ · вне рамки: {atiMap.outOfRf} · без координат: {atiMap.noGeo}
-            </span>
-          </div>
-        </div>
+        )}
+        {loading && visibleDeals.length === 0 && (
+          <div className="rounded-lg border border-slate-200 bg-white px-3 py-8 text-center text-xs text-slate-400">Загружаем заявки и стадии пайплайна…</div>
+        )}
       </div>
 
       {/* Назначение водителя: общий диалог подбора состава */}
@@ -1192,6 +781,351 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
           }
         }}
       />
+    </div>
+  )
+}
+
+// ——— карточка заявки: пайплайн, журнал шагов, «ранее с фирмой», шаги работы ———
+function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoint, onToggle, runDealAction, onOpenTrip, planCandidates, onPlan }: {
+  d: AtiDealDto
+  /** все видимые заявки — для блока «ранее с фирмой» (последние 3) */
+  deals: AtiDealDto[]
+  step: AtiPipelineStep
+  planned: { tripId: string; driverName: string | null; status: string; legType: string } | null
+  me: { id: string; role: 'logist' | 'admin' } | null
+  busy: string | null
+  flash: boolean
+  expanded: boolean
+  basePoint: string
+  onToggle: () => void
+  runDealAction: (what: string, body: Record<string, unknown>, okTitle: string) => Promise<{ ok: boolean; message?: string }>
+  onOpenTrip?: (tripId: string) => void
+  planCandidates: number
+  onPlan: () => void
+}) {
+  // локальные поля шагов работы: кому звонили, условия, причина отказа
+  const [callTo, setCallTo] = useState('')
+  const [noteDraft, setNoteDraft] = useState('')
+  const [cancelWhy, setCancelWhy] = useState('')
+
+  const meta = PIPELINE_META[step]
+  const toBase = kmBetween(d.to, basePoint)
+  const mineOrFree = !d.ownerId || d.ownerId === me?.id
+  const canClaim = me?.role === 'logist' && !d.ownerId && d.status === 'active'
+  const isDone = step === 'done'
+
+  // «ранее с фирмой»: последние 3 заявки того же грузовладельца (директива)
+  const firmAll = useMemo(
+    () => deals.filter((dd) => dd.carrierFirm === d.carrierFirm && dd.id !== d.id),
+    [deals, d],
+  )
+  const firmRecent = useMemo(
+    () => firmAll.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 3),
+    [firmAll],
+  )
+  // стадия шагов звонков доступна до «в силе» (full) — дальше работа формальная
+  const callsEnabled = d.status === 'active' && mineOrFree && step !== 'full' && step !== 'planned' && step !== 'done'
+
+  const contactVal = callTo || ''
+
+  return (
+    <div
+      className={`rounded-lg border bg-white p-2.5 transition-shadow ${expanded ? 'border-slate-300 shadow-md' : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'} ${flash ? 'animate-in fade-in' : ''}`}
+    >
+      <button type="button" className="w-full text-left" onClick={onToggle} aria-expanded={expanded}
+        title={expanded ? 'Свернуть карточку' : 'Развернуть: стадии, журнал работы и шаги по заявке'}>
+        {/* строка 1: стадия пайплайна, номер, маршрут */}
+        <div className="flex items-center gap-2">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${meta.dot} ${d.status === 'cancelled' ? 'opacity-60' : ''}`} aria-hidden title={`Стадия пайплайна: ${meta.label}`} />
+          <span className="font-mono text-xs font-bold text-slate-900">{d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)}</span>
+          <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-800" title={`${d.from} → ${d.to} · ${d.carrierFirm}`}>
+            {d.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {d.to}
+          </span>
+          <span className="shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold text-slate-600" title={`Стадия пайплайна: ${meta.label} — ${meta.hint}`}>
+            {meta.label}
+          </span>
+        </div>
+        {/* строка 2: груз, деньги, «до точки», кто ведёт, источник */}
+        <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+          <span className="max-w-full truncate">{d.cargo}</span>
+          {d.weightT != null && <span>{d.weightT} т</span>}
+          {d.rate != null && <span className="font-semibold text-slate-700">{d.rate.toLocaleString('ru-RU')} ₽</span>}
+          {toBase != null && <span title={`Расстояние выгрузки → закреплённая точка «${basePoint}»`}>до точки: {toBase} км</span>}
+          {d.ownerName && <span title="Логист, который ведёт заявку">ведёт: {d.ownerName}</span>}
+          <span className={`ml-auto shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ${sourceBadgeClass(d.source)}`} title={d.source === 'board' ? 'Заявка началась с груза на закрытой площадке (по API)' : 'Заказ от людей: встречное/вручную'}>
+            {isHumanSource(d.source) ? 'от людей' : 'по API'}
+          </span>
+        </div>
+      </button>
+
+      {expanded && (
+        <div className="mt-2 space-y-2.5 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+          {/* степпер линейного пайплайна: где заявка сейчас */}
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
+            {PIPELINE_ORDER.map((s, i) => (
+              <span key={s} className="inline-flex items-center gap-1">
+                {i > 0 && <span className="text-slate-300" aria-hidden>→</span>}
+                <span
+                  className={`rounded-full px-1.5 py-px text-[10px] font-bold ${step === s ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-500'}`}
+                  title={PIPELINE_META[s].hint}
+                >
+                  {PIPELINE_META[s].label}
+                </span>
+              </span>
+            ))}
+            {isDone && (
+              <span className="rounded-full bg-teal-600 px-1.5 py-px text-[10px] font-bold text-white" title={PIPELINE_META.done.hint}>
+                {PIPELINE_META.done.label}
+              </span>
+            )}
+            {step === 'cancelled' && (
+              <span className="rounded-full bg-red-500 px-1.5 py-px text-[10px] font-bold text-white" title={PIPELINE_META.cancelled.hint}>
+                {PIPELINE_META.cancelled.label}
+              </span>
+            )}
+          </div>
+
+          {/* контакт грузовладельца: с кем говорим */}
+          {(d.contactName || d.contactPhone) && (
+            <div className="flex flex-wrap items-baseline gap-x-1.5" title="Контакт по заявке (из данных биржи/шага звонка)">
+              <span className="text-slate-500">контакт:</span>
+              <span className="font-medium text-slate-800">{d.contactName ?? '—'}</span>
+              {d.contactPhone && (
+                <a
+                  className="font-mono text-sky-700 hover:underline"
+                  href={`tel:${d.contactPhone.replace(/[^\d+]/g, '')}`}
+                  title="Позвонить — набор пойдёт с устройства логиста"
+                >
+                  {d.contactPhone}
+                </a>
+              )}
+            </div>
+          )}
+
+          {/* условия договорённости (снимок) */}
+          {d.comment && (
+            <div className="rounded-md bg-slate-50 px-2 py-1 text-[11px] leading-snug text-slate-600" title={d.comment}>
+              <span className="font-semibold text-slate-500">условия: </span>{d.comment}
+            </div>
+          )}
+
+          {/* формальный статус согласования + рейс */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`rounded-full px-1.5 py-px text-[10px] font-bold ${d.stage === 'full' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+              {d.stage === 'full' ? 'документы обменяны — в силе' : 'предварительное согласование'}
+            </span>
+            {planned && (
+              <span className="inline-flex items-center gap-1 text-slate-600">
+                <Truck className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
+                рейс: {planned.driverName ?? '—'} · {planned.legType === 'return' ? 'обратное плечо' : 'плечо'} {planned.status === 'completed' ? 'выполнено' : 'в работе'}
+              </span>
+            )}
+            {d.status === 'cancelled' && d.cancelReason && (
+              <span className="text-[10px] text-slate-500" title={d.cancelReason}>причина: {d.cancelReason}</span>
+            )}
+          </div>
+
+          {/* ЖУРНАЛ работы: «до кого дозвонился, с кем связался и на что
+              договорился» — лента шагов, свежие сверху */}
+          {d.events && d.events.length > 0 && (
+            <div className="rounded-md border border-slate-100 bg-slate-50/40 px-2 py-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Журнал работы · {d.events.length}</div>
+              <div className="mt-1 space-y-0.5">
+                {d.events.slice(0, 6).map((e) => (
+                  <div key={e.id} className="flex gap-1.5 leading-snug">
+                    <span className="shrink-0 font-mono text-[10px] text-slate-400">{fmtDateTime(e.createdAt)}</span>
+                    <span className="text-[11px] text-slate-600">
+                      {e.userName && <b className="text-slate-700">{e.userName} · </b>}
+                      {eventText(e)}
+                    </span>
+                  </div>
+                ))}
+                {d.events.length > 6 && (
+                  <div className="text-[10px] text-slate-400">и ещё {d.events.length - 6} шаг{plural(d.events.length - 6, ['', 'а', 'ов'])} в истории</div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* «ранее с фирмой»: последние 3 заявки этого грузовладельца */}
+          {firmRecent.length > 0 && (
+            <div className="rounded-md border border-slate-100 bg-slate-50/40 px-2 py-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500" title="Директива: в карточке заявки показывать последние 3 заявки, если ранее работали с компанией">
+                Ранее с фирмой «{d.carrierFirm}» · {firmAll.length} {plural(firmAll.length, ['заявка', 'заявки', 'заявок'])}
+              </div>
+              <div className="mt-1 space-y-1">
+                {firmRecent.map((dd) => (
+                  <div key={dd.id} className="rounded-md border border-slate-100 bg-white px-1.5 py-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-semibold text-slate-800">{dd.atiId != null ? `ATI ${dd.atiId}` : dd.loadId.slice(0, 8)}</span>
+                      <span className="min-w-0 flex-1 truncate text-slate-600" title={`${dd.from} → ${dd.to} · ${dd.cargo}`}>
+                        {dd.from} → {dd.to}
+                      </span>
+                      {dd.rate != null && <span className="shrink-0 font-mono text-[10px] text-slate-500">{dd.rate.toLocaleString('ru-RU')} ₽</span>}
+                      <span className="shrink-0 font-mono text-[10px] text-slate-400" title="Окно погрузки">{fmtDay(dd.loadDateFrom) ?? '—'}</span>
+                    </div>
+                  </div>
+                ))}
+                {firmAll.length > 3 && (
+                  <div className="text-[10px] text-slate-400">и ещё {firmAll.length - 3} — вся история на «Карте» и в «Функциях → История заказов»</div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ——— шаги работы: дозвоны → договорились ——— */}
+          {callsEnabled && (
+            <div className="rounded-md border border-amber-100 bg-amber-50/40 px-2 py-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-700" title="Каждый шаг пишется в журнал заявки: видно, кому звонили и что вышло">
+                Шаги работы
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <Input
+                  value={contactVal}
+                  onChange={(e) => setCallTo(e.target.value)}
+                  placeholder={d.contactName ?? 'кому звонили (контакт)'}
+                  className="h-7 w-[190px] text-[11px]"
+                  aria-label="Кому звонили — контакт"
+                />
+                <Button
+                  size="sm" variant="outline" className="h-7 gap-1 text-[11px]"
+                  disabled={busy === `call-${d.id}`}
+                  onClick={() => void runDealAction(`call-${d.id}`, {
+                    action: 'call', dealId: d.id, result: 'noanswer',
+                    ...(contactVal.trim() ? { contactName: contactVal.trim() } : {}),
+                  }, 'Записано: не дозвонились — заявка не теряется')}
+                  title="Не дозвонился — заявка уйдёт в категорию «Не дозвонились» (в журнале — кому звонили)"
+                >
+                  {busy === `call-${d.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <PhoneOff className="h-3 w-3" aria-hidden />}
+                  Не дозвонился
+                </Button>
+                <Button
+                  size="sm" variant="outline" className="h-7 gap-1 text-[11px]"
+                  disabled={busy === `call-${d.id}`}
+                  onClick={() => void runDealAction(`call-${d.id}`, {
+                    action: 'call', dealId: d.id, result: 'reached',
+                    ...(contactVal.trim() ? { contactName: contactVal.trim() } : {}),
+                  }, 'Записано: связались')}
+                  title="Дозвонился — стадия «Связались», в журнале останется контакт"
+                >
+                  <PhoneCall className="h-3 w-3" aria-hidden />
+                  Дозвонился
+                </Button>
+                <Button
+                  size="sm" variant="outline" className="h-7 gap-1 text-[11px]"
+                  disabled={busy === `call-${d.id}`}
+                  onClick={() => void runDealAction(`call-${d.id}`, {
+                    action: 'call', dealId: d.id, result: 'agreed',
+                    ...(contactVal.trim() ? { contactName: contactVal.trim() } : {}),
+                  }, 'Записано: договорились (предварительное согласование)')}
+                  title="Договорились — стадия «Договорились» (= предварительное согласование), дальше — документы"
+                >
+                  <CheckCircle2 className="h-3 w-3" aria-hidden />
+                  Договорились
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* ——— формальные действия: документы / состав / владение / отмена ——— */}
+          <div className="flex flex-wrap gap-1.5">
+            {canClaim && (
+              <Button
+                size="sm" variant="outline" className="h-7 text-[11px]"
+                disabled={busy === `claim-${d.id}`}
+                onClick={() => void runDealAction(`claim-${d.id}`, { action: 'claim', dealId: d.id }, 'Заявка закреплена за вами')}
+                title="Взять заявку себе — чужим логистам она станет невидима (изоляция профилей)"
+              >
+                {busy === `claim-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+                Взять себе
+              </Button>
+            )}
+            {d.status === 'active' && d.stage === 'preliminary' && mineOrFree && (
+              <Button
+                size="sm" variant="outline" className="h-7 text-[11px]"
+                disabled={busy === `docs-${d.id}`}
+                onClick={() => void runDealAction(`docs-${d.id}`, { action: 'docs', dealId: d.id }, 'Заявка вступила в силу')}
+                title="Документы с грузовладельцем обменяны — заявка вступает в силу"
+              >
+                {busy === `docs-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <FileSignature className="mr-1 h-3 w-3" />}
+                Документы
+              </Button>
+            )}
+            {d.status === 'active' && d.stage === 'full' && !planned && mineOrFree && (
+              <Button size="sm" className="h-7 text-[11px]" disabled={planCandidates === 0} onClick={onPlan}
+                title="Назначить водителя с составом — груз станет плечом рейса">
+                <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />Назначить водителя
+              </Button>
+            )}
+            {planned && (
+              <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => onOpenTrip?.(planned.tripId)}>
+                <Truck className="mr-1 h-3 w-3" aria-hidden />Карточка рейса
+              </Button>
+            )}
+            {d.status === 'cancelled' && (
+              <Button
+                size="sm" variant="outline" className="h-7 text-[11px]"
+                disabled={busy === `restore-${d.id}`}
+                onClick={() => void runDealAction(`restore-${d.id}`, { action: 'restore', dealId: d.id }, 'Заявка возвращена в работу')}
+                title="Вернуть отменённую заявку в работу — стадия «Договорились» (предварительное согласование)"
+              >
+                {busy === `restore-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RotateCcw className="mr-1 h-3 w-3" />}
+                Вернуть в работу
+              </Button>
+            )}
+          </div>
+
+          {/* условия договорённости — заметка в журнал */}
+          {d.status === 'active' && mineOrFree && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Input
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                placeholder={d.comment ? `уточнить: ${d.comment.slice(0, 40)}…` : 'на что договорились: ставка, время, нюансы'}
+                className="h-7 min-w-52 flex-1 text-[11px]"
+                aria-label="Условия договорённости"
+              />
+              <Button
+                size="sm" variant="outline" className="h-7 text-[11px]"
+                disabled={!noteDraft.trim() || busy === `note-${d.id}`}
+                onClick={() => {
+                  void runDealAction(`note-${d.id}`, { action: 'note', dealId: d.id, comment: noteDraft.trim() }, 'Условия записаны')
+                  setNoteDraft('')
+                }}
+                title="Записать условия договорённости — обновит снимок и добавит шаг в журнал"
+              >
+                {busy === `note-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+                Записать
+              </Button>
+            </div>
+          )}
+
+          {/* отказ — с причиной, чтобы история была честной */}
+          {d.status === 'active' && mineOrFree && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Input
+                value={cancelWhy}
+                onChange={(e) => setCancelWhy(e.target.value)}
+                placeholder="причина отказа (необязательно)"
+                className="h-7 min-w-52 flex-1 text-[11px]"
+                aria-label="Причина отказа"
+              />
+              <Button
+                size="sm" variant="ghost"
+                className="h-7 text-[11px] text-slate-400 hover:text-red-600"
+                disabled={busy === `cancel-${d.id}`}
+                onClick={() => void runDealAction(`cancel-${d.id}`, {
+                  action: 'cancel', dealId: d.id,
+                  ...(cancelWhy.trim() ? { reason: cancelWhy.trim() } : {}),
+                }, 'Заявка отменена')}
+                title="Отказ: заявка уйдёт в «Отказ» (назначенное плечо снимается каскадом)"
+              >
+                {busy === `cancel-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : 'Отменить'}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

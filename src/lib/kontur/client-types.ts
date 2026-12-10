@@ -198,6 +198,13 @@ export type AtiDealDto = {
   contactPhone: string | null
   stage: 'preliminary' | 'full'
   status: 'active' | 'cancelled'
+  /** линейная стадия работы по заявке (директива «не терять недозвоны
+   *  и договорённости»): new — взята, noanswer — не дозвонились,
+   *  reached — связались, agreed — договорились (по умолчанию) */
+  pipeline?: 'new' | 'noanswer' | 'reached' | 'agreed' | null
+  /** журнал работы по заявке — кто звонил, с кем связался, на что договорился
+   *  (последние события сверху; заполняет GET /api/atisu/deals) */
+  events?: AtiDealEventDto[]
   /** откуда заявка попала на платформу: manual | auto | webhook | demo | board (с площадки) */
   source?: 'manual' | 'auto' | 'webhook' | 'demo' | 'board'
   /** логист, который ведёт заявку (изоляция профилей); null — новая, общая очередь */
@@ -210,6 +217,19 @@ export type AtiDealDto = {
   createdByName: string | null
   createdAt: string
   updatedAt: string
+}
+
+// —— Журнал работы по заявке ATI.SU (лента шагов внутри карточки) ———
+// «до кого дозвонился, с кем связался и на что договорился» — директива.
+export type AtiDealEventDto = {
+  id: string
+  dealId: string
+  kind: 'create' | 'claim' | 'call' | 'stage' | 'note' | 'docs' | 'plan' | 'cancel' | 'restore'
+  userName: string | null
+  contactName: string | null
+  result: string | null
+  comment: string | null
+  createdAt: string
 }
 
 // —— Груз с закрытой площадки ATI.SU (ответ /api/atisu/boards) ——
