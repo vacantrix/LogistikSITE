@@ -19,7 +19,7 @@ import { Pill } from '@/components/kontur/proto/bits'
 import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from '@/components/kontur/proto/card-spread'
 import { DriverPhoto } from '@/components/platform/driver-photo'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
-import { resolveGeoPoint } from '@/lib/geo-point'
+import { useAtiCities, resolvePointWithAti } from '@/lib/kontur/atisu/geo-resolve'
 import { dealCandidates, fmtWhen, type DealCandidate } from '@/lib/kontur/planner'
 import { authFetch } from '@/lib/kontur/session-token'
 import { useToast } from '@/hooks/use-toast'
@@ -40,6 +40,9 @@ export function PlanDealDialog({ deal, state, nowTick, onOpenChange, onDone }: {
 }) {
   const { toast } = useToast()
   const [busyKey, setBusyKey] = useState<string | null>(null)
+  // словарь городов ATI.SU (вся страна): города заявки решаются не только
+  // локальным справочником (Тахтамукай, Домодедово… — сделки биржи)
+  const atiCities = useAtiCities()
 
   const open = !!deal
   useEffect(() => {
@@ -89,8 +92,8 @@ export function PlanDealDialog({ deal, state, nowTick, onOpenChange, onDone }: {
 
   // ——— карта направления груза: погрузка → выгрузка (дуга — расстояние) ———
   // оба пункта биржи — где груз и куда едет; без координат — подпись под картой
-  const fromGeo = resolveGeoPoint(deal.from)
-  const toGeo = resolveGeoPoint(deal.to)
+  const fromGeo = resolvePointWithAti(deal.from, atiCities)
+  const toGeo = resolvePointWithAti(deal.to, atiCities)
   const dealPoints: MiniPoint[] = []
   const dealMissing: string[] = []
   if (fromGeo) {

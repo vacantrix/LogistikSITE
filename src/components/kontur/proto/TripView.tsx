@@ -16,7 +16,7 @@ import { StatusChip, TimelineItem, TripStatusIcon, AckStatusIcon, DotWord, Pill 
 import { CallButton } from './CallButton'
 import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
-import { resolveGeoPoint } from '@/lib/geo-point'
+import { useAtiCities, resolvePointWithAti } from '@/lib/kontur/atisu/geo-resolve'
 import { BASE_CITY } from '@/lib/zone-map-data'
 import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, Wrench, ExternalLink, Loader2, MapPinned, Trash2, Route, Map as MapIcon } from 'lucide-react'
 import { apiFetch as fetch } from '@/lib/kontur/base-path'
@@ -32,6 +32,10 @@ export function TripView({
   backLabel?: string
 }) {
   const { toast } = useToast()
+  // словарь городов ATI.SU (вся страна) — мини-карта карточки рейса решает
+  // города сделок биржи (Тахтамукай…): локального справочника им мало;
+  // запрос один на вкладку, словарь делится с диалогом «В план»
+  const atiCities = useAtiCities()
   const [detail, setDetail] = useState<TripDetail | null>(null)
   const [correctionOpen, setCorrectionOpen] = useState(false)
   const [compositionOpen, setCompositionOpen] = useState(false)
@@ -155,13 +159,15 @@ export function TripView({
   // карта в карточке рейса — «где логически должна быть карта»: точки в порядке
   // плечей + дуги между ними; адрес без координат честно уходит в подпись снизу.
   // Вычисление без хука: блок живёт ПОСЛЕ раннего возврата «Загрузка карточки» —
-  // useMemo там нарушил бы порядок хуков (Rules of Hooks), а пересчёт копеечный
-  function buildRouteMap(legs: TripDetail['legs']) {
+  // useMemo там нарушил бы порядок хуков (Rules of Hooks), а пересчёт копеечный.
+  // Города резолвятся локальным справочником + словарём ATI (вся страна):
+  // обратные плечи заявок биржи ходят туда, где локальный справочник пуст
+  function buildRouteMap(legs: TripDetail['legs'], cities = atiCities) {
     const byId = new Map<string, MiniPoint>()
     const missing = new Set<string>()
     // добавляет точку на карту; возвращает id точки (маршрут дуг ссылается на него)
     const addPoint = (raw: string | null | undefined, icon: string, color: string, subtitle: string): string | null => {
-      const geo = resolveGeoPoint(raw)
+      const geo = resolvePointWithAti(raw, cities)
       if (!geo) {
         if (raw) missing.add(raw)
         return null
@@ -185,7 +191,7 @@ export function TripView({
     type FlowRow = { id: string; from: string | null; to: string | null; label: string }
     const flowRows: FlowRow[] = []
     for (const leg of legs) {
-      const loadGeo = resolveGeoPoint(leg.loadPoint)
+      const loadGeo = resolvePointWithAti(leg.loadPoint, cities)
       // погрузка на заводе — адрес без координат или пустой пункт: точка от базы АЭМЗ
       const fromBase = !leg.loadPoint || !loadGeo
       const fromId = fromBase

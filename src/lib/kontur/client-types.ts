@@ -132,6 +132,9 @@ export type StateResponse = {
   /** закреплённая точка профиля (пусто — база АЭМЗ): к ней платформа считает
    * возвраты составов и «до точки N км» в заявках ATI.SU и «АЭМЗ потоке» */
   basePoint?: string
+  /** кто в кабинете: карточкам на карте — «своя/общая» заявка и право
+   *  «Взять себе» (закрепление за логистом); отдаёт /api/state */
+  me?: { id: string; role: 'logist' | 'admin' }
 }
 export type TripDetail = {
   trip: Trip; legs: Leg[]; statusEvents: StatusEventDto[]; tripEvents: TripEventDto[]

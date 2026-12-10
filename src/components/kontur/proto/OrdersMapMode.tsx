@@ -82,6 +82,8 @@ import { Button } from '@/components/kontur/ui/button'
 import { Slider } from '@/components/ui/slider'
 import { Calendar } from '@/components/ui/calendar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { PlanDealDialog } from '@/components/kontur/proto/PlanDealDialog'
+import { useToast } from '@/hooks/use-toast'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { withBasePath } from '@/lib/kontur/base-path'
 import { authFetch } from '@/lib/kontur/session-token'
@@ -91,7 +93,8 @@ import { pinSize } from '@/lib/pin-scale'
 import { pointInArea } from '@/lib/map-area'
 import { RF_WIDE_MIN_ZOOM, inRfWide } from '@/lib/rf-bounds'
 import { openAtiBackhaulSearch, cityOfPoint } from '@/lib/kontur/atisu/ati-link'
-import { PIPELINE_META, dealPipelineStep } from '@/lib/kontur/atisu/pipeline'
+import { PIPELINE_META, PIPELINE_ORDER, dealPipelineStep, type AtiPipelineStep } from '@/lib/kontur/atisu/pipeline'
+import { kmBetween } from '@/lib/kontur/planner'
 import type { AtiBoardLoadDto, StateResponse } from '@/lib/kontur/client-types'
 
 /** контакт тетради для слоя «Контакты» (поля — как в /api/contacts) */
@@ -485,8 +488,18 @@ function AtiCardOverlay(props: {
   /** город, скопированный «Открыть на ATI.SU» (подсказка в карточке) */
   atiCopiedCity: string | null
   setAtiCopiedCity: Dispatch<SetStateAction<string | null>>
+  /** кто в кабинете (state.me): «Взять себе» и границы действий по закреплению */
+  me: { id: string; role: 'logist' | 'admin' } | null
+  /** закреплённая точка профиля — «до точки N км» в данных карточки */
+  basePoint: string
+  /** действие по заявке (POST /api/atisu/deals): клик по стадии = смена статуса */
+  runDealAction: (what: string, body: Record<string, unknown>, okTitle: string) => Promise<{ ok: boolean; message?: string }>
+  /** «Назначить водителя» — диалог подбора состава поверх карты */
+  onPlan: (d: StateResponse['deals'][number]) => void
+  /** карточка рейса по назначенному плечу — переход в реестр раздела */
+  onOpenTrip?: (tripId: string) => void
 }) {
-  const { deal: d, load: l, deals, legByDealId, otherLoads, onClose, onFocus, onOpenBoardLoad, onClaimed, claimedBy, takenDeal, atiCopiedCity, setAtiCopiedCity } = props
+  const { deal: d, load: l, deals, legByDealId, otherLoads, onClose, onFocus, onOpenBoardLoad, onClaimed, claimedBy, takenDeal, atiCopiedCity, setAtiCopiedCity, me, basePoint, runDealAction, onPlan, onOpenTrip } = props
   const x = d ?? l!
   const isDeal = d != null
   const human = d ? isHumanSource(d.source) : false
@@ -497,6 +510,23 @@ function AtiCardOverlay(props: {
   // «Взять в заявки» с этой карточки — локальный флаг занятости (у каждой
   // карточки свой: несколько карточек могут брать грузы независимо)
   const [claiming, setClaiming] = useState(false)
+  // занятость действий по заявке (клик по стадии/кнопки): одна за раз
+  const [busy, setBusy] = useState<string | null>(null)
+
+  // «до точки N км»: выгрузка → закреплённая точка профиля (как карточки
+  // «Биржи»); для груза площадки — тоже (точка полезна заранее)
+  const toBase = kmBetween(x.to, basePoint)
+
+  // ——— линейная стадия заявки + ЧТО КЛИКАБЕЛЬНО (директива «на карточке
+  // кликом можно поменять статус»): клик по чипу стадии = действие ———
+  const step: AtiPipelineStep = d
+    ? dealPipelineStep(d, { planned: !!legByDealId.get(d.id), legCompleted: legByDealId.get(d.id)?.status === 'completed' })
+    : 'new'
+  const mineOrFree = !d?.ownerId || d.ownerId === me?.id || me?.role === 'admin'
+  // «Документы» — после «договорились» (preliminary); «Назначить водителя» —
+  // в силе без назначенного плеча
+  const docsEnabled = !!d && d.status === 'active' && d.stage === 'preliminary' && mineOrFree
+  const planEnabled = !!d && d.status === 'active' && d.stage === 'full' && !legByDealId.get(d.id) && mineOrFree
 
   // ——— ФИРМА-грузовладелец этой карточки (официальный API ATI.SU):
   // догрузка при открытии карточки (и при смене сущности); reqId-страж
@@ -639,6 +669,18 @@ function AtiCardOverlay(props: {
               <span className="truncate text-slate-800" title={l!.boardName}>{l!.boardName}</span>
             </>
           )}
+          {toBase != null && (
+            <>
+              <span className="text-slate-500" title={`Расстояние выгрузки → закреплённая точка «${basePoint}»`}>до точки</span>
+              <span className="font-mono text-slate-800">{toBase} км</span>
+            </>
+          )}
+          {d?.ownerName && (
+            <>
+              <span className="text-slate-500" title="Логист, который ведёт заявку (закрепление)">ведёт</span>
+              <span className="truncate font-medium text-slate-800" title={d.ownerName}>{d.ownerName}</span>
+            </>
+          )}
         </div>
         {yandexRouteUrl([x.from, x.to]) && (
           <Button
@@ -661,26 +703,69 @@ function AtiCardOverlay(props: {
         )}
       </div>
 
-      {/* стадия пайплайна, контакт и «кто и когда вёл заявку» — только заявка */}
+      {/* стадия пайплайна, контакт и «кто и когда вёл заявку» — только заявка.
+          КЛИК ПО ЧИПУ СТАДИИ = СМЕНА СТАТУСА (директива «на карточке кликом
+          можно поменять статус»): взята → не дозвонились → связались →
+          договорились → документы (в силе) → назначен состав; карточка
+          РАБОЧАЯ — все шаги переговоров и передача дальше в системе, не выходя
+          из карты */}
       {d && (
-      <div className="mt-2 space-y-1 text-[11px] text-slate-600">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* линейная стадия работы по заявке (директива «статус идёт дальше
-              и попадает в категорию»): взята → не дозвонились → связались →
-              договорились → в силе → назначен состав / отказ */}
-          {(() => {
-            const leg = legByDealId.get(d.id)
-            const step = dealPipelineStep(d, { planned: !!leg, legCompleted: leg?.status === 'completed' })
-            const meta = PIPELINE_META[step]
+      <div className="mt-2 space-y-1.5 text-[11px] text-slate-600">
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-1" title="Линейный пайплайн заявки — клик по чипу меняет статус (шаг пишется в журнал)">
+          {PIPELINE_ORDER.map((s, i) => {
+            const meta = PIPELINE_META[s]
+            const current = step === s
+            const passed = PIPELINE_ORDER.indexOf(step) > i
+            // клики: дозвон-стадии — шаг звонка; «в силе» — обмен документами;
+            // «назначен состав» — диалог подбора; «взята»/пройденные — только показать
+            const clickable =
+              d.status === 'active' && mineOrFree && (
+                (s === 'noanswer' || s === 'reached' || s === 'agreed') ||
+                (s === 'full' && d.stage === 'preliminary')
+              )
             return (
-              <span className={`inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-bold ${d.status === 'cancelled' ? 'bg-slate-100 text-slate-500' : d.stage === 'full' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`} title={`Линейная стадия заявки: ${meta.label} — ${meta.hint}`}>
-                <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} aria-hidden />
-                {meta.label}
+              <span key={s} className="inline-flex items-center gap-1">
+                {i > 0 && <span className="text-slate-300" aria-hidden>→</span>}
+                <button
+                  type="button"
+                  disabled={!clickable || busy != null}
+                  className={`rounded-full px-1.5 py-px text-[10px] font-bold transition-colors ${
+                    current ? 'bg-slate-900 text-white'
+                      : passed ? 'bg-slate-100 text-slate-400'
+                      : clickable ? 'bg-white text-slate-700 hover:bg-slate-800 hover:text-white border border-slate-300 cursor-pointer'
+                      : 'bg-slate-100 text-slate-500'
+                  } ${clickable ? '' : 'cursor-default'}`}
+                  title={clickable
+                    ? `Перевести заявку в «${meta.label}» — ${meta.hint} (клик)`
+                    : `Стадия «${meta.label}» — ${meta.hint}`}
+                  onClick={() => {
+                    if (!clickable || !d) return
+                    if (s === 'full') {
+                      setBusy(`docs-${d.id}`)
+                      void runDealAction(`docs-${d.id}`, { action: 'docs', dealId: d.id }, 'Заявка вступила в силу — документы обменяны')
+                        .finally(() => setBusy(null))
+                    } else {
+                      setBusy(`call-${d.id}-${s}`)
+                      void runDealAction(`call-${d.id}-${s}`, { action: 'call', dealId: d.id, result: s }, `Стадия: ${meta.label}`)
+                        .finally(() => setBusy(null))
+                    }
+                  }}
+                >
+                  {busy === `call-${d.id}-${s}` || busy === `docs-${d.id}` ? <Loader2 className="mr-0.5 h-2.5 w-2.5 animate-spin" aria-hidden /> : null}
+                  {meta.label}
+                </button>
               </span>
             )
-          })()}
-          {d.status === 'cancelled' && (
-            <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-500">отменена</span>
+          })}
+          {step === 'done' && (
+            <span className="rounded-full bg-teal-600 px-1.5 py-px text-[10px] font-bold text-white" title={PIPELINE_META.done.hint}>
+              {PIPELINE_META.done.label}
+            </span>
+          )}
+          {step === 'cancelled' && (
+            <span className="rounded-full bg-red-500 px-1.5 py-px text-[10px] font-bold text-white" title={PIPELINE_META.cancelled.hint}>
+              {PIPELINE_META.cancelled.label}
+            </span>
           )}
         </div>
         {d.status === 'cancelled' && d.cancelReason && (
@@ -699,6 +784,34 @@ function AtiCardOverlay(props: {
                 {d.contactPhone}
               </a>
             )}
+          </div>
+        )}
+        {/* ЖУРНАЛ работы: «до кого дозвонился, с кем связался и на что
+            договорился» — лента шагов в карточке на карте (те же события,
+            что в «Бирже»; последние 4, свежие сверху) */}
+        {d.events && d.events.length > 0 && (
+          <div className="rounded-md border border-slate-100 bg-slate-50/40 px-2 py-1">
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Журнал работы · {d.events.length}</div>
+            <div className="mt-0.5 space-y-0.5">
+              {d.events.slice(0, 4).map((e) => (
+                <div key={e.id} className="flex gap-1.5 leading-snug">
+                  <span className="shrink-0 font-mono text-[10px] text-slate-400">{fmtWhen(e.createdAt)}</span>
+                  <span className="text-[10px] text-slate-600">
+                    {e.userName && <b className="text-slate-700">{e.userName} · </b>}
+                    {e.kind === 'create' ? 'заявка заведена' :
+                      e.kind === 'claim' ? 'взята логистом' :
+                      e.kind === 'call' ? `звонок: ${e.result === 'noanswer' ? 'не дозвонился' : e.result === 'reached' ? 'связался' : 'договорился'}` :
+                      e.kind === 'stage' ? `стадия → ${PIPELINE_META[(e.result ?? '') as AtiPipelineStep]?.label ?? e.result}` :
+                      e.kind === 'docs' ? 'документы обменяны — в силе' :
+                      e.kind === 'plan' ? 'состав назначен' :
+                      e.kind === 'cancel' ? 'отказ' :
+                      e.kind === 'restore' ? 'возвращена в работу' :
+                      e.kind === 'note' ? 'условия' : e.kind}
+                    {e.comment ? ` — ${e.comment}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
         <div className="grid grid-cols-[max-content_1fr] gap-x-2.5 gap-y-0.5 text-[10px] text-slate-500">
@@ -722,9 +835,11 @@ function AtiCardOverlay(props: {
       )}
 
       {/* полезные функции: груз площадки (ЕЩЁ НЕ ВЗЯТ) — «Взять в заявки»
-          прямо с карты; ВЗЯТЫЙ груз — только бейдж (не пропадает, подсвечен);
-          ОБЕ категории — «Открыть на ATI.SU» (биржа грузов
-          в новой вкладке + город погрузки в буфере обмена) */}
+          прямо с карты; заявка — РАБОЧИЕ ШАГИ без выхода из карты:
+          «Взять себе» (закрепление за логистом), «Документы» (в силу),
+          «Назначить водителя» (передать дальше в системе — плечо рейса) и
+          «Карточка рейса» по назначенному плечу; ОБЕ категории — «Открыть
+          на ATI.SU» (биржа грузов в новой вкладке + город в буфере) */}
       <div className="mt-2.5 grid gap-1.5">
         {!isDeal && !claimedBy && (
           <Button
@@ -750,6 +865,58 @@ function AtiCardOverlay(props: {
           >
             {claiming && <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden />}
             Взять в заявки
+          </Button>
+        )}
+        {/* заявка без владельца + логист — закрепить за собой (изоляция) */}
+        {isDeal && me?.role === 'logist' && !d!.ownerId && d!.status === 'active' && (
+          <Button
+            size="sm" variant="outline" className="h-8 text-[11px]"
+            disabled={busy != null}
+            onClick={() => {
+              setBusy(`claim-${d!.id}`)
+              void runDealAction(`claim-${d!.id}`, { action: 'claim', dealId: d!.id }, 'Заявка закреплена за вами — чужим логистам она невидима')
+                .finally(() => setBusy(null))
+            }}
+            title="Закрепление за логистом: заявка станет вашей — чужие профили её не видят"
+          >
+            {busy === `claim-${d!.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden /> : null}
+            Взять себе
+          </Button>
+        )}
+        {/* документы обменяны — заявка в силе (передать дальше в системе) */}
+        {isDeal && docsEnabled && (
+          <Button
+            size="sm" variant="outline" className="h-8 text-[11px]"
+            disabled={busy != null}
+            onClick={() => {
+              setBusy(`docs-${d!.id}`)
+              void runDealAction(`docs-${d!.id}`, { action: 'docs', dealId: d!.id }, 'Заявка вступила в силу — документы обменяны')
+                .finally(() => setBusy(null))
+            }}
+            title="Документы с грузовладельцем обменяны — заявка вступает в силу (можно назначать водителя)"
+          >
+            {busy === `docs-${d!.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden /> : null}
+            Документы — в силу
+          </Button>
+        )}
+        {/* заявка в силе без состава — назначить водителя: груз станет плечом рейса */}
+        {isDeal && planEnabled && (
+          <Button
+            size="sm" className="h-8 text-[11px]"
+            onClick={() => onPlan(d!)}
+            title="Назначить водителя с составом — свободным составом (новый рейс) или плечом к рейсу в работе (обратка): груз передаётся дальше в систему"
+          >
+            Назначить водителя
+          </Button>
+        )}
+        {/* назначенное плечо — карточка рейса в реестре раздела */}
+        {isDeal && legByDealId.get(d!.id) && (
+          <Button
+            size="sm" variant="outline" className="h-8 text-[11px]"
+            onClick={() => onOpenTrip?.(legByDealId.get(d!.id)!.tripId)}
+            title="Карточка рейса в реестре раздела «Список» — поехали смотреть исполнение"
+          >
+            Карточка рейса — исполнение
           </Button>
         )}
         <Button
@@ -1022,6 +1189,7 @@ export function OrdersMapMode({
   focusSu,
   onFocusSuConsumed,
   onChanged,
+  onOpenTrip,
 }: {
   state: StateResponse
   /** заказы после табов-статусов/поиска/даты — те же, что в реестре */
@@ -1038,7 +1206,11 @@ export function OrdersMapMode({
   /** перечитать состояние контура (после «Взять в заявки»: заявка появится в
    *  state.deals — карточка груза сразу получит бейдж «взята», точки — изумруд) */
   onChanged?: () => void
+  /** «Карточка рейса — исполнение» из карточки заявки на карте: открыть
+   *  карточку назначенного рейса в реестре раздела (вид «Список») */
+  onOpenTrip?: (tripId: string) => void
 }) {
+  const { toast } = useToast()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // ——— ДУГИ НАПРАВЛЕНИЯ ДВИЖЕНИЯ (как «АЭМЗ поток»): стрелка у конца дуги
   // показывает, КУДА едет груз — от погрузки к конечной точке (выгрузке).
@@ -1196,6 +1368,38 @@ export function OrdersMapMode({
   const topCard = visibleCards.length > 0 ? visibleCards[visibleCards.length - 1] : null
   // город, скопированный в буфер кнопкой «Открыть на ATI.SU» (подсказка в карточке)
   const [atiCopiedCity, setAtiCopiedCity] = useState<string | null>(null)
+
+  // ——— РАБОЧИЕ ДЕЙСТВИЯ по заявке прямо с карты (директива «карточка берёт
+  // данные ATI.su полностью, статус меняется кликом, заключили — передаём
+  // дальше в системе»): действие = POST /api/atisu/deals, обновление = общий
+  // onChanged (state перечитается — карточка и точки перекрасятся сами) ———
+  const runDealAction = useCallback(async (what: string, body: Record<string, unknown>, okTitle: string): Promise<{ ok: boolean; message?: string }> => {
+    try {
+      const res = await authFetch('/kontur/api/atisu/deals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+      toast({ title: okTitle, description: json?.message })
+      onChanged?.()
+      return { ok: true, message: json?.message as string | undefined }
+    } catch (e) {
+      toast({ title: 'Не получилось', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
+  }, [onChanged, toast])
+
+  // «Назначить водителя» из карточки на карте: общий диалог подбора состава
+  // (свободный состав → новый рейс; рейс в работе → груз плечом/обратка)
+  const [planDeal, setPlanDeal] = useState<StateResponse['deals'][number] | null>(null)
+  const [nowTick, setNowTick] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 60000)
+    return () => clearInterval(t)
+  }, [])
+
 
   // ——— ЗАКЛАДКИ ВЫБРАННЫХ СУЩНОСТЕЙ (вверху карты, как ярлыки браузера):
   // клик по точке «запоминает» сущность закладкой; закладку можно
@@ -2112,6 +2316,67 @@ export function OrdersMapMode({
   // (грузы площадок/контакты грузятся АСИНХРОННО — при монтировании карты их
   // ещё нет): цель НЕ потребляем — эффект придёт снова с приходом данных ———
   const [focusView, setFocusView] = useState<{ lat: number; lng: number; ts: number } | null>(null)
+
+  // ——— БЫСТРЫЙ ПОИСК по сущностям ATI.su на карте (директива «быстро
+  // найти»): ATI № / город / фирма / груз — заявки, грузы площадок, тетрадь;
+  // клик по строке — карточка + закладка-дуга + наведение вида ———
+  const [quickQ, setQuickQ] = useState('')
+  const quickResults = useMemo(() => {
+    const q = quickQ.trim().toLowerCase()
+    if (q.length < 2) return []
+    const out: { kind: 'deal' | 'board' | 'contact'; id: string; title: string; subtitle: string; from: string }[] = []
+    const match = (hay: (string | number | null | undefined)[]) => hay.filter((v): v is string => !!v).join(' ').toLowerCase().includes(q)
+    for (const d of state.deals) {
+      if (match([d.atiId != null ? `ATI ${d.atiId}` : null, d.loadId, d.from, d.to, d.fromRegion, d.toRegion, d.cargo, d.carrierFirm, d.contactName, d.ownerName])) {
+        out.push({
+          kind: 'deal', id: d.id,
+          title: d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8),
+          subtitle: `${d.from} → ${d.to} · ${d.cargo}`,
+          from: d.from,
+        })
+      }
+    }
+    for (const l of boardLoads) {
+      if (match([l.atiId != null ? `ATI ${l.atiId}` : null, l.cargoNumber, l.loadId, l.from, l.to, l.cargo, l.boardName])) {
+        out.push({
+          kind: 'board', id: l.loadId,
+          title: l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8)),
+          subtitle: `${l.from} → ${l.to} · ${l.cargo}`,
+          from: l.from,
+        })
+      }
+    }
+    for (const c of contacts) {
+      if (match([c.name, c.company, c.phone, c.atiRef])) {
+        out.push({
+          kind: 'contact', id: c.id,
+          title: c.name,
+          subtitle: `${c.company} · ${c.kind}`,
+          from: '',
+        })
+      }
+    }
+    return out.slice(0, 8)
+  }, [quickQ, state.deals, boardLoads, contacts])
+  /** выбор из быстрого поиска: открыть карточку сущности, поставить
+   *  закладку-дугу и навести вид карты на её город */
+  const openQuick = useCallback((r: { kind: 'deal' | 'board' | 'contact'; id: string; title: string; from: string }) => {
+    const c = r.kind === 'contact'
+      ? { kind: 'contact' as const, id: r.id, markerId: `pin-contact-${r.id}`, lat: null, lng: null }
+      : { kind: r.kind as 'deal' | 'board', id: r.id, markerId: `pin-${r.kind}-${r.id}`, lat: null, lng: null }
+    openCard(c)
+    const geo = suGeo(r.from)
+    if (geo) {
+      setFocusView({ lat: geo.lat, lng: geo.lng, ts: Date.now() })
+      addPin({
+        key: `${r.kind}-${r.id}`, kind: r.kind, refId: r.id, label: r.title,
+        sub: r.from,
+        from: { lat: geo.lat, lng: geo.lng, label: geo.label },
+        to: null,
+      })
+    }
+    setQuickQ('')
+  }, [openCard, suGeo, addPin])
   const focusSuTsRef = useRef(0)
   useEffect(() => {
     if (!focusSu || focusSu.ts === focusSuTsRef.current) return
@@ -2230,6 +2495,44 @@ export function OrdersMapMode({
           {/* панель управления слоями и инструментами: только значки и данные —
               подсказки в title (наведением), как у карты «АЭМЗ поток» */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm">
+            {/* ——— БЫСТРЫЙ ПОИСК ПО КАРТЕ (директива «быстро найти»): ATI № /
+                город / фирма / груз — по всем сущностям ATI.su карты (заявки,
+                грузы площадок, тетрадь); клик по строке — карточка + дуга +
+                наведение вида. Результаты — под полем, до 8 строк ——— */}
+            <div className="relative" role="search" aria-label="Быстрый поиск по карте">
+              <input
+                value={quickQ}
+                onChange={(e) => setQuickQ(e.target.value)}
+                placeholder="Найти: ATI №, город, фирма…"
+                className="h-8 w-[200px] rounded-lg border border-slate-300 bg-white pl-7 pr-3 text-xs outline-none transition-colors placeholder:text-slate-400 focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+                title="Быстрый поиск по карте: заявки биржи, грузы площадок и контакты тетради — по номеру ATI, городу, фирме, грузу. Клик по результату открывает карточку и ставит дугу"
+              />
+              <span className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
+              </span>
+              {quickResults.length > 0 && (
+                <div className="absolute left-0 top-9 z-30 w-[320px] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+                  {quickResults.map((r) => (
+                    <button
+                      key={`${r.kind}-${r.id}`}
+                      type="button"
+                      className="flex w-full items-baseline gap-2 border-b border-slate-100 px-2.5 py-1.5 text-left text-[11px] last:border-0 hover:bg-violet-50"
+                      onClick={() => openQuick(r)}
+                      title="Открыть карточку сущности: закладка-дуга + вид карты на её город"
+                    >
+                      <span className="shrink-0 rounded-full px-1.5 py-px text-[9px] font-bold bg-slate-100 text-slate-600">
+                        {r.kind === 'deal' ? 'заявка' : r.kind === 'board' ? 'груз' : 'контакт'}
+                      </span>
+                      <span className="shrink-0 font-mono font-semibold text-slate-800">{r.title}</span>
+                      <span className="min-w-0 flex-1 truncate text-slate-500">{r.subtitle}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <span className="h-5 w-px bg-slate-200" aria-hidden />
+
             {/* слои: что отображается на карте */}
             <div className="flex items-center gap-1" role="group" aria-label="Слои карты">
               {(Object.keys(LAYER_LABEL) as LayerKey[]).map((key) => {
@@ -2656,6 +2959,11 @@ export function OrdersMapMode({
                   takenDeal={deal != null && deal.source === 'board' && deal.status === 'active'}
                   atiCopiedCity={atiCopiedCity}
                   setAtiCopiedCity={setAtiCopiedCity}
+                  me={state.me ?? null}
+                  basePoint={state.basePoint || 'Абинск (АЭМЗ)'}
+                  runDealAction={runDealAction}
+                  onPlan={(dd) => setPlanDeal(dd)}
+                  onOpenTrip={onOpenTrip}
                 />
               )
             })}
@@ -2721,6 +3029,22 @@ export function OrdersMapMode({
           </div>
         </div>
       </div>
+
+      {/* «Назначить водителя» из карточки на карте (директива «если
+          заключаемся — передать дальше её в системе»): общий диалог подбора
+          состава — свободным составом (новый рейс) или плечом к рейсу в
+          работе (обратка); после назначения — перечитать состояние */}
+      <PlanDealDialog
+        deal={planDeal}
+        state={state}
+        nowTick={nowTick}
+        onOpenChange={(open) => { if (!open) setPlanDeal(null) }}
+        onDone={(tripId) => {
+          setPlanDeal(null)
+          onChanged?.()
+          if (tripId) onOpenTrip?.(tripId)
+        }}
+      />
     </div>
   )
 }

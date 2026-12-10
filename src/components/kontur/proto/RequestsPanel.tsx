@@ -472,7 +472,7 @@ function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap }:
   )
 }
 
-export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0, focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed, focusSu, onFocusSuConsumed, onOpenOnMap }: {
+export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0, focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed, focusSu, onFocusSuConsumed, onOpenOnMap, onOpenTrip }: {
   state: StateResponse
   onChanged: () => void
   query?: string
@@ -494,6 +494,9 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
   onFocusSuConsumed?: () => void
   /** кнопка «на карте» в строке сущности — переключить вид раздела на «Карту» */
   onOpenOnMap?: (e: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string }) => void
+  /** «Карточка рейса — исполнение» из карточки заявки на карте: открыть
+   *  карточку рейса в реестре раздела (вид «Список») */
+  onOpenTrip?: (tripId: string) => void
 }) {
   const { toast } = useToast()
   const can = useCan()
@@ -899,6 +902,8 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
           liveTick={liveTick}
           focusSu={focusSu}
           onFocusSuConsumed={onFocusSuConsumed}
+          onChanged={onChanged}
+          onOpenTrip={onOpenTrip}
         />
       ) : (
       <>
