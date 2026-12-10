@@ -45,12 +45,13 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 // раз (fitOnce): фильтры не сбрасывают панораму; на далёких зумах соседи
 // кластеризуются.
 //
-// ДВА ИСТОЧНИКА — ДВА ЦВЕТА: заказы «от людей» (грузовладелец принял наше
-// встречное предложение — вебхук мгновенно + съём каждые 5 с; вручную) —
-// синие; «по API» (грузы закрытых площадок, где состоит фирма — бесплатный
-// съём каналом) — фиолетовые. В одном городе половинки кружка НЕ смешиваются:
-// кружок делится пополам, на каждой половинке — своё число. Кластеры далёких
-// зумов суммируют половинки по цветам и тоже делятся пополам.
+// ДВА ИСТОЧНИКА — одна карта, точки ЕДИНОГО ФИОЛЕТОВОГО цвета (директива
+// «обнови цвета точек ати су на фиолетовый»): заявки «от людей» (встречное
+// предложение — вебхук мгновенно + съём каждые 5 с; вручную) и «по API»
+// (грузы закрытых площадок, где состоит фирма — бесплатный съём каналом)
+// на карте НЕ различаются цветом — источник читается подписью карточки и
+// бейджем категории в списке. Кластеры далёких зумов суммируют заявки
+// города одним числом.
 //
 // Карта ограничена рамкой России (maxBounds + minZoom): «за пределы РФ мы не
 // катаемся»; точки вне рамки не рисуются — честный счётчик «вне рамки».
@@ -97,10 +98,12 @@ function isHumanSource(source?: string | null): boolean {
   return source !== 'board'
 }
 
-// ——— два источника — два цвета (доктрина палитры: sky — «потенциал плеча»,
-// violet — семья ATI.SU; назначенное — зелёная работа) ———
-const C_HUMAN = '#0ea5e9' // заказы от людей (встречное/вручную) — sky
-const C_API = '#8b5cf6' // по API (с площадки) — violet
+// ——— ЕДИНЫЙ ЦВЕТ ТОЧЕК — ФИОЛЕТОВЫЙ (директива «обнови цвета точек ати су
+// на фиолетовый», синхронизировано с картой раздела «Распределение и поиск»):
+// заявки биржи (любыми способами) и грузы площадок — точки ОДНОГО цвета;
+// источник («от людей» / «по API») читается ПОДПИСЬЮ и бейджем категории
+// в карточках/списке, а не цветом точки ———
+const C_API = '#8b5cf6' // заявки биржи и грузы площадок — единый violet
 const C_PLAN = '#059669' // назначен состав — зелёная точка/чип «назначен»
 const C_LOAD = '#2563eb' // мигающая точка выбранной карточки: погрузка — синяя
 const C_UNLOAD = '#0d9488' // выгрузка выбранной — бирюзовая
@@ -572,8 +575,8 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
 
     // город → РЯД кружков ролей (погрузка/выгрузка раскладываются рядом по dx,
     // как роли точек «АЭМЗ потока» — кружки не накрывают друг друга);
-    // в кружке роли заказы «от людей» и «по API» не смешиваются — кружок делится
-    // пополам, на каждой половинке своё число
+    // заявки «от людей» и «по API» — точки ОДНОГО фиолетового цвета
+    // (источник — подпись с числами в тултипе, бейдж в списке)
     const ROW_GAP = 6
     for (const [label, agg] of byCity.entries()) {
       const roles: ('from' | 'to')[] = (['from', 'to'] as const).filter((r) => agg[r])
@@ -582,7 +585,6 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
       roles.forEach((role, i) => {
         const a = agg[role]!
         const total = a.human.n + a.api.n
-        const mixed = a.human.n > 0 && a.api.n > 0
         const size = sizes[i]
         const dx = Math.round(cursor + size / 2)
         cursor += size + ROW_GAP
@@ -591,16 +593,13 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
           lat: agg.lat,
           lng: agg.lng,
           label: agg.label,
-          color: a.human.n >= a.api.n ? C_HUMAN : C_API,
+          color: C_API,
           count: total,
           dx,
-          halves: mixed ? [{ color: C_HUMAN, count: a.human.n }, { color: C_API, count: a.api.n }] : undefined,
           title: agg.label,
-          subtitle: mixed
-            ? `${role === 'from' ? 'погрузка' : 'выгрузка'} · от людей ${a.human.n} · по API ${a.api.n}`
-            : `${role === 'from' ? 'погрузка' : 'выгрузка'} · ${total} ${pluralPos(total)} · ${a.human.n > 0 ? 'от людей' : 'по API'}`,
+          subtitle: `${role === 'from' ? 'погрузка' : 'выгрузка'} · ${total} ${pluralPos(total)}${a.human.n > 0 && a.api.n > 0 ? ` (от людей ${a.human.n} · по API ${a.api.n})` : a.human.n > 0 ? ' · от людей' : ' · по API'}`,
           rows: [...a.human.samples, ...a.api.samples].slice(0, 8),
-          note: mixed ? 'кружок разделён: левая половина — заказы от людей, правая — по API; числа на половинках — сколько каких' : undefined,
+          note: 'фиолетовая точка — заявки биржи (источник — в подписи и бейдже карточки слева)',
         })
       })
     }
@@ -914,7 +913,8 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
               </SelectContent>
             </Select>
             <span className="h-6 w-px bg-slate-200" aria-hidden />
-            {/* два источника — два цвета (роли точек, как в «АЭМЗ потоке») */}
+            {/* фильтр-источники: НЕ цвет точки (точки — единые фиолетовые),
+                а переключатель видимости с бейджем-категорией в кнопке */}
             <Button
               variant="ghost" size="sm"
               className={`h-8 gap-1.5 px-2 ${showHuman ? '' : 'opacity-40'}`}
@@ -922,7 +922,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
               aria-pressed={showHuman}
               title={`${showHuman ? 'Скрыть' : 'Показать'}: заказы от людей (встречное/вручную) · ${deals.filter((d) => isHumanSource(d.source)).length} шт.`}
             >
-              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_HUMAN }} aria-hidden />
+              <span className="h-2.5 w-2.5 rounded-full bg-sky-500" aria-hidden />
               от людей
             </Button>
             <Button
@@ -1162,15 +1162,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, liveT
             />
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
-            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_HUMAN }} aria-hidden />от людей — встречное/вручную</span>
-            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_API }} aria-hidden />по API — с площадки</span>
-            <span className="inline-flex items-center gap-1" title="В одном городе заказы от людей и по API не смешиваются: кружок делится пополам, числа — на каждой половинке">
-              <span className="inline-flex overflow-hidden rounded-full" style={{ width: 14, height: 14, border: '1.5px solid #fff', boxShadow: '0 0 0 1px rgba(15,23,42,.25)' }} aria-hidden>
-                <span style={{ width: 7, background: C_HUMAN }} />
-                <span style={{ width: 7, background: C_API }} />
-              </span>
-              половинки — числа каждого рода
-            </span>
+            <span className="inline-flex items-center gap-1" title="ЕДИНЫЙ фиолетовый цвет точек: заявки биржи (любыми способами) и грузы площадок — одним цветом (директива «обнови цвета точек ати су на фиолетовый»); источник — бейдж в карточках слева"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_API }} aria-hidden />заявки биржи и грузы площадок — фиолетовые</span>
             <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: C_PLAN }} aria-hidden />назначен состав</span>
             <span className="inline-flex items-center gap-1" title="Клик по карточке слева — точки мигают синим (погрузка) и бирюзовым (выгрузка)">
               <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранное — мигает синим

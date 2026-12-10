@@ -260,13 +260,17 @@ function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disab
   )
 }
 
-export function RequestsPanel({ state, onChanged, query = '', view, focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed }: {
+export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0, focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed }: {
   state: StateResponse
   onChanged: () => void
   query?: string
   /** вид раздела — карта или реестр: переключатель живёт в «Распределении и поиске»,
    *  карта — изначальный экран (удобство «списка» — по выбору пользователя) */
   view?: 'list' | 'map'
+  /** общий «пульс» платформы + события WS-шины: слои грузов площадок и
+   *  контактов на карте — ЖИВЫЕ (без пульса они грузились только один раз
+   *  при монтировании — находка аудита раздела) */
+  liveTick?: number
   focusTrip?: { id: string; ts: number } | null
   onFocusTripConsumed?: () => void
   /** цель чипа «Требует внимания»: прокрутить реестр к первой строке и подсветить их ВСЕ */
@@ -628,7 +632,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, focusTrip, o
 
       {/* Таблица (вид «Список») или карта (вид «Карта») — один набор заказов */}
       {mode === 'map' ? (
-        <OrdersMapMode state={state} orders={orders} />
+        <OrdersMapMode state={state} orders={orders} liveTick={liveTick} />
       ) : (
       <Card className="rounded-xl border-slate-200 shadow-sm">
         <CardContent className="p-0">

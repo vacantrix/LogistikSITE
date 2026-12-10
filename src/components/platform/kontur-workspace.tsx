@@ -339,6 +339,7 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
                   state={state}
                   onChanged={onChanged}
                   query={query}
+                  liveTick={liveTick}
                   view={ownSub}
                   focusTrip={focusTrip}
                   onFocusTripConsumed={() => setFocusTrip(null)}
