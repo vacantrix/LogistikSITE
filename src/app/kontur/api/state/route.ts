@@ -61,7 +61,26 @@ export async function GET() {
 
   // Согласованные грузы ATI.SU — единая картина для «Планирования» и «Занятости»:
   // по dealId плеча видно, какая сделка уже назначена составом
-  const deals = await db.atiDeal.findMany({ orderBy: [{ status: 'asc' }, { updatedAt: 'desc' }] })
+  // ЗАКРЕПЛЕНИЕ ЗА ЛОГИСТАМИ (директива «карточки показываются только под
+  // пользователя»): логист видит СВОИ заявки и новые (общая очередь без
+  // владельца — до первого действия), чужие заявки закрыты; админ — все.
+  // Так карта/зеркало «Распределения и поиска» показывают переговорки
+  // именно этого логиста с контрагентами ATI.SU
+  const allDeals = await db.atiDeal.findMany({ orderBy: [{ status: 'asc' }, { updatedAt: 'desc' }] })
+  const deals = user.role === 'admin'
+    ? allDeals
+    : allDeals.filter((d) => d.ownerId == null || d.ownerId === user.id)
+
+  // журнал работы по заявкам (директива «видно до кого дозвонился, с кем
+  // связался и на что договорился») — последние 5 шагов каждой ВИДИМОЙ
+  // заявки: карточка на карте показывает ленту, не выходя из раздела
+  const dealEvents = await db.atiDealEvent.findMany({ orderBy: { createdAt: 'desc' } })
+  const eventsByDeal = new Map<string, typeof dealEvents>()
+  for (const e of dealEvents) {
+    const arr = eventsByDeal.get(e.dealId) ?? []
+    if (arr.length < 5) arr.push(e)
+    eventsByDeal.set(e.dealId, arr)
+  }
 
   // Ручной план логиста — записи календаря «Планирования» на любую дату
   const planEntries = await db.planEntry.findMany({ orderBy: [{ date: 'asc' }, { time: 'asc' }] })
@@ -188,6 +207,9 @@ export async function GET() {
   }
 
   return NextResponse.json({
+    // кто в кабинете: карточкам на карте нужно «своя/чужая/общая» заявка и
+    // право «Взять себе» (закрепление) — без отдельного запроса
+    me: { id: user.id, role: user.role },
     trips: trips.map((t) => ({
       ...t,
       driver: driverMap.get(t.driverId) || null,
@@ -196,7 +218,8 @@ export async function GET() {
       legs: legsByTrip.get(t.id) || [],
     })),
     orders,
-    deals,
+    // карточки заявки: журнал шагов прикладывается к каждой видимой заявке
+    deals: deals.map((d) => ({ ...d, events: eventsByDeal.get(d.id) ?? [] })),
     planEntries,
     devices: devices.map((d) => ({ ...d, driver: d.driverId ? driverMap.get(d.driverId) || null : null })),
     drivers,
