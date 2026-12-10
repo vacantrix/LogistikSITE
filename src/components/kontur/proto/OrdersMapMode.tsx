@@ -45,6 +45,15 @@
  *    карточка сущности (2+ дуги в одном городе — «паутинка» выбора).
  *    Выключить ВСЕ дуги — тумблер «Дуги направления»
  *    в тулбаре; закладки живут в localStorage и переживают перезагрузку.
+ *    Цвет сущности закладки ВЫЧИСЛЯЕТСЯ по её роду (фикс «красная дуга»:
+ *    старые закладки хранили устаревший цвет — после смены палитры дуга
+ *    и «В» красились старым цветом).
+ *  — ВЗЯТЫЕ С ATI.SU ЗАЯВКИ НЕ ПРОПАДАЮТ (директива «взятая заявка меняет
+ *    цвет, а не исчезает»): груз площадки, взятый в заявки, ОСТАЁТСЯ на
+ *    карте — точка и сущности подсвечиваются ИЗУМРУДНЫМ (C_TAKEN), в
+ *    попапе/паутинке/карточке — бейдж «взята в заявки · ведёт …»; заявка
+ *    биржи со source=board — та же изумрудная подсветка (мигающие точки
+ *    карточки, дуга закладки, чип).
  *  — КНОПКИ «ОТКРЫТЬ В ЯНДЕКС.КАРТАХ» (как реестр заявок): точки А и Б
  *    (и промежуточные, если есть) подставляются в rtext автоматически —
  *    в плашке выбранного заказа, в карточках заявки и груза, в сделках
@@ -111,10 +120,11 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 const C_LOAD = '#2563eb' // погрузка (не завод) — синий
 const C_BASE = '#059669' // база АЭМЗ — зелёный
 const C_UNLOAD = '#0d9488' // выгрузка заказов АЭМЗ — бирюзовый (слой «Заказы»)
-const C_ATI = '#8b5cf6' // ЕДИНЫЙ фиолетовый цвет категории «ATI.su»: заявки
+export const C_ATI = '#8b5cf6' // ЕДИНЫЙ фиолетовый цвет категории «ATI.su»: заявки
 // биржи (любыми способами — по API или руками) и грузы площадок — точки
 // ОДНОГО цвета (директива «обнови цвета точек ати су на фиолетовый»);
 // способ добавления читается бейджем В КАРТОЧКЕ, а не цветом точки
+export const C_TAKEN = '#10b981' // ВЗЯТА в заявки (груз площадки → заявка): НЕ пропадает — изумрудная подсветка
 const C_TRIP = '#f59e0b' // состав в рейсе — янтарь: занятость видна ярко
 const C_FREE = '#10b981' // свободный состав на базе — изумрудный (светлее базы)
 /** яркость «остальные точки» при выбранной сущности: минимум, до которого
@@ -465,11 +475,17 @@ function AtiCardOverlay(props: {
   onOpenBoardLoad: (loadId: string) => void
   /** груз взят в заявки: закрыть карточку + перечитать площадку */
   onClaimed: (loadId: string) => void
+  /** груз площадки УЖЕ ВЗЯТ в заявки (кем — в значении); кнопка
+   *  «Взять в заявки» не нужна — бейдж «взята в заявки · ведёт …» (директива
+   *  «взятая заявка не пропадает, а подсвечивается») */
+  claimedBy: string | null
+  /** заявка биржи ВЗЯТА с площадки (source=board): изумрудная подсветка и бейдж */
+  takenDeal: boolean
   /** город, скопированный «Открыть на ATI.SU» (подсказка в карточке) */
   atiCopiedCity: string | null
   setAtiCopiedCity: Dispatch<SetStateAction<string | null>>
 }) {
-  const { deal: d, load: l, deals, legByDealId, otherLoads, onClose, onFocus, onOpenBoardLoad, onClaimed, atiCopiedCity, setAtiCopiedCity } = props
+  const { deal: d, load: l, deals, legByDealId, otherLoads, onClose, onFocus, onOpenBoardLoad, onClaimed, claimedBy, takenDeal, atiCopiedCity, setAtiCopiedCity } = props
   const x = d ?? l!
   const isDeal = d != null
   const human = d ? isHumanSource(d.source) : false
@@ -545,8 +561,17 @@ function AtiCardOverlay(props: {
             )}
             {isDeal ? (
               <span className="rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-bold text-emerald-700" title="Заявка биржи — груз уже взят в работу платформы">заявка биржи</span>
+            ) : claimedBy ? (
+              <span className="rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-bold text-emerald-700" title="Груз ВЗЯТ в заявки с этой площадки: не пропадает с карты — подсвечен изумрудным">
+                взята в заявки · ведёт {claimedBy}
+              </span>
             ) : (
               <span className="rounded-full bg-rose-50 px-1.5 py-px text-[10px] font-bold text-rose-700" title="Груз снят с закрытой площадки по API, в заявки ещё не взят">груз площадки · ещё не в заявках</span>
+            )}
+            {takenDeal && (
+              <span className="rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-bold text-emerald-700" title="Заявка создана ВЗЯТИЕМ груза с закрытой площадки ATI.SU — на карте подсвечена изумрудным и не пропадает">
+                взята с площадки · не пропадает
+              </span>
             )}
             {d && d.carrierRating != null && (
               <span
@@ -684,11 +709,12 @@ function AtiCardOverlay(props: {
       </div>
       )}
 
-      {/* полезные функции: груз площадки — «Взять в заявки» прямо
-          с карты; ОБЕ категории — «Открыть на ATI.SU» (биржа грузов
+      {/* полезные функции: груз площадки (ЕЩЁ НЕ ВЗЯТ) — «Взять в заявки»
+          прямо с карты; ВЗЯТЫЙ груз — только бейдж (не пропадает, подсвечен);
+          ОБЕ категории — «Открыть на ATI.SU» (биржа грузов
           в новой вкладке + город погрузки в буфере обмена) */}
       <div className="mt-2.5 grid gap-1.5">
-        {!isDeal && (
+        {!isDeal && !claimedBy && (
           <Button
             size="sm" className="h-8 text-[11px]"
             disabled={claiming}
@@ -934,7 +960,7 @@ function AtiCardOverlay(props: {
 
 /** Слои карты — «выбрать, что отображается»: значки с точками цветов */
 type LayerKey = 'aemz' | 'atisu' | 'fleet' | 'contacts'
-const C_CONTACT = '#0891b2' // контакты тетради — сине-циановый
+export const C_CONTACT = '#0891b2' // контакты тетради — сине-циановый
 const LAYER_COLOR: Record<LayerKey, string> = { aemz: C_UNLOAD, atisu: C_ATI, fleet: C_TRIP, contacts: C_CONTACT }
 const LAYER_LABEL: Record<LayerKey, string> = {
   aemz: 'заказы АЭМЗ',
@@ -954,7 +980,9 @@ interface CityAgg {
 /** ЗАКЛАДКА выбранной сущности (вверху карты, как ярлык браузера): клик по
  *  точке «запоминает» сущность закладкой; координаты маршрута хранятся в
  *  самой закладке — дуга направления живёт и после перезагрузки вкладки,
- *  без перечитывания слоёв */
+ *  без перечитывания слоёв. Цвет НЕ хранится — ВЫЧИСЛЯЕТСЯ по роду сущности
+ *  (pinColor): старые сборки хранили в localStorage устаревшие цвета, и дуги
+ *  красились ими после смены палитры (фикс «что за красная стрелка?») */
 interface SuPin {
   /** уникальный ключ закладки: `<kind>-<id сущности>` */
   key: string
@@ -965,8 +993,6 @@ interface SuPin {
   label: string
   /** маршрут в подсказке чипа («Гомель → Мозырь») */
   sub?: string
-  /** цвет чипа и дуги — цвет точки сущности на карте */
-  color: string
   /** категория добавления на платформу (только у сущностей ATI.su) */
   category?: 'api' | 'human'
   /** маршрут закладки: начало и конец (у контакта их нет — дуги не будет) */
@@ -981,6 +1007,9 @@ export function OrdersMapMode({
   state,
   orders,
   liveTick = 0,
+  focusSu,
+  onFocusSuConsumed,
+  onChanged,
 }: {
   state: StateResponse
   /** заказы после табов-статусов/поиска/даты — те же, что в реестре */
@@ -988,6 +1017,15 @@ export function OrdersMapMode({
   /** общий «пульс» платформы + события WS-шины: грузы площадок и контакты
    *  на карте — живые (клик по точке — карточка с полезными функциями) */
   liveTick?: number
+  /** ЦЕЛЬ из вида «Список» (директива «список отражает карту»): строка сущности
+   *  в списке — кнопка «показать на карте»: переключить вид на «Карта», открыть
+   *  карточку сущности, поставить закладку (дуга) и навести вид карты на её
+   *  город; ts растёт при каждом наведении (эффект ниже) */
+  focusSu?: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string; ts: number } | null
+  onFocusSuConsumed?: () => void
+  /** перечитать состояние контура (после «Взять в заявки»: заявка появится в
+   *  state.deals — карточка груза сразу получит бейдж «взята», точки — изумруд) */
+  onChanged?: () => void
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // ——— ДУГИ НАПРАВЛЕНИЯ ДВИЖЕНИЯ (как «АЭМЗ поток»): стрелка у конца дуги
@@ -1020,6 +1058,14 @@ export function OrdersMapMode({
   // биржи (fromLat/toLat), координаты контактов — resolveGeoPoint
   const [boardLoads, setBoardLoads] = useState<AtiBoardLoadDto[]>([])
   const [contacts, setContacts] = useState<ContactPointDTO[]>([])
+  // ——— ГЕО-СЛОВАРЬ ГОРОДОВ ATI.SU (DispatchAtiCity в БД, вся страна):
+  // локальный справочник платформы знает ~60 городов погрузок АЭМЗ, а сделки
+  // биржи ходят по всей России — города вне локального справочника (Липецк,
+  // Луга…) резолвятся отсюда: точки слоя, дуги и наведение вида — как на
+  // карте «Биржи». Приходит асинхронно — citiesLoaded стражит «словарь уже
+  // здесь, дальше ждать нечего» ———
+  const [atiCities, setAtiCities] = useState<Map<string, { lat: number; lng: number }>>(new Map())
+  const [citiesLoaded, setCitiesLoaded] = useState(false)
   useEffect(() => {
     let alive = true
     // ЗАПРОСЫ С ТОКЕНОМ ВКЛАДКИ (authFetch / Authorization: Bearer): карта
@@ -1057,8 +1103,32 @@ export function OrdersMapMode({
       .then((j) => {
         if (alive && j?.contacts) setContacts(j.contacts)
       })
+    // словарь городов ATI.SU — один раз с грузами: точки/дуги/наведение
+    // для городов вне локального справочника (пустой ответ — деградация
+    // до локальных справочников, citiesLoaded всё равно ставится — ждать нечего)
+    fetchJson<{ cities?: { name: string; lat: number; lng: number }[] }>(() => authFetch('/kontur/api/atisu/cities'))
+      .then((j) => {
+        if (!alive) return
+        if (j?.cities) {
+          const m = new Map<string, { lat: number; lng: number }>()
+          for (const c of j.cities) m.set(c.name.toLowerCase(), { lat: c.lat, lng: c.lng })
+          setAtiCities(m)
+        }
+        setCitiesLoaded(true)
+      })
     return () => { alive = false }
   }, [liveTick])
+
+  /** резолв города сущности ATI.su: локальный справочник платформы → словарь
+  *  городов ATI (вся страна); вне РФ или не нашлось — null (точки не будет,
+  *  карточка останется рабочей). Используют слой заявок и «на карте» из списка */
+  const suGeo = useCallback((point: string): { lat: number; lng: number; label: string } | null => {
+    const g = resolveGeoPoint(point)
+    if (g) return inRfWide(g.lat, g.lng) ? g : null
+    const a = atiCities.get(point.trim().toLowerCase())
+    if (a && inRfWide(a.lat, a.lng)) return { lat: a.lat, lng: a.lng, label: point }
+    return null
+  }, [atiCities])
 
   // ——— НЕСКОЛЬКО ОТКРЫТЫХ КАРТОЧЕК (директива «можно открывать несколько
   // карточек»): клик по фиолетовой точке/кружку «паутинки»/кнопке попапа
@@ -1134,7 +1204,17 @@ export function OrdersMapMode({
     try { window.localStorage.setItem(PINS_STORE_KEY, JSON.stringify(pins)) } catch { /* приватный режим — без сохранения */ }
   }, [pins])
   const addPin = useCallback((p: SuPin) => {
-    setPins((st) => (st.some((x) => x.key === p.key) ? st : [...st, p]))
+    // закладка уже есть — ОБНОВЛЯЕМ её данные (гео мог подтянуться позже —
+    // словарь городов ATI грузится асинхронно; раньше устаревший пин без
+    // координат из localStorage не позволял дуге появиться при повторном
+    // «на карте»), нет — добавляем в конец
+    setPins((st) => {
+      const i = st.findIndex((x) => x.key === p.key)
+      if (i < 0) return [...st, p]
+      const next = [...st]
+      next[i] = p
+      return next
+    })
   }, [])
   const unpin = useCallback((key: string) => setPins((st) => st.filter((x) => x.key !== key)), [])
 
@@ -1242,15 +1322,42 @@ export function OrdersMapMode({
     })
   }, [state.deals, dateBy.atisu])
 
-  // ——— грузы площадок ПОСЛЕ КАЛЕНДАРЯ и БЕЗ взятых в заявки ———
+  // ——— ГРУЗЫ ПЛОЩАДОК, ВЗЯТЫЕ В ЗАЯВКИ (директива «взятая заявка меняет цвет,
+  // а не исчезает»): активные сделки с loadId — груз ОСТАЁТСЯ на карте
+  // (изумрудная подсветка), Maps<loadId → кто ведёт> — для бейджа в карточке —
+  const claimedByLoad = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const d of state.deals) {
+      if (d.status === 'active' && d.loadId) m.set(d.loadId, d.ownerName ?? 'логистом')
+    }
+    return m
+  }, [state.deals])
+  /** заявки биржи, пришедшие ВЗЯТИЕМ груза с площадки (source=board): их
+   *  подсветка на карте/в карточке — изумрудная C_TAKEN, как у груза */
+  const boardDealIds = useMemo(
+    () => new Set(state.deals.filter((d) => d.source === 'board' && d.status === 'active').map((d) => d.id)),
+    [state.deals],
+  )
+
+  /** цвет сущности — ВЫЧИСЛЯЕТСЯ по её роду и состоянию (НЕ хранится в
+   *  закладке: устаревшие цвета localStorage больше не красят дуги и «В»):
+   *  заказ АЭМЗ — синий, контакт — циановый, биржа — фиолетовый, а ВЗЯТЫЕ
+   *  с площадки сущности — ИЗУМРУДНЫЕ (подсветка вместо исчезновения) */
+  const pinColor = useCallback((p: Pick<SuPin, 'kind' | 'refId'>): string => {
+    if (p.kind === 'aemz') return C_LOAD
+    if (p.kind === 'contact') return C_CONTACT
+    if (p.kind === 'board') return claimedByLoad.has(p.refId) ? C_TAKEN : C_ATI
+    return boardDealIds.has(p.refId) ? C_TAKEN : C_ATI
+  }, [claimedByLoad, boardDealIds])
+
+  // ——— грузы площадок ПОСЛЕ КАЛЕНДАРЯ — ВКЛЮЧАЯ ВЗЯТЫЕ В ЗАЯВКИ (взятые
+  // НЕ пропадают: подсвечиваются изумрудным) ———
   // (тот же список питает точки-агрегаты и дуги направления)
-  const boardUnclaimed = useMemo(() => {
-    // грузы, уже взятые в заявки, не предлагаем повторно (id сделок по loadId)
-    const claimed = new Set(state.deals.filter((d) => d.status === 'active').map((d) => d.loadId))
+  const boardLive = useMemo(() => {
     const r = dateBy.atisu
     const dayMs = 86400000
     return boardLoads.filter((l) => {
-      if (l.removedAt || claimed.has(l.loadId)) return false
+      if (l.removedAt) return false
       if ((r.from || r.to) && l.loadDateFrom) {
         const from = new Date(l.loadDateFrom).getTime()
         const to = l.loadDateTo ? new Date(l.loadDateTo).getTime() : from
@@ -1260,7 +1367,7 @@ export function OrdersMapMode({
       }
       return true
     })
-  }, [boardLoads, state.deals, dateBy.atisu])
+  }, [boardLoads, dateBy.atisu])
 
   /** ——— слой «ATI.su» (заявки биржи): активные сделки точками погрузки/
    *  выгрузки (агрегат по городам). КЛИК ПО ТОЧКЕ с 2+ заявками — «паутинка»
@@ -1282,28 +1389,36 @@ export function OrdersMapMode({
     const outOfRf = new Set<string>()
     const geoOf = (point: string) => {
       const g = resolveGeoPoint(point)
-      if (!g) { noGeo.add(point); return null }
-      if (!inRfWide(g.lat, g.lng)) { outOfRf.add(g.label); return null }
-      return g
+      if (g) {
+        if (!inRfWide(g.lat, g.lng)) { outOfRf.add(g.label); return null }
+        return g
+      }
+      // города нет в локальном справочнике — словарь городов ATI (вся страна):
+      // сделки биржи ходят по всей России, а не только по географии погрузок АЭМЗ
+      const a = atiCities.get(point.trim().toLowerCase())
+      if (!a) { noGeo.add(point); return null }
+      if (!inRfWide(a.lat, a.lng)) { outOfRf.add(point); return null }
+      return { lat: a.lat, lng: a.lng, label: point }
     }
-    const add = (role: 'from' | 'to', deal: { point: string; kind: 'human' | 'api'; sample: string; firm: string; dealId: string; atiId: number | null; shortId: string; cargo: string }) => {
+    const add = (role: 'from' | 'to', deal: { point: string; kind: 'human' | 'api'; sample: string; firm: string; dealId: string; atiId: number | null; shortId: string; cargo: string; taken: boolean }) => {
       const g = geoOf(deal.point)
       if (!g) return
       const cur = byCity.get(g.label) ?? { lat: g.lat, lng: g.lng, label: g.label, from: null as RoleAgg | null, to: null as RoleAgg | null }
       const agg = cur[role] ?? { human: { n: 0, samples: [] as string[] }, api: { n: 0, samples: [] as string[] }, firms: [] as string[], dealIds: [] as string[], dealAtiIds: [] as number[], items: [] as ZoneMarkerItem[] }
       agg[deal.kind].n += 1
-      if (agg[deal.kind].samples.length < 6) agg[deal.kind].samples.push(deal.sample)
+      if (agg[deal.kind].samples.length < 6) agg[deal.kind].samples.push(deal.taken ? `${deal.sample} · ВЗЯТА с площадки` : deal.sample)
       if (!agg.firms.includes(deal.firm) && agg.firms.length < 6) agg.firms.push(deal.firm)
       if (!agg.dealIds.includes(deal.dealId)) agg.dealIds.push(deal.dealId)
       if (deal.atiId != null && !agg.dealAtiIds.includes(deal.atiId)) agg.dealAtiIds.push(deal.atiId)
       // сущность для «паутинки» выбора: клик по кружку — карточка именно
-      // этой заявки; payload — как у маркера (dealId + код АТИ + фирма + город)
+      // этой заявки; payload — как у маркера (dealId + код АТИ + фирма + город);
+      // ВЗЯТАЯ с площадки — изумрудный кружок (подсветка вместо исчезновения)
       if (deal.atiId != null && !agg.items.some((x) => x.id === deal.dealId)) {
         agg.items.push({
           id: deal.dealId,
           label: deal.shortId,
-          sub: `${deal.cargo} · ${deal.kind === 'human' ? 'добавил пользователь' : 'через API'} · ${deal.firm}`,
-          color: C_ATI,
+          sub: `${deal.cargo} · ${deal.kind === 'human' ? 'добавил пользователь' : 'через API'} · ${deal.firm}${deal.taken ? ' · ВЗЯТА с площадки' : ''}`,
+          color: deal.taken ? C_TAKEN : C_ATI,
           payload: JSON.stringify({ dealId: deal.dealId, atiId: deal.atiId, firm: deal.firm, city: g.label }),
         })
       }
@@ -1314,6 +1429,8 @@ export function OrdersMapMode({
       const kind: 'human' | 'api' = isHumanSource(d.source) ? 'human' : 'api'
       const shortId = d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)
       const sample = `${shortId} · ${kind === 'human' ? 'от людей' : 'по API'} · ${d.cargo}`
+      // заявка ВЗЯТА с площадки — изумрудная подсветка (не пропадает)
+      const taken = d.source === 'board'
       // фирма сделки — для попапа и подсказки демо-карточке (atiId груза ≠ код
       // фирмы; в демо-снимке имя грузовладельца подставится с карты)
       const rec = {
@@ -1325,16 +1442,18 @@ export function OrdersMapMode({
         atiId: d.atiId != null ? Number(d.atiId) : null,
         shortId,
         cargo: d.cargo,
+        taken,
       }
       add('from', rec)
       add('to', { ...rec, point: String(d.to) })
     }
     return { byCity, noGeo: noGeo.size, outOfRf: outOfRf.size, total: atiDeals.length }
-  }, [atiDeals])
+  }, [atiDeals, atiCities])
 
-  /** ——— слой «Грузы площадок» (внутри категории «ATI.su»): НЕ взятые в
-   *  заявки грузы закрытых площадок по городам погрузки (фиолетовые — единый
- *  цвет категории). В городе
+  /** ——— слой «Грузы площадок» (внутри категории «ATI.su»): все ЖИВЫЕ грузы
+ *  закрытых площадок по городам погрузки — ВКЛЮЧАЯ ВЗЯТЫЕ в заявки («взятая заявка
+ *  меняет цвет, а не исчезает»: взятые — ИЗУМРУДНАЯ подсветка + бейдж
+ *  «взята в заявки», НЕ пропадают). В городе
    *  2+ грузов — КЛИК раскрывает «паутинку» выбора на карте: каждый кружок —
    *  свой груз, клик — карточка груза с «Взять в заявки» ——— */
   const boardAgg = useMemo(() => {
@@ -1353,7 +1472,7 @@ export function OrdersMapMode({
       return g
     }
     let total = 0
-    for (const l of boardUnclaimed) {
+    for (const l of boardLive) {
       // точка погрузки (фиолетовая, как все ATI.su) — по fromLat; выгрузку груза в слой не
       // добавляем: карта читается по «откуда набираем грузы» (карточка груза
       // показывает и «куда»; дуга направления показывает «куда» на карте)
@@ -1365,7 +1484,7 @@ export function OrdersMapMode({
       total += 1
     }
     return { byCity, noGeo: noGeo.size, outOfRf: outOfRf.size, total }
-  }, [boardUnclaimed])
+  }, [boardLive])
 
   /** ——— слой «Контакты»: города сделок тетради (подвкладка «Контакты» на
    *  той же карте) — точки сине-циановые; координаты — resolveGeoPoint по
@@ -1545,36 +1664,44 @@ export function OrdersMapMode({
       }
     }
 
-    // — грузы площадок (ВНУТРИ категории «ATI.su», точки — те же ФИОЛЕТОВЫЕ):
-    // НЕ взятые в заявки грузы закрытых площадок по городам погрузки
-    // (автоматический срез по API); в городе 2+ грузов — КЛИК раскрывает
-    // «паутинку» выбора: кружок-груз, клик — карточка груза с кнопкой
-    // «Взять в заявки» прямо с карты
+    // — грузы площадок (ВНУТРИ категории «ATI.su»): все ЖИВЫЕ грузы закрытых
+    // площадок по городам погрузки — ВКЛЮЧАЯ ВЗЯТЫЕ в заявки (взятые НЕ
+    // пропадают — изумрудная подсветка, директива «взятая заявка меняет
+    // цвет, а не исчезает»); в городе 2+ грузов — КЛИК раскрывает
+    // «паутинку» выбора: кружок-груз (взятый — изумрудный), клик — карточку
+    // груза («Взять в заявки» — только у НЕ взятых)
     if (show.atisu) {
       for (const [label, agg] of boardAgg.byCity.entries()) {
         if (!inArea(agg.lat, agg.lng)) continue
         const l = agg.loads[0]
         if (!l) continue
+        const taken = agg.loads.filter((x) => claimedByLoad.has(x.loadId))
+        const waiting = agg.loads.length - taken.length
         const payload = JSON.stringify({ loadId: l.loadId, kind: 'board', lat: agg.lat, lng: agg.lng })
         out.push({
           id: `board-${label}`,
           lat: agg.lat, lng: agg.lng, label: agg.label,
-          color: C_ATI,
+          color: waiting === 0 && taken.length > 0 ? C_TAKEN : C_ATI,
           count: agg.loads.length,
           dim: true,
           payload,
-          items: agg.loads.slice(0, 16).map((x) => ({
-            id: x.loadId,
-            label: x.atiId != null ? `ATI ${x.atiId}` : (x.cargoNumber ?? x.loadId.slice(0, 8)),
-            sub: `${x.from} → ${x.to}${x.rate != null ? ` · ${x.rate.toLocaleString('ru-RU')} ₽` : ''} · через API (площадка)`,
-            payload: JSON.stringify({ loadId: x.loadId, kind: 'board', lat: agg.lat, lng: agg.lng }),
-          })),
+          items: agg.loads.slice(0, 16).map((x) => {
+            const who = claimedByLoad.get(x.loadId)
+            return {
+              id: x.loadId,
+              label: x.atiId != null ? `ATI ${x.atiId}` : (x.cargoNumber ?? x.loadId.slice(0, 8)),
+              sub: `${x.from} → ${x.to}${x.rate != null ? ` · ${x.rate.toLocaleString('ru-RU')} ₽` : ''} · через API (площадка)${who ? ` · ВЗЯТА в заявки (ведёт ${who})` : ''}`,
+              color: who ? C_TAKEN : C_ATI,
+              payload: JSON.stringify({ loadId: x.loadId, kind: 'board', lat: agg.lat, lng: agg.lng }),
+            }
+          }),
           title: agg.label,
-          subtitle: `площадка · ${agg.loads.length} ${plural(agg.loads.length, ['груз', 'груза', 'грузов'])} ждут заявки · срез по API`,
-          rows: agg.loads.slice(0, 8).map((x) =>
-            `${x.atiId != null ? `ATI ${x.atiId}` : (x.cargoNumber ?? x.loadId.slice(0, 8))} · ${x.from} → ${x.to}${x.rate != null ? ` · ${x.rate.toLocaleString('ru-RU')} ₽` : ''}`,
-          ),
-          note: 'фиолетовая точка — грузы закрытых площадок (категория ATI.su): клик — кружки-выборы грузов, затем карточка груза и «Взять в заявки»',
+          subtitle: `площадка · ${plural(agg.loads.length, ['груз', 'груза', 'грузов'])} на карте${waiting > 0 ? ` · ждут заявки: ${waiting}` : ''}${taken.length > 0 ? ` · взяты (изумрудные): ${taken.length}` : ''} · срез по API`,
+          rows: agg.loads.slice(0, 8).map((x) => {
+            const who = claimedByLoad.get(x.loadId)
+            return `${x.atiId != null ? `ATI ${x.atiId}` : (x.cargoNumber ?? x.loadId.slice(0, 8))} · ${x.from} → ${x.to}${x.rate != null ? ` · ${x.rate.toLocaleString('ru-RU')} ₽` : ''}${who ? ` · ВЗЯТА (ведёт ${who})` : ''}`
+          }),
+          note: 'фиолетовая точка — грузы закрытых площадок (категория ATI.su): взятые в заявки НЕ пропадают — их кружки ИЗУМРУДНЫЕ с пометкой «взята»; клик — кружки-выборы грузов, затем карточка груза и «Взять в заявки»',
         })
       }
     }
@@ -1674,46 +1801,50 @@ export function OrdersMapMode({
 
     // ——— ОТКРЫТЫЕ КАРТОЧКИ — мигающие точки маршрута у КАЖДОЙ (несколько
     // карточек — несколько маршрутов мигают одновременно: видно, ЧТО открыто;
-    // ATI.su — фиолетовые, контакт — сине-циановый); остальные точки карты
+    // ATI.su — фиолетовые, ВЗЯТЫЕ с площадки — изумрудные, контакт — сине-циановый); остальные точки карты
     // при открытой карточке «тухнут» до минимума (dim), выбранное — ярко ———
     for (const c of visibleCards) {
       if (c.kind === 'deal') {
         const d = state.deals.find((x) => x.id === c.id)
         if (!d) continue
         const human = isHumanSource(d.source)
+        const taken = d.source === 'board' && d.status === 'active'
         const rows = [`заявка ${d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)}`, d.cargo]
         const gf = resolveGeoPoint(String(d.from))
         const gt = resolveGeoPoint(String(d.to))
         if (gf && inRfWide(gf.lat, gf.lng)) {
           out.push({
             id: `sel-deal-${d.id}-from`, lat: gf.lat, lng: gf.lng, label: gf.label,
-            color: C_ATI, count: 1, blink: true,
+            color: taken ? C_TAKEN : C_ATI, count: 1, blink: true,
             title: String(d.from),
             subtitle: 'погрузка заявки из открытой карточки',
             rows,
-            note: `мигающая фиолетовая точка — погрузка заявки из открытой карточки (${human ? 'добавил пользователь' : 'через API'})`,
+            note: `мигающая ${taken ? 'изумрудная (ВЗЯТА с площадки)' : 'фиолетовая'} точка — погрузка заявки из открытой карточки (${human ? 'добавил пользователь' : 'через API'})`,
           })
         }
         if (gt && inRfWide(gt.lat, gt.lng)) {
           out.push({
             id: `sel-deal-${d.id}-to`, lat: gt.lat, lng: gt.lng, label: gt.label,
-            color: C_ATI, count: 1, blink: true,
+            color: taken ? C_TAKEN : C_ATI, count: 1, blink: true,
             title: String(d.to),
             subtitle: 'выгрузка заявки из открытой карточки',
             rows,
-            note: 'мигающая фиолетовая точка — выгрузка заявки из открытой карточки: груз поедет сюда',
+            note: `мигающая ${taken ? 'изумрудная (ВЗЯТА с площадки — не пропадает, подсвечена цветом)' : 'фиолетовая'} точка — выгрузка заявки из открытой карточки: груз поедет сюда`,
           })
         }
       } else if (c.kind === 'board') {
         const l = boardLoads.find((x) => x.loadId === c.id)
         if (!l || c.lat == null || c.lng == null) continue
+        const who = claimedByLoad.get(l.loadId) ?? null
         out.push({
           id: `sel-board-${l.loadId}`, lat: c.lat, lng: c.lng, label: l.from,
-          color: C_ATI, count: 1, blink: true,
+          color: who ? C_TAKEN : C_ATI, count: 1, blink: true,
           title: l.from,
           subtitle: 'город груза площадки из открытой карточки',
           rows: [`${l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))}`, l.to],
-          note: 'мигающая фиолетовая точка — груз площадки из открытой карточки ждёт решения «Взять в заявки»',
+          note: who
+            ? `мигающая изумрудная точка — груз ВЗЯТ в заявки (ведёт ${who}): не пропадает, подсвечен цветом`
+            : 'мигающая фиолетовая точка — груз площадки из открытой карточки ждёт решения «Взять в заявки»',
         })
       } else {
         const ct = contacts.find((x) => x.id === c.id)
@@ -1729,7 +1860,7 @@ export function OrdersMapMode({
       }
     }
     return out
-  }, [show.aemz, show.atisu, show.fleet, show.contacts, selected, cities, atiAgg, fleet, boardAgg, contactAgg, area, geoOf, visibleCards, state.deals, boardLoads, contacts])
+  }, [show.aemz, show.atisu, show.fleet, show.contacts, selected, cities, atiAgg, fleet, boardAgg, contactAgg, area, geoOf, visibleCards, state.deals, boardLoads, contacts, claimedByLoad])
 
   // ——— ТОЧКИ ВЫГРУЗКИ ЗАКЛАДОК (директива «точка выгрузки тоже должна
   //     быть видна, когда кликаешь на точку»): у каждой дуги закладки КОНЕЦ
@@ -1771,14 +1902,14 @@ export function OrdersMapMode({
         id: `pinend-${p.key}`,
         label: p.label,
         sub: p.sub,
-        color: p.color,
+        color: pinColor(p),
         payload: entityPayload(p, e.label),
       }))
       const single = e.list.length === 1 ? e.list[0] : null
       out.push({
         id: `pinend-${k}`,
         lat: e.lat, lng: e.lng, label: `Выгрузка · ${e.label}`,
-        color: single ? single.color : C_UNLOAD,
+        color: single ? pinColor(single) : C_UNLOAD,
         count: e.list.length,
         icon: 'В',
         pinned: true,
@@ -1793,7 +1924,7 @@ export function OrdersMapMode({
       })
     }
     return out
-  }, [showDirs, pins, state.deals])
+  }, [showDirs, pins, state.deals, pinColor])
 
   /** маркеры карты: слои + мигающие точки выбранных карточек + точки
    *  выгрузки закладок «В» (конкатенация — единый массив для ZoneMapView) */
@@ -1804,9 +1935,10 @@ export function OrdersMapMode({
    *  сущность закладкой — у неё и рисуется дуга со СТРЕЛКОЙ у конца —
    *  КУДА едет груз (от погрузки к КОНЕЧНОЙ точке, выгрузке); открепить
    *  закладку — крестик на чипе (или «снять все»), ВЫКЛЮЧИТЬ ВСЕ ДУГИ —
-   *  тумблер «Дуги направления» в тулбаре. Цвет дуги — цвет точки:
-   *  сплошная синяя — заказ АЭМЗ, пунктир фиолетовая — любая сущность
-   *  ATI.su (заявка биржи или груз площадки — единый цвет категории),
+   *  тумблер «Дуги направления» в тулбаре. Цвет дуги — ВЫЧИСЛЯННЫЙ цвет
+   *  сущности (устаревшие цвета из localStorage не применяются): сплошная
+   *  синяя — заказ АЭМЗ, пунктир фиолетовая — сущность ATI.su, пунктир
+   *  ИЗУМРУДНАЯ — ВЗЯТАЯ с площадки заявка/груз (не пропадает — подсветка);
    *  активная сущность (верх стопки карточек / выбранный заказ) — яркая
    *  дуга с БОЛЬШОЙ стрелкой поверх остальных ——— */
   const flows = useMemo<ZoneFlow[]>(() => {
@@ -1825,18 +1957,19 @@ export function OrdersMapMode({
       if (!p.from || !p.to) continue
       if (p.from.lat === p.to.lat && p.from.lng === p.to.lng) continue
       const active = p.key === activeKey
+      const col = pinColor(p)
       const catNote = p.kind === 'aemz'
         ? 'заказ АЭМЗ'
         : p.kind === 'deal'
           ? (p.category === 'human' ? 'заявка биржи · добавил пользователь' : 'заявка биржи · через API')
           : p.kind === 'board'
-            ? 'груз площадки · срез по API'
+            ? (claimedByLoad.has(p.refId) ? 'груз площадки · ВЗЯТ в заявки (ведёт логист)' : 'груз площадки · срез по API')
             : 'контакт тетради'
       out.push({
         id: `pin-${p.key}`,
         from: [p.from.lat, p.from.lng],
         to: [p.to.lat, p.to.lng],
-        color: p.color,
+        color: col,
         count: active ? 3 : 2,
         dashed: p.kind !== 'aemz',
         arrowScale: active ? 1.8 : 1.15,
@@ -1845,11 +1978,13 @@ export function OrdersMapMode({
         rows: [p.sub ?? ''].filter(Boolean),
         note: active
           ? 'яркая дуга с большой стрелкой — активная сущность: её карточка верхняя в стопке, остальные точки карты «тухнут»'
-          : 'дуга закладки — сущность выбрана кликом; стрелка у конца показывает конечную точку; открепить — крестик на чипе вверху карты',
+          : col === C_TAKEN
+            ? 'изумрудная дуга — заявка ВЗЯТА с площадки ATI.SU: не пропадает, подсвечена цветом'
+            : 'дуга закладки — сущность выбрана кликом; стрелка у конца показывает конечную точку; открепить — крестик на чипе вверху карты',
       })
     }
     return out
-  }, [showDirs, pins, selectedId, topCard])
+  }, [showDirs, pins, selectedId, topCard, pinColor, claimedByLoad])
 
   // область готова (или снята Esc'ом): сохраняем и гасим инструмент рисования
   const handleArea = useCallback((a: MapArea | null) => {
@@ -1885,7 +2020,7 @@ export function OrdersMapMode({
         const l = geoOf.loads.get(o.id) ?? null
         const u = geoOf.unloads.get(o.id) ?? null
         addPin({
-          key: `aemz-${o.id}`, kind: 'aemz', refId: o.id, label: o.number, color: C_LOAD,
+          key: `aemz-${o.id}`, kind: 'aemz', refId: o.id, label: o.number,
           sub: `${o.loadPoint ?? l?.label ?? ''} → ${o.unloadPoint ?? u?.label ?? ''}`,
           from: l ? { lat: l.lat, lng: l.lng, label: l.label } : null,
           to: u ? { lat: u.lat, lng: u.lng, label: u.label } : null,
@@ -1908,7 +2043,7 @@ export function OrdersMapMode({
           ? { lat: ld.toLat, lng: ld.toLng, label: ld.to }
           : resolveGeoPoint(ld.to)
         addPin({
-          key: `board-${ld.loadId}`, kind: 'board', refId: ld.loadId, color: C_ATI, category: 'api',
+          key: `board-${ld.loadId}`, kind: 'board', refId: ld.loadId, category: 'api',
           label: ld.atiId != null ? `ATI ${ld.atiId}` : (ld.cargoNumber ?? ld.loadId.slice(0, 8)),
           sub: `${ld.from} → ${ld.to}`,
           from: gf && inRfWide(gf.lat, gf.lng) ? { lat: gf.lat, lng: gf.lng, label: gf.label } : null,
@@ -1922,7 +2057,7 @@ export function OrdersMapMode({
     if (data.kind === 'contact' && data.contactId) {
       toggleCard({ kind: 'contact', id: data.contactId, markerId: id, lat: data.lat ?? null, lng: data.lng ?? null })
       const c = contacts.find((x) => x.id === data.contactId)
-      if (c) addPin({ key: `contact-${c.id}`, kind: 'contact', refId: c.id, label: c.name, sub: c.company, color: C_CONTACT })
+      if (c) addPin({ key: `contact-${c.id}`, kind: 'contact', refId: c.id, label: c.name, sub: c.company })
       return
     }
 
@@ -1936,7 +2071,7 @@ export function OrdersMapMode({
       const gt = resolveGeoPoint(String(d.to))
       const human = isHumanSource(d.source)
       addPin({
-        key: `deal-${d.id}`, kind: 'deal', refId: d.id, color: C_ATI, category: human ? 'human' : 'api',
+        key: `deal-${d.id}`, kind: 'deal', refId: d.id, category: human ? 'human' : 'api',
         label: d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8),
         sub: `${d.from} → ${d.to}`,
         from: gf && inRfWide(gf.lat, gf.lng) ? { lat: gf.lat, lng: gf.lng, label: gf.label } : null,
@@ -1957,6 +2092,94 @@ export function OrdersMapMode({
     openCard({ kind: p.kind, id: p.refId, markerId: `pin-${p.refId}`, lat: p.from?.lat ?? null, lng: p.from?.lng ?? null })
   }, [openCard])
 
+  // ——— ЦЕЛЬ ИЗ ВИДА «СПИСОК» (директива «список отражает карту в списочной
+  // форме»): кнопка «показать на карте» в строке сущности списка — открывает
+  // сущность на карте: карточка + ЗАКЛАДКА (дуга) + вид карты наводится на
+  // город сущности (focusView → ZoneMapView). Страж ts — повторные рендеры
+  // данных (пульс/WS) не переоткрывают уже показанную цель. НЕ найдено
+  // (грузы площадок/контакты грузятся АСИНХРОННО — при монтировании карты их
+  // ещё нет): цель НЕ потребляем — эффект придёт снова с приходом данных ———
+  const [focusView, setFocusView] = useState<{ lat: number; lng: number; ts: number } | null>(null)
+  const focusSuTsRef = useRef(0)
+  useEffect(() => {
+    if (!focusSu || focusSu.ts === focusSuTsRef.current) return
+    let found = false
+    if (focusSu.kind === 'aemz') {
+      const o = aemzOrders.find((x) => x.id === focusSu.id)
+      if (o) {
+        found = true
+        setSelectedId(focusSu.id)
+        const l = geoOf.loads.get(o.id) ?? null
+        const u = geoOf.unloads.get(o.id) ?? null
+        addPin({
+          key: `aemz-${o.id}`, kind: 'aemz', refId: o.id, label: o.number,
+          sub: `${o.loadPoint ?? l?.label ?? ''} → ${o.unloadPoint ?? u?.label ?? ''}`,
+          from: l ? { lat: l.lat, lng: l.lng, label: l.label } : null,
+          to: u ? { lat: u.lat, lng: u.lng, label: u.label } : null,
+        })
+        if (l) setFocusView({ lat: l.lat, lng: l.lng, ts: focusSu.ts })
+      }
+    } else if (focusSu.kind === 'deal') {
+      const d = state.deals.find((x) => x.id === focusSu.id)
+      if (d) {
+        // гео заявки — локальный справочник + словарь городов ATI (вся страна);
+        // словарь грузится асинхронно — города вне локального справочника
+        // (Липецк, Луга…) ждут его прихода: цель не потребляется, дуга и
+        // наведение не теряются (иначе «на карте» молча оставался без дуги)
+        const gf = suGeo(String(d.from))
+        const gt = suGeo(String(d.to))
+        if (citiesLoaded || gf || gt) {
+          found = true
+          openCard({ kind: 'deal', id: d.id, markerId: `pin-deal-${d.id}`, lat: null, lng: null })
+          addPin({
+            key: `deal-${d.id}`, kind: 'deal', refId: d.id, category: isHumanSource(d.source) ? 'human' : 'api',
+            label: d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8),
+            sub: `${d.from} → ${d.to}`,
+            from: gf,
+            to: gt,
+          })
+          if (gf) setFocusView({ lat: gf.lat, lng: gf.lng, ts: focusSu.ts })
+        }
+      }
+    } else if (focusSu.kind === 'board') {
+      const l = boardLoads.find((x) => x.loadId === focusSu.id)
+      if (l) {
+        found = true
+        openCard({ kind: 'board', id: l.loadId, markerId: `pin-board-${l.loadId}`, lat: null, lng: null })
+        const gf = typeof l.fromLat === 'number' && typeof l.fromLng === 'number'
+          ? { lat: l.fromLat, lng: l.fromLng, label: l.from }
+          : suGeo(l.from)
+        const gt = typeof l.toLat === 'number' && typeof l.toLng === 'number'
+          ? { lat: l.toLat, lng: l.toLng, label: l.to }
+          : suGeo(l.to)
+        addPin({
+          key: `board-${l.loadId}`, kind: 'board', refId: l.loadId, category: 'api',
+          label: l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8)),
+          sub: `${l.from} → ${l.to}`,
+          from: gf && inRfWide(gf.lat, gf.lng) ? { lat: gf.lat, lng: gf.lng, label: gf.label } : null,
+          to: gt && inRfWide(gt.lat, gt.lng) ? { lat: gt.lat, lng: gt.lng, label: gt.label } : null,
+        })
+        if (gf) setFocusView({ lat: gf.lat, lng: gf.lng, ts: focusSu.ts })
+      }
+    } else {
+      const c = contacts.find((x) => x.id === focusSu.id)
+      if (c) {
+        found = true
+        openCard({ kind: 'contact', id: c.id, markerId: `pin-contact-${c.id}`, lat: null, lng: null })
+        addPin({ key: `contact-${c.id}`, kind: 'contact', refId: c.id, label: c.name, sub: c.company })
+      }
+    }
+    // цель потребляем ТОЛЬКО когда сущность нашлась и показалась; для ещё
+    // незагруженных грузов/контактов (и городов вне локального справочника —
+    // до прихода словаря ATI) цель остаётся — эффект повторится с приходом
+    // данных (иначе «на карте» после переключения подвкладки молча не
+    // срабатывал — гонка монтирования карты)
+    if (found) {
+      focusSuTsRef.current = focusSu.ts
+      onFocusSuConsumed?.()
+    }
+  }, [focusSu, aemzOrders, state.deals, boardLoads, contacts, geoOf, openCard, addPin, suGeo, citiesLoaded, onFocusSuConsumed])
+
   const unresolvable = aemzOrders.filter((o) => !geoOf.loads.get(o.id) || !geoOf.unloads.get(o.id)).length
 
   const toggle = (key: LayerKey) => setShow((s) => ({ ...s, [key]: !s[key] }))
@@ -1968,7 +2191,7 @@ export function OrdersMapMode({
       return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.aemz} · ${aemzOrders.length} ${plural(aemzOrders.length, ['заказ', 'заказа', 'заказов'])} — бирюзовые точки выгрузки у заказчиков и зелёный завод`
     }
     if (key === 'atisu') {
-      return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.atisu} · ${atiAgg.total} ${plural(atiAgg.total, ['заявка', 'заявки', 'заявок'])} + ${boardAgg.total} ${plural(boardAgg.total, ['груз', 'груза', 'грузов'])} площадок — единая категория, точки ФИОЛЕТОВЫЕ: заявки биржи и грузы площадок одним цветом (способ добавления — бейдж в карточке); клик по точке с 2+ сущностями — кружки-выборы на карте`
+      return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.atisu} · ${atiAgg.total} ${plural(atiAgg.total, ['заявка', 'заявки', 'заявок'])} + ${boardAgg.total} ${plural(boardAgg.total, ['груз', 'груза', 'грузов'])} площадок — единая категория, точки ФИОЛЕТОВЫЕ: заявки биржи и грузы площадок одним цветом (способ добавления — бейдж в карточке); взятые с площадок НЕ пропадают — подсвечены изумрудным с бейджем «взята в заявки»; клик по точке с 2+ сущностями — кружки-выборы на карте`
     }
     if (key === 'contacts') {
       return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.contacts} · ${contactAgg.total} ${plural(contactAgg.total, ['контакт', 'контакта', 'контактов'])} — сине-циановые точки городов сделок из тетради (клик — карточка контакта и звонок)`
@@ -2196,6 +2419,7 @@ export function OrdersMapMode({
               area={area}
               onAreaChange={handleArea}
               onMarkerClick={handleMarkerClick}
+              focusView={focusView}
             />
 
 
@@ -2221,7 +2445,7 @@ export function OrdersMapMode({
                         onClick={() => reopenPin(p)}
                         aria-label={`Закладка ${p.label} — открыть карточку`}
                       >
-                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: p.color }} aria-hidden />
+                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: pinColor(p) }} aria-hidden />
                         <span className="truncate font-mono text-[11px] font-semibold text-slate-700">{p.label}</span>
                       </button>
                       <button
@@ -2337,6 +2561,7 @@ export function OrdersMapMode({
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />заказы АЭМЗ — бирюзовые точки выгрузки (размер — по числу заказов)</span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_BASE }} aria-hidden />завод АЭМЗ — зелёный значок «АЭ» (погрузка)</span>
                   <span className="flex items-center gap-2" title="ЕДИНАЯ категория ATI.su — точки ФИОЛЕТОВЫЕ: заявки биржи и грузы площадок одним цветом (способ добавления — бейдж в карточке), несколько карточек открываются одновременно"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />ATI.su — заявки биржи и грузы площадок — ФИОЛЕТОВЫЕ (категория — бейдж в карточке)</span>
+                  <span className="flex items-center gap-2" title="ВЗЯТЫЕ с площадок ATI.SU заявки/грузы НЕ пропадают с карты (директива «взятая заявка меняет цвет, а не исчезает»): подсвечиваются ИЗУМРУДНЫМ — кружки-выборы у точки, мигающие точки открытой карточки, дуга закладки, бейдж «взята в заявки · ведёт…»"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_TAKEN }} aria-hidden />взята в заявки с площадки — ИЗУМРУДНАЯ подсветка, не пропадает</span>
                   <span className="flex items-center gap-2" title="Соседние точки на далёком зуме — один кружок, поделённый на секторы цветов ролей с числами; клик — ПОПАП С КНОПКАМИ ЗАЯВОК: кнопка выбирает заявку СРАЗУ, без приближения; «Раскрыть точки» — кружки-выборы с любого зума">
                     <span className="shrink-0" aria-hidden>
                       <svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6.5" fill={C_ATI} /><path d="M7 7 L7 0.5 A6.5 6.5 0 0 1 13.5 7 Z" fill={C_ATI} /><path d="M7 7 L13.5 7 A6.5 6.5 0 0 1 7 13.5 Z" fill={C_UNLOAD} /></svg>
@@ -2406,13 +2631,17 @@ export function OrdersMapMode({
                   onFocus={() => focusCard(c.key)}
                   onOpenBoardLoad={(loadId) => openCard({ kind: 'board', id: loadId, markerId: `pin-board-${loadId}`, lat: null, lng: null })}
                   onClaimed={(loadId) => {
-                    // груз взят в заявки: карточка груза закрывается, слой
-                    // площадок перечитывается (state подтянется каналом сам)
-                    closeCard(`board-${loadId}`)
+                    // груз взят в заявки — директива «взятая заявка НЕ пропадает,
+                    // а подсвечивается»: карточка ОСТАЁТСЯ открытой (бейдж
+                    // «взята в заявки · ведёт…», изумрудные точки появятся после
+                    // обновления state), слой площадок и состояние перечитываются
                     authFetch('/kontur/api/atisu/boards').then((r) => (r.ok ? r.json() : null)).then((j) => {
                       if (j?.loads) setBoardLoads(j.loads.filter((ll: AtiBoardLoadDto) => !ll.removedAt))
                     }).catch(() => {})
+                    onChanged?.()
                   }}
+                  claimedBy={load != null ? claimedByLoad.get(load.loadId) ?? null : null}
+                  takenDeal={deal != null && deal.source === 'board' && deal.status === 'active'}
                   atiCopiedCity={atiCopiedCity}
                   setAtiCopiedCity={setAtiCopiedCity}
                 />
@@ -2432,6 +2661,10 @@ export function OrdersMapMode({
             <span className="inline-flex items-center gap-1" title="ЕДИНАЯ категория ATI.su — точки ФИОЛЕТОВЫЕ: заявки биржи (любыми способами) и грузы площадок одним цветом; способ добавления — бейдж в карточке; клик по точке — карточка (несколько карточек открываются одновременно)">
               <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_ATI }} aria-hidden />
               ATI.su — заявки биржи и грузы площадок (фиолетовый)
+            </span>
+            <span className="inline-flex items-center gap-1" title="ВЗЯТЫЕ с площадок ATI.SU заявки/грузы НЕ пропадают с карты: подсвечиваются ИЗУМРУДНЫМ (кружки-выборы, мигающие точки карточки, дуга закладки, бейдж «взята в заявки»)">
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_TAKEN }} aria-hidden />
+              взята в заявки (изумрудная подсветка)
             </span>
             <span className="inline-flex items-center gap-1" title="Дуги направления — ТОЛЬКО у выбранных пользователем сущностей (закладки вверху карты): цвет дуги — цвет точки, стрелка у конца — конечная точка; открепить закладку — крестик на чипе, выключить ВСЕ дуги — тумблер в тулбаре">
               <MoveUpRight className="h-3.5 w-3.5" style={{ color: C_UNLOAD }} aria-hidden />

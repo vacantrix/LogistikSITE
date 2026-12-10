@@ -94,7 +94,7 @@ function sourceBadgeClass(source?: string | null): string {
 
 /** Заявка «от людей»? (встречное/вебхук/вручную/демо — человек согласовал;
  *  board — снята с площадки автоматически, по API) */
-function isHumanSource(source?: string | null): boolean {
+export function isHumanSource(source?: string | null): boolean {
   return source !== 'board'
 }
 

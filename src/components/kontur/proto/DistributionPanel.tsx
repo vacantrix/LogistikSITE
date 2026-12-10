@@ -23,6 +23,7 @@ import { RequestsPanel } from '@/components/kontur/proto/RequestsPanel'
 
 export function DistributionPanel({
   state, onChanged, query, liveTick, view = 'map', focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed,
+  focusSu, onFocusSuConsumed, onOpenOnMap,
 }: {
   state: StateResponse
   onChanged: () => void
@@ -39,6 +40,12 @@ export function DistributionPanel({
   /** цель чипа «Требует внимания»: подсветить строки заказов в реестре */
   focusOrders?: { ids: string[]; ts: number } | null
   onFocusOrdersConsumed?: () => void
+  /** ЦЕЛЬ ИЗ СПИСКА (директива «список отражает карту»): сущность из зеркала
+   *  карты в списке — открыть на карте раздела */
+  focusSu?: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string; ts: number } | null
+  onFocusSuConsumed?: () => void
+  /** кнопка «на карте» в списке: переключить вид раздела на «Карту» */
+  onOpenOnMap?: (e: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string }) => void
 }) {
   // вид (карта/список) приходит сверху: подвкладки раздела — единый
   // переключатель «Карта | Список | Биржа | Контакты» в workspace
@@ -57,6 +64,9 @@ export function DistributionPanel({
         onFocusTripConsumed={onFocusTripConsumed}
         focusOrders={focusOrders}
         onFocusOrdersConsumed={onFocusOrdersConsumed}
+        focusSu={focusSu}
+        onFocusSuConsumed={onFocusSuConsumed}
+        onOpenOnMap={onOpenOnMap}
       />
     </div>
   )

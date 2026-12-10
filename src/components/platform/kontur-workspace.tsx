@@ -61,18 +61,22 @@ const TITLES_DESC: Partial<Record<TabKey, string>> = {
 /** подвкладка «Распределения и поиска» */
 type OwnSub = 'map' | 'list' | 'atisu' | 'contacts'
 
-/** Переключатель подвкладок раздела «Распределение и поиск»: карта/список
- *  (заказы АЭМЗ — бывший переключатель панели), «Биржа» (ATI.SU) и «Контакты»
- *  (память) — бывшие отдельные пункты меню, теперь всё в одном разделе */
-function OwnSubTabs({ ownSub, onOwnSub }: { ownSub: OwnSub; onOwnSub: (s: OwnSub) => void }) {
-  const items: { key: OwnSub; label: string; title: string }[] = [
-    { key: 'map', label: 'Карта', title: 'Карта заказов АЭМЗ и заявки ATI.SU точками; клик по фиолетовой точке — карточка заявки и фирмы' },
-    { key: 'list', label: 'Список', title: 'Реестр заказов: обработка, назначение состава, документы' },
-    { key: 'atisu', label: 'Биржа', title: 'ATI.SU: заявки биржи и грузы закрытых площадок — карточки и своя карта' },
-    { key: 'contacts', label: 'Контакты', title: 'Память контактов: с кем работали и какие сделки заключались' },
-  ]
+/** Переключатель подвкладок раздела «Распределение и поиск»: ДВЕ ОТДЕЛЬНЫЕ
+ * ГРУППЫ (директива «разделы карта и список раздели от биржа и контакты»).
+ * Слева — заказы АЭМЗ: «Карта» | «Список» (зеркало карты в реестре). Справа,
+ * за визуальным разделителем — «Биржа» (ATI.SU) и «Контакты» (память) —
+ * бывшие отдельные пункты меню, теперь всё в одном разделе */
+function OwnTabPills({ ownSub, onOwnSub, items }: {
+  ownSub: OwnSub
+  onOwnSub: (s: OwnSub) => void
+  items: { key: OwnSub; label: string; title: string }[]
+}) {
   return (
-    <div className="flex w-fit flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm" role="tablist" aria-label="Подвкладки раздела">
+    <div
+      className="flex w-fit flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm"
+      role="tablist"
+      aria-label="Подвкладки раздела"
+    >
       {items.map((it) => (
         <button
           key={it.key}
@@ -86,6 +90,27 @@ function OwnSubTabs({ ownSub, onOwnSub }: { ownSub: OwnSub; onOwnSub: (s: OwnSub
           {it.label}
         </button>
       ))}
+    </div>
+  )
+}
+
+function OwnSubTabs({ ownSub, onOwnSub }: { ownSub: OwnSub; onOwnSub: (s: OwnSub) => void }) {
+  // группа 1 — заказы АЭМЗ (карта и её зеркальный список); группа 2 — биржа
+  // и контакты: смежная, но ОТДЕЛЬНАЯ группа за разделителем «|»
+  const viewItems: { key: OwnSub; label: string; title: string }[] = [
+    { key: 'map', label: 'Карта', title: 'Карта заказов АЭМЗ и заявки ATI.SU точками; клик по фиолетовой точке — карточка заявки и фирмы' },
+    { key: 'list', label: 'Список', title: 'Реестр заказов АЭМЗ + зеркало карты списком (заявки, грузы, контакты), кнопка «на карте» — показать сущность на карте' },
+  ]
+  const sideItems: { key: OwnSub; label: string; title: string }[] = [
+    { key: 'atisu', label: 'Биржа', title: 'ATI.SU: заявки биржи и грузы закрытых площадок — карточки и своя карта' },
+    { key: 'contacts', label: 'Контакты', title: 'Память контактов: с кем работали и какие сделки заключались' },
+  ]
+  return (
+    <div className="flex w-fit flex-wrap items-center gap-2.5">
+      <OwnTabPills ownSub={ownSub} onOwnSub={onOwnSub} items={viewItems} />
+      {/* визуальный разделитель двух групп: карта/список ↔ биржа/контакты */}
+      <span className="h-6 w-px shrink-0 bg-slate-300" aria-hidden />
+      <OwnTabPills ownSub={ownSub} onOwnSub={onOwnSub} items={sideItems} />
     </div>
   )
 }
@@ -110,6 +135,11 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   // внимания: чипы «Требует внимания» и гиперссылки подсвечивают каждый
   // подходящий заказ (например, все новые), прокручивая к первому
   const [focusOrders, setFocusOrders] = useState<{ ids: string[]; ts: number } | null>(null)
+  // ——— цель «на карте» из зеркала списка (директива «список отражает карту»):
+  // кнопка «на карте» в строке сущности — переключить подвкладку на «Карту» и
+  // передать сущность карте (карточка + закладка-дуга + наведение вида); ts —
+  // страж повторных наведений при пульсе данных ———
+  const [focusSu, setFocusSu] = useState<{ kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string; ts: number } | null>(null)
   const [error, setError] = useState('')
   // ——— подвкладки «Распределения и поиска»: карта / список / биржа ATI.SU /
   // тетрадь контактов — бывшие отдельные пункты меню. Изначально — «карта»;
@@ -182,6 +212,13 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   function openTripAnywhere(tripId: string) {
     onNavigate('own-requests')
     setFocusTrip({ id: tripId, ts: Date.now() })
+  }
+  /** «на карте» из зеркала списка: подвкладка — «Карта», сущность — целиком
+   *  на карту: откроется карточка, поставится закладка-дуга и вид наведётся
+   *  на город сущности (focusSu → OrdersMapMode) */
+  function openSuOnMap(e: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string }) {
+    setOwnSub('map')
+    setFocusSu({ kind: e.kind, id: e.id, ts: Date.now() })
   }
   // ——— чипы «Требуют внимания»: подсвечивают ВСЕ проблемные строки ———
   function openOrderRows(orderIds: string[]) {
@@ -345,6 +382,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
                   onFocusTripConsumed={() => setFocusTrip(null)}
                   focusOrders={focusOrders}
                   onFocusOrdersConsumed={() => setFocusOrders(null)}
+                  focusSu={focusSu}
+                  onFocusSuConsumed={() => setFocusSu(null)}
+                  onOpenOnMap={openSuOnMap}
                 />
               ) : ownSub === 'atisu' ? (
                 <AtiSuPanel

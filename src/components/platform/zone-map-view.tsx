@@ -221,6 +221,11 @@ export interface ZoneMapViewProps {
   area?: MapArea | null
   /** область готова (или снята Esc'ом) — родитель сохраняет и фильтрует слой */
   onAreaChange?: (area: MapArea | null) => void
+  /** НАВЕДЕНИЕ ВИДА: родитель просит показать координату в центре (кнопка
+   *  «показать на карте» в списке сущностей — директива «список отражает
+   *  карту»); зум НЕ сбрасывается вниз (только не меньше 6); ts растёт при
+   *  каждом наведении — эффект срабатывает заново */
+  focusView?: { lat: number; lng: number; ts: number } | null
 }
 
 /** Экранирование HTML в подписях маркеров */
@@ -324,6 +329,7 @@ const AREA_STYLE = { color: '#0f172a', weight: 2, dashArray: '6 6', fillColor: '
 export default function ZoneMapView({
   markers, flows, drivers, dim = 1, maxBounds, minZoom, fitOnce = false, cluster = false,
   drawMode = null, area = null, onAreaChange, onDriverClick, onMarkerClick, zoomPosition = 'topleft',
+  focusView = null,
 }: ZoneMapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -1030,6 +1036,24 @@ export default function ZoneMapView({
       }
     }
   }, [signature])
+
+  // НАВЕДЕНИЕ ВИДА по требованию родителя (focusView.ts растёт при каждом
+  // наведении): центр — координата цели, зум не опускается ниже 6 (город
+  // виден целиком); панорама пользователя при этом спокойно меняется.
+  // Наведение — ОТЛОЖЕННЫЙ старт и БЕЗ анимации: сразу после монтажа карты
+  // её вид подгоняется по маркерам (fitBounds, анимация ~250 мс) и контейнер
+  // «дышит» (ResizeObserver → invalidateSize) — мгновенное наведение в этот
+  // момент перебивалось и вид возвращался к подгонке; отложенный кадр ставит
+  // вид ПОСЛЕ укладки монтажа
+  useEffect(() => {
+    if (!focusView) return
+    const map = mapRef.current
+    if (!map) return
+    const t = window.setTimeout(() => {
+      map.setView([focusView.lat, focusView.lng], Math.max(map.getZoom(), 6))
+    }, 350)
+    return () => window.clearTimeout(t)
+  }, [focusView])
 
   useEffect(() => {
     const map = mapRef.current
