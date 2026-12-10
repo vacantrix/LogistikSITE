@@ -23,7 +23,7 @@ import { RequestsPanel } from '@/components/kontur/proto/RequestsPanel'
 
 export function DistributionPanel({
   state, onChanged, query, liveTick, view = 'map', focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed,
-  focusSu, onFocusSuConsumed, onOpenOnMap, onOpenTrip,
+  focusSu, onFocusSuConsumed, onOpenOnMap, onOpenTrip, mapSel, onSuSelect,
 }: {
   state: StateResponse
   onChanged: () => void
@@ -49,6 +49,11 @@ export function DistributionPanel({
   /** «Карточка рейса — исполнение» из карточки заявки на карте: открыть
    *  карточку рейса в реестре раздела (вид «Список») */
   onOpenTrip?: (tripId: string) => void
+  /** ВЫБРАННОЕ НА КАРТЕ (директива «синхронизируй карту и список»): выбор
+   *  живёт в workspace — переживает переключение подвкладок Карты/Списка */
+  mapSel?: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string; ts: number } | null
+  /** сущность выбрана на карте — сообщить рабочему разделу (карта → список) */
+  onSuSelect?: (sel: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string } | null) => void
 }) {
   // вид (карта/список) приходит сверху: подвкладки раздела — единый
   // переключатель «Карта | Список | Биржа | Контакты» в workspace
@@ -71,6 +76,8 @@ export function DistributionPanel({
         onFocusSuConsumed={onFocusSuConsumed}
         onOpenOnMap={onOpenOnMap}
         onOpenTrip={onOpenTrip}
+        mapSel={mapSel}
+        onSuSelect={onSuSelect}
       />
     </div>
   )

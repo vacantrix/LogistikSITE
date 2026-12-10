@@ -48,8 +48,11 @@ import { useToast } from '@/hooks/use-toast'
 import { authFetch } from '@/lib/kontur/session-token'
 import {
   ArrowRight, CheckCircle2, FileSignature, HandCoins, KeyRound, Loader2, MapPin,
-  PhoneCall, PhoneOff, RefreshCw, RotateCcw, Search, Truck, UserRoundCheck, Users,
+  PhoneCall, PhoneOff, Power, RefreshCw, RotateCcw, Search, Send, Truck, UserRoundCheck, Users,
+  Download, PenLine, X,
 } from 'lucide-react'
+import { SuRouteMiniMap } from '@/components/kontur/proto/route-mini-map'
+import { C_ATI, C_TAKEN } from '@/components/kontur/proto/OrdersMapMode'
 
 type AtiStatus = {
   configured: boolean
@@ -545,17 +548,18 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
             <InfoTip>
               Внутренние заявки ATI.SU — линейный пайплайн работы: Взята → Не дозвонились → Связались → Договорились → В силе → Назначен состав. Категория «Не дозвонились» не даёт потерять заявку: видно, кому звонили и когда. В карточке — журнал шагов («до кого дозвонился, с кем связался и на что договорился») и последние заявки той же фирмы. Грузы закрытых площадок (внешние) — на «Карте» и в «Списке»: взять их в заявки можно там. Документы и назначение состава — как прежде: сначала «в силе», потом водитель.
             </InfoTip>
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-1.5">
+              {/* ——— КНОПКИ-ИКОНКИ (директива «с биржи кнопки сделай в виде
+                  иконок»): компактные квадратные кнопки с подсказками ——— */}
               <Button
-                size="sm"
-                variant="outline"
-                className="h-8"
+                size="icon" variant="outline"
+                className="h-8 w-8"
                 onClick={() => { void load(); void loadStatus(); void loadBoards() }}
                 disabled={loading || boardsLoading}
+                aria-label="Обновить: заявки, грузы площадок и состояние биржи"
                 title="Перечитать заявки, грузы площадок и состояние биржи"
               >
-                {(loading || boardsLoading) ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
-                Обновить
+                {(loading || boardsLoading) ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               </Button>
             </div>
           </div>
@@ -598,26 +602,26 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
             )}
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <Button
-                size="sm"
+                size="icon"
                 variant={boardsSync?.enabled ? 'outline' : 'default'}
-                className="h-7 text-[11px]"
+                className="h-7 w-7"
                 disabled={busy === 'boards-toggle'}
                 onClick={() => void runBoardsAction('boards-toggle', { action: 'settings', enabled: !boardsSync?.enabled }, boardsSync?.enabled ? 'Канал площадок выключен' : 'Канал площадок включён')}
-                title={boardsSync?.enabled ? 'Остановить съём грузов с площадок' : 'Включить бесплатный съём грузов с закрытых площадок'}
+                aria-label={boardsSync?.enabled ? 'Выключить канал площадок' : 'Включить канал площадок'}
+                title={boardsSync?.enabled ? 'Остановить съём грузов с закрытых площадок' : 'Включить бесплатный съём грузов с закрытых площадок'}
               >
-                {busy === 'boards-toggle' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-                {boardsSync?.enabled ? 'Выключить' : 'Включить канал'}
+                {busy === 'boards-toggle' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Power className="h-3.5 w-3.5" />}
               </Button>
               <Button
-                size="sm"
+                size="icon"
                 variant="outline"
-                className="h-7 text-[11px]"
+                className="h-7 w-7"
                 disabled={busy === 'boards-sync'}
                 onClick={() => void runBoardsAction('boards-sync', { action: 'sync' }, 'Съём площадок выполнен')}
+                aria-label="Снять грузы с площадок сейчас"
                 title="Снять грузы с закрытых площадок сейчас (бесплатно) — появятся на «Карте» и в «Списке»"
               >
-                {busy === 'boards-sync' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RefreshCw className="mr-1 h-3 w-3" />}
-                Снять сейчас
+                {busy === 'boards-sync' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
               </Button>
               <label className="flex items-center gap-1 text-[11px]" title="Как часто платформа сама снимает грузы площадок (выдача ATI запоминается на 15 минут)">
                 съём каждые
@@ -676,8 +680,8 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
       {assignedHint && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-sm text-emerald-900">
           <span>{assignedHint}</span>
-          <Button size="sm" variant="outline" className="h-8" onClick={() => onOpenPlanning?.()}>
-            Открыть «Планирование»<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
+          <Button size="icon" variant="outline" className="h-8 w-8" onClick={() => onOpenPlanning?.()} aria-label="Открыть раздел «Планирование»" title="Открыть раздел «Планирование» — там назначенные водители и составы">
+            <ArrowRight className="h-4 w-4" aria-hidden />
           </Button>
         </div>
       )}
@@ -746,8 +750,8 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
               по API
             </Button>
             {hasFilters && (
-              <Button size="sm" variant="ghost" className="h-9" onClick={() => { setStageFilter('all'); setDateFilter('all'); setQuery(''); setShowHuman(true); setShowApi(true) }}>
-                Сбросить
+              <Button size="icon" variant="ghost" className="h-9 w-9" onClick={() => { setStageFilter('all'); setDateFilter('all'); setQuery(''); setShowHuman(true); setShowApi(true) }} aria-label="Сбросить все фильтры" title="Сбросить все фильтры: стадия, дата, поиск и источники">
+                <RotateCcw className="h-4 w-4" aria-hidden />
               </Button>
             )}
             <div className="ml-auto flex items-center gap-2 text-xs text-slate-500">
@@ -911,6 +915,15 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
 
       {expanded && (
         <div className="mt-2 space-y-2.5 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+          {/* ——— МИНИ-КАРТА РЕЙСА (директива «при открытии карточки высвечивается
+              рейс с карты — только именно этот — в небольшом маленьком
+              размере»): дуга от погрузки «П» к выгрузке «В» этой заявки —
+              как на большой карте раздела, только компактно и без других
+              слоёв; цвет — категория на карте (взятая с площадки — изумруд) ——— */}
+          <div className="overflow-hidden rounded-lg border border-slate-100" title="Рейс этой заявки на маленькой карте: погрузка «П» → выгрузка «В», дуга со стрелкой — как на большой карте «Распределения и поиска»">
+            <SuRouteMiniMap from={d.from} to={d.to} color={d.source === 'board' && d.status === 'active' ? C_TAKEN : C_ATI} height={110} toTitle={`выгрузка: ${d.to}`} />
+          </div>
+
           {/* степпер линейного пайплайна: где заявка сейчас */}
           <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
             {PIPELINE_ORDER.map((s, i) => (
@@ -1031,6 +1044,8 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
                 Шаги работы
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                {/* ——— КНОПКИ-ИКОНКИ (директива «с биржи кнопки сделай в виде
+                    иконок»): шаги звонков — компактные иконки с подсказкой ——— */}
                 <Input
                   value={contactVal}
                   onChange={(e) => setCallTo(e.target.value)}
@@ -1039,40 +1054,40 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
                   aria-label="Кому звонили — контакт"
                 />
                 <Button
-                  size="sm" variant="outline" className="h-7 gap-1 text-[11px]"
+                  size="icon" variant="outline" className="h-7 w-7 text-amber-600 hover:bg-amber-50"
                   disabled={busy === `call-${d.id}`}
                   onClick={() => void runDealAction(`call-${d.id}`, {
                     action: 'call', dealId: d.id, result: 'noanswer',
                     ...(contactVal.trim() ? { contactName: contactVal.trim() } : {}),
                   }, 'Записано: не дозвонились — заявка не теряется')}
+                  aria-label="Не дозвонился — записать шаг в журнал"
                   title="Не дозвонился — заявка уйдёт в категорию «Не дозвонились» (в журнале — кому звонили)"
                 >
-                  {busy === `call-${d.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <PhoneOff className="h-3 w-3" aria-hidden />}
-                  Не дозвонился
+                  {busy === `call-${d.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PhoneOff className="h-3.5 w-3.5" aria-hidden />}
                 </Button>
                 <Button
-                  size="sm" variant="outline" className="h-7 gap-1 text-[11px]"
+                  size="icon" variant="outline" className="h-7 w-7 text-cyan-600 hover:bg-cyan-50"
                   disabled={busy === `call-${d.id}`}
                   onClick={() => void runDealAction(`call-${d.id}`, {
                     action: 'call', dealId: d.id, result: 'reached',
                     ...(contactVal.trim() ? { contactName: contactVal.trim() } : {}),
                   }, 'Записано: связались')}
+                  aria-label="Дозвонился — стадия «Связались»"
                   title="Дозвонился — стадия «Связались», в журнале останется контакт"
                 >
-                  <PhoneCall className="h-3 w-3" aria-hidden />
-                  Дозвонился
+                  <PhoneCall className="h-3.5 w-3.5" aria-hidden />
                 </Button>
                 <Button
-                  size="sm" variant="outline" className="h-7 gap-1 text-[11px]"
+                  size="icon" variant="outline" className="h-7 w-7 text-emerald-600 hover:bg-emerald-50"
                   disabled={busy === `call-${d.id}`}
                   onClick={() => void runDealAction(`call-${d.id}`, {
                     action: 'call', dealId: d.id, result: 'agreed',
                     ...(contactVal.trim() ? { contactName: contactVal.trim() } : {}),
                   }, 'Записано: договорились (предварительное согласование)')}
+                  aria-label="Договорились — стадия «Договорились»"
                   title="Договорились — стадия «Договорились» (= предварительное согласование), дальше — документы"
                 >
-                  <CheckCircle2 className="h-3 w-3" aria-hidden />
-                  Договорились
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
                 </Button>
               </div>
             </div>
@@ -1089,12 +1104,12 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
               </div>
               {!counterOpen ? (
                 <Button
-                  size="sm" variant="outline" className="mt-1 h-7 gap-1 text-[11px]"
+                  size="icon" variant="outline" className="mt-1 h-7 w-7 text-violet-600 hover:bg-violet-50"
                   onClick={toggleCounterForm}
+                  aria-label="Предложить свою цену — встречное предложение по API"
                   title="Предложить грузовладельцу свою цену (POST cargo-counter-offers): ставка, НДС, предоплата, примечание"
                 >
-                  <HandCoins className="h-3 w-3" aria-hidden />
-                  Предложить свою цену
+                  <HandCoins className="h-3.5 w-3.5" aria-hidden />
                 </Button>
               ) : (
                 <div className="mt-1 space-y-1.5">
@@ -1144,7 +1159,7 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Button
-                      size="sm" className="h-7 gap-1 text-[11px]"
+                      size="icon" className="h-7 w-7"
                       disabled={busy === `counter-${d.id}`}
                       onClick={() => {
                         const price = Number(counterPrice.replace(/\s/g, '').replace(',', '.'))
@@ -1159,13 +1174,13 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
                           ...(counterNote.trim() ? { note: counterNote.trim().slice(0, 512) } : {}),
                         }, 'Встречное предложение отправлено').then((r) => { if (r.ok) setCounterOpen(false) })
                       }}
+                      aria-label="Отправить встречное предложение на ATI.SU"
                       title="Отправить на ATI.SU (POST cargo-counter-offers) — от контакта фирмы-токена"
                     >
-                      {busy === `counter-${d.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <HandCoins className="h-3 w-3" aria-hidden />}
-                      Отправить на ATI.SU
+                      {busy === `counter-${d.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" aria-hidden />}
                     </Button>
-                    <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-slate-500" disabled={busy === `counter-${d.id}`} onClick={() => setCounterOpen(false)}>
-                      отмена
+                    <Button size="icon" variant="ghost" className="h-7 w-7 text-slate-400 hover:text-slate-700" disabled={busy === `counter-${d.id}`} onClick={() => setCounterOpen(false)} aria-label="Отменить встречное предложение" title="Свернуть форму — встречное предложение не отправится">
+                      <X className="h-3.5 w-3.5" aria-hidden />
                     </Button>
                   </div>
                 </div>
@@ -1177,46 +1192,47 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
           <div className="flex flex-wrap gap-1.5">
             {canClaim && (
               <Button
-                size="sm" variant="outline" className="h-7 text-[11px]"
+                size="icon" variant="outline" className="h-7 w-7 text-violet-600 hover:bg-violet-50"
                 disabled={busy === `claim-${d.id}`}
                 onClick={() => void runDealAction(`claim-${d.id}`, { action: 'claim', dealId: d.id }, 'Заявка закреплена за вами')}
+                aria-label="Взять заявку себе"
                 title="Взять заявку себе — чужим логистам она станет невидима (изоляция профилей)"
               >
-                {busy === `claim-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-                Взять себе
+                {busy === `claim-${d.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" aria-hidden />}
               </Button>
             )}
             {d.status === 'active' && d.stage === 'preliminary' && mineOrFree && (
               <Button
-                size="sm" variant="outline" className="h-7 text-[11px]"
+                size="icon" variant="outline" className="h-7 w-7 text-emerald-600 hover:bg-emerald-50"
                 disabled={busy === `docs-${d.id}`}
                 onClick={() => void runDealAction(`docs-${d.id}`, { action: 'docs', dealId: d.id }, 'Заявка вступила в силу')}
+                aria-label="Документы — заявка вступает в силу"
                 title="Документы с грузовладельцем обменяны — заявка вступает в силу"
               >
-                {busy === `docs-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <FileSignature className="mr-1 h-3 w-3" />}
-                Документы
+                {busy === `docs-${d.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSignature className="h-3.5 w-3.5" aria-hidden />}
               </Button>
             )}
             {d.status === 'active' && d.stage === 'full' && !planned && mineOrFree && (
-              <Button size="sm" className="h-7 text-[11px]" disabled={planCandidates === 0} onClick={onPlan}
+              <Button size="icon" className="h-7 w-7" disabled={planCandidates === 0} onClick={onPlan}
+                aria-label="Назначить водителя с составом"
                 title="Назначить водителя с составом — груз станет плечом рейса">
-                <UserRoundCheck className="mr-1 h-3 w-3" aria-hidden />Назначить водителя
+                <UserRoundCheck className="h-3.5 w-3.5" aria-hidden />
               </Button>
             )}
             {planned && (
-              <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => onOpenTrip?.(planned.tripId)}>
-                <Truck className="mr-1 h-3 w-3" aria-hidden />Карточка рейса
+              <Button size="icon" variant="outline" className="h-7 w-7 text-slate-600 hover:bg-slate-50" onClick={() => onOpenTrip?.(planned.tripId)} aria-label="Карточка рейса заявки" title="Карточка рейса — исполнение назначенного плеча">
+                <Truck className="h-3.5 w-3.5" aria-hidden />
               </Button>
             )}
             {d.status === 'cancelled' && (
               <Button
-                size="sm" variant="outline" className="h-7 text-[11px]"
+                size="icon" variant="outline" className="h-7 w-7 text-sky-600 hover:bg-sky-50"
                 disabled={busy === `restore-${d.id}`}
                 onClick={() => void runDealAction(`restore-${d.id}`, { action: 'restore', dealId: d.id }, 'Заявка возвращена в работу')}
+                aria-label="Вернуть отменённую заявку в работу"
                 title="Вернуть отменённую заявку в работу — стадия «Договорились» (предварительное согласование)"
               >
-                {busy === `restore-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RotateCcw className="mr-1 h-3 w-3" />}
-                Вернуть в работу
+                {busy === `restore-${d.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" aria-hidden />}
               </Button>
             )}
           </div>
@@ -1232,16 +1248,16 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
                 aria-label="Условия договорённости"
               />
               <Button
-                size="sm" variant="outline" className="h-7 text-[11px]"
+                size="icon" variant="outline" className="h-7 w-7 text-slate-600 hover:bg-slate-50"
                 disabled={!noteDraft.trim() || busy === `note-${d.id}`}
                 onClick={() => {
                   void runDealAction(`note-${d.id}`, { action: 'note', dealId: d.id, comment: noteDraft.trim() }, 'Условия записаны')
                   setNoteDraft('')
                 }}
+                aria-label="Записать условия договорённости"
                 title="Записать условия договорённости — обновит снимок и добавит шаг в журнал"
               >
-                {busy === `note-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-                Записать
+                {busy === `note-${d.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PenLine className="h-3.5 w-3.5" aria-hidden />}
               </Button>
             </div>
           )}
@@ -1257,16 +1273,17 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
                 aria-label="Причина отказа"
               />
               <Button
-                size="sm" variant="ghost"
-                className="h-7 text-[11px] text-slate-400 hover:text-red-600"
+                size="icon" variant="ghost"
+                className="h-7 w-7 text-slate-400 hover:text-red-600 hover:bg-red-50"
                 disabled={busy === `cancel-${d.id}`}
                 onClick={() => void runDealAction(`cancel-${d.id}`, {
                   action: 'cancel', dealId: d.id,
                   ...(cancelWhy.trim() ? { reason: cancelWhy.trim() } : {}),
                 }, 'Заявка отменена')}
+                aria-label="Отказ — отменить заявку"
                 title="Отказ: заявка уйдёт в «Отказ» (назначенное плечо снимается каскадом)"
               >
-                {busy === `cancel-${d.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : 'Отменить'}
+                {busy === `cancel-${d.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" aria-hidden />}
               </Button>
             </div>
           )}

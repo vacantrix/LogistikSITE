@@ -83,6 +83,7 @@ import { Slider } from '@/components/ui/slider'
 import { Calendar } from '@/components/ui/calendar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { PlanDealDialog } from '@/components/kontur/proto/PlanDealDialog'
+import { SuRouteMiniMap } from '@/components/kontur/proto/route-mini-map'
 import { useToast } from '@/hooks/use-toast'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { withBasePath } from '@/lib/kontur/base-path'
@@ -503,6 +504,13 @@ function AtiCardOverlay(props: {
   onOpenTrip?: (tripId: string) => void
 }) {
   const { deal: d, load: l, deals, legByDealId, otherLoads, onClose, onFocus, onOpenBoardLoad, onClaimed, claimedBy, takenDeal, atiCopiedCity, setAtiCopiedCity, me, basePoint, runDealAction, onCountered, onPlan, onOpenTrip } = props
+  // ——— МИНИ-КАРТА МАРШРУТА ЭТОЙ сущности (директива «при открытии карточки
+  // высвечивается рейс с карты — только именно этот — в небольшом размере»):
+  // точки «П»/«В» + дуга, как на большой карте; цвет — цвет сущности
+  // (взятая с площадки — изумруд, остальная категория — фиолет). Дуга —
+  // ровно ЭТОТ рейс, никаких других слоёв; город без координат — подпись
+  // под картой (карточка остаётся рабочей)
+  const arcColor = takenDeal || claimedBy ? C_TAKEN : C_ATI
   const x = d ?? l!
   const isDeal = d != null
   const human = d ? isHumanSource(d.source) : false
@@ -693,6 +701,12 @@ function AtiCardOverlay(props: {
       <div className="mt-2 rounded-lg border border-slate-100 bg-slate-50/60 p-2.5">
         <div className="text-xs font-semibold text-slate-900">
           {x.from} → {x.to}
+        </div>
+        {/* МИНИ-КАРТА РЕЙСА (директива «при открытии карточки высвечивается рейс
+            с карты — только именно этот — в небольшом размере»): точки «П»/«В»
+            и дуга ЭТОГО маршрута; цвет — цвет сущности на карте (взятая — изумруд) */}
+        <div className="mt-1.5" title="Рейс этой карточки на маленькой карте: погрузка «П» → выгрузка «В», дуга со стрелкой — как на большой карте раздела">
+          <SuRouteMiniMap from={x.from} to={x.to} color={arcColor} height={110} toTitle={`выгрузка: ${x.to}`} />
         </div>
         <div className="text-[10px] text-slate-500">
           {x.fromRegion ?? ''}{x.fromRegion && x.toRegion ? ' → ' : ''}{x.toRegion ?? ''}
@@ -1337,6 +1351,7 @@ export function OrdersMapMode({
   onFocusSuConsumed,
   onChanged,
   onOpenTrip,
+  onSuSelect,
 }: {
   state: StateResponse
   /** заказы после табов-статусов/поиска/даты — те же, что в реестре */
@@ -1356,6 +1371,12 @@ export function OrdersMapMode({
   /** «Карточка рейса — исполнение» из карточки заявки на карте: открыть
    *  карточку назначенного рейса в реестре раздела (вид «Список») */
   onOpenTrip?: (tripId: string) => void
+  /** СИНХРОНИЗАЦИЯ КАРТА ↔ СПИСОК (директива «синхронизируй их»): сущность,
+   *  выбранная на карте (заказ АЭМЗ кликом по точке или верхняя открытая
+   *  карточка ATI) — сообщается вверх рабочему разделу; вид «Список»
+   *  подсвечивает ту же сущность строкой (кольцо + прокрутка). Выбор живёт
+   *  в workspace — переживает переключение подвкладок Карты/Списка */
+  onSuSelect?: (sel: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string } | null) => void
 }) {
   const { toast } = useToast()
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -1513,6 +1534,20 @@ export function OrdersMapMode({
   // активная сущность (верх стопки): её дуга — яркая с большой стрелкой,
   // её чип-закладка подсвечен; мигающие точки — у ВСЕХ открытых карточек
   const topCard = visibleCards.length > 0 ? visibleCards[visibleCards.length - 1] : null
+  // ——— ВЫБОР НА КАРТЕ → В СПИСОК (директива «синхронизируй карту и список»):
+  //  выбранный заказ АЭМЗ или верхняя открытая карточка ATI сообщается вверх
+  //  рабочему разделу — вид «Список» подсвечивает ту же сущность строкой;
+  //  ref-страж не даёт пульсам/перерендерам дёргать родителя без смены цели ———
+  const suSelKey = useRef('')
+  useEffect(() => {
+    const sel: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string } | null = topCard != null
+      ? { kind: topCard.kind, id: topCard.id }
+      : selectedId != null ? { kind: 'aemz', id: selectedId } : null
+    const key = sel == null ? '' : `${sel.kind}:${sel.id}`
+    if (key === suSelKey.current) return
+    suSelKey.current = key
+    onSuSelect?.(sel)
+  }, [topCard, selectedId, onSuSelect])
   // город, скопированный в буфер кнопкой «Открыть на ATI.SU» (подсказка в карточке)
   const [atiCopiedCity, setAtiCopiedCity] = useState<string | null>(null)
 
