@@ -75,7 +75,7 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react'
 import {
-  Bookmark, CalendarDays, Circle, Gavel, GripHorizontal, Info, Lasso, Loader2, MapPin, MoveUpRight, Route, Sun, SunDim, X, ZoomIn, ZoomOut,
+  Bookmark, CalendarDays, Circle, Gavel, GripHorizontal, HandCoins, Info, Lasso, Loader2, MapPin, MoveUpRight, Route, Sun, SunDim, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { ru } from 'react-day-picker/locale'
 import { Button } from '@/components/kontur/ui/button'
@@ -494,12 +494,15 @@ function AtiCardOverlay(props: {
   basePoint: string
   /** действие по заявке (POST /api/atisu/deals): клик по стадии = смена статуса */
   runDealAction: (what: string, body: Record<string, unknown>, okTitle: string) => Promise<{ ok: boolean; message?: string }>
+  /** встречное предложение отправлено — перечитать состояние (шаг в ЖУРНАЛЕ
+   *  заявки и стадии подтянутся сразу) */
+  onCountered?: () => void
   /** «Назначить водителя» — диалог подбора состава поверх карты */
   onPlan: (d: StateResponse['deals'][number]) => void
   /** карточка рейса по назначенному плечу — переход в реестр раздела */
   onOpenTrip?: (tripId: string) => void
 }) {
-  const { deal: d, load: l, deals, legByDealId, otherLoads, onClose, onFocus, onOpenBoardLoad, onClaimed, claimedBy, takenDeal, atiCopiedCity, setAtiCopiedCity, me, basePoint, runDealAction, onPlan, onOpenTrip } = props
+  const { deal: d, load: l, deals, legByDealId, otherLoads, onClose, onFocus, onOpenBoardLoad, onClaimed, claimedBy, takenDeal, atiCopiedCity, setAtiCopiedCity, me, basePoint, runDealAction, onCountered, onPlan, onOpenTrip } = props
   const x = d ?? l!
   const isDeal = d != null
   const human = d ? isHumanSource(d.source) : false
@@ -512,6 +515,64 @@ function AtiCardOverlay(props: {
   const [claiming, setClaiming] = useState(false)
   // занятость действий по заявке (клик по стадии/кнопки): одна за раз
   const [busy, setBusy] = useState<string | null>(null)
+
+  // ——— ВСТРЕЧНОЕ ПРЕДЛОЖЕНИЕ (директива «можно ли встречные направлять по
+  // API» — реализовано): предложить грузовладельцу СВОЮ цену по API биржи
+  // (POST /api/atisu/counter-offer → cargo-counter-offers-api). Форма живёт
+  // ПРЯМО В КАРТОЧКЕ: ставка (б/нал с НДС / без НДС), предоплата, дата
+  // загрузки, примечание ≤512. Ставка предзаполнена ценой груза, дата —
+  // окном погрузки. Груз без заявки — общая витрина (встречка доступна);
+  // заявка — шаг переговоров «на что договорились» в ЖУРНАЛЕ ———
+  const [counterOpen, setCounterOpen] = useState(false)
+  const [counterPrice, setCounterPrice] = useState('')
+  const [counterNds, setCounterNds] = useState(true)
+  const [counterPrepay, setCounterPrepay] = useState('')
+  const [counterNote, setCounterNote] = useState('')
+  const [counterBusy, setCounterBusy] = useState(false)
+  const [counterDone, setCounterDone] = useState<string | null>(null)
+  const toggleCounterForm = () => {
+    setCounterDone(null)
+    if (counterOpen) { setCounterOpen(false); return }
+    // предзаполнение: ставка груза/заявки, НДС — как в заявке (по умолчанию с НДС)
+    setCounterPrice(x.rate != null ? String(Math.round(x.rate)) : '')
+    setCounterNds((d?.ndsPct ?? 22) > 0)
+    setCounterPrepay('')
+    setCounterNote('')
+    setCounterOpen(true)
+  }
+  const submitCounter = async () => {
+    const price = Number(counterPrice.replace(/\s/g, '').replace(',', '.'))
+    if (!Number.isFinite(price) || price <= 0) {
+      alert('Укажите ставку встречного предложения (₽) — положительное число')
+      return
+    }
+    setCounterBusy(true)
+    try {
+      const res = await authFetch('/kontur/api/atisu/counter-offer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(isDeal ? { dealId: d!.id } : { loadId: l!.loadId }),
+          price,
+          nds: counterNds,
+          ndsPercent: (d?.ndsPct ?? 22) || 22,
+          ...(counterPrepay.trim() && Number.isFinite(Number(counterPrepay)) ? { prepayPercent: Number(counterPrepay) } : {}),
+          ...(x.loadDateFrom ? { loadingDate: String(x.loadDateFrom).slice(0, 10) } : {}),
+          ...(counterNote.trim() ? { note: counterNote.trim().slice(0, 512) } : {}),
+        }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+      setCounterDone(json?.message ?? 'Встречное предложение отправлено')
+      setCounterOpen(false)
+      // журнал заявки и стадии обновятся немедленно (шаг «встречное предложение»)
+      onCountered?.()
+    } catch (e) {
+      alert(`Встречное предложение не ушло: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setCounterBusy(false)
+    }
+  }
 
   // «до точки N км»: выгрузка → закреплённая точка профиля (как карточки
   // «Биржи»); для груза площадки — тоже (точка полезна заранее)
@@ -800,6 +861,7 @@ function AtiCardOverlay(props: {
                     {e.userName && <b className="text-slate-700">{e.userName} · </b>}
                     {e.kind === 'create' ? 'заявка заведена' :
                       e.kind === 'claim' ? 'взята логистом' :
+                      e.kind === 'counter' ? 'встречное предложение на ATI.SU' :
                       e.kind === 'call' ? `звонок: ${e.result === 'noanswer' ? 'не дозвонился' : e.result === 'reached' ? 'связался' : 'договорился'}` :
                       e.kind === 'stage' ? `стадия → ${PIPELINE_META[(e.result ?? '') as AtiPipelineStep]?.label ?? e.result}` :
                       e.kind === 'docs' ? 'документы обменяны — в силе' :
@@ -866,6 +928,91 @@ function AtiCardOverlay(props: {
             {claiming && <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden />}
             Взять в заявки
           </Button>
+        )}
+        {/* ВСТРЕЧНОЕ ПРЕДЛОЖЕНИЕ (директива «встречка прямо из карточки
+            груза»): предложить грузовладельцу СВОЮ цену по API биржи —
+            POST cargo-counter-offers. Груз площадки — общая витрина (доступно
+            до взятия), заявка — шаг переговоров в журнале; для заявки без
+            груза биржи (создана вручную) кнопки нет */}
+        {(isDeal ? (d!.status === 'active' && mineOrFree && !!d!.loadId) : true) && (
+          <Button
+            size="sm" variant="outline" className="h-8 text-[11px]"
+            disabled={counterBusy}
+            onClick={toggleCounterForm}
+            title="Предложить грузовладельцу свою цену по API ATI.SU (встречное предложение на биржу): если ставку примут — придёт приглашение на сделку"
+          >
+            <HandCoins className="mr-1 h-3 w-3" aria-hidden />
+            {counterOpen ? 'Свернуть встречку' : 'Встречное предложение'}
+          </Button>
+        )}
+        {counterOpen && (
+          <div className="rounded-lg border border-violet-200 bg-violet-50/60 p-2.5">
+            <div className="text-[11px] font-semibold text-slate-800">Встречное предложение на ATI.SU</div>
+            <div className="mt-0.5 text-[10px] leading-snug text-slate-500" title="Встречка уходит от контакта фирмы-токена ATI.SU; если грузовладельца устроит ставка, он пришлёт приглашение на сделку">
+              своя цена грузовладельцу по API биржи; устроит — придёт приглашение на сделку
+            </div>
+            <div className="mt-2 grid grid-cols-[max-content_1fr] items-center gap-x-2 gap-y-1.5 text-[11px]">
+              <span className="text-slate-500">ставка, ₽</span>
+              <input
+                value={counterPrice}
+                onChange={(e) => setCounterPrice(e.target.value)}
+                inputMode="decimal"
+                placeholder={x.rate != null ? String(Math.round(x.rate)) : 'например 95000'}
+                className="h-7 w-full rounded-md border border-slate-300 bg-white px-2 font-mono text-[11px] outline-none focus:border-violet-400"
+              />
+              <span className="text-slate-500">оплата</span>
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCounterNds(true)}
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors ${counterNds ? 'bg-violet-600 text-white' : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-100'}`}
+                  title="Безналичная ставка с НДС (22%)"
+                >
+                  б/нал · с НДС 22%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCounterNds(false)}
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors ${!counterNds ? 'bg-violet-600 text-white' : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-100'}`}
+                  title="Безналичная ставка без НДС"
+                >
+                  б/нал · без НДС
+                </button>
+              </div>
+              <span className="text-slate-500" title="Процент предоплаты (0–100), необязательно">предоплата, %</span>
+              <input
+                value={counterPrepay}
+                onChange={(e) => setCounterPrepay(e.target.value)}
+                inputMode="numeric"
+                placeholder="0"
+                className="h-7 w-full rounded-md border border-slate-300 bg-white px-2 font-mono text-[11px] outline-none focus:border-violet-400"
+              />
+              <span className="text-slate-500" title="Дата загрузки — окно погрузки груза">загрузка</span>
+              <span className="font-mono text-slate-800">{x.loadDateFrom ? String(x.loadDateFrom).slice(0, 10) : '—'}{x.loadDateTo ? ` – ${String(x.loadDateTo).slice(0, 10)}` : ''}</span>
+              <span className="text-slate-500">примечание</span>
+              <input
+                value={counterNote}
+                onChange={(e) => setCounterNote(e.target.value)}
+                maxLength={512}
+                placeholder="необязательно · до 512 символов"
+                className="h-7 w-full rounded-md border border-slate-300 bg-white px-2 text-[11px] outline-none focus:border-violet-400"
+              />
+            </div>
+            <div className="mt-2 flex items-center gap-1.5">
+              <Button size="sm" className="h-7 text-[11px]" disabled={counterBusy} onClick={() => void submitCounter()}>
+                {counterBusy && <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden />}
+                Отправить на ATI.SU
+              </Button>
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-slate-500" disabled={counterBusy} onClick={() => setCounterOpen(false)}>
+                отмена
+              </Button>
+            </div>
+          </div>
+        )}
+        {counterDone && (
+          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] leading-snug text-emerald-800" title={counterDone}>
+            {counterDone}
+          </div>
         )}
         {/* заявка без владельца + логист — закрепить за собой (изоляция) */}
         {isDeal && me?.role === 'logist' && !d!.ownerId && d!.status === 'active' && (
@@ -2962,6 +3109,7 @@ export function OrdersMapMode({
                   me={state.me ?? null}
                   basePoint={state.basePoint || 'Абинск (АЭМЗ)'}
                   runDealAction={runDealAction}
+                  onCountered={() => onChanged?.()}
                   onPlan={(dd) => setPlanDeal(dd)}
                   onOpenTrip={onOpenTrip}
                 />

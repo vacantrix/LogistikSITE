@@ -47,7 +47,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { authFetch } from '@/lib/kontur/session-token'
 import {
-  ArrowRight, CheckCircle2, FileSignature, KeyRound, Loader2, MapPin,
+  ArrowRight, CheckCircle2, FileSignature, HandCoins, KeyRound, Loader2, MapPin,
   PhoneCall, PhoneOff, RefreshCw, RotateCcw, Search, Truck, UserRoundCheck, Users,
 } from 'lucide-react'
 
@@ -157,6 +157,7 @@ function eventText(e: AtiDealEventDto): string {
       break
     }
     case 'note': text = 'условия договорённости'; break
+    case 'counter': text = 'встречное предложение на ATI.SU'; break
     case 'docs': text = 'документы обменяны — заявка в силе'; break
     case 'plan': text = 'состав назначен / снят'; break
     case 'cancel': text = 'отказ'; break
@@ -318,6 +319,38 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
       return r
     },
     [dealAction, load, onChanged, toast],
+  )
+
+  // ——— ВСТРЕЧНОЕ ПРЕДЛОЖЕНИЕ по API биржи (директива «встречка прямо из
+  // карточки груза»): предложить грузовладельцу СВОЮ цену — POST
+  // /api/atisu/counter-offer → cargo-counter-offers-api ATI.SU. Шаг пишется
+  // в журнал заявки (kind='counter'); если ставку примут — придёт
+  // приглашение на сделку (следующий этап интеграции) ———
+  const runCounterAction = useCallback(
+    async (what: string, body: Record<string, unknown>, okTitle: string) => {
+      setBusy(what)
+      let r: { ok: boolean; message?: string }
+      try {
+        const res = await authFetch('/api/atisu/counter-offer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+        r = { ok: true, message: json.message as string | undefined }
+      } catch (e) {
+        r = { ok: false, message: e instanceof Error ? e.message : String(e) }
+      }
+      setBusy(null)
+      toast({ title: r.ok ? okTitle : 'Встречное предложение не ушло', description: r.message, ...(r.ok ? {} : { variant: 'destructive' }) })
+      if (r.ok) {
+        await load({ silent: true })
+        onChanged?.()
+      }
+      return r
+    },
+    [load, onChanged, toast],
   )
 
   // действие по каналу площадок (съём / настройки) — грузы остаются внешними
@@ -745,6 +778,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
             basePoint={basePoint}
             onToggle={() => setSelectedId(selectedId === d.id ? null : d.id)}
             runDealAction={runDealAction}
+            runCounterAction={runCounterAction}
             onOpenTrip={onOpenTrip}
             planCandidates={candidates.length}
             onPlan={() => setPlanDeal(d)}
@@ -786,7 +820,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
 }
 
 // ——— карточка заявки: пайплайн, журнал шагов, «ранее с фирмой», шаги работы ———
-function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoint, onToggle, runDealAction, onOpenTrip, planCandidates, onPlan }: {
+function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoint, onToggle, runDealAction, runCounterAction, onOpenTrip, planCandidates, onPlan }: {
   d: AtiDealDto
   /** все видимые заявки — для блока «ранее с фирмой» (последние 3) */
   deals: AtiDealDto[]
@@ -799,6 +833,9 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
   basePoint: string
   onToggle: () => void
   runDealAction: (what: string, body: Record<string, unknown>, okTitle: string) => Promise<{ ok: boolean; message?: string }>
+  /** встречное предложение по API биржи (cargo-counter-offers): своя цена
+   *  грузовладельцу — шаг в журнал заявки */
+  runCounterAction: (what: string, body: Record<string, unknown>, okTitle: string) => Promise<{ ok: boolean; message?: string }>
   onOpenTrip?: (tripId: string) => void
   planCandidates: number
   onPlan: () => void
@@ -807,6 +844,20 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
   const [callTo, setCallTo] = useState('')
   const [noteDraft, setNoteDraft] = useState('')
   const [cancelWhy, setCancelWhy] = useState('')
+  // ——— встречное предложение (карточка-форма): ставка/НДС/предоплата/примечание ———
+  const [counterOpen, setCounterOpen] = useState(false)
+  const [counterPrice, setCounterPrice] = useState('')
+  const [counterNds, setCounterNds] = useState(true)
+  const [counterPrepay, setCounterPrepay] = useState('')
+  const [counterNote, setCounterNote] = useState('')
+  const toggleCounterForm = () => {
+    if (counterOpen) { setCounterOpen(false); return }
+    setCounterPrice(d.rate != null ? String(Math.round(d.rate)) : '')
+    setCounterNds((d.ndsPct ?? 22) > 0)
+    setCounterPrepay('')
+    setCounterNote('')
+    setCounterOpen(true)
+  }
 
   const meta = PIPELINE_META[step]
   const toBase = kmBetween(d.to, basePoint)
@@ -1024,6 +1075,101 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
                   Договорились
                 </Button>
               </div>
+            </div>
+          )}
+
+          {/* ——— ВСТРЕЧНОЕ ПРЕДЛОЖЕНИЕ (директива «встречка прямо из
+              карточки груза»): своя цена грузовладельцу по API биржи —
+              шаг переговоров в журнале заявки; заявку без груза биржи
+              (создана вручную) встречкой не отправить ——— */}
+          {callsEnabled && !!d.loadId && (
+            <div className="rounded-md border border-violet-100 bg-violet-50/40 px-2 py-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-violet-700" title="Встречное предложение уходит на ATI.SU от контакта фирмы-токена; если грузовладельца устроит ставка — придёт приглашение на сделку">
+                Встречное предложение · по API биржи
+              </div>
+              {!counterOpen ? (
+                <Button
+                  size="sm" variant="outline" className="mt-1 h-7 gap-1 text-[11px]"
+                  onClick={toggleCounterForm}
+                  title="Предложить грузовладельцу свою цену (POST cargo-counter-offers): ставка, НДС, предоплата, примечание"
+                >
+                  <HandCoins className="h-3 w-3" aria-hidden />
+                  Предложить свою цену
+                </Button>
+              ) : (
+                <div className="mt-1 space-y-1.5">
+                  <div className="grid grid-cols-[max-content_1fr] items-center gap-x-2 gap-y-1 text-[11px]">
+                    <span className="text-slate-500">ставка, ₽</span>
+                    <Input
+                      value={counterPrice}
+                      onChange={(e) => setCounterPrice(e.target.value)}
+                      inputMode="decimal"
+                      placeholder={d.rate != null ? String(Math.round(d.rate)) : 'например 95000'}
+                      className="h-7 text-[11px]"
+                      aria-label="Ставка встречного предложения"
+                    />
+                    <span className="text-slate-500">оплата</span>
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => setCounterNds(true)}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${counterNds ? 'bg-violet-600 text-white' : 'border border-slate-300 bg-white text-slate-600'}`}
+                        title="Безналичная ставка с НДС (22%)"
+                      >б/нал · с НДС 22%</button>
+                      <button type="button" onClick={() => setCounterNds(false)}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${!counterNds ? 'bg-violet-600 text-white' : 'border border-slate-300 bg-white text-slate-600'}`}
+                        title="Безналичная ставка без НДС"
+                      >б/нал · без НДС</button>
+                    </div>
+                    <span className="text-slate-500" title="Процент предоплаты (0–100), необязательно">предоплата, %</span>
+                    <Input
+                      value={counterPrepay}
+                      onChange={(e) => setCounterPrepay(e.target.value)}
+                      inputMode="numeric"
+                      placeholder="0"
+                      className="h-7 text-[11px]"
+                      aria-label="Процент предоплаты"
+                    />
+                    <span className="text-slate-500" title="Дата загрузки — окно погрузки груза">загрузка</span>
+                    <span className="font-mono text-slate-800">
+                      {d.loadDateFrom ? fmtDay(d.loadDateFrom) : '—'}{d.loadDateTo ? ` – ${fmtDay(d.loadDateTo)}` : ''}
+                    </span>
+                    <span className="text-slate-500">примечание</span>
+                    <Input
+                      value={counterNote}
+                      onChange={(e) => setCounterNote(e.target.value)}
+                      maxLength={512}
+                      placeholder="необязательно · до 512 символов"
+                      className="h-7 text-[11px]"
+                      aria-label="Примечание к встречному предложению"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm" className="h-7 gap-1 text-[11px]"
+                      disabled={busy === `counter-${d.id}`}
+                      onClick={() => {
+                        const price = Number(counterPrice.replace(/\s/g, '').replace(',', '.'))
+                        // пустая/нулевая ставка — сервер ответит понятной ошибкой (VALIDATION)
+                        void runCounterAction(`counter-${d.id}`, {
+                          dealId: d.id,
+                          ...(Number.isFinite(price) && price > 0 ? { price } : {}),
+                          nds: counterNds,
+                          ndsPercent: (d.ndsPct ?? 22) || 22,
+                          ...(counterPrepay.trim() && Number.isFinite(Number(counterPrepay)) ? { prepayPercent: Number(counterPrepay) } : {}),
+                          ...(d.loadDateFrom ? { loadingDate: String(d.loadDateFrom).slice(0, 10) } : {}),
+                          ...(counterNote.trim() ? { note: counterNote.trim().slice(0, 512) } : {}),
+                        }, 'Встречное предложение отправлено').then((r) => { if (r.ok) setCounterOpen(false) })
+                      }}
+                      title="Отправить на ATI.SU (POST cargo-counter-offers) — от контакта фирмы-токена"
+                    >
+                      {busy === `counter-${d.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <HandCoins className="h-3 w-3" aria-hidden />}
+                      Отправить на ATI.SU
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-slate-500" disabled={busy === `counter-${d.id}`} onClick={() => setCounterOpen(false)}>
+                      отмена
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
