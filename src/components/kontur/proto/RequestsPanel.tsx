@@ -290,17 +290,34 @@ const suDay = (iso: string | null | undefined): string | null => {
  *  отражает в списочной форме раздел карты»): заявки биржи ATI.SU + грузы
  *  площадок + контакты тетради — ТЕ ЖЕ сущности, что точками на карте
  *  раздела. Цвет строки — цвет точки на карте (фиолетовая категория / ВЗЯТАЯ
- *  — изумрудная подсветка / контакт — циановая); кнопка «показать на карте»
- *  открывает сущность на карте (карточка + закладка-дуга + наведение вида) ——— */
-function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap }: {
+ *  — изумрудная подсветка / контакт — циановая); СТРОКА КЛИКАБЕЛЬНА — клик по
+ *  строке открывает сущность на карте раздела (карточка + закладка-дуга +
+ *  наведение вида), кнопка «на карте» — то же; СИНХРОНИЗАЦИЯ (директива
+ *  «синхронизируй их»): сущность, выбранная на карте, подсвечивается здесь
+ *  кольцом — список всегда знает, что выбрано на карте ——— */
+function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap, sel }: {
   deals: StateResponse['deals']
   boardLoads: AtiBoardLoadDto[]
   contacts: SuContactDTO[]
   /** связь «заявка → плечо рейса»: линейная стадия «назначен состав» */
   legByDealId: Map<string, { status: string }>
   onOpenOnMap: (e: { kind: 'deal' | 'board' | 'contact'; id: string }) => void
+  /** ВЫБРАННОЕ НА КАРТЕ (директива «синхронизируй карту и список»): кольцо
+   *  вокруг строки + прокрутка к ней при смене выбора */
+  sel?: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string; ts: number } | null
 }) {
   const [q, setQ] = useState('')
+  // ——— строки зеркала: подсветка синхронизации + прокрутка к выбранной
+  //  на карте сущности (кольцо гаснет само, выбор помнится в workspace) ———
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  const selKey = sel ? `${sel.kind}:${sel.id}` : ''
+  useEffect(() => {
+    if (!selKey) return
+    const el = rowRefs.current.get(selKey)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [selKey, sel?.ts])
+  const rowCls = (kind: 'deal' | 'board' | 'contact', id: string): string =>
+    `${selKey === `${kind}:${id}` ? 'ring-2 ring-violet-300 bg-violet-50/60' : ''}`
   const ql = q.trim().toLowerCase()
   const inq = (...hay: (string | number | null | undefined)[]): boolean => {
     if (!ql) return true
@@ -367,7 +384,17 @@ function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap }:
               const step: AtiPipelineStep = dealPipelineStep(d, { planned: !!leg, legCompleted: leg?.status === 'completed' })
               const pMeta = PIPELINE_META[step]
               return (
-                <div key={d.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-slate-200">
+                <div
+                  key={d.id}
+                  ref={(el) => { if (el) rowRefs.current.set(`deal:${d.id}`, el); else rowRefs.current.delete(`deal:${d.id}`) }}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Показать заявку ${code} на карте раздела`}
+                  className={`flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-violet-200 hover:bg-violet-50/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-300 cursor-pointer ${rowCls('deal', d.id)}`}
+                  onClick={() => onOpenOnMap({ kind: 'deal', id: d.id })}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenOnMap({ kind: 'deal', id: d.id }) } }}
+                  title="Клик по строке — показать заявку на карте раздела: карточка, дуга-закладка и наведение вида на город погрузки (зеркало списка ↔ карта)"
+                >
                   <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: taken ? C_TAKEN : C_ATI }} aria-hidden title={taken ? 'ВЗЯТА с площадки — на карте подсвечена изумрудным, не пропадает' : 'Заявка биржи — фиолетовая точка на карте'} />
                   <span className="w-[92px] shrink-0 font-mono font-semibold text-slate-800">{code}</span>
                   {taken && (
@@ -414,7 +441,17 @@ function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap }:
               const who = claimedByLoad.get(l.loadId) ?? null
               const code = l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))
               return (
-                <div key={l.loadId} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-slate-200">
+                <div
+                  key={l.loadId}
+                  ref={(el) => { if (el) rowRefs.current.set(`board:${l.loadId}`, el); else rowRefs.current.delete(`board:${l.loadId}`) }}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Показать груз ${code} на карте раздела`}
+                  className={`flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-violet-200 hover:bg-violet-50/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-300 cursor-pointer ${rowCls('board', l.loadId)}`}
+                  onClick={() => onOpenOnMap({ kind: 'board', id: l.loadId })}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenOnMap({ kind: 'board', id: l.loadId }) } }}
+                  title="Клик по строке — показать груз на карте раздела: карточка, дуга-закладка и наведение вида на город погрузки (зеркало списка ↔ карта)"
+                >
                   <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: who ? C_TAKEN : C_ATI }} aria-hidden title={who ? `ВЗЯТ в заявки (ведёт ${who}) — не пропадает, изумрудная подсветка` : 'Груз площадки — фиолетовая точка на карте, ждёт «Взять в заявки»'} />
                   <span className="w-[92px] shrink-0 font-mono font-semibold text-slate-800">{code}</span>
                   {who ? (
@@ -450,7 +487,17 @@ function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap }:
           </div>
           <div className="mt-1.5 grid gap-1.5">
             {suContacts.map((c) => (
-              <div key={c.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-slate-200">
+              <div
+                key={c.id}
+                ref={(el) => { if (el) rowRefs.current.set(`contact:${c.id}`, el); else rowRefs.current.delete(`contact:${c.id}`) }}
+                role="button"
+                tabIndex={0}
+                aria-label={`Показать контакт ${c.name} на карте раздела`}
+                className={`flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-cyan-200 hover:bg-cyan-50/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan-300 cursor-pointer ${rowCls('contact', c.id)}`}
+                onClick={() => onOpenOnMap({ kind: 'contact', id: c.id })}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenOnMap({ kind: 'contact', id: c.id }) } }}
+                title="Клик по строке — показать контакт на карте раздела: карточка контакта и его город сделок (зеркало списка ↔ карта)"
+              >
                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_CONTACT }} aria-hidden title="Город сделок контакта — сине-циановая точка на карте" />
                 <span className="w-[150px] shrink-0 truncate font-semibold text-slate-800" title={c.name}>{c.name}</span>
                 <span className="min-w-0 flex-1 truncate text-slate-500" title={c.company}>{c.company || '—'}</span>
@@ -472,7 +519,7 @@ function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap }:
   )
 }
 
-export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0, focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed, focusSu, onFocusSuConsumed, onOpenOnMap, onOpenTrip }: {
+export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0, focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed, focusSu, onFocusSuConsumed, onOpenOnMap, onOpenTrip, mapSel, onSuSelect }: {
   state: StateResponse
   onChanged: () => void
   query?: string
@@ -497,6 +544,14 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
   /** «Карточка рейса — исполнение» из карточки заявки на карте: открыть
    *  карточку рейса в реестре раздела (вид «Список») */
   onOpenTrip?: (tripId: string) => void
+  /** ВЫБРАННОЕ НА КАРТЕ (директива «синхронизируй карту и список»): заказ
+   *  АЭМЗ или сущность ATI верхней карточки — реестр и зеркало подсвечивают
+   *  ту же сущность (кольцо + прокрутка); живёт в workspace — переживает
+   *  переключение подвкладок Карты/Списка */
+  mapSel?: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string; ts: number } | null
+  /** СИНХРОНИЗАЦИЯ СПИСОК → КАРТА: сущность, выбранная на карте, сообщается
+   *  рабочему разделу (карта вызывает при выборе точки/карточки) */
+  onSuSelect?: (sel: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string } | null) => void
 }) {
   const { toast } = useToast()
   const can = useCan()
@@ -597,6 +652,16 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
     }, 3300)
     return () => { tries.forEach((t) => window.clearTimeout(t)); window.clearTimeout(t2) }
   }, [focusOrders])
+
+  // ——— СИНХРОНИЗАЦИЯ С КАРТОЙ (директива «синхронизируй их»): заказ АЭМЗ,
+  //  выбранный на карте (клик по точке/плашке), — в реестре подсвечивается
+  //  бирюзовым и прокручивается к себе; выбранные заявки/грузы/контакты —
+  //  кольцами в зеркале ниже (SuListMirror) ———
+  useEffect(() => {
+    if (!mapSel || mapSel.kind !== 'aemz') return
+    const el = orderRowRefs.current.get(mapSel.id)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [mapSel])
 
   const openCard = openCardId ? state.orders.find((row) => row.id === openCardId) ?? null : null
 
@@ -904,6 +969,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
           onFocusSuConsumed={onFocusSuConsumed}
           onChanged={onChanged}
           onOpenTrip={onOpenTrip}
+          onSuSelect={onSuSelect}
         />
       ) : (
       <>
@@ -929,6 +995,10 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                   const link = tripByOrder.get(o.id)
                   const d = orderDisplayStatus(o, link)
                   const hl = hlOrderIds !== null && hlOrderIds.includes(o.id)
+                  // ——— СИНХРОНИЗАЦИЯ С КАРТОЙ (директива «синхронизируй их»):
+                  //  заказ выбран на карте — строка реестра подсвечена бирюзовым
+                  //  (цвет слоя заказов АЭМЗ) и прокручивается к себе ———
+                  const selHl = mapSel?.kind === 'aemz' && mapSel.id === o.id
                   return (
                     <TableRow
                       key={o.id}
@@ -939,11 +1009,11 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                         if (el) orderRowRefs.current.set(o.id, el)
                         else orderRowRefs.current.delete(o.id)
                       }}
-                      className={`cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none ${hl ? 'attention-flash' : ''}`}
+                      className={`cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none ${hl ? 'attention-flash' : ''} ${selHl ? 'bg-teal-50/80' : ''}`}
                       onClick={() => setOpenCardId(o.id)}
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenCardId(o.id) } }}
                     >
-                      <TableCell>
+                      <TableCell className={selHl ? 'border-l-[3px] border-l-teal-400' : ''}>
                         {/* заказ — ОДНОЙ строкой: номер · внешний идентификатор в title */}
                         <div className="font-mono text-xs font-semibold text-slate-900" title={`Документ: ${o.externalId}`}>
                           {o.number}
@@ -1004,6 +1074,21 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                       </TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
+                          {/* ——— «НА КАРТЕ» (директива «список — зеркальная форма
+                              карты, синхронизируй их»): заказ АЭМЗ — тоже сущность
+                              карты: показать его на карте раздела (плашка заказа,
+                              дуга-закладка, наведение вида) ——— */}
+                          {onOpenOnMap && (
+                            <Button
+                              size="icon" variant="ghost"
+                              className="h-8 w-8 text-slate-500 hover:bg-teal-50 hover:text-teal-700"
+                              onClick={() => onOpenOnMap({ kind: 'aemz', id: o.id })}
+                              aria-label={`Показать заказ ${o.number} на карте`}
+                              title="Показать на карте раздела: плашка заказа, дуга-закладка и наведение вида на город погрузки — синхронизация списка и карты"
+                            >
+                              <MapIcon className="h-4 w-4" aria-hidden />
+                            </Button>
+                          )}
                           {d === 'new' && (
                             <Button
                               size="icon" variant="ghost"
@@ -1056,6 +1141,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
           contacts={suContacts}
           legByDealId={legByDealId}
           onOpenOnMap={(e) => onOpenOnMap(e)}
+          sel={mapSel ?? null}
         />
       )}
       </>

@@ -141,6 +141,17 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   // передать сущность карте (карточка + закладка-дуга + наведение вида); ts —
   // страж повторных наведений при пульсе данных ———
   const [focusSu, setFocusSu] = useState<{ kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string; ts: number } | null>(null)
+  // ——— СИНХРОНИЗАЦИЯ КАРТА ↔ СПИСОК (директива «синхронизируй их»): сущность,
+  //  выбранная на карте (заказ АЭМЗ кликом по точке или верхняя карточка ATI),
+  //  запоминается здесь — переживает переключение подвкладок: вид «Список»
+  //  подсвечивает ту же сущность строкой (кольцо + прокрутка) ———
+  const [mapSu, setMapSu] = useState<{ kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string; ts: number } | null>(null)
+  const handleMapSuSelect = useCallback((sel: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string } | null) => {
+    // снятие выбора на карте не стирает подсветку списка; повторный выбор той
+    // же сущности не дёргает состояние (пульс/перерендеры не влияют)
+    if (!sel) return
+    setMapSu((prev) => (prev && prev.kind === sel.kind && prev.id === sel.id ? prev : { ...sel, ts: Date.now() }))
+  }, [])
   const [error, setError] = useState('')
   // ——— подвкладки «Распределения и поиска»: карта / список / биржа ATI.SU /
   // тетрадь контактов — бывшие отдельные пункты меню. Изначально — «карта»;
@@ -393,6 +404,8 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
                   onFocusSuConsumed={() => setFocusSu(null)}
                   onOpenOnMap={openSuOnMap}
                   onOpenTrip={openTripFromMap}
+                  mapSel={mapSu}
+                  onSuSelect={handleMapSuSelect}
                 />
               ) : ownSub === 'atisu' ? (
                 <AtiSuPanel
