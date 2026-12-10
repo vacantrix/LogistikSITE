@@ -227,7 +227,7 @@ export type AtiDealDto = {
 export type AtiDealEventDto = {
   id: string
   dealId: string
-  kind: 'create' | 'claim' | 'call' | 'stage' | 'note' | 'docs' | 'plan' | 'cancel' | 'restore'
+  kind: 'create' | 'claim' | 'call' | 'stage' | 'note' | 'counter' | 'docs' | 'plan' | 'cancel' | 'restore'
   userName: string | null
   contactName: string | null
   result: string | null

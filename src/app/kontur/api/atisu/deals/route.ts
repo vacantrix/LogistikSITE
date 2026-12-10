@@ -6,6 +6,7 @@ import { getSessionUser, shortName } from '@/lib/kontur/auth'
 import { denyUnless, konturAllowedAny } from '@/lib/kontur/access'
 import { parseDealDate } from '@/lib/kontur/planner'
 import { pushNoteToDriverApp } from '@/lib/kontur/driver-bridge'
+import { logDealEvent } from '@/lib/kontur/atisu/deal-events'
 
 export const dynamic = 'force-dynamic'
 
@@ -88,27 +89,8 @@ async function listDeals(userId: string, role: 'logist' | 'admin') {
     .map((d) => ({ ...d, events: byDeal.get(d.id) ?? [] }))
 }
 
-/** Записать шаг в журнал заявки (директива «видно до кого дозвонился, с кем
- *  связался и на что договорился»): каждая запись — род шага, автор, контакт
- *  и исход/комментарий. Огонь и из действий логиста, и из автоприёма. */
-async function logDealEvent(dealId: string, data: {
-  kind: string
-  userName?: string | null
-  contactName?: string | null
-  result?: string | null
-  comment?: string | null
-}): Promise<void> {
-  await db.atiDealEvent.create({
-    data: {
-      dealId,
-      kind: data.kind,
-      userName: data.userName ?? null,
-      contactName: data.contactName ?? null,
-      result: data.result ?? null,
-      comment: data.comment?.trim() ? data.comment.trim() : null,
-    },
-  })
-}
+// журнал работы по заявке — shared-модуль lib/kontur/atisu/deal-events.ts
+// (пишут и действия логиста, и автоприём, и встречные предложения)
 
 // Отмена назначенных плеч сделки (каскад при отмене/снятии с плана):
 // открытые плечи с dealId закрываются, черновой рейс без открытых плеч — тоже.
