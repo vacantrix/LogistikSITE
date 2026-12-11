@@ -12,11 +12,13 @@ alive() { curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$1/" >/dev/null 2>
 
 case "${1:-start}" in
   stop)
+    pkill -f "stand-supervise.sh" 2>/dev/null
+    rm -f "$LOG/supervisor.pid" 2>/dev/null
     pkill -f "landing-server.mjs" 2>/dev/null
     pkill -f "next dev -p 3100" 2>/dev/null
     pkill -f "next dev -p 3102" 2>/dev/null
     pkill -f "ws-service/index.ts" 2>/dev/null
-    echo "остановлено"; exit 0;;
+    echo "остановлено (вместе с supervisor)"; exit 0;;
   status)
     for p in 3000 3100 3102 3003; do
       if alive $p; then echo ":$p — работает"; else echo ":$p — лежит"; fi
