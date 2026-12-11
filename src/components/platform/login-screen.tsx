@@ -3,15 +3,21 @@
 /**
  * Экран входа на платформу: логин + пароль из созданного справочника
  * пользователей. Ниже — «Быстрый вход» демо-стенда: плашки учёток
- * (администратор, логисты, перевозчики) с логином и паролем; клик по плашке
- * входит сразу. Показывается, когда задан NEXT_PUBLIC_DEMO_PASSWORD
- * (тот же, что SEED_PASSWORD при заполнении базы).
+ * (администратор, логисты, перевозчики); клик по плашке входит сразу.
+ *
+ * Два режима быстрого входа — работает любой из них:
+ *  — DEMO_LOGIN=1 на сервере (рантайм-флаг .env.local, пересборка не нужна,
+ *    только перезапуск): клик по плашке входит без пароля через
+ *    POST /api/auth/demo-login — пароль на клиент не попадает вообще;
+ *  — NEXT_PUBLIC_DEMO_PASSWORD при сборке (тот же, что SEED_PASSWORD при
+ *    заполнении базы): на плашках видны логин и пароль, клик подставляет их
+ *    в форму и входит.
  *
  * Мультиаккаунт (Task 74): сохранённые в этом браузере аккаунты показываются
  * чипами «Продолжить как» — вход одним кликом без повторного набора пароля;
  * новый вход добавляется в реестр и не выбрасывает другие аккаунты.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Building2, ChevronRight, CircleAlert, Eye, EyeOff, KeyRound, Loader2, LogIn, ShieldCheck, UserCog } from 'lucide-react'
 import { activateAccount, listAccounts, saveSessionToken } from '@/lib/api'
 import type { SavedAccount } from '@/lib/accounts'
@@ -52,6 +58,25 @@ export function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
   const [showPassword, setShowPassword] = useState(false)
   // Сохранённые аккаунты браузера (читаем один раз при открытии экрана)
   const [saved] = useState<SavedAccount[]>(() => listAccounts())
+  // Режим быстрого входа демо-стенда: 'check' — спрашиваем сервер,
+  // 'server' — без пароля (DEMO_LOGIN=1), 'password' — по паролю сборки
+  // (NEXT_PUBLIC_DEMO_PASSWORD), 'off' — плашек нет
+  const [demoMode, setDemoMode] = useState<'check' | 'server' | 'password' | 'off'>('check')
+  useEffect(() => {
+    let alive = true
+    fetch('/api/auth/demo-login')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { enabled?: boolean } | null) => {
+        if (!alive) return
+        setDemoMode(d?.enabled ? 'server' : DEMO_PASSWORD ? 'password' : 'off')
+      })
+      .catch(() => {
+        if (alive) setDemoMode(DEMO_PASSWORD ? 'password' : 'off')
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
 
   /** общий вход по логину и паролю — и из формы, и из плашки быстрого входа */
   const doLogin = async (l: string, p: string) => {
@@ -72,6 +97,42 @@ export function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
       // может не принимать куки — тогда API вызовы пойдут с Authorization: Bearer.
       // Вместе с карточкой пользователя аккаунт попадает в реестр браузера (Task 74):
       // его можно будет открыть в новой вкладке или выбрать в меню аккаунта.
+      if (typeof data?.token === 'string' && data?.user) saveSessionToken(data.token, data.user)
+      else if (typeof data?.token === 'string') saveSessionToken(data.token)
+      onAuthed()
+    } catch {
+      setError('Сервер недоступен — попробуйте ещё раз')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** Быстрый вход по плашке демо-учётки: безпарольный режим сервера
+   *  (DEMO_LOGIN=1 → POST /api/auth/demo-login) или подстановка пароля
+   *  сборки (NEXT_PUBLIC_DEMO_PASSWORD) — как раньше */
+  const quickLogin = async (a: { login: string; name: string }) => {
+    if (demoMode !== 'server') {
+      setLogin(a.login)
+      setPassword(DEMO_PASSWORD)
+      setError(null)
+      await doLogin(a.login, DEMO_PASSWORD)
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch('/api/auth/demo-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ login: a.login }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) {
+        setError(data?.error ?? 'Не удалось войти')
+        return
+      }
+      // тот же контракт, что у обычного входа: токен — фолбэк для окна предпросмотра,
+      // а карточка пользователя попадает в реестр аккаунтов браузера (Task 74)
       if (typeof data?.token === 'string' && data?.user) saveSessionToken(data.token, data.user)
       else if (typeof data?.token === 'string') saveSessionToken(data.token)
       onAuthed()
@@ -201,9 +262,10 @@ export function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
             </form>
           </div>
 
-          {/* Быстрый вход демо-стенда: плашки учёток — логин и пароль видны,
-              клик по плашке входит сразу (как «Продолжить как» для сохранённых) */}
-          {DEMO_PASSWORD && (
+          {/* Быстрый вход демо-стенда: безпарольный режим сервера (DEMO_LOGIN=1)
+              или пароль сборки (NEXT_PUBLIC_DEMO_PASSWORD) — клик по плашке
+              входит сразу (как «Продолжить как» для сохранённых) */}
+          {(demoMode === 'server' || demoMode === 'password') && (
             <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <p className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
                 <KeyRound className="h-3.5 w-3.5" aria-hidden />
@@ -216,10 +278,8 @@ export function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
                     type="button"
                     disabled={busy}
                     onClick={() => {
-                      setLogin(a.login)
-                      setPassword(DEMO_PASSWORD)
                       setError(null)
-                      void doLogin(a.login, DEMO_PASSWORD)
+                      void quickLogin(a)
                     }}
                     aria-label={`Войти как ${a.name} (${a.login})`}
                     className="flex w-full items-center gap-3 rounded-xl border border-slate-200 px-3 py-2.5 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/60 disabled:opacity-60"
@@ -228,7 +288,11 @@ export function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-semibold text-slate-900">{a.name.split(' · ')[0]}</span>
                       <span className="block truncate text-xs text-slate-500">
-                        {ROLE_LABEL[a.role]} · <span className="font-mono">{a.login}</span> · <span className="font-mono">{DEMO_PASSWORD}</span>
+                        {demoMode === 'server' ? (
+                          <>{ROLE_LABEL[a.role]} · <span className="font-mono">{a.login}</span> · вход без пароля</>
+                        ) : (
+                          <>{ROLE_LABEL[a.role]} · <span className="font-mono">{a.login}</span> · <span className="font-mono">{DEMO_PASSWORD}</span></>
+                        )}
                       </span>
                     </span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
@@ -236,7 +300,7 @@ export function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
                 ))}
               </div>
               <p className="mt-2.5 border-t border-slate-100 pt-2 text-[11px] text-slate-400">
-                Клик по плашке — вход сразу, без набора пароля
+                {demoMode === 'server' ? 'Клик по плашке — вход сразу, пароль не нужен' : 'Клик по плашке — вход сразу, без набора пароля'}
               </p>
             </div>
           )}

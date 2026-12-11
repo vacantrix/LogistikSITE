@@ -13,5 +13,8 @@ export DATABASE_URL="file:$DB"
 AUTH_SECRET="${AUTH_SECRET:-aemz_potok_demo_stand_secret_0123456789abcdef}"
 export AUTH_SECRET
 export NEXT_PUBLIC_DEMO_PASSWORD="${NEXT_PUBLIC_DEMO_PASSWORD:-demo2026}"
+# Быстрый вход на экране входа без пароля (клик по плашке учётки):
+# рантайм-флаг сервера — плашки показываются и вход идёт без набора пароля.
+export DEMO_LOGIN="${DEMO_LOGIN:-1}"
 export KONTUR_AUTOSEED="${KONTUR_AUTOSEED:-1}"
 exec node server.js

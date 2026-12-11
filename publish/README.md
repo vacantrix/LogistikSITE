@@ -16,8 +16,10 @@ HTTPS-вход Caddy на порту 443. Tuna в штатной схеме не
 
 **https://logistiksite.vacantrix.ru** — демо-стенд LogistikSITE:
 
-- `/` — лендинг демо-стенда;
-- `/demo/` — сама платформа.
+- `/` — сразу платформа (без лендинга: корень отдаёт платформу
+  немедленно, лендинг переехал на `/landing`);
+- `/demo/` — та же платформа по прежнему адресу;
+- `/landing` — лендинг демо-стенда.
 
 `https://www.vacantrix.ru` перенаправляется на основной домен.
 
@@ -209,8 +211,8 @@ Get-ScheduledTaskInfo -TaskName LogistikSITE-Demo
 | Боевой лаунчер | `publish/start-production.ps1` |
 | Иконка и ярлык | `publish/assets/logistiksite.ico`, «LogistikSITE — запуск» на рабочем столе |
 | Логины и пароль демо | `publish/credentials.local.txt` |
-| Лендинг | `publish/landing/index.html` |
-| Шлюз лендинг + `/demo` | `publish/landing-server.mjs` |
+| Лендинг | `publish/landing/index.html` (адрес `/landing`) |
+| Шлюз: платформа на `/` и `/demo`, лендинг `/landing` | `publish/landing-server.mjs` |
 | Портал экосистемы | `publish/portal` (статика, без сборки) |
 | Вход портала | `publish/portal-auth.mjs`, БД `publish/data/portal.db` |
 | Установщики приложений | `publish/portal/dl/Vacantrix*.exe` |
@@ -348,9 +350,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\AUSU\Desktop\AEMZ-
 | Порт 443 занят | `stop-caddy.ps1`, затем `start-caddy.ps1` |
 | В панели reg.ru «Внесены изменения зоны», но NS отвечает NXDOMAIN | не пройдена идентификация администратора через Госуслуги |
 | Сессия reg.ru истекла | войти заново в панели браузера |
-| Лендинг не открывается локально | `http://127.0.0.1:8080/`; `gateway.err.log`; порт 8080 |
+| Лендинг не открывается локально | `http://127.0.0.1:8080/landing`; `gateway.err.log`; порт 8080 |
 | Вход на портал не работает | `http://127.0.0.1:8090/api/portal/health`; `portal-auth.err.log`; порт 8090; `publish/data/portal.db` |
-| В демо-доступах не подставляется пароль | `NEXT_PUBLIC_DEMO_PASSWORD` в `.env.local`; пересобрать через `build-public.ps1` |
+| В демо-доступах не подставляется пароль | `NEXT_PUBLIC_DEMO_PASSWORD` в `.env.local`; пересобрать через `build-public.ps1`. Без пересборки: `DEMO_LOGIN=1` в `.env.local` + перезапуск платформы — быстрый вход без пароля |
 | Логин не проходит | логины из `credentials.local.txt`; база `db/combat.db`; `platform.err.log` |
 | OCR «недоступен» | `http://127.0.0.1:3031/health`; логи `service-3031.err.log`; порт 3031 |
 | Ошибка Prisma `Unable to open the database file` | `DATABASE_URL` должен быть абсолютным; `start-platform.ps1` делает это сам |
