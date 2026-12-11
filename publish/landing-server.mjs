@@ -127,6 +127,29 @@ function upstreamPath (pathname) {
   return pathname
 }
 
+/** Гасим service worker предыдущего поколения стенда: раньше на порту 3000
+ * жил Drivemobile с офлайн-оболочкой, и его SW остался в браузерах на scope «/».
+ * Такой SW может перехватывать запросы платформы и отдавать устаревшие
+ * ответы — интерфейс «зависает». Отдаём само-отключающийся SW:
+ *  unregister + полная чистка кэшей. */
+function serveSwKillSwitch (req, res) {
+  const body =
+    "self.addEventListener('install', () => self.skipWaiting())\n" +
+    "self.addEventListener('activate', (e) => {\n" +
+    "  e.waitUntil(Promise.all([\n" +
+    "    self.registration.unregister(),\n" +
+    "    self.caches ? self.caches.keys().then((ks) => Promise.all(ks.map((k) => self.caches.delete(k)))) : Promise.resolve()\n" +
+    "  ]).then(() => self.clients.claim()))\n" +
+    "})\n"
+  res.writeHead(200, {
+    'Content-Type': 'application/javascript; charset=utf-8',
+    'Cache-Control': 'no-store, max-age=0',
+    'Service-Worker-Allowed': '/'
+  })
+  if (req.method === 'HEAD') return res.end()
+  res.end(body)
+}
+
 async function serveLanding (req, res) {
   try {
     const info = await stat(LANDING_FILE)
@@ -267,6 +290,11 @@ const server = http.createServer((req, res) => {
   }
   if ((req.method === 'GET' || req.method === 'HEAD') && isLandingPath(pathname)) {
     return serveLanding(req, res)
+  }
+  // корневой /sw.js у платформы отсутствует (404) — гасим наследие старого
+  // стенда; /driver/sw.js идёт мимо этой ветки и живёт в модуле водителя
+  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/sw.js') {
+    return serveSwKillSwitch(req, res)
   }
   return proxyToPlatform(req, res, pathname, search)
 })
