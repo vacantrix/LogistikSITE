@@ -101,11 +101,21 @@ export default function Page() {
     try {
       const { user: u } = await api.me()
       setUser(u)
-      setTab((cur) => {
+      setTab(() => {
         const fromUrl = tabFromLocation()
-        const nav = navFor(roleOf(u).kind)
+        const kind = roleOf(u).kind
+        const nav = navFor(kind)
         if (fromUrl && nav.some((n) => n.key === fromUrl)) return fromUrl
-        return nav.some((n) => n.key === cur) ? cur : firstTabFor(roleOf(u).kind)
+        // Раздел входа платформы (директива 2026-12-11 «должна сразу платформа
+        // открыться — АЭМЗ поток»): без прямой ссылки внутренний контур (логист,
+        // администрация) сразу видит «АЭМЗ поток» — рабочий пояс входящих заявок;
+        // перевозчику «Потока» нет — остаётся первый раздел списка («Площадка
+        // заявок»). Текущее значение state не учитываем: это либо начальное
+        // 'board', либо сброс после выхода — выбор человека и так живёт в адресе
+        // (?tab=…), а при закрытых правах раздел EffectView уводит на первый
+        // разрешённый
+        if ((kind === 'logist' || kind === 'admin') && nav.some((n) => n.key === 'intake')) return 'intake'
+        return firstTabFor(kind)
       })
     } catch {
       setUser(null)

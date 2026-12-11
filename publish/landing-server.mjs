@@ -1,8 +1,12 @@
 /**
  * Локальный шлюз демо-стенда LogistikSITE.
  *
- *   /                -> лендинг (publish/landing/index.html)
+ *   /                -> ПЛАТФОРМА сразу (директива 2026-12-11: «должна сразу
+ *                        платформа открыться — АЭМЗ поток», лендинг больше
+ *                        не стоит между входом и платформой)
  *   /demo, /demo/*   -> платформа Next.js на 127.0.0.1:3000 (префикс срезается)
+ *   /landing         -> лендинг (publish/landing/index.html) — справочная
+ *                        страница с описанием стенда, не вход
  *   остальное        -> платформа как есть (/_next/*, /api/*, /logo.svg ...)
  *
  * Слушает только 127.0.0.1 — наружу выходит исключительно через Tuna-туннель.
@@ -110,9 +114,11 @@ async function serveDownload (req, res, pathname) {
   }
 }
 
+/** Лендинг живёт на /landing — корень отдаёт платформу сразу (директива
+ *  2026-12-11): раньше на «/» лежала маркетинговая страница, и до платформы
+ *  нужно было кликать «Открыть демонстрацию». */
 function isLandingPath (pathname) {
-  return pathname === '/' || pathname === '/index.html' ||
-    pathname === '/landing' || pathname === '/landing/'
+  return pathname === '/landing' || pathname === '/landing/'
 }
 
 function upstreamPath (pathname) {
@@ -138,8 +144,12 @@ async function serveLanding (req, res) {
   }
 }
 
-function keepRedirectInsideDemo (location) {
+/** Редирект платформы: если браузер работает внутри /demo, ответ держим в /demo;
+ *  из корня (платформа открыта сразу) отдаём Location как есть — корень и есть
+ *  платформа, переназначать его на /demo не нужно. */
+function keepRedirectInsideDemo (location, fromDemo) {
   if (typeof location !== 'string') return location
+  if (!fromDemo) return location
   if (!location.startsWith('/')) return location
   if (location === DEMO_PREFIX || location.startsWith(DEMO_PREFIX + '/')) return location
   return DEMO_PREFIX + location
@@ -178,7 +188,8 @@ function proxyToPlatform (req, res, pathname, search) {
       // Редиректы платформы держим внутри /demo; ответы шины и модуля водителя не трогаем:
       // /driver — самостоятельный раздел, его Location уже верный.
       if (!target.isWs && !isDriverPath(pathname)) {
-        const location = keepRedirectInsideDemo(outHeaders.location)
+        const fromDemo = pathname === DEMO_PREFIX || pathname.startsWith(DEMO_PREFIX + '/')
+        const location = keepRedirectInsideDemo(outHeaders.location, fromDemo)
         if (location !== outHeaders.location) outHeaders.location = location
       }
       res.writeHead(up.statusCode || 502, outHeaders)
@@ -192,14 +203,28 @@ function proxyToPlatform (req, res, pathname, search) {
   req.pipe(upstream)
 }
 
-/** WebSocket-upgrade для real-time шины через ?XTransformPort=3003. */
+/** WebSocket-upgrade: real-time шина через ?XTransformPort=3003 и dev-режим
+ *  Next.js — HMR-сокет турбопака (/_next/*, например /_next/webpack-hmr).
+ *  Раньше всё, кроме шины, обрывалось: в dev-режиме интерфейс платформы ждал
+ *  HMR-рукопожатие и «зависал» на «Проверяем вход…» — клиентский код не
+ *  стартовал, пока сокет разработки не отвечает. */
 function proxyUpgrade (req, clientSocket, head) {
   const { pathname, search } = splitUrl(req.url || '/')
   const target = proxyTarget(pathname, search)
   if (!target.isWs) {
-    clientSocket.destroy()
-    return
+    // dev-режим: HMR-сокет платформы /_next/* проксируем туда же, где сама
+    // платформа; остальные upgrade-запросы не поддерживаем
+    if (!pathname.startsWith('/_next/')) {
+      clientSocket.destroy()
+      return
+    }
+    return pipeWs(req, clientSocket, head, { host: PLATFORM_HOST, port: PLATFORM_PORT, path: pathname + search })
   }
+  return pipeWs(req, clientSocket, head, target)
+}
+
+/** Развернуть websocket-туннель до адресата (шина real-time или dev-сервер). */
+function pipeWs (req, clientSocket, head, target) {
   const headers = { ...req.headers }
   headers.host = `${target.host}:${target.port}`
   headers['x-forwarded-for'] = req.socket.remoteAddress || ''
@@ -259,7 +284,8 @@ server.on('error', (err) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`LogistikSITE gateway on http://${HOST}:${PORT}`)
-  console.log(`  /         -> ${LANDING_FILE}`)
+  console.log(`  /         -> http://${PLATFORM_HOST}:${PLATFORM_PORT}/ (платформа сразу)`)
+  console.log(`  /landing  -> ${LANDING_FILE}`)
   console.log(`  /demo/*   -> http://${PLATFORM_HOST}:${PLATFORM_PORT}/*`)
   console.log(`  /driver/* -> http://127.0.0.1:${DRIVER_PORT}${DRIVER_WEB_PREFIX}/*`)
   console.log(`  /api/driver/* -> http://127.0.0.1:${DRIVER_PORT}`)
