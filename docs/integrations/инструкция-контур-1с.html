@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>АЗМЗ Логистика — рабочая инструкция: Контур 1С + drivemobile</title>
+<style>
+/* ============ СТРАНИЦЫ ============ */
+@page { size: 720px 1020px; margin: 42px 0 50px 0; }
+@page coverpage { size: 720px 1020px; margin: 0; }
+@page endpage { size: 720px 1020px; margin: 0; }
+
+:root {
+  --navy: #16324F;        /* основной: заголовки, шапки таблиц */
+  --navy-deep: #0F2238;   /* тёмный: код-блоки, чипы кнопок */
+  --accent: #E8660C;      /* оранжевый акцент (шаги, теги, линии) */
+  --ink: #26313D;         /* основной текст */
+  --muted: #5E6B7C;       /* второстепенный текст */
+  --card: #F2F5F9;        /* фон карточек */
+  --border: #DCE4EE;      /* границы */
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 720px;
+  background: #FFFFFF;
+  color: var(--ink);
+  font-family: 'Carlito', 'Liberation Sans', 'DejaVu Sans', sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+@media screen {
+  html { height: auto; display: flex; justify-content: center; background: #ffffff; }
+  body { margin: 20px auto; box-shadow: 0 8px 40px rgba(15,34,56,.25); }
+}
+
+/* ============ ОБЛОЖКА ============ */
+.cover {
+  page: coverpage;
+  width: 720px;
+  height: 1016px;
+  box-sizing: border-box;
+  break-after: page;
+  position: relative;
+  background:
+    radial-gradient(circle 340px at 660px 50px, rgba(232,102,12,0.07), transparent 70%),
+    radial-gradient(circle 380px at 60px 966px, rgba(22,50,79,0.06), transparent 70%),
+    #FFFFFF;
+  padding: 64px 60px 56px 60px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.cover .content { position: relative; z-index: 3; }
+.cover .kicker {
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 13px; font-weight: bold; letter-spacing: 3.5px;
+  color: var(--accent); text-transform: uppercase; margin-bottom: 22px;
+}
+.cover .hero {
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 58px; font-weight: bold; color: var(--navy-deep);
+  line-height: 1.05; margin: 0 0 14px 0; letter-spacing: -0.5px;
+}
+.cover .sub {
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 20px; font-weight: bold; color: var(--navy);
+  line-height: 1.35; margin-bottom: 26px; max-width: 560px;
+}
+.cover .route-svg { margin: 4px 0 28px 0; }
+.cover .summary {
+  font-size: 15px; line-height: 1.65; color: var(--ink);
+  max-width: 545px; margin-bottom: 34px;
+}
+.cover .meta-grid { display: flex; gap: 14px; max-width: 600px; }
+.cover .meta-card {
+  flex: 1 1 0; min-width: 0; background: var(--card);
+  border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+}
+.cover .meta-card .mc-role {
+  font-size: 10.5px; font-weight: bold; letter-spacing: 1.6px;
+  text-transform: uppercase; color: var(--accent); margin-bottom: 6px;
+}
+.cover .meta-card .mc-name { font-size: 15.5px; font-weight: bold; color: var(--navy-deep); margin-bottom: 4px; }
+.cover .meta-card .mc-url {
+  font-family: 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+  font-size: 11.5px; color: var(--muted);
+}
+.cover .edition {
+  position: absolute; left: 60px; right: 60px; bottom: 40px; z-index: 3;
+  display: flex; justify-content: space-between; align-items: center;
+  border-top: 1px solid var(--border); padding-top: 14px;
+  font-size: 11.5px; color: var(--muted);
+}
+.cover .edition .ed-r {
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-weight: bold; letter-spacing: 1.2px; text-transform: uppercase; color: var(--navy);
+}
+
+/* ============ ОСНОВНОЙ ПОТОК ============ */
+.main-content { padding: 4px 62px 0 62px; }
+
+.chapter-header { break-after: avoid; break-inside: avoid; margin-top: 26px; margin-bottom: 14px; }
+.chapter-header:first-child { margin-top: 0; }
+.section-tag {
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 11px; font-weight: bold; letter-spacing: 2.2px;
+  text-transform: uppercase; color: var(--accent); margin-bottom: 5px;
+}
+.section-title {
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 25px; font-weight: bold; color: var(--navy-deep); line-height: 1.2;
+}
+.section-title::after {
+  content: ''; display: block; width: 52px; height: 3px;
+  background: var(--accent); border-radius: 2px; margin-top: 9px;
+}
+
+.body-text { font-size: 13.8px; line-height: 1.62; margin: 0 0 10px 0; text-align: left; }
+.body-text b { color: var(--navy-deep); }
+.lead { font-size: 14.2px; }
+
+/* шаги */
+.step { display: flex; gap: 13px; break-inside: avoid; margin-bottom: 11px; }
+.step .n {
+  flex: 0 0 auto; width: 27px; height: 27px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 13.5px; font-weight: bold; display: flex; align-items: center; justify-content: center;
+  margin-top: 1px;
+}
+.step .s-body { flex: 1 1 auto; min-width: 0; }
+.step .s-title { font-size: 14px; font-weight: bold; color: var(--navy-deep); margin-bottom: 2px; }
+.step .s-text { font-size: 13.2px; line-height: 1.56; color: var(--ink); }
+
+/* кнопки и пути интерфейса */
+.btn {
+  display: inline-block; background: var(--navy-deep); color: #FFFFFF;
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 11.5px; font-weight: bold; padding: 1px 9px 2px 9px;
+  border-radius: 6px; white-space: nowrap;
+}
+.path {
+  display: inline-block; background: var(--card); color: var(--navy);
+  border: 1px solid var(--border); border-radius: 6px;
+  font-size: 11.5px; font-weight: bold; padding: 0 8px 1px 8px; white-space: nowrap;
+}
+.ui {
+  display: inline-block; background: #FDF3EA; color: #B54A05;
+  border: 1px solid #F0C9A6; border-radius: 6px;
+  font-size: 11.5px; font-weight: bold; padding: 0 8px 1px 8px; white-space: nowrap;
+}
+
+/* заметки */
+.note {
+  background: var(--card); border-left: 3px solid var(--accent);
+  border-radius: 0 10px 10px 0; padding: 10px 14px 11px 14px;
+  margin: 12px 0; break-inside: avoid; font-size: 13px; line-height: 1.56;
+}
+.note .n-title {
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-weight: bold; color: var(--navy-deep); font-size: 12.5px;
+  text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 3px;
+}
+.note p { margin: 0 0 6px 0; }
+.note p:last-child { margin-bottom: 0; }
+
+/* код */
+.code-title {
+  font-size: 11px; font-weight: bold; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 1.4px; margin: 12px 0 5px 0;
+}
+.code {
+  background: var(--navy-deep); color: #D9E4F2; border-radius: 10px;
+  padding: 12px 16px; font-family: 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+  font-size: 11.8px; line-height: 1.6; white-space: pre-wrap;
+  break-inside: avoid; margin: 0 0 6px 0;
+}
+.code .c { color: #8FA5BE; }
+.code .a { color: #F5A623; }
+
+/* таблицы */
+table.data {
+  width: 100%; border-collapse: collapse; margin: 12px 0 14px 0;
+  font-size: 12.6px; line-height: 1.45;
+  break-inside: avoid; page-break-inside: avoid;
+}
+table.data thead { display: table-header-group; }
+table.data tr { break-inside: avoid; }
+table.data th {
+  background: #1F3A57; color: #FFFFFF; text-align: left;
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 11.8px; font-weight: bold; padding: 7px 10px;
+}
+table.data th:first-child { border-radius: 8px 0 0 0; }
+table.data th:last-child { border-radius: 0 8px 0 0; }
+table.data td {
+  padding: 7px 10px; border-bottom: 1px solid var(--border);
+  vertical-align: top; color: var(--ink);
+}
+table.data tbody tr:nth-child(odd) td { background: #F6F8FB; }
+table.data td b { color: var(--navy-deep); }
+.mono { font-family: 'DejaVu Sans Mono', 'Liberation Mono', monospace; font-size: 11.3px; }
+
+/* вертикальная схема цикла */
+.flow-v { margin: 14px 0 6px 0; }
+.flow-item { display: flex; gap: 12px; break-inside: avoid; margin-bottom: 9px; }
+.flow-item .f-rail { flex: 0 0 auto; width: 27px; display: flex; flex-direction: column; align-items: center; }
+.flow-item .f-n {
+  width: 27px; height: 27px; border-radius: 50%; background: var(--card);
+  border: 2px solid var(--accent); color: var(--accent);
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 13px; font-weight: bold; display: flex; align-items: center; justify-content: center;
+}
+.flow-item .f-body { flex: 1 1 auto; min-width: 0; padding-top: 3px; }
+.flow-item .f-title { font-size: 13.6px; font-weight: bold; color: var(--navy-deep); }
+.flow-item .f-text { font-size: 12.8px; line-height: 1.5; color: var(--muted); }
+
+/* карточки фотофиксации */
+.photo-card {
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+  padding: 12px 15px; margin-bottom: 10px; break-inside: avoid;
+  display: flex; gap: 13px;
+}
+.photo-card .p-n {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 8px;
+  background: var(--accent); color: #fff; font-size: 15px; font-weight: bold;
+  display: flex; align-items: center; justify-content: center;
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+}
+.photo-card .p-body { flex: 1 1 auto; min-width: 0; }
+.photo-card .p-title { font-size: 14px; font-weight: bold; color: var(--navy-deep); }
+.photo-card .p-text { font-size: 12.8px; line-height: 1.52; color: var(--ink); }
+.photo-card .p-cam {
+  display: inline-block; margin-top: 4px; font-size: 11px; font-weight: bold;
+  color: var(--muted); text-transform: uppercase; letter-spacing: 1px;
+}
+
+/* FAQ */
+.faq {
+  border: 1px solid var(--border); border-radius: 12px;
+  padding: 12px 15px; margin-bottom: 10px; break-inside: avoid;
+}
+.faq .q {
+  font-size: 13.6px; font-weight: bold; color: var(--navy-deep); margin-bottom: 4px;
+  display: flex; gap: 8px;
+}
+.faq .q::before {
+  content: ''; flex: 0 0 auto; width: 8px; height: 8px; border-radius: 2px;
+  background: var(--accent); margin-top: 6px;
+}
+.faq .a { font-size: 12.9px; line-height: 1.55; color: var(--ink); }
+
+/* ============ ФИНАЛЬНАЯ СТРАНИЦА ============ */
+.ending {
+  page: endpage;
+  width: 720px; height: 1016px; box-sizing: border-box;
+  break-before: page; position: relative;
+  background: #FFFFFF; padding: 66px 60px 54px 60px;
+}
+.ending .kicker {
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 12px; font-weight: bold; letter-spacing: 3px;
+  color: var(--accent); text-transform: uppercase; margin-bottom: 12px;
+}
+.ending .big {
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 34px; font-weight: bold; color: var(--navy-deep); line-height: 1.15; margin-bottom: 8px;
+}
+.ending .sub { font-size: 14px; color: var(--muted); margin-bottom: 26px; }
+.ending .col-title {
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+  font-size: 13px; font-weight: bold; letter-spacing: 1.8px; text-transform: uppercase;
+  color: var(--navy); margin: 18px 0 10px 0;
+}
+.ending .chk { display: flex; gap: 12px; margin-bottom: 9px; break-inside: avoid; }
+.ending .chk .c-n {
+  flex: 0 0 auto; width: 26px; height: 26px; border-radius: 7px;
+  background: var(--navy-deep); color: #fff; font-size: 13px; font-weight: bold;
+  display: flex; align-items: center; justify-content: center;
+  font-family: 'Liberation Sans', 'Carlito', sans-serif;
+}
+.ending .chk.driver .c-n { background: var(--accent); }
+.ending .chk .c-t { flex: 1 1 auto; min-width: 0; font-size: 13.4px; line-height: 1.5; padding-top: 3px; color: var(--ink); }
+.ending .chk .c-t b { color: var(--navy-deep); }
+.ending .foot {
+  position: absolute; left: 60px; right: 60px; bottom: 42px;
+  border-top: 1px solid var(--border); padding-top: 13px;
+  font-size: 11.5px; color: var(--muted);
+  display: flex; justify-content: space-between;
+}
+</style>
+</head>
+<body>
+
+<!-- ================= ОБЛОЖКА ================= -->
+<div class="cover">
+  <div class="content">
+    <div class="kicker">Рабочая инструкция оператора · v1.0</div>
+    <div class="hero">АЗМЗ Логистика</div>
+    <div class="sub">Диспетчерская платформа «Контур 1С» и приложение водителя drivemobile — единый цикл рейса</div>
+    <div class="route-svg">
+      <svg width="560" height="64" viewBox="0 0 560 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M14 44 C 120 44, 150 16, 280 20 C 410 24, 430 44, 546 40" stroke="#E8660C" stroke-width="3" stroke-dasharray="10 7" stroke-linecap="round"/>
+        <circle cx="14" cy="44" r="9" fill="#16324F"/>
+        <circle cx="14" cy="44" r="4" fill="#FFFFFF"/>
+        <circle cx="280" cy="20" r="6" fill="#E8660C"/>
+        <circle cx="546" cy="40" r="9" fill="#E8660C"/>
+        <circle cx="546" cy="40" r="4" fill="#FFFFFF"/>
+        <text x="34" y="30" font-family="Liberation Sans, Carlito, sans-serif" font-size="11" font-weight="bold" fill="#5E6B7C">ПОГРУЗКА</text>
+        <text x="298" y="12" font-family="Liberation Sans, Carlito, sans-serif" font-size="11" font-weight="bold" fill="#5E6B7C">МАРШРУТ</text>
+        <text x="470" y="26" font-family="Liberation Sans, Carlito, sans-serif" font-size="11" font-weight="bold" fill="#5E6B7C">ВЫГРУЗКА</text>
+      </svg>
+    </div>
+    <div class="summary">
+      Полный цикл работы с рейсом: логист создаёт заявку, диспетчер строит маршрут в Яндекс.Картах
+      и назначает транспорт с водителем, водитель проходит предрейсовую фотофиксацию, выполняет рейс
+      на карте и закрывает заявку. Инструкция написана по рабочим экранам обеих систем и рассчитана
+      на диспетчера, логиста и водителя.
+    </div>
+    <div class="meta-grid">
+      <div class="meta-card">
+        <div class="mc-role">Рабочее место офиса</div>
+        <div class="mc-name">Платформа «Контур 1С»</div>
+        <div class="mc-url">http://localhost:3001</div>
+      </div>
+      <div class="meta-card">
+        <div class="mc-role">Рабочее место водителя</div>
+        <div class="mc-name">Приложение «АЗМЗ Логистика»</div>
+        <div class="mc-url">http://localhost:3000 · drivemobile</div>
+      </div>
+    </div>
+  </div>
+  <div class="edition">
+    <span>Связка «Контур 1С» ↔ drivemobile · локальное развертывание</span>
+    <span class="ed-r">Ноябрь 2026</span>
+  </div>
+</div>
+
+<!-- ================= ОСНОВНОЙ ТЕКСТ ================= -->
+<div class="main-content">
+  <!-- ===== 1. КАК УСТРОЕНА СИСТЕМА ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 1</div>
+    <div class="section-title">Как устроена система</div>
+  </div>
+  <p class="body-text lead">
+    Связка состоит из двух самостоятельных приложений, которые живут в одном репозитории
+    (github.com/vacantrix/drivemobile) и общаются по тонкому HTTP-контракту. Платформа «Контур 1С» —
+    это рабочее место офиса: справочники, заявки, маршрутные листы, назначение транспорта, журнал
+    регистрации. Приложение водителя «АЗМЗ Логистика» (внутреннее имя — drivemobile) — устанавливаемая
+    на телефон программа: заявки, предрейсовая фотофиксация, карта с навигацией и история рейсов.
+  </p>
+  <table class="data">
+    <thead>
+      <tr><th style="width:31%">Компонент</th><th style="width:22%">Кто работает</th><th style="width:20%">Адрес</th><th>Что делает</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><b>Платформа «Контур 1С»</b><br>(папка <span class="mono">kontur-1c/</span>)</td>
+        <td>Логист, диспетчер</td>
+        <td class="mono">localhost:3001</td>
+        <td>Создание заявок, маршрут из Яндекс.Карт, назначение ТС и водителя, контроль рейсов, журнал</td>
+      </tr>
+      <tr>
+        <td><b>Приложение водителя «АЗМЗ Логистика»</b><br>(корень репозитория)</td>
+        <td>Водитель</td>
+        <td class="mono">localhost:3000</td>
+        <td>Приём заявок, фотофиксация перед рейсом, карта и навигация, пометки, чат, история</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="note">
+    <div class="n-title">Как связаны</div>
+    <p>Приложение водителя раз в <b>10 секунд</b> опрашивает платформу через свой адрес
+    <span class="mono">/api/1c/orders</span> (прозрачный прокси): как только диспетчер назначает заявку,
+    она появляется на телефоне без перезапуска. Действия водителя («Взять заявку», фото, «Начать маршрут»,
+    «Завершить рейс») уходят обратно тем же каналом. Адрес платформы задается переменной окружения
+    <span class="mono">KONTUR_1C_URL</span>, по умолчанию <span class="mono">http://127.0.0.1:3001</span>.
+    Экраны платформы обновляются опросом раз в <b>5 секунд</b>.</p>
+  </div>
+  <p class="body-text"><b>Полный цикл одного рейса</b> выглядит так:</p>
+  <div class="flow-v">
+    <div class="flow-item"><div class="f-rail"><div class="f-n">1</div></div><div class="f-body">
+      <div class="f-title">Логист создает заявку</div>
+      <div class="f-text">Экран «Заказы грузоотправителей», кнопка «Создать заказ» → заявка получает номер ЗК-… и статус «В диспетчерской»</div>
+    </div></div>
+    <div class="flow-item"><div class="f-rail"><div class="f-n">2</div></div><div class="f-body">
+      <div class="f-title">Диспетчер прикладывает маршрут</div>
+      <div class="f-text">«Маршрутные листы» → «Построить маршрут» → правка в Яндекс.Картах → «Разобрать ссылку» → у заявки появляется «маршрут: N точек»</div>
+    </div></div>
+    <div class="flow-item"><div class="f-rail"><div class="f-n">3</div></div><div class="f-body">
+      <div class="f-title">Диспетчер назначает ТС и водителя</div>
+      <div class="f-text">«Назначить — провести документ» → рождается рейс, заявка переходит в статус «Назначена ТС и водителю»</div>
+    </div></div>
+    <div class="flow-item"><div class="f-rail"><div class="f-n">4</div></div><div class="f-body">
+      <div class="f-title">Водитель берет заявку</div>
+      <div class="f-text">Карточка заявки появляется в приложении сама (опрос 10 с) → «Взять заявку» → приложение строит маршрут по дорогам по точкам из ссылки</div>
+    </div></div>
+    <div class="flow-item"><div class="f-rail"><div class="f-n">5</div></div><div class="f-body">
+      <div class="f-title">Предрейсовая фотофиксация (этап 1)</div>
+      <div class="f-text">Три обязательных фото: автомобиль спереди, прицеп сзади, селфи с документами</div>
+    </div></div>
+    <div class="flow-item"><div class="f-rail"><div class="f-n">6</div></div><div class="f-body">
+      <div class="f-title">Рейс на карте</div>
+      <div class="f-text">«Начать маршрут» → карта с маршрутом, точками «Погрузка / Выгрузка», манёврами и пробками</div>
+    </div></div>
+    <div class="flow-item"><div class="f-rail"><div class="f-n">7</div></div><div class="f-body">
+      <div class="f-title">Завершение</div>
+      <div class="f-text">У точки выгрузки → «Завершить рейс» → заявка «Выполнена»: рейс в реестре платформы, запись в «Истории» водителя</div>
+    </div></div>
+  </div>
+
+  <!-- ===== 2. ЗАПУСК СИСТЕМЫ ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 2</div>
+    <div class="section-title">Запуск системы на локальной машине</div>
+  </div>
+  <p class="body-text">
+    Обе части запускаются отдельно, у каждой свои зависимости и своя база SQLite — они не конфликтуют.
+    Порядок такой: сначала платформа (порт 3001), затем приложение водителя (порт 3000).
+    Нужен <b>Bun</b> не ниже 1.2 (или Node.js 22+ с npm — команды аналогичны: <span class="mono">npm install</span>,
+    <span class="mono">npm run …</span>), около 2 ГБ свободного места и любой современный браузер.
+  </p>
+  <div class="code-title">Платформа «Контур 1С» — порт 3001</div>
+  <div class="code"><span class="c"># из корня репозитория</span>
+cd kontur-1c
+bun install          <span class="c"># зависимости платформы (свои node_modules)</span>
+bun run db:push      <span class="c"># схема базы -&gt; SQLite db/custom.db</span>
+bun run db:seed      <span class="c"># демо-данные: 15 ТС, 8 прицепов, 12 водителей, 6 заявок</span>
+bun run dev          <span class="a"># http://localhost:3001</span></div>
+  <div class="code-title">Приложение водителя — порт 3000</div>
+  <div class="code"><span class="c"># из корня репозитория</span>
+bun install
+bun run db:push      <span class="c"># демо-бэкенд синхронизации</span>
+bun run dev          <span class="a"># http://localhost:3000</span></div>
+  <div class="note">
+    <div class="n-title">Демо-водитель</div>
+    <p>После сида заявки назначены демо-водителю <b>Иванову Сергею Петровичу</b>. Его ключ приложения
+    (заголовок <span class="mono">X-Driver-Id</span>):
+    <span class="mono">d1111111-1111-4111-8111-111111111111</span>.
+    В демо-режиме платформа подставляет этого водителя сама, даже если заголовка нет, поэтому на
+    локальной машине ничего настраивать не требуется. UUID записей пересоздаются каждым сидом.</p>
+  </div>
+  <p class="body-text"><b>Проверка связки за две минуты:</b> откройте платформу
+  (<span class="mono">localhost:3001</span>) — на главной странице сводка демо-данных; откройте приложение
+  (<span class="mono">localhost:3000</span>) — после анимации старта на экране появится карточка
+  назначенной заявки ЗК-2026/1067 с бейджем «Маршрут из Яндекс.Карт».</p>
+  <div class="note">
+    <div class="n-title">Доступ с телефона</div>
+    <p>Телефон и компьютер должны быть в одной сети Wi-Fi. Узнайте IP компьютера
+    (<span class="mono">ipconfig</span> в Windows, <span class="mono">ipconfig getifaddr en0</span> в macOS)
+    и откройте на телефоне <span class="mono">http://IP-КОМПЬЮТЕРА:3000</span>. Для установки как
+    настоящего приложения нужен HTTPS — поднимите туннель
+    <span class="mono">cloudflared tunnel --url http://localhost:3000</span> и откройте выданный
+    https-адрес (подробнее в разделе 6).</p>
+  </div>
+  <p class="body-text">
+    Для боевого (прод) режима у каждой части выполните <span class="mono">bun run build</span> и
+    <span class="mono">bun run start</span> — порты те же. При подключении реальной 1С вместо эмулятора
+    меняется только адрес в <span class="mono">KONTUR_1C_URL</span>: контракты обеих сторон идентичны.
+  </p>
+
+  <!-- ===== 3. ЛОГИСТ: СОЗДАНИЕ ЗАЯВКИ ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 3 · роль «Логист»</div>
+    <div class="section-title">Создание заявки</div>
+  </div>
+  <p class="body-text">
+    Заявки заводит логист в форме «Заказы грузоотправителей» — разметка повторяет привычную форму 1С:
+    дерево заказов по контрагентам, строка отбора с периодом, внизу панель «Путевые листы».
+  </p>
+  <div class="step"><div class="n">1</div><div class="s-body">
+    <div class="s-title">Откройте рабочее место сбыта</div>
+    <div class="s-text">Запустите платформу <span class="mono">http://localhost:3001</span>. Роль выбирается в шапке
+    окна — установите <b>«Логист»</b>. В панели разделов слева нажмите <span class="path">Продажи</span> —
+    откроется окно <b>«Заказы грузоотправителей»</b>.</div>
+  </div></div>
+  <div class="step"><div class="n">2</div><div class="s-body">
+    <div class="s-title">Нажмите «Создать заказ»</div>
+    <div class="s-text">Кнопка с зеленым плюсом на командной панели над деревом заказов. Откроется диалог
+    <b>«Новая заявка на перевозку (Заказ грузоотправителя)»</b>.</div>
+  </div></div>
+  <div class="step"><div class="n">3</div><div class="s-body">
+    <div class="s-title">Заполните форму</div>
+    <div class="s-text">
+      <b>Заказчик</b> — из справочника контрагентов; <b>Груз</b> — номенклатура, например «Металлопрокат листовой»;
+      <b>Вес, т</b>; <b>Погрузка</b> — дата и время; <b>Погрузка из</b> и <b>Выгрузка в</b> — пункты из справочника
+      (их координаты потом попадут в черновик маршрута); <b>Окно выгрузки</b> — например «завтра 12:00–14:00»;
+      <b>Документы для фотофиксации</b> — через запятую (ТТН, Паспорт груза…) — водитель увидит этот список
+      на шаге «Селфи с документами».
+    </div>
+  </div></div>
+  <div class="step"><div class="n">4</div><div class="s-body">
+    <div class="s-title">Нажмите «Создать»</div>
+    <div class="s-text">Номер заявке присвоит нумератор автоматически (вида ЗК-2026/…). Всплывёт подтверждение
+    «Заявка ЗК-… создана — статус DISPATCH», и заявка появится в дереве заказов под своим контрагентом.</div>
+  </div></div>
+  <p class="body-text">
+    Дальше заявкой займется диспетчер. Полезно знать: отбор «Период: Сегодня / Все время» скрывает старые заявки;
+    фильтр «Статус продукции» отбирает по статусу с счетчиком; строка заявки зеленеет, когда на неё назначено ТС;
+    панель «Путевые листы» внизу заполняется сама после проведения заявки в диспетчерской. Пока назначения нет,
+    у заявки статус <b>«В диспетчерской»</b> — она лежит в пуле «Маршрутных листов».
+  </p>
+
+  <!-- ===== 4. ДИСПЕТЧЕР: МАРШРУТ ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 4 · роль «Диспетчер»</div>
+    <div class="section-title">Маршрут из Яндекс.Карт</div>
+  </div>
+  <p class="body-text">
+    Маршрут диспетчер готовит в Яндекс.Картах и прикладывает к заявке ссылкой. Приложение водителя
+    получит все точки ссылки и построит по ним маршрут по дорогам. Работать удобнее в двух окнах:
+    платформа и Яндекс.Карты рядом.
+  </p>
+  <div class="step"><div class="n">1</div><div class="s-body">
+    <div class="s-title">Откройте «Маршрутные листы»</div>
+    <div class="s-text">В шапке платформы смените роль на <b>«Диспетчер»</b>, в панели разделов выберите
+    <span class="path">Склад и доставка</span>. Откроется список заявок со статусом «В диспетчерской».
+    Кликните заявку — строка подсветится, внизу появится её сводка (груз, вес, пункты, окно выгрузки).</div>
+  </div></div>
+  <div class="step"><div class="n">2</div><div class="s-body">
+    <div class="s-title">Постройте черновик маршрута</div>
+    <div class="s-text">Нажмите <span class="btn">Построить маршрут</span> — в новой вкладке откроются Яндекс.Карты
+    с уже проставленными пунктами заявки: точка A — погрузка, точка B — выгрузка, маршрут для автомобиля.</div>
+  </div></div>
+  <div class="step"><div class="n">3</div><div class="s-body">
+    <div class="s-title">Поправьте маршрут под рейс</div>
+    <div class="s-text">В Яндекс.Картах перетащите точки, добавьте промежуточные («Добавить точку»), выберите
+    устраивающий вариант дороги. Каждая точка ссылки потом станет точкой маршрута водителя, включая
+    промежуточные — например, заезд на весовую.</div>
+  </div></div>
+  <div class="step"><div class="n">4</div><div class="s-body">
+    <div class="s-title">Скопируйте ссылку</div>
+    <div class="s-text">Нажмите <span class="ui">Поделиться</span> → <span class="ui">Ссылка</span>
+    (или «Скопировать ссылку»). В буфере окажется адрес вида
+    <span class="mono">https://yandex.ru/maps/?rtext=44.86,38.15~47.22,39.71&amp;rtt=auto</span> —
+    именно он нужен платформе.</div>
+  </div></div>
+  <div class="step"><div class="n">5</div><div class="s-body">
+    <div class="s-title">Разберите ссылку в заявке</div>
+    <div class="s-text">Вернитесь в платформу, вставьте ссылку в поле <b>«Ссылка на маршрут»</b> в нижней панели
+    и нажмите <span class="btn">Разобрать ссылку</span>. Появится подтверждение «Маршрут: N точек — сохранён
+    в заявку ЗК-…», в строке заявки — зеленый бейдж «маршрут: N точек», а в сводке — строка «N точек
+    из Яндекс.Карт — уйдут водителю с заявкой».</div>
+  </div></div>
+  <div class="note">
+    <div class="n-title">Правка и ошибки</div>
+    <p>Сохранённый маршрут можно править: кнопка меняется на
+    <span class="btn">Маршрут — править в Яндекс.Картах</span> и открывает карты сразу со всеми сохранёнными
+    точками.</p>
+    <p>Если разбор не удался, платформа скажет причину: <b>«Постройте маршрут и нажмите „Поделиться“ →
+    „Ссылка“»</b> — скопирована ссылка пустой карты (в ней нет rtext); <b>«В маршруте меньше двух точек»</b> —
+    в ссылке одна точка. Мусор вокруг ссылки (текст, переносы) не мешает. Кривая ссылка заявку не блокирует:
+    отказ просто записывается в журнал регистрации как ROUTE_ATTACH_REJECTED.</p>
+  </div>
+
+  <!-- ===== 5. ДИСПЕТЧЕР: НАЗНАЧЕНИЕ ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 5 · роль «Диспетчер»</div>
+    <div class="section-title">Назначение ТС и водителя</div>
+  </div>
+  <p class="body-text">
+    Назначение — это «проведение документа» в терминах 1С: одной транзакцией заявка получает статус
+    «Назначена ТС и водителю», рождается рейс с точками маршрута, пишется план обмена и системная
+    заметка водителю. До выбора заявки панель назначения неактивна.
+  </p>
+  <div class="step"><div class="n">1</div><div class="s-body">
+    <div class="s-title">Выберите транспортное средство</div>
+    <div class="s-text">В нижней панели «Маршрутных листов» — таблица ТС-кандидатов с оценкой правил:
+    <b>готовность</b> (готов / ремонт / обслуживание), <b>грузоподъёмность</b> (не меньше веса заявки) и
+    <b>кузов под груз</b> (штора — под металлопрокат и pallets, реф — под продукты и т.д.). Строка с зеленой
+    галочкой «подходит под рейс» — можно назначать; серые строки с перечнем причин выбрать нельзя.
+    Кандидаты отсортированы: подходящие сверху.</div>
+  </div></div>
+  <div class="step"><div class="n">2</div><div class="s-body">
+    <div class="s-title">Подберите прицеп и водителя</div>
+    <div class="s-text">Прицеп — в списке <b>«Прицеп»</b> (можно оставить «Без прицепа»). Водитель — в списке
+    <b>«Водитель»</b>: занятые в активном рейсе помечены «занят в рейсе» и недоступны. Для проверки связки
+    берите демо-водителя <b>Иванова Сергея Петровича</b>.</div>
+  </div></div>
+  <div class="step"><div class="n">3</div><div class="s-body">
+    <div class="s-title">Нажмите «Назначить — провести документ»</div>
+    <div class="s-text">Кнопка с зеленой галочкой в панели назначения. При успехе — подтверждение
+    «Проведено: ЗК-… — рейс рождён, план обмена записан», заявка уходит из пула, а у водителя в приложении
+    она появится в течение ~10 секунд.</div>
+  </div></div>
+  <div class="note">
+    <div class="n-title">Если «Документ не проведён»</div>
+    <p>Платформа откажет в проведении красным блоком с перечнем причин — как сообщения 1С. Обычно это
+    нарушение правил подбора: ТС в ремонте или на обслуживании, грузоподъёмность меньше веса заявки
+    («грузоподъёмность 20 т &lt; 24 т»), кузов не под груз. Выберите строку с зеленой галочкой — и проведение
+    пройдёт. Каждое назначение и каждый отказ пишутся в журнал регистрации.</p>
+  </div>
+  <p class="body-text">
+    Если рейс сорвался, заявку можно закрыть: кнопка <span class="btn">Отменить заявку</span> → причина
+    из справочника → «Отменить с причиной». Заявка получит статус «Отменена» и исчезнет из пула
+    и из приложения водителя.
+  </p>
+
+  <!-- ===== 6. ВОДИТЕЛЬ: УСТАНОВКА ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 6 · водитель</div>
+    <div class="section-title">Установка приложения на телефон</div>
+  </div>
+  <p class="body-text">
+    Приложение водителя — это PWA: ставится с сайта и живет на домашнем экране как обычная программа,
+    работает полноэкранно и частично офлайн. На старте в шапке приложения есть кнопка
+    <span class="btn">Установить приложение</span> — она скачивает настоящий APK.
+  </p>
+  <div class="step"><div class="n">1</div><div class="s-body">
+    <div class="s-title">Откройте приложение на телефоне</div>
+    <div class="s-text">В одной сети Wi-Fi с компьютером зайдите на <span class="mono">http://IP-КОМПЬЮТЕРА:3000</span>
+    (для проверки с того же компьютера — <span class="mono">http://localhost:3000</span> в режиме мобильного
+    вида в девтулзах браузера).</div>
+  </div></div>
+  <div class="step"><div class="n">2</div><div class="s-body">
+    <div class="s-title">Android: установите APK или PWA</div>
+    <div class="s-text">Нажмите <span class="btn">Установить приложение</span> — скачается файл
+    <span class="mono">azmz-driver.apk</span>; откройте его и подтвердите установку (может понадобиться
+    разрешение «из неизвестных источников»). Альтернатива без APK: Chrome → меню ⋮ →
+    <span class="ui">Установить приложение</span>.</div>
+  </div></div>
+  <div class="step"><div class="n">3</div><div class="s-body">
+    <div class="s-title">iOS: добавьте на экран «Домой»</div>
+    <div class="s-text">Safari → кнопка <span class="ui">Поделиться</span> → <span class="ui">На экран «Домой»</span> →
+    «Добавить». Иконка АЗМЗ появится на рабочем столе, приложение откроется без адресной строки.</div>
+  </div></div>
+  <div class="note">
+    <div class="n-title">Почему может не ставиться</div>
+    <p>Браузеры разрешают установку PWA только с <b>HTTPS</b> (кроме localhost). Если приложение открыто
+    по http://IP:3000, кнопка установки браузера будет недоступна — в этом случае ставьте APK (Android)
+    или поднимите туннель: <span class="mono">cloudflared tunnel --url http://localhost:3000</span> и откройте
+    на телефоне выданный https-адрес.</p>
+  </div>
+  <p class="body-text">
+    После установки загляните в <span class="path">Настройки → Карты и пробки</span>: тумблер
+    <b>«Офлайн-карта (по всей России)»</b> скачивает карту страны (зумы 4–8 везде, детальные — вдоль маршрута
+    и вокруг вас, ~15 тыс. плиток). Загрузку можно не ждать — она продолжится в фоне, а карта останется
+    доступной без сети.
+  </p>
+
+  <!-- ===== 7. ВОДИТЕЛЬ: ЗАПУСК И ВЫБОР ЗАЯВКИ ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 7 · водитель</div>
+    <div class="section-title">Запуск, выбор заявки и построение маршрута</div>
+  </div>
+  <div class="step"><div class="n">1</div><div class="s-body">
+    <div class="s-title">Запустите приложение</div>
+    <div class="s-text">Каждый запуск начинается с анимации старта: бейдж АЭМЗ с молнией, дорога с грузовичком
+    и полоса загрузки — полторы-две секунды. Если рейс уже идёт, приложение после анимации <b>сразу открывает
+    карту</b>, каким бы ни был экран в прошлом сеансе.</div>
+  </div></div>
+  <div class="step"><div class="n">2</div><div class="s-body">
+    <div class="s-title">Дождитесь заявку</div>
+    <div class="s-text">Пока заявок нет — экран ожидания «Ожидание заявки из 1С…» с индикатором связи.
+    Когда диспетчер назначит заявку, карточка появится сама (опрос каждые 10 секунд, перезапускать не нужно):
+    номер и бейдж «Назначена вам», клиент, груз и вес, пункты погрузки и выгрузки со временем, ТС с прицепом,
+    список документов и бейдж <b>«Маршрут из Яндекс.Карт · N точек»</b>, кто назначил.</div>
+  </div></div>
+  <div class="step"><div class="n">3</div><div class="s-body">
+    <div class="s-title">Нажмите «Взять заявку»</div>
+    <div class="s-text">Если заявка одна — большая оранжевая кнопка <span class="btn">Взять заявку</span>;
+    если несколько — список «Выберите заявку (N назначены)» с кнопкой в каждой карточке. Взятая заявка
+    фиксируется за вами, статус меняется на «Взята водителем».</div>
+  </div></div>
+  <div class="step"><div class="n">4</div><div class="s-body">
+    <div class="s-title">Дождитесь маршрута</div>
+    <div class="s-text">Приложение строит маршрут <b>по дорогам</b> (сервис OSRM, без ключей) по точкам из ссылки
+    диспетчера: «Строим маршрут…» → «Маршрут построен», километры и время в пути с учётом пробок. Если сервис
+    маршрутов недоступен, покажется плановая геометрия и кнопка «Повторить запрос маршрута» — рейс это
+    не блокирует.</div>
+  </div></div>
+  <div class="step"><div class="n">5</div><div class="s-body">
+    <div class="s-title">Перейдите к подготовке</div>
+    <div class="s-text">Кнопка <span class="btn">К подготовке к рейсу</span> открывает этап 1 — предрейсовую
+    фотофиксацию. С этого момента и до старта рейса в приложении доступны только вкладки «Главная»,
+    «История» и «Настройки».</div>
+  </div></div>
+
+  <!-- ===== 8. ВОДИТЕЛЬ: ФОТОФИКСАЦИЯ ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 8 · водитель · этап 1</div>
+    <div class="section-title">Предрейсовая фотофиксация</div>
+  </div>
+  <p class="body-text">
+    Этап 1 обязателен: кнопка <span class="btn">Начать маршрут</span> откроется только после трёх снимков,
+    а платформа со своей стороны отклонит старт рейса без них. Каждый снимок уходит в 1С вместе со статусом
+    шага и прикрепляется к карточке рейса.
+  </p>
+  <div class="photo-card"><div class="p-n">1</div><div class="p-body">
+    <div class="p-title">Автомобиль спереди</div>
+    <div class="p-text">Кабина целиком, госномер в кадре. Снимайте с передней полусферы, чтобы номер
+    читался без увеличения.</div>
+    <div class="p-cam">основная камера</div>
+  </div></div>
+  <div class="photo-card"><div class="p-n">2</div><div class="p-body">
+    <div class="p-title">Прицеп сзади</div>
+    <div class="p-text">Прицеп и кузов сзади целиком. Если прицепа нет — снимайте задний борт автомобиля
+    (в заявке без прицепа шаг всё равно обязателен).</div>
+    <div class="p-cam">основная камера</div>
+  </div></div>
+  <div class="photo-card"><div class="p-n">3</div><div class="p-body">
+    <div class="p-title">Селфи с документами</div>
+    <div class="p-text">Вы с документами по заявке в руках — список документов виден в карточке заявки
+    (ТТН, паспорт груза и т.д. — что указал логист).</div>
+    <div class="p-cam">фронтальная камера</div>
+  </div></div>
+  <p class="body-text">
+    Как снимать: нажмите кнопку с иконкой камеры напротив шага — откроется системная камера (для селфи —
+    фронтальная). Снимок сжимается в превью и отмечает шаг выполненным; прогресс «N из 3» растёт.
+    Переснять шаг нельзя — будьте внимательны сразу.
+  </p>
+  <div class="note">
+    <div class="n-title">Тестовый режим</div>
+    <p>На компьютере камеры нет — рядом с кнопкой камеры есть кнопка <span class="ui">демо</span>: она
+    подставляет снимок-заглушку «ДЕМО-СНИМОК», чтобы пройти флоу и проверить связку. На телефоне пользуйтесь
+    настоящей камерой.</p>
+  </div>
+  <p class="body-text">
+    Когда закрыты все три шага, вместо серой плашки «„Начать маршрут“ откроется после всех шагов» появится
+    зеленая кнопка <span class="btn">Начать маршрут</span> — она переводит заявку в статус «В пути»
+    и открывает карту.
+  </p>
+
+  <!-- ===== 9. ВОДИТЕЛЬ: РЕЙС ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 9 · водитель</div>
+    <div class="section-title">Рейс на карте</div>
+  </div>
+  <p class="body-text">
+    После старта карта становится постоянным фоном приложения: маршрут по дорогам оранжевой линией,
+    точки «Погрузка / Точка / Выгрузка» (все точки из ссылки диспетчера), стрелка вашей позиции.
+    Экраны открываются шторками поверх карты и закрываются жестом вниз за ручку.
+  </p>
+  <div class="step"><div class="n">1</div><div class="s-body">
+    <div class="s-title">Следуйте подсказкам</div>
+    <div class="s-text">Сверху — баннер ближайшего манёвра («поверните налево на …», дистанция); тап по баннеру
+    ставит сопровождение на паузу и возвращает камеру в свободный режим. Пробки учитываются в оценке прибытия:
+    «+N мин из-за пробок».</div>
+  </div></div>
+  <div class="step"><div class="n">2</div><div class="s-body">
+    <div class="s-title">Пользуйтесь вкладками</div>
+    <div class="s-text">Внизу пять вкладок: <b>Главная</b> (карточка активного рейса с прогрессом и кнопкой
+    «Открыть навигацию», другие заявки диспетчерской только для просмотра), <b>История</b>, <b>Пометки</b>
+    (события «водители для водителей» — пост ДПС, яма, ремонт), <b>Офис</b> (чат с диспетчером) и
+    <b>Настройки</b>.</div>
+  </div></div>
+  <div class="step"><div class="n">3</div><div class="s-body">
+    <div class="s-title">Отмечайте события рейса</div>
+    <div class="s-text">В карточке рейса и в пометках — события: прибытие на погрузку, простой, отметка ДПС и другие.
+    Каждое событие уходит в 1С и видно диспетчеру в реестре «Рейсы» с открытыми интервалами.</div>
+  </div></div>
+  <div class="step"><div class="n">4</div><div class="s-body">
+    <div class="s-title">Тестируйте без выезда</div>
+    <div class="s-text">В <span class="path">Настройки → Демо-управление</span> включите
+    <b>«Движение по маршруту (20×)»</b> — грузовик поедет по маршруту и баннеры оживут; кнопка
+    <b>«Инцидент: офис меняет выгрузку»</b> присылает изменение от офиса; тумблер <b>«Офлайн-режим»</b>
+    симулирует потерю сети — операции копятся в очереди и уходят при «возврате» связи.</div>
+  </div></div>
+  <div class="note">
+    <div class="n-title">Одна заявка за раз</div>
+    <p>Во время рейса доступна одна заявка. Карточки других заявок диспетчерской видны на «Главной»,
+    но при попытке взять вторую приложение напомнит: «Во время рейса доступна одна заявка — завершите
+    текущую».</p>
+  </div>
+
+  <!-- ===== 10. ВОДИТЕЛЬ: ЗАВЕРШЕНИЕ ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 10 · водитель</div>
+    <div class="section-title">Завершение рейса и история</div>
+  </div>
+  <div class="step"><div class="n">1</div><div class="s-body">
+    <div class="s-title">Прибывайте в точку выгрузки</div>
+    <div class="s-text">Когда вы приближаетесь к конечной точке маршрута, на карте появляется карточка
+    <b>«Вы прибыли в точку выгрузки»</b> с подсказкой «Отметьте событие и завершите рейс».</div>
+  </div></div>
+  <div class="step"><div class="n">2</div><div class="s-body">
+    <div class="s-title">Отметьте событие прибытия</div>
+    <div class="s-text">Кнопка <span class="btn">Отметить</span> фиксирует событие прибытия на выгрузку — оно
+    уйдёт в 1С и появится в реестре «Рейсы» у диспетчера. Это удобно и как памятка: время прибытия
+    сохраняется в журнале.</div>
+  </div></div>
+  <div class="step"><div class="n">3</div><div class="s-body">
+    <div class="s-title">Завершите рейс</div>
+    <div class="s-text">Кнопка <span class="btn">Завершить рейс → в «Историю»</span> закрывает заявку: она получает
+    статус <b>«Выполнена»</b>, карта сворачивается, приложение возвращается на стартовый экран с сообщением
+    «Рейс завершён».</div>
+  </div></div>
+  <div class="step"><div class="n">4</div><div class="s-body">
+    <div class="s-title">Посмотрите историю</div>
+    <div class="s-text">Вкладка <b>«История»</b> хранит выполненные заявки: пункты «откуда → куда», расстояние,
+    время в пути, ТС и дату завершения. История остаётся в приложении и офлайн.</div>
+  </div></div>
+  <p class="body-text">
+    Как только диспетчер назначит вам следующую заявку, её карточка снова появится на «Главной» —
+    цикл повторяется. Если закрывать приложение во время рейса не страшно: при следующем запуске оно сразу
+    откроет карту активного рейса.
+  </p>
+
+  <!-- ===== 11. ДИСПЕТЧЕР: КОНТРОЛЬ ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 11 · роль «Диспетчер»</div>
+    <div class="section-title">Контроль выполнения</div>
+  </div>
+  <p class="body-text">
+    Пока идёт рейс, диспетчер видит всё происходящее на трёх экранах платформы — обновление опросом
+    раз в 5 секунд, вручную ничего жать не нужно.
+  </p>
+  <table class="data">
+    <thead>
+      <tr><th style="width:26%">Экран</th><th style="width:30%">Где находится</th><th>Что показывает</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><b>Рейсы</b></td>
+        <td><span class="path">Управление автопарком</span></td>
+        <td>Реестр рейсов: последние события, открытые интервалы (погрузка, движение), статус предрейсового
+        осмотра. Фото осмотра — прямо в карточке рейса; каждый просмотр фото фиксируется в журнале
+        регистрации (требование 152-ФЗ)</td>
+      </tr>
+      <tr>
+        <td><b>Журнал регистрации</b></td>
+        <td><span class="path">НСИ и администрирование</span></td>
+        <td>Все действия в системе: создание заявки, разбор ссылки (ROUTE_ATTACH), назначение и отказы,
+        действия водителя (ACCEPT, PRETRIP_STEP, START_ROUTE, COMPLETE_TRIP), просмотр фото (PHOTO_VIEW).
+        Есть фильтры по пользователю, действию и уровню</td>
+      </tr>
+      <tr>
+        <td><b>Обсуждение</b></td>
+        <td><span class="path">Обсуждение</span></td>
+        <td>Чат с водителем: сообщения уходят через план обмена и приходят в приложение водителя во вкладку
+        «Офис»</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="body-text">
+    Главная страница платформы (раздел «Главное») показывает сводку: пул заявок в диспетчерской, активные
+    и выполненные рейсы. Для быстрых проверок есть «Демо-панель» (в разделе «НСИ и администрирование»):
+    генерация случайной заявки, автопрогон сценария и полный сброс демо-данных.
+  </p>
+
+  <!-- ===== 12. СТАТУСЫ ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 12 · справочник</div>
+    <div class="section-title">Статусы заявки</div>
+  </div>
+  <p class="body-text">
+    Жизненный цикл заявки одинаков для обеих систем: платформа показывает полный статус, приложение
+    водителя — упрощённый (назначена / в работе / выполнена).
+  </p>
+  <table class="data">
+    <thead>
+      <tr><th style="width:34%">Статус на платформе</th><th style="width:33%">Кто переводит</th><th>Что происходит</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><b>Заведена сбытом</b> (NEW)</td><td>Логист — создание заявки</td><td>Начальный статус, в демо практически не задерживается</td></tr>
+      <tr><td><b>В диспетчерской</b> (DISPATCH)</td><td>Автоматически после создания</td><td>Заявка в пуле «Маршрутных листов», ждёт маршрута и назначения</td></tr>
+      <tr><td><b>Назначена ТС и водителю</b> (ASSIGNED)</td><td>Диспетчер — «Назначить — провести документ»</td><td>Рождён рейс; заявка ушла водителю, видна в приложении</td></tr>
+      <tr><td><b>Взята водителем</b> (ACCEPTED)</td><td>Водитель — «Взять заявку»</td><td>Заявка закреплена, строится маршрут</td></tr>
+      <tr><td><b>Предрейсовая подготовка</b> (PRETRIP)</td><td>Водитель — шаги фотофиксации</td><td>Закрываются три фото: авто спереди, прицеп сзади, селфи с документами</td></tr>
+      <tr><td><b>В пути</b> (IN_PROGRESS)</td><td>Водитель — «Начать маршрут»</td><td>Рейс на карте; платформа видит события и интервалы</td></tr>
+      <tr><td><b>Выполнена</b> (DONE)</td><td>Водитель — «Завершить рейс»</td><td>Рейс закрыт: запись в реестре и в «Истории» водителя</td></tr>
+      <tr><td><b>Отменена</b> (CANCELLED)</td><td>Диспетчер — «Отменить заявку»</td><td>Заявка закрыта с причиной из справочника</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ===== 13. ЕСЛИ ЧТО-ТО НЕ ПОЛУЧАЕТСЯ ===== -->
+  <div class="chapter-header">
+    <div class="section-tag">Раздел 13</div>
+    <div class="section-title">Если что-то не получается</div>
+  </div>
+  <div class="faq">
+    <div class="q">В приложении висит «Ожидание заявки из 1С…»</div>
+    <div class="a">Либо не запущена платформа (проверьте <span class="mono">http://localhost:3001</span> — должна
+    открыться главная), либо <span class="mono">KONTUR_1C_URL</span> указывает на другой адрес, либо заявка
+    назначена другому водителю. Быстрая проверка: откройте в браузере
+    <span class="mono">http://localhost:3000/api/1c/orders</span> — должен вернуться JSON со списком заявок;
+    ошибка 502 означает, что платформа недоступна.</div>
+  </div>
+  <div class="faq">
+    <div class="q">«Разобрать ссылку» выдаёт ошибку</div>
+    <div class="a">В ссылке нет построенного маршрута. Стройте маршрут в Яндекс.Картах и копируйте его строго
+    через «Поделиться» → «Ссылка» — не из адресной строки пустой карты. В правильной ссылке есть параметр
+    <span class="mono">rtext=</span> с координатами точек.</div>
+  </div>
+  <div class="faq">
+    <div class="q">«Документ не проведён» при назначении</div>
+    <div class="a">ТС не проходит правила подбора: в ремонте или на обслуживании, грузоподъёмность меньше веса
+    заявки, кузов не подходит под груз. Возьмите строку с зеленой галочкой «подходит под рейс» — серые строки
+    с причинами платформа выбрать не даст.</div>
+  </div>
+  <div class="faq">
+    <div class="q">У водителя не активна кнопка «Начать маршрут»</div>
+    <div class="a">Не закрыты все три шага фотофиксации — счётчик «N из 3» подскажет, какой пропущен. На
+    компьютере используйте кнопку «демо» напротив шага. Помните: платформа тоже не пустит рейс без фото.</div>
+  </div>
+  <div class="faq">
+    <div class="q">Приложение не устанавливается как приложение</div>
+    <div class="a">PWA ставится только с HTTPS (или с localhost). Решения: кнопка «Установить приложение»
+    (скачивает APK, Android), туннель <span class="mono">cloudflared tunnel --url http://localhost:3000</span>,
+    на iOS — Safari → «Поделиться» → «На экран „Домой“».</div>
+  </div>
+  <div class="faq">
+    <div class="q">Хочу начать сценарий заново</div>
+    <div class="a">В приложении: <span class="path">Настройки → Демо-управление → Сбросить демо-данные</span>.
+    На платформе: <span class="path">НСИ и администрирование → Демо-панель</span> → действие reset — пересоздаст
+    демо-заявки, ТС и водителей. Затем назначьте заявку заново и пройдите цикл с раздела 4.</div>
+  </div>
+
+
+
+</div>
+
+<!-- ================= ФИНАЛ ================= -->
+<div class="ending">
+  <div class="kicker">Шпаргалка</div>
+  <div class="big">Полный цикл одного рейса<br>за 10 шагов</div>
+  <div class="sub">Держите под рукой: пять шагов диспетчера на платформе и пять шагов водителя в приложении.</div>
+
+  <div class="col-title">Диспетчер · платформа :3001</div>
+  <div class="chk"><div class="c-n">1</div><div class="c-t"><b>«Создать заказ»</b> — заполнить форму заявки; заявка ЗК-… уходит в диспетчерскую со статусом «В диспетчерской»</div></div>
+  <div class="chk"><div class="c-n">2</div><div class="c-t">Выбрать заявку в «Маршрутных листах» → <b>«Построить маршрут»</b> → откроется Яндекс.Карты с пунктами заявки</div></div>
+  <div class="chk"><div class="c-n">3</div><div class="c-t">В Яндекс.Картах поправить маршрут → <b>«Поделиться» → «Ссылка»</b> → вставить в поле → <b>«Разобрать ссылку»</b> → бейдж «маршрут: N точек»</div></div>
+  <div class="chk"><div class="c-n">4</div><div class="c-t">В нижней панели выбрать <b>ТС с зеленой галочкой</b>, прицеп и водителя (демо — Иванов С. П.)</div></div>
+  <div class="chk"><div class="c-n">5</div><div class="c-t"><b>«Назначить — провести документ»</b> — рождается рейс, заявка уходит водителю (в приложении появится в течение ~10 секунд)</div></div>
+
+  <div class="col-title">Водитель · приложение :3000</div>
+  <div class="chk driver"><div class="c-n">6</div><div class="c-t">Запустить приложение → анимация старта → <b>«Взять заявку»</b> в карточке назначенной заявки</div></div>
+  <div class="chk driver"><div class="c-n">7</div><div class="c-t">Дождаться «Маршрут построен» (км и время по дорогам) → <b>«К подготовке к рейсу»</b></div></div>
+  <div class="chk driver"><div class="c-n">8</div><div class="c-t">Три обязательных фото: <b>автомобиль спереди · прицеп сзади · селфи с документами</b> — «N из 3»</div></div>
+  <div class="chk driver"><div class="c-n">9</div><div class="c-t"><b>«Начать маршрут»</b> — карта с маршрутом и точками «Погрузка / Выгрузка», манёвры, пробки, чат с офисом</div></div>
+  <div class="chk driver"><div class="c-n">10</div><div class="c-t">У точки выгрузки: <b>«Отметить»</b> событие прибытия → <b>«Завершить рейс»</b> — заявка «Выполнена», запись в «Истории»</div></div>
+
+  <div class="foot">
+    <span>АЗМЗ Логистика · инструкция по связке «Контур 1С» и drivemobile</span>
+    <span>ноябрь 2026</span>
+  </div>
+</div>
+
+</body>
+</html>
