@@ -122,12 +122,15 @@ cd LogistikSITE
 # 1. Зависимости платформы
 bun install
 
-# 2. Секреты: скопировать .env.example -> .env.local и заполнить
-#    DATABASE_URL, AUTH_SECRET, OCR_*, DIADOC_* (см. .env.example)
+# 2. Секреты: скопировать .env.example -> .env и заполнить
+#    DATABASE_URL, AUTH_SECRET, OCR_*, DIADOC_* (см. .env.example).
+#    Важно именно .env: Next.js читает и .env.local, но Prisma CLI — только .env
 
-# 3. База платформы (db/combat.db) и учётные записи
-npm run db:push
-npm run db:generate
+# 3. База платформы и учётные записи
+npm run db:generate          # клиент платформенной схемы
+npm run db:generate:kontur    # клиент диспетчерской (Dispatch*-таблицы)
+npm run db:push               # схема платформы (только на чистой базе)
+npm run db:ensure             # добавить Dispatch*-таблицы без потери платформенных
 npm run auth:seed
 
 # 4. Сборка платформы (standalone) и модуля водителя

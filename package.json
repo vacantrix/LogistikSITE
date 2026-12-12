@@ -9,10 +9,12 @@
     "lint": "eslint .",
     "db:push": "prisma db push --accept-data-loss",
     "db:generate": "prisma generate",
+    "db:generate:kontur": "prisma generate --schema prisma/kontur.prisma",
+    "db:ensure": "bash scripts/ensure-schema.sh",
     "db:seed": "bun prisma/seed.ts",
-    "demo:etrn": "node --env-file-if-exists=.env.local scripts/demo-etrn.mjs",
-    "auth:seed": "node --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/seed-users.ts",
-    "diadoc:check": "node --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/diadoc-check.mjs",
+    "demo:etrn": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/demo-etrn.mjs",
+    "auth:seed": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/seed-users.ts",
+    "diadoc:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/diadoc-check.mjs",
     "ws": "node --env-file-if-exists=.env --env-file-if-exists=.env.local mini-services/ws-service/index.ts"
   },
   "dependencies": {

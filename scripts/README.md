@@ -29,6 +29,7 @@
 | Скрипт | Назначение |
 |---|---|
 | `daemonize.py` | двойной fork: запуск dev-сервера как демона, переживающего закрытие терминала |
+| `ensure-schema.sh` | безопасное дополнение общей базы: Dispatch*-таблицы диспетчерской без потери платформенных (`npm run db:ensure`; аналог publish/ensure-platform-schema.ps1 для Linux/macOS) |
 | `diadoc-check.mjs` | проверка подключения к Диадоку без отправок (`bun run diadoc:check`) |
 | `github-connect.sh` | подключение GitHub-репозитория к проекту |
 | `kontur-ati-deal-snapshot.cjs` | сохранение/восстановление живой ATI-сделки автоприёма (save/restore; переживает демо-ресет контура) |
