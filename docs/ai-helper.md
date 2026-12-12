@@ -132,7 +132,6 @@ GIGACHAT_MODEL=GigaChat-2-Max
 | Маршрут | Назначение |
 |---|---|
 | `POST /api/ai/chat` | чат с GigaChat (история, уровни модели, файлы) |
-| `POST /api/ai/search` | разбор поискового запроса «Что найти» |
 | `GET/DELETE /api/ai/list` | список разборов нейросети |
 | `GET /api/ai/logs` | журнал действий нейросети |
 | `GET/POST/DELETE /api/ai/favorites` | избранные варианты (сохранение, список, удаление) |

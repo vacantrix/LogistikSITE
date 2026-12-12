@@ -75,10 +75,10 @@ OCR-шлюз. `src/lib/verify.ts` сравнивает прочитанные п
 | Авторизация | `auth/login`, `auth/logout`, `auth/me` |
 | Заявки | `requests`, `requests/[id]`, `requests/[id]/action`, `documents`, `files`, `verify`, `bulk-assign` |
 | АЭМЗ поток | `intake` (список/создание), `intake/[id]` (распределение по контурам) |
-| Справочники | `directory`, `directory/bulk`, `directory/photos`, `suggest` |
+| Справочники | `directory`, `directory/photos`, `suggest` |
 | Водители/ТС | `drivers/intake`, `vehicles/intake` |
 | Документы | `documents/check`, `ocr-jobs` |
-| Отчёты | `reports`, `reports/excel`, `reports/docx`, `reports/export` |
+| Отчёты | `reports`, `reports/excel`, `reports/export` |
 | ЭДО | `edo` |
 | Админ | `admin/{users,access,db,files,nn}`, `settings`, `platform-log` |
 | Служебные | `architecture/status`, `driver-app/status`, `events`, `notifications`, `map-tile` |
