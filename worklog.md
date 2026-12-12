@@ -3319,7 +3319,7 @@ Stage Summary:
 Дата: 2026-12-12
 
 Work Log:
-- Добавлен LICENSE: проприетарная лицензия, права — организации АЭМЗ по акту приёма-передачи.
+- Добавлен LICENSE: проприетарная лицензия. Автор и правообладатель — Котельников Р. С.; код написан на добровольных началах с целью поддержки АЭМЗ в цифровизации; акт передачи — только действующим разработчиком-автором.
 - driver/package.json: имя пакета nextjs_tailwind_shadcn_ts → logistiksite-driver (каркасное имя скаффолда убрано, синхронно с корневым logistiksite).
 - publish/portal-auth.mjs: из шапки убраны детали чужой инфраструктуры (Cloud.ru, api.vacantrix.ru, неоплаченная почта Яндекс Бизнеса) — оставлено техническое обоснование автономной авторизации.
 - Битые ссылки на Android-каркас (driver/download/azmz-karkas/, driver/download/azmz-driver.apk — каталогов в репозитории нет) исправлены в 4 документах: driver/README.md, driver/DEPLOY-LOCAL.md, docs/modules/driver.md, docs/development/monorepo.md — теперь везде корректная отсылка к репозиторию Drivemobile (download/azmz-karkas/), включая раздел «Сборка APK» и стек.
