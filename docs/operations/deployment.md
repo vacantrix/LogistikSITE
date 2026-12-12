@@ -133,15 +133,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish\register-autostart.p
 
 ## 8. APK
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\android-build\build-apk.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File publish\publish-apk.ps1
-```
-
-`build-apk.ps1` пишет `local.properties`, запускает Gradle, копирует APK в
-`driver/download/azmz-driver.apk` и печатает SHA-256. `publish-apk.ps1`
-копирует его в `publish/portal/dl/Drivemobile.apk` (публичная ссылка
-`/dl/Drivemobile.apk`) и в standalone-бандл платформы.
+Сборка и публикация APK приложения водителя выполняются в репозитории
+`Drivemobile` (там же исходники Android-проекта). Публичная ссылка установки
+в этом репозитории не меняется: `/dl/Drivemobile.apk`.
 
 ## 9. Обновление
 

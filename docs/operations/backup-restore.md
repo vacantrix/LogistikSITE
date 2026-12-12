@@ -109,6 +109,6 @@ push`) и повторно отправить рейс из «Контура» �
 - модели OCR (`.models`, `.models-v6`) и venv;
 - `node_modules`, `.next`, standalone;
 - `publish/portal`, `publish/bin`, `publish/data`;
-- APK-артефакты, кроме канонического `driver/download/azmz-driver.apk`.
+- APK-артефакты (сборки и публикация APK — в репозитории `Drivemobile`).
 
 Всё это пересоздаётся сборкой/установкой, кроме пользовательских данных.

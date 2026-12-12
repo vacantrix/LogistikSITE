@@ -61,10 +61,8 @@ git subtree push --prefix=driver https://github.com/vacantrix/Drivemobile.git ma
 - Никаких ссылок на `..\Drivemobile` или `..\LogistikSITEnow2` в новом коде.
   `LogistikSITEnow2` упоминается только в исторических комментариях и как
   резервная копия для отката.
-- Android-проект: `driver/download/azmz-karkas/android`.
-- APK: `driver/download/azmz-driver.apk` (единственная каноническая копия).
-- Сборка APK: `tools/android-build/build-apk.ps1`; публикация:
-  `publish/publish-apk.ps1`.
+- Android-проект и сборка APK — в репозитории `Drivemobile`; в этом
+  репозитории только веб-модуль водителя (`driver/src`).
 
 ## 4. Что не коммитим
 

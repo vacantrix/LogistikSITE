@@ -92,20 +92,13 @@ python -m venv .venv
 
 ## 6. APK
 
-```powershell
-powershell -File tools\android-build\build-apk.ps1
-powershell -File publish\publish-apk.ps1
-```
+Сборка и публикация APK приложения водителя — в репозитории `Drivemobile`
+(там же исходники Android-проекта и CI сборки).
 
-Проверить:
+Проверить после публикации:
 
-- `driver/download/azmz-driver.apk` существует;
-- размер и SHA-256 совпадают с ожидаемыми;
-- `publish/portal/dl/Drivemobile.apk` обновлён;
 - `https://.../dl/Drivemobile.apk` отдаёт новый файл (`Cache-Control:
-  no-cache`).
-
-CI: Actions → Android APK → артефакт `azmz-driver-apk`.
+  no-cache`);
 
 ## 7. Смоук маршрута и синхронизации
 

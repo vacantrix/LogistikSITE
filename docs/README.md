@@ -19,6 +19,7 @@
 | Документ | Содержание |
 |---|---|
 | [integrations/yandex-routes.md](integrations/yandex-routes.md) | `rtext`, точная геометрия, OSRM-резерв |
+| [integrations/инструкция-контур-1с.pdf](integrations/инструкция-контур-1с.pdf) (также [html](integrations/инструкция-контур-1с.html)) | инструкция интеграции «Контур 1С»: построение маршрута из 1С |
 
 ## Эксплуатация
 
@@ -27,6 +28,8 @@
 | [operations/deployment.md](operations/deployment.md) | сборка, запуск, порты, TLS, автозапуск |
 | [operations/troubleshooting.md](operations/troubleshooting.md) | симптомы и исправления |
 | [operations/backup-restore.md](operations/backup-restore.md) | SQLite: копирование и восстановление |
+| [operations/инструкция-пользователя-водителя.md](operations/инструкция-пользователя-водителя.md) | инструкция пользователя приложения водителя |
+| [operations/установка-приложения-на-телефон.md](operations/установка-приложения-на-телефон.md) | установка APK на телефон (пилот) |
 | [security.md](security.md) | секреты, доступ, ПДн, аудит |
 
 ## Разработка и история

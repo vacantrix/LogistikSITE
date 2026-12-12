@@ -83,9 +83,8 @@
 |---|---|---|
 | `driver next build` падает | нет `node_modules` | `cd driver; npm install` |
 | standalone без `public` | не выполнен sync | `publish\build-driver.ps1` копирует static/public |
-| Gradle не находит SDK | нет `ANDROID_SDK_ROOT` | задать JDK 17/SDK 34/Gradle 8.9, см. `tools/android-build/README.md` |
-| APK не публикуется | нет `publish/portal` | собрать платформу или создать каталог |
-| CI APK падает | нет Gradle wrapper | workflow ставит Gradle 8.9 через `gradle/actions` |
+| Gradle не находит SDK | нет `ANDROID_SDK_ROOT` | задать JDK 17/SDK 34/Gradle 8.9; сборка APK — в репозитории `Drivemobile` |
+| APK не открывается по ссылке | не собран `publish/portal` | собрать платформу (`publish\build-public.ps1`) или создать каталог |
 
 ## 9. Полезные команды
 

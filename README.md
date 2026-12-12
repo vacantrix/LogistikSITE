@@ -16,20 +16,20 @@
 |---|---|---|
 | Платформа «АЭМЗ Поток» | `src/`, `prisma/`, `public/` | Next.js 16: заявки, торги, кабинет перевозчика, сверка документов, реестр рейсов, отчёты, ЭДО, администрирование |
 | Диспетчерская «Собственный транспорт» | `src/app/kontur/`, `src/lib/kontur/` | Собственный парк: заказы из Excel-шаблонов/ATI.SU, планирование, рейсы, GPS-мониторинг, маршруты |
-| Модуль водителя | `driver/` | PWA `/driver`, API `/api/driver/v1/*`, Android-каркас, локальный стенд «Контура» |
-| Android-приложение | `driver/download/azmz-karkas/android/` | Kotlin/Compose/Room/WorkManager/MapLibre, 9 Gradle-модулей |
+| Модуль водителя | `driver/` | PWA `/driver`, API `/api/driver/v1/*`, локальный стенд «Контура» |
 | OCR | `mini-services/paddle-ocr/`, `mini-services/ocr-service/` | Локальный PaddleOCR на серверах АЭМЗ + шлюз очереди |
 | Real-time шина | `mini-services/ws-service/` | socket.io-уведомления платформы |
 | ЭДО-стенд | `mini-services/diadoc-mock/` | Имитация Диадока для демо ЭТрН |
-| Публикация и эксплуатация | `publish/`, `Caddyfile` | Caddy, gateway, портал, сборка, запуск, статус, APK |
-| Android-сборка | `tools/android-build/` | Переносимые скрипты сборки и публикации APK |
+| Публикация и эксплуатация | `publish/`, `Caddyfile` | Caddy, gateway, портал, сборка, запуск, статус |
 | OCR-диагностика | `tools/ocr-probe/` | Ручные пробы распознавания на синтетических образцах |
 | Документация | `docs/`, `worklog.md`, `README.md` | Архитектура, модули, развёртывание, история |
 | Материалы проекта | `docs/materials/` | Паспорт проекта, презентация, речь |
 
 Модуль водителя перенесён в `driver/` через `git subtree` с полной историей
-`vacantrix/Drivemobile`. Отдельный репозиторий `Drivemobile` остаётся
-источником-зеркалом, но новые изменения ведутся здесь.
+`vacantrix/Drivemobile`; новые изменения веб-модуля ведутся здесь. Исходники
+Android-приложения (Kotlin/Compose, `azmz-karkas`) живут в репозитории
+`Drivemobile` — в этот репозиторий бинарные сборки и исходники Android
+не входят.
 
 ---
 
@@ -134,11 +134,7 @@ npm run auth:seed
 powershell -NoProfile -ExecutionPolicy Bypass -File publish\build-public.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File publish\build-driver.ps1
 
-# 5. APK: собрать (нужен Android SDK) и опубликовать
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\android-build\build-apk.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File publish\publish-apk.ps1
-
-# 6. Запуск всего стека и проверка
+# 5. Запуск всего стека и проверка
 powershell -NoProfile -ExecutionPolicy Bypass -File publish\start-all.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File publish\status.ps1
 ```
@@ -146,6 +142,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish\status.ps1
 `start-all.ps1` проверяет целостность сборки по `publish/build-manifest.json`,
 поднимает OCR, WS, платформу, модуль водителя, gateway, портал и Caddy, затем
 печатает адреса. Остановка — `publish\stop-all.ps1`.
+
+Сборка и публикация APK приложения водителя — в репозитории `Drivemobile`
+(там же исходники Android).
 
 ### 2.2. Разработка
 
@@ -206,9 +205,9 @@ APK — из `routeGeoJson`. Если страница Яндекса недос
 MapLibre worker отдаётся по `/driver/maplibre-gl-worker.mjs`.
 
 **APK.** `ru.azmz.logistics.driver`, `0.3.2-pilot`, versionCode 6, minSdk 26,
-targetSdk 34. Актуальный файл — `driver/download/azmz-driver.apk` (38 119 513
-байт, SHA-256 `F90722580DF6EC1857491B88B94E34FC26861B780A6D6A325722F7C62980C953`).
-Сборка — `tools/android-build/build-apk.ps1`; CI — `.github/workflows/android-apk.yml`.
+targetSdk 34. Установка — по ссылке `/dl/Drivemobile.apk`; SHA-256 сборки
+`F90722580DF6EC1857491B88B94E34FC26861B780A6D6A325722F7C62980C953`.
+Исходники и сборка APK — в репозитории `Drivemobile`.
 
 Подробно: [docs/modules/driver.md](docs/modules/driver.md).
 
@@ -288,14 +287,10 @@ LogistikSITE/
 ├── driver/                       модуль водителя (subtree, полная история)
 │   ├── src/                      PWA и API водителя
 │   ├── public/                   manifest, sw.js v10, worker MapLibre
-│   ├── download/azmz-karkas/     Android-исходники + APK
-│   ├── download/azmz-driver.apk  актуальный APK 0.3.2-pilot
-│   └── db/                       demo SQLite модуля
+│   └── db/                       demo SQLite модуля (в git не входит)
 ├── tools/
-│   ├── android-build/            build-apk.ps1, publish-apk.ps1, CI
 │   └── ocr-probe/                ручные OCR-пробы
 ├── docs/                         архитектура, модули, операции, история
-├── .github/workflows/            сборка APK
 ├── worklog.md                    хронология разработки
 └── README.md                     этот файл
 ```
