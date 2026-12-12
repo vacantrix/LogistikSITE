@@ -140,12 +140,14 @@ curl http://localhost:3001/kontur/api/driver/orders             # JSON со сп
 назначения (цикл 4–5 с), GPS-телеметрия для «Мониторинга (GPS)» логиста,
 пометки, пробки, чат.
 
-Нативный APK (`download/azmz-karkas`) — каркас прод-приложения. Его текущие
-отличия от веб-версии: синхронизация по расписанию WorkManager (минимальный
-интервал 15 минут; внеочередной цикл — при старте приложения и возврате сети),
+Нативный APK — каркас прод-приложения из репозитория **Drivemobile**
+(`download/azmz-karkas/`; в LogistikSITE не входит). Его текущие отличия от
+веб-версии: синхронизация по расписанию WorkManager (минимальный интервал
+15 минут; внеочередной цикл — при старте приложения и возврате сети),
 GPS-телеметрия не реализована. Чтобы собрать APK, привязанный к вашему серверу:
 
-1. Откройте `download/azmz-karkas/android/core/sync/src/main/kotlin/ru/azmz/logistics/driver/core/sync/AppGraph.kt`.
+1. Склонируйте репозиторий Drivemobile и откройте
+   `download/azmz-karkas/android/core/sync/src/main/kotlin/ru/azmz/logistics/driver/core/sync/AppGraph.kt`.
 2. В строке `DEFAULT_BASE_URL` замените адрес на
    `http://<IP-ПК>:3000/api/driver/v1/` — **со слэшем на конце** (требование
    Retrofit). Роутер :3000 сам перенаправит запросы на сервер водителя.

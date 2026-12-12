@@ -20,9 +20,11 @@ driver/
 ├── src/lib/                 store (Zustand), sync, protocol, rules
 ├── public/                  manifest, sw.js v10, иконки, maplibre-gl-worker.mjs
 ├── prisma/schema.prisma     Trip, TripPoint, TripEvent, RoadMark, Chat, SyncJournal
-├── download/azmz-karkas/    Android-проект (Kotlin/Compose/Room/WorkManager)
-├── download/azmz-driver.apk канонический APK
 ```
+
+Android-каркас (`azmz-karkas`, Kotlin/Compose/Room/WorkManager) и канонический
+APK — в репозитории **Drivemobile** (`download/azmz-karkas/`); в LogistikSITE
+входят только API (`/api/driver/v1/*`), которые APK потребляет.
 
 `next.config.ts`: `output: "standalone"`, `basePath: "/driver"`,
 `Service-Worker-Allowed: /driver`. Снаружи gateway проксирует `/driver/*`,
@@ -101,12 +103,12 @@ MapLibre worker отдаётся по `/driver/maplibre-gl-worker.mjs`; без �
 
 ## 7. APK
 
-`ru.azmz.logistics.driver`, `0.3.2-pilot`, `versionCode 6`, minSdk 26,
-targetSdk 34. Канонический файл — `driver/download/azmz-driver.apk`
-(38 119 513 байт, SHA-256
-`F90722580DF6EC1857491B88B94E34FC26861B780A6D6A325722F7C62980C953`).
-Сборка — `tools/android-build/build-apk.ps1`, публикация —
-`publish/publish-apk.ps1`, CI — `.github/workflows/android-apk.yml`.
+`ru.azmz.logistics.driver`, minSdk 26, targetSdk 34. Готовые APK — артефакты
+репозитория **Drivemobile** (`download/`: канонический `azmz-driver.apk`
+и версии «АЗМЗ-Логистика-водитель»); в LogistikSITE бинарные сборки и
+исходники Android не входят. Сборка — GitHub Actions каркаса
+(`download/azmz-karkas/.github/workflows/android-apk.yml`, артефакт
+`azmz-driver-apk`).
 
 ## 8. Переменные
 

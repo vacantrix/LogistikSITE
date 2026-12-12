@@ -40,6 +40,11 @@ API для Android, Android-каркас и локальный стенд. Шт�
    Платформа ──► :3002  GET /api/driver/v1/position  (для «Мониторинга»)
 ```
 
+> Порты на схеме — топология **локального стенда модуля** (запуск из каталога
+> `driver/`): роутер :3000, платформа :3001, водительский сервер :3002.
+> Боевая топология описана в [../README.md](../README.md): gateway :8080 →
+> платформа :3000, модуль водителя :3102, шина :3003, OCR :3020/:3031.
+
 ## Состав модуля
 
 | Путь | Что это | Порт |
@@ -47,8 +52,7 @@ API для Android, Android-каркас и локальный стенд. Шт�
 | `src/`, `public/`, `db/` | Приложение водителя «АЭМЗ Поток»: Next.js 16 + React 19 + Tailwind, PWA (service worker `public/sw.js`), API драйверского APK | 3102 (production, basePath `/driver`) / 3002 (локальный стенд) |
 | `scripts/router.js` | Роутер-прокси: один порт наружу, раздаёт `/kontur` и корень на два приложения (HTTP + WebSocket) | 3000 |
 | `scripts/start-stack.sh` | Подъём всего стенда одной командой (платформа + модуль + роутер) | — |
-| `download/azmz-karkas/` | Каркас нативного Android-приложения (Kotlin/Compose/Room/WorkManager, 9 Gradle-модулей) и скелет Spring Boot-бэкенда с миграциями Flyway | — |
-| `docs/` (в karkas) | ER-диаграмма и схема потоков синхронизации каркаса | — |
+| — (Drivemobile) | Каркас нативного Android-приложения (Kotlin/Compose/Room/WorkManager, 9 Gradle-модулей): живёт в репозитории Drivemobile, в этот репозиторий не входит | — |
 
 ## Компоненты системы
 
@@ -93,20 +97,22 @@ API для Android, Android-каркас и локальный стенд. Шт�
 127.0.0.1:3001, остальное — на 127.0.0.1:3002; WebSocket-апгрейды (HMR дев-режима)
 туннелируются напрямую. Позволяет отдавать оба приложения через один порт/домен.
 
-### 4. Каркас Android-приложения (`download/azmz-karkas`)
+### 4. Каркас Android-приложения (репозиторий Drivemobile)
 
 Нативный каркас (Kotlin, Compose, Room, WorkManager, MapLibre, OSRM) —
 архитектурный эталон прод-приложения: 9 модулей, ER и потоки синхронизации
-описаны в его `README.md`. Сборка APK — GitHub Actions
-(`.github/workflows/android-apk.yml`, артефакт `azmz-driver-apk`).
+описаны в его `README.md`. Исходники и сборка APK — в репозитории
+**Drivemobile** (`download/azmz-karkas/`, GitHub Actions
+`.github/workflows/android-apk.yml`, артефакт `azmz-driver-apk`); в этот
+репозиторий входят только API (`/api/driver/v1/*`), которые APK потребляет.
 
-Отличия от веб-версии (важно для демо):
+Отличия APK от веб-версии (важно для демо):
 - синхронизация по расписанию WorkManager — минимальный интервал 15 минут
   (плюс внеочередной цикл при старте приложения и возврате связи), поэтому
   «мгновенных» назначений, как в веб-версии, в APK нет;
 - GPS-телеметрия для «Мониторинга» в каркасе не реализована;
-- адрес сервера и демо-водитель зашиты в
-  `android/core/sync/.../AppGraph.kt` (`DEFAULT_BASE_URL`, `DEFAULT_DRIVER_ID`).
+- адрес сервера и демо-водитель зашиты в `AppGraph.kt`
+  (`DEFAULT_BASE_URL`, `DEFAULT_DRIVER_ID`) внутри репозитория Drivemobile.
 Для полнофункционального демо используйте веб-версию/PWA (порт 3002/3000).
 
 ## Каналы синхронизации и API
@@ -180,5 +186,5 @@ bash scripts/start-stack.sh # поднимет :3001, :3002 и роутер :300
 Next.js 15 (App Router, Turbopack) · React 19 · TypeScript · Tailwind CSS 4 ·
 Prisma + SQLite · Zustand (стор водителя, персистент в localStorage) ·
 MapLibre GL / OSM / 2ГИС · OSRM (маршрутизация по дорогам) · PWA (service
-worker, офлайн-кэш) · Kotlin/Compose/Room/WorkManager (каркас APK) ·
-Spring Boot + Flyway (скелет прод-бэкенда в karkas).
+worker, офлайн-кэш). Каркас нативного APK (Kotlin/Compose/Room/WorkManager)
+живёт в репозитории Drivemobile.

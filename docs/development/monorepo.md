@@ -78,8 +78,9 @@ git subtree push --prefix=driver https://github.com/vacantrix/Drivemobile.git ma
 | ПДн | реальные паспорта, ВУ, СТС, `samples_real/`, `out_real/` |
 | мусор | `*.log`, `*.bak-*`, `tool-results/`, `agent-ctx/` |
 
-Канонический APK — исключение: он хранится в
-`driver/download/azmz-driver.apk`, потому что это публичный артефакт сборки.
+APK и Android-исходники — артефакты репозитория **Drivemobile**
+(`download/azmz-karkas/`, `download/azmz-driver.apk`); в LogistikSITE
+бинарные сборки и исходники Android не входят.
 
 ## 5. Коммиты
 
