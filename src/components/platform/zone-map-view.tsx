@@ -273,15 +273,17 @@ function clusterEntities(cell: ZoneMarker[]): ZoneMarkerItem[] {
   return out
 }
 
-/** ПОПАП КЛАСТЕРА — КНОПКИ С ЗАЯВКАМИ: каждый ряд — кнопка (цветная точка
- *  роли, номер, подпись) — клик выбирает сущность СРАЗУ, БЕЗ ПРИБЛИЖЕНИЯ
+/** ПОПАП КЛАСТЕРА — КНОПКИ С ЗАЯВКАМИ + ПОИСК: каждый ряд — кнопка (цветная
+ *  точка роли, номер, подпись) — клик выбирает сущность СРАЗУ, БЕЗ ПРИБЛИЖЕНИЯ
  *  (карточка заявки/груза/заказа открывается, попап закрывается). Сверху —
+ *  строка ПОИСКА: в крупном объединении (50+ точек, 70+ рейсов) нужный заказ
+ *  находят по номеру/городу/грузу, Enter — первый найденный. Ниже —
  *  «Раскрыть точки»: кружки-выборы на карте с ЛЮБОГО зума; «Приблизить» —
  *  прежний сценарий разделения зумом. Сущность без payload (не выбирается
  *  родителем) показывается строкой без кнопки */
 function clusterPopupHtml(m: ZoneMarker): string {
   const items = m.items ?? []
-  const shown = items.slice(0, 24)
+  const shown = items.slice(0, 120)
   const rest = items.length - shown.length
   const chip = (c: string): string =>
     `<span style="flex:0 0 auto;width:10px;height:10px;border-radius:9999px;background:${c};margin-top:3px;box-shadow:0 0 0 1px rgba(15,23,42,.25)"></span>`
@@ -293,24 +295,28 @@ function clusterPopupHtml(m: ZoneMarker): string {
   const rows = shown
     .map((it) =>
       it.payload
-        ? `<button data-zpick data-zid="${esc(it.id)}" data-zpayload="${esc(it.payload)}" title="кнопка — карточка заявки без приближения" style="display:flex;gap:7px;align-items:flex-start;width:100%;text-align:left;padding:4px 6px;border-radius:6px;border:1px solid #e2e8f0;background:#fff;cursor:pointer">${chip(it.color ?? m.color)}${texts(it)}</button>`
-        : `<div style="display:flex;gap:7px;align-items:flex-start;padding:4px 6px">${chip(it.color ?? m.color)}${texts(it)}</div>`,
+        ? `<button data-zpick data-zid="${esc(it.id)}" data-zpayload="${esc(it.payload)}" data-ztext="${esc(`${it.label} ${it.sub ?? ''}`.toLowerCase())}" title="кнопка — карточка заявки без приближения" style="display:flex;gap:7px;align-items:flex-start;width:100%;text-align:left;padding:4px 6px;border-radius:6px;border:1px solid #e2e8f0;background:#fff;cursor:pointer">${chip(it.color ?? m.color)}${texts(it)}</button>`
+        : `<div data-ztext="${esc(`${it.label} ${it.sub ?? ''}`.toLowerCase())}" style="display:flex;gap:7px;align-items:flex-start;padding:4px 6px">${chip(it.color ?? m.color)}${texts(it)}</div>`,
     )
     .join('')
+  const search =
+    `<input data-zsearch type="text" autocomplete="off" placeholder="поиск: номер, город, груз…" title="фильтр списка заявок — по подстроке; Enter открывает первый найденный" style="box-sizing:border-box;width:100%;margin:4px 0 2px;padding:5px 8px;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#0f172a;outline-color:#0891b2" />` +
+    `<div data-zcount style="min-height:13px;font-size:10.5px;color:#0891b2"></div>`
   const actions =
     `<div style="display:flex;gap:6px;margin-top:7px;padding-top:6px;border-top:1px solid #e2e8f0">` +
     `<button data-zspread="${esc(m.id)}" title="кружки-выборы точек прямо здесь — зум не нужен" style="flex:1;padding:6px 8px;border-radius:6px;border:1px solid #0891b2;background:#ecfeff;color:#0e7490;font-size:12px;font-weight:600;cursor:pointer">Раскрыть точки</button>` +
     `<button data-zzoom="${esc(m.id)}" title="приблизить — точки разделятся на карте" style="padding:6px 8px;border-radius:6px;border:1px solid #e2e8f0;background:#f8fafc;color:#475569;font-size:12px;cursor:pointer">Приблизить</button>` +
     `</div>`
-  const restNote = rest > 0 ? `<div style="font-size:11px;color:#94a3b8;margin-top:4px">и ещё ${rest} — «Раскрыть точки» или приближение</div>` : ''
+  const restNote = rest > 0 ? `<div style="font-size:11px;color:#94a3b8;margin-top:4px">и ещё ${rest} — уточните поиск или приблизьте</div>` : ''
   return (
-    `<div style="min-width:250px;max-height:285px;overflow:auto;padding-right:2px">` +
+    `<div style="min-width:250px;max-height:min(46vh,400px);overflow:auto;padding-right:2px">` +
     `<div style="font-size:14px;font-weight:700;color:#0f172a">${esc(m.title)}</div>` +
     (m.subtitle ? `<div style="font-size:11px;color:#475569;margin:2px 0 6px">${esc(m.subtitle)}</div>` : '') +
+    search +
     `<div style="display:flex;flex-direction:column;gap:3px">${rows}</div>` +
     restNote +
     actions +
-    `<div style="margin-top:5px;font-size:10.5px;color:#94a3b8">кнопка — карточка без приближения; «Раскрыть» — кружки-выборы с любого зума</div>` +
+    `<div style="margin-top:5px;font-size:10.5px;color:#94a3b8">кнопка — карточка без приближения; поиск фильтрует список; «Раскрыть» — кружки-выборы с любого зума</div>` +
     `</div>`
   )
 }
@@ -373,6 +379,14 @@ export default function ZoneMapView({
   // ячейки зависит от пиксельной сетки), поэтому для кластеров переоткрытие
   // ищет ближайший кластер-маркер у прежних координат
   const openPopupPosRef = useRef<{ lat: number; lng: number } | null>(null)
+  // ЧТО УЖЕ НАРИСОВАНО: зум и рамка (с запасом VIEWPORT_PAD) последней
+  // отрисовки слоя. Пока вид не выходит за эту рамку, слой корректен —
+  // перестраивать нечего; так АВТО-ПАН открытого попапа (крошечный сдвиг
+  // вида) не убивает попап вместе со слоем (fix «рамка с заказами фризит»)
+  const lastCoverRef = useRef<{ zoom: number; bounds: L.LatLngBounds | null }>({ zoom: -1, bounds: null })
+  // прокрутка списка закрытого попапа (zid + позиция) — переживает
+  // перестройку слоя: переоткрытие ставит список на прежнее место
+  const openPopupScrollRef = useRef<{ zid: string; top: number } | null>(null)
   useEffect(() => {
     markersRef.current = markers
     clusterRef.current = cluster
@@ -763,6 +777,9 @@ export default function ZoneMapView({
     const map = mapRef.current
     const layer = layerRef.current
     if (!map || !layer) return
+    // ЧТО НАРИСОВАЛИ: зум + рамка с запасом — пока вид не выходит за неё,
+    // слой корректен; авто-пан попапа (малый сдвиг) перестройку не требует
+    lastCoverRef.current = { zoom: map.getZoom(), bounds: map.getBounds().pad(VIEWPORT_PAD) }
     // открытый попап перестройка слоя убила бы вместе со старым маркером
     // (moveend/autoPan после открытия) — id и координаты запоминаем ДО
     // clearLayers и переоткрываем попап на новом маркере (см. ниже)
@@ -808,17 +825,33 @@ export default function ZoneMapView({
           }
         })
         if (opened || !reopenPos) return
+        // кластеры: id меняется с составом ячейки — ищем ближайший кластер
+        // у прежних координат. РАДИУС ЖЁСТКИЙ (0.08° ≈ 5–8 км, а НЕ 0.7°
+        // ≈ 70 км как раньше): при крупном объединении рядом стоят РАЗНЫЕ
+        // кластеры, и «ближайший в 70 км» открывал попап ЧУЖОГО объединения
+        // (клик по «19 точек» — попап «4 точки»); теперь переоткрывается
+        // только СВОЙ кластер, а не первый попавшийся в радиусе
         const candidates: { mk: L.Marker; d: number }[] = []
         curLayer.eachLayer((l) => {
           const mk = l as L.Marker & { _zid?: string }
           if (!mk.getPopup() || !mk._zid || !mk._zid.startsWith('cluster-')) return
           const p = mk.getLatLng()
           const d = Math.abs(p.lat - reopenPos.lat) + Math.abs(p.lng - reopenPos.lng)
-          if (d < 0.7) candidates.push({ mk, d })
+          if (d < 0.08) candidates.push({ mk, d })
         })
         candidates.sort((a, b) => a.d - b.d)
         if (candidates.length > 0 && curMap.hasLayer(candidates[0].mk)) {
-          try { candidates[0].mk.openPopup() } catch { /* гонка перестроек — пропускаем */ }
+          try { candidates[0].mk.openPopup(); opened = true } catch { /* снятый маркер — перестройка перегнала нас */ }
+        }
+        // ПРОКРУТКА СПИСКА ЖИВЁТ: после переоткрытия возвращаем позицию
+        // прокрутки, которую застал popupclose (кластер тот же — список тот же)
+        if (opened) {
+          const saved = openPopupScrollRef.current
+          const live = (curMap as unknown as { _popup?: L.Popup & { _source?: L.Marker & { _zid?: string } } })._popup
+          if (saved && live && live._source?._zid === saved.zid) {
+            const scroller = live.getElement()?.querySelector('div[style*="overflow"]') as HTMLElement | null
+            if (scroller) scroller.scrollTop = saved.top
+          }
         }
       }, 0)
     }
@@ -870,8 +903,10 @@ export default function ZoneMapView({
       const ranked = [...totals.values()].sort((x, y) => y.total - x.total)
       const pointsWord = cell.length === 1 ? 'точка' : cell.length < 5 ? 'точки' : 'точек'
       // сущности кластера — КНОПКИ попапа и кружки «паутинки»: заявки/грузы/
-      // заказы каждого члена; член без сущностей — сам собой (мини-карточка)
-      const entities = clusterEntities(cell).slice(0, 40)
+      // заказы каждого члена; член без сущностей — сам собой (мини-карточка).
+      // 120 (а не 40): в крупном объединении пользователь ищет КОНКРЕТНЫЙ
+      // заказ — список прокручивается и фильтруется поиском прямо в попапе
+      const entities = clusterEntities(cell).slice(0, 120)
       const clusterMarker: ZoneMarker = {
         id: `cluster-${(latSum / cell.length).toFixed(4)}-${(lngSum / cell.length).toFixed(4)}-${cell.length}-${all}`,
         lat: latSum / cell.length,
@@ -992,9 +1027,46 @@ export default function ZoneMapView({
           if (target) map.flyTo([target.lat, target.lng], Math.min(CLUSTER_MAX_ZOOM + 1, map.getZoom() + 2), { duration: 0.45 })
         })
       })
+      // ПОИСК ПО ЗАЯВКАМ В ПОПАПЕ (крупное объединение — 50+ точек): строка
+      // фильтрует список по подстроке (номер/город/груз — data-ztext), счётчик
+      // показывает «N из M», Enter открывает первый найденный заказ
+      const searchEl = root.querySelector<HTMLInputElement>('input[data-zsearch]')
+      if (searchEl && searchEl.dataset.wired !== '1') {
+        searchEl.dataset.wired = '1'
+        const applyFilter = () => {
+          const q = searchEl.value.trim().toLowerCase()
+          let visible = 0
+          const rows = root.querySelectorAll<HTMLElement>('[data-ztext]')
+          rows.forEach((row) => {
+            const hit = !q || (row.getAttribute('data-ztext') ?? '').includes(q)
+            row.style.display = hit ? '' : 'none'
+            if (hit) visible++
+          })
+          const counter = root.querySelector<HTMLElement>('[data-zcount]')
+          if (counter) counter.textContent = q ? `${visible} из ${rows.length} — показано` : ''
+        }
+        searchEl.addEventListener('input', applyFilter)
+        searchEl.addEventListener('keydown', (ev) => {
+          L.DomEvent.stopPropagation(ev)
+          if (ev.key === 'Enter') {
+            const first = Array.from(root.querySelectorAll<HTMLButtonElement>('button[data-zpick]'))
+              .find((b) => b.style.display !== 'none')
+            first?.click()
+          }
+        })
+        // фокус в строку сразу: открыл попап — пиши запрос без лишнего клика
+        window.setTimeout(() => searchEl.focus(), 30)
+      }
     })
-    // попап закрыт (крестик/клик кнопки/перестройка) — идёт из реестра «живых»
-    map.on('popupclose', () => {
+    // попап закрыт (крестик/клик кнопки/перестройка) — идёт из реестра «живых»;
+    // прокрутку списка запоминаем ДО удаления элемента: переоткрытие после
+    // перестройки слоя вернёт пользователя туда, где он листал
+    map.on('popupclose', (e: L.PopupEvent) => {
+      try {
+        const src2 = (e.popup as unknown as { _source?: L.Marker & { _zid?: string } })._source
+        const scroller = e.popup.getElement()?.querySelector('div[style*="overflow"]') as HTMLElement | null
+        if (src2?._zid && scroller) openPopupScrollRef.current = { zid: src2._zid, top: scroller.scrollTop }
+      } catch { /* попап уже снят — прокрутки нет */ }
       openPopupZidRef.current = null
       openPopupPosRef.current = null
     })
@@ -1077,8 +1149,23 @@ export default function ZoneMapView({
     const map = mapRef.current
     if (!map) return
     // при панораме/зуме паутинка выбора пересчитывается по новой геометрии
-    // (кружки держат пиксельные расстояния от точки-города)
-    const rerender = () => { renderLayer(); renderSpider() }
+    // (кружки держат пиксельные расстояния от точки-города); СЛОЙ ТОЧЕК при
+    // панораме — только если вид ВЫШЕЛ за рамку прошлой отрисовки: авто-пан
+    // открытого попапа сдвигает вид чуть-чуть, и прежняя перестройка
+    // (clearLayers!) убивала попап — список сбрасывался, кнопки «не нажимались»
+    // («рамка с заказами фризит»). Вид внутри рамки с запасом — маркеры УЖЕ
+    // нарисованы, перестройка не нужна: попап и его прокрутка живут
+    const rerender = () => {
+      const covered = lastCoverRef.current
+      if (
+        map.getZoom() === covered.zoom &&
+        covered.bounds?.pad(-0.01).contains(map.getBounds())
+      ) {
+        renderSpider()
+        return
+      }
+      renderLayer(); renderSpider()
+    }
     map.on('moveend', rerender)
     map.on('zoomend', rerender)
     return () => {
