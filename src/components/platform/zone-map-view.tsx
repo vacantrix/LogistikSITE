@@ -914,6 +914,11 @@ export default function ZoneMapView({
       // не анимируются при зуме — экран с сотнями кружков не «плывёт»
       preferCanvas: true,
       markerZoomAnimation: false,
+      // ДИРЕКТИВА «приближение работает некорректно»: один щелчок колеса —
+      // ОДИН уровень зума, как у привычных карт (2ГИС/Яндекс/Google).
+      // Дефолт Leaflet (60px на уровень) прыгал по два уровня за щелчок —
+      // точное место проскакивалось; 120px — стандартный «щелчок» колеса
+      wheelPxPerZoomLevel: 120,
     })
     if (zoomPos !== 'topleft') L.control.zoom({ position: zoomPos }).addTo(map)
     // ускорение: при зуме тайлы не перезапрашиваются, вокруг держится запас,
@@ -923,8 +928,8 @@ export default function ZoneMapView({
       updateWhenZooming: false,
       // ускорение первой отрисовки: вокруг экрана держится небольшой запас
       // тайлов — при панораме не «серая кромка», но и не десятки лишних
-      // запросов на первый кадр карты
-      keepBuffer: 3,
+      // запросов на первый кадр карты (5 — с запасом на быстрый дрейф)
+      keepBuffer: 5,
       noWrap: true,
     }).addTo(map)
     new MapCredit({ position: 'bottomright' }).addTo(map)
@@ -1050,7 +1055,20 @@ export default function ZoneMapView({
     const map = mapRef.current
     if (!map) return
     const t = window.setTimeout(() => {
-      map.setView([focusView.lat, focusView.lng], Math.max(map.getZoom(), 6))
+      // ГОНКА С АНИМАЦИЕЙ ПОДГОНКИ: вид только что смонтированной карты
+      // подгоняется по маркерам (fitBounds, ~250 мс), а контейнер «дышит»
+      // (ResizeObserver → invalidateSize) — наведение в этот момент
+      // перетиралось продолжающейся анимацией, и карта возвращалась к
+      // подгонке. Останавливаем всё, что движется, и ставим вид цели
+      // БЕЗ анимации — мгновенно и окончательно
+      map.stop()
+      map.setView([focusView.lat, focusView.lng], Math.max(map.getZoom(), 6), { animate: false })
+      // ГОНКА С ПОЗДНЕЙ ПОДГОНКОЙ: маркеры слоя могут догрузиться ПОСЛЕ
+      // наведения (ATI-сделки, грузы площадок) — тогда подпись слоя меняется
+      // позже и fitBounds по «ещё не подгонявшемуся» виду уводит карту с
+      // цели на всю страну. Явное наведение — уже подгонка: авто-подгонку
+      // закрываем, цель остаётся в кадре
+      fittedRef.current = true
     }, 350)
     return () => window.clearTimeout(t)
   }, [focusView])
@@ -1068,6 +1086,72 @@ export default function ZoneMapView({
       map.off('zoomend', rerender)
     }
   }, [renderLayer, renderSpider])
+
+  // ——— МГНОВЕННОЕ ПРИБЛИЖЕНИЕ: прогрев кэша браузера соседними зумами ———
+  // Директива пользователя: «карта уже полностью раскрыта и работает,
+  // приближение мгновенное и не занимает времени на прогрузку». Тайлы
+  // отдаются с Cache-Control: immutable на неделю — если они УЖЕ в кэше
+  // браузера, следующий зум рисуется мгновенно, без серых квадратов.
+  // После каждой остановки вида (moveend/zoomend, отложенно на 400 мс —
+  // пусть сначала лягут тайлы самого вида) фоново подгружаются тайлы
+  // СЛЕДУЮЩИХ зумов этой же области: z+1 — вся видимая рамка (основной
+  // сценарий), z+2 — центральная половина (приближение к цели), z-1 —
+  // вся рамка (отдаление). Прогрев — погонкой Image с decode:async:
+  // низкий приоритет, интерфейс не тормозит; повторно один URL не качается.
+  const prefetchRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    const TILE_MAX = 18
+    const PREFETCH_DELAY_MS = 400
+    let timer = 0
+
+    /** тайлы зума z для рамки (юг-запад, север-восток) */
+    const urlsOf = (z: number, b: L.LatLngBounds): string[] => {
+      const n = 2 ** z
+      const size = 256
+      const sw = map.project(b.getSouthWest(), z).divideBy(size).floor()
+      const ne = map.project(b.getNorthEast(), z).divideBy(size).floor()
+      const out: string[] = []
+      for (let x = sw.x; x <= ne.x; x++) {
+        for (let y = sw.y; y <= ne.y; y++) {
+          if (x < 0 || x >= n || y < 0 || y >= n) continue
+          out.push(`/api/map-tile/${z}/${x}/${y}.png`)
+        }
+      }
+      return out
+    }
+
+    const prefetch = () => {
+      const seen = prefetchRef.current
+      const z = map.getZoom()
+      const view = map.getBounds()
+      const urls = [
+        ...(z + 1 <= TILE_MAX ? urlsOf(z + 1, view.pad(0.08)) : []),
+        ...(z + 2 <= TILE_MAX ? urlsOf(z + 2, view.pad(-0.32)) : []), // центральная половина
+        ...(z - 1 >= 0 ? urlsOf(z - 1, view.pad(0.08)) : []),
+      ]
+      for (const src of urls) {
+        if (seen.has(src)) continue
+        seen.add(src)
+        const img = new Image()
+        img.decoding = 'async'
+        img.src = src // кэш браузера (immutable) — следующий зум мгновенный
+      }
+    }
+
+    const schedule = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(prefetch, PREFETCH_DELAY_MS)
+    }
+    map.on('moveend', schedule)
+    map.on('zoomend', schedule)
+    return () => {
+      window.clearTimeout(timer)
+      map.off('moveend', schedule)
+      map.off('zoomend', schedule)
+    }
+  }, [])
 
   // Esc — закрыть паутинку выбора (вместе с кликом по фону карты)
   useEffect(() => {

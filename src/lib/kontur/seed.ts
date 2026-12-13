@@ -7,6 +7,12 @@
 //   рейсы — 4: в пути (двухточечный развоз), ожидает подтверждения водителя
 //   (SLA-алерт), завершённый с недоставленным документом обратки (алерт),
 //   чисто завершённый.
+//   ФАЗЫ ОБРАТНЫХ РЕЙСОВ (единая система статусов): рейс Черных — обратка
+//   ATI.SU закрыта, состав возвращается порожняком («Обратная заявка
+//   выполнена»); рейс Мартынова — выгрузка в Динской пройдена, машина ждёт
+//   обратную загрузку («Поиск заявки обратного маршрута»); рейс Юсупова —
+//   основной груз в Горячем Ключе выгружен, состав идёт на базу без обратки
+//   («Рейс выполнен»).
 // Наполнение контура в работе — загрузка файла (шаблон Excel в разделе «Заказы»);
 // эти данные — только кнопка «Пересоздать демо-данные».
 // Парк — собственный АЭМЗ: справочники единые с платформой (таблицы
@@ -165,12 +171,12 @@ export async function seedDemo() {
     {
       externalId: 'ЗК-2115', number: 'ЗК-2115', customer: 'ООО «Динская Птицефабрика»',
       product: 'Труба профильная 60×60×4', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Динская, ул. Красная, 9',
-      loadDatePlan: daysAgo(-3), unloadDatePlan: daysAgo(-3), tariff: 1120, kp: 'КП-424', status: 'new',
+      loadDatePlan: daysAgo(-3), unloadDatePlan: daysAgo(-3), tariff: 1120, kp: 'КП-424', status: 'planned', // рейс 5 (Мартынов, выгрузка пройдена — машина в Динской ждёт обратку)
     },
     {
       externalId: 'ЗК-2116', number: 'ЗК-2116', customer: 'ООО «Горячий Ключ Строй»',
       product: 'Швеллер 12П', loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Горячий Ключ, ул. Ленина, 184',
-      loadDatePlan: daysAgo(-1), unloadDatePlan: daysAgo(-2), tariff: 1240, kp: null, status: 'new',
+      loadDatePlan: daysAgo(-1), unloadDatePlan: daysAgo(-2), tariff: 1240, kp: null, status: 'planned', // рейс 6 (Юсупов, выгрузка пройдена — возврат порожняком без обратки)
     },
     {
       externalId: 'ЗК-2117', number: 'ЗК-2117', customer: 'ООО «Тульский Металлобаза»',
@@ -268,11 +274,13 @@ export async function seedDemo() {
   await db.tripEvent.create({ data: { tripId: trip2.id, type: 'assigned', at: minutesAgo(41) } })
   await audit({ actorRole: 'logist', actorName: 'Соколов Д.А.', object: 'trip', objectId: trip2.id, field: 'assigned', became: drivers[1].fullName, comment: 'Назначение состава из собственного парка АЭМЗ' })
 
-  // --- Рейс 3 (завершён): Черных; обратное плечо ATI.SU с недоставленным документом (алерт) ---
+  // --- Рейс 3 (активный — фазы обратного маршрута): Черных; обратное плечо
+  //     ATI.SU закрыто (недоставленный документ — алерт), состав возвращается
+  //     на базу порожняком — заказ стоит на «Обратная заявка выполнена» ---
   const trip3 = await db.trip.create({
     data: {
       vehicleId: vehicles[2].id, trailerId: trailers[2].id, driverId: drivers[2].id,
-      status: 'completed', ackStatus: 'acknowledged', ackAt: daysAgo(5), startedAt: daysAgo(5), endedAt: daysAgo(4),
+      status: 'active', ackStatus: 'acknowledged', ackAt: daysAgo(5), startedAt: daysAgo(5),
     },
   })
   const leg31 = await db.leg.create({
@@ -296,11 +304,24 @@ export async function seedDemo() {
       docsPending: true, // недоставленный документ — алерт DOC_PENDING_ALERT_HOURS (24 ч)
     },
   })
+  // обратка закрыта — состав возвращается на базу АЭМЗ порожняком:
+  // заказ читается «Обратная заявка выполнена», пока машина в пути домой
+  const leg33 = await db.leg.create({
+    data: {
+      tripId: trip3.id, seq: 3, type: 'empty_return', cargoSource: 'manual',
+      loadPoint: 'Краснодар, база «Кубань-Терминал»', unloadPoint: 'Абинск (АЭМЗ)',
+      loadDatePlan: daysAgo(3), unloadDatePlan: daysAgo(2.8), kmPlan: 292,
+      cargoDesc: 'Возврат порожняком на базу АЭМЗ',
+      status: 'en_route', statusSource: 'driver', statusSetAt: minutesAgo(95),
+    },
+  })
   await db.statusEvent.createMany({
     data: [
       { legId: leg31.id, status: 'completed', actorRole: 'driver', actorId: drivers[2].id, deviceId: 'DEV-103', serverTs: daysAgo(4), result: 'applied' },
       { legId: leg32.id, status: 'loaded', actorRole: 'driver', actorId: drivers[2].id, deviceId: 'DEV-103', serverTs: daysAgo(4), result: 'applied', requiredFiles: JSON.stringify([{ clientId: 'seed-tttn-3-2', kind: 'tttn' }]) },
       { legId: leg32.id, status: 'completed', actorRole: 'driver', actorId: drivers[2].id, deviceId: 'DEV-103', serverTs: daysAgo(3.2), result: 'applied' },
+      { legId: leg33.id, status: 'assigned', actorRole: 'system', serverTs: daysAgo(3), result: 'applied' },
+      { legId: leg33.id, status: 'en_route', actorRole: 'driver', actorId: drivers[2].id, deviceId: 'DEV-103', seqNo: 1, clientTs: minutesAgo(96), serverTs: minutesAgo(95), result: 'applied' },
     ],
   })
   await db.fileRec.create({
@@ -328,6 +349,70 @@ export async function seedDemo() {
   await db.statusEvent.create({ data: { legId: leg41.id, status: 'completed', actorRole: 'driver', actorId: drivers[3].id, serverTs: daysAgo(6), result: 'applied' } })
   await audit({ actorRole: 'logist', actorName: 'Морозова А.С.', object: 'trip', objectId: trip4.id, field: 'assigned', became: drivers[3].fullName, comment: 'Назначение состава из собственного парка АЭМЗ' })
 
+  // --- Рейс 5 (активный, фаза «Поиск заявки обратного маршрута»): Мартынов —
+  //     выгрузка в Динской пройдена, машина освободилась и ждёт обратную
+  //     загрузку: логист ищет заявку с грузом на бирже ATI.SU (waitingReturn) ---
+  const trip5 = await db.trip.create({
+    data: {
+      vehicleId: vehicles[5].id, trailerId: null, driverId: drivers[6].id,
+      status: 'active', ackStatus: 'acknowledged', ackAt: daysAgo(4), startedAt: daysAgo(4),
+      waitingReturn: true,
+    },
+  })
+  const leg51 = await db.leg.create({
+    data: {
+      tripId: trip5.id, seq: 1, type: 'main', cargoSource: 'manual',
+      loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Динская, ул. Красная, 9',
+      loadDatePlan: daysAgo(3), unloadDatePlan: daysAgo(3), loadDateFact: daysAgo(3), unloadDateFact: daysAgo(3),
+      cargoDesc: 'Труба профильная 60×60×4', weightT: 12, kmPlan: 118, kmFact: 121,
+      odometerStart: 402118, odometerEnd: 402239, rate: 1120, orderId: order('ЗК-2115').id,
+      status: 'completed', statusSource: 'driver', statusSetAt: daysAgo(3),
+    },
+  })
+  await db.statusEvent.createMany({
+    data: [
+      { legId: leg51.id, status: 'completed', actorRole: 'driver', actorId: drivers[6].id, deviceId: 'DEV-103', serverTs: daysAgo(3), result: 'applied' },
+    ],
+  })
+  await audit({ actorRole: 'logist', actorName: 'Морозова А.С.', object: 'trip', objectId: trip5.id, field: 'assigned', became: drivers[6].fullName, comment: 'Назначение состава из собственного парка АЭМЗ' })
+
+  // --- Рейс 6 (активный, фаза «Рейс выполнен»): Юсупов — основной груз
+  //     в Горячем Ключе выгружен, обратки нет: состав возвращается на базу
+  //     порожняком, рейс ждёт закрытия по прибытии ---
+  const trip6 = await db.trip.create({
+    data: {
+      vehicleId: vehicles[3].id, trailerId: trailers[3].id, driverId: drivers[7].id,
+      status: 'active', ackStatus: 'acknowledged', ackAt: daysAgo(2), startedAt: daysAgo(2),
+    },
+  })
+  const leg61 = await db.leg.create({
+    data: {
+      tripId: trip6.id, seq: 1, type: 'main', cargoSource: 'manual',
+      loadPoint: 'Абинск (АЭМЗ)', unloadPoint: 'Горячий Ключ, ул. Ленина, 184',
+      loadDatePlan: daysAgo(2), unloadDatePlan: daysAgo(1), loadDateFact: daysAgo(2), unloadDateFact: daysAgo(1),
+      cargoDesc: 'Швеллер 12П', weightT: 18, kmPlan: 68, kmFact: 70,
+      odometerStart: 409330, odometerEnd: 409400, rate: 1240, orderId: order('ЗК-2116').id,
+      status: 'completed', statusSource: 'driver', statusSetAt: daysAgo(1),
+    },
+  })
+  const leg62 = await db.leg.create({
+    data: {
+      tripId: trip6.id, seq: 2, type: 'empty_return', cargoSource: 'manual',
+      loadPoint: 'Горячий Ключ, ул. Ленина, 184', unloadPoint: 'Абинск (АЭМЗ)',
+      loadDatePlan: daysAgo(1), unloadDatePlan: daysAgo(0.9), kmPlan: 68,
+      cargoDesc: 'Возврат порожняком на базу АЭМЗ',
+      status: 'en_route', statusSource: 'driver', statusSetAt: minutesAgo(26),
+    },
+  })
+  await db.statusEvent.createMany({
+    data: [
+      { legId: leg61.id, status: 'completed', actorRole: 'driver', actorId: drivers[7].id, deviceId: 'DEV-101', serverTs: daysAgo(1), result: 'applied' },
+      { legId: leg62.id, status: 'assigned', actorRole: 'system', serverTs: daysAgo(1), result: 'applied' },
+      { legId: leg62.id, status: 'en_route', actorRole: 'driver', actorId: drivers[7].id, deviceId: 'DEV-101', seqNo: 1, clientTs: minutesAgo(27), serverTs: minutesAgo(26), result: 'applied' },
+    ],
+  })
+  await audit({ actorRole: 'logist', actorName: 'Морозова А.С.', object: 'trip', objectId: trip6.id, field: 'assigned', became: drivers[7].fullName, comment: 'Назначение состава из собственного парка АЭМЗ' })
+
   // --- Закрепления состава (водитель ↔ тягач ↔ прицеп) ---
   await db.vehicleBinding.createMany({
     data: [
@@ -336,6 +421,7 @@ export async function seedDemo() {
       { driverId: drivers[2].id, vehicleId: vehicles[2].id, trailerId: trailers[2].id, pinnedAt: daysAgo(80) },
       { driverId: drivers[3].id, vehicleId: vehicles[3].id, trailerId: trailers[3].id, pinnedAt: daysAgo(64) },
       { driverId: drivers[5].id, vehicleId: vehicles[4].id, trailerId: null, pinnedAt: daysAgo(41) }, // SITRAK — в ремонте
+      { driverId: drivers[6].id, vehicleId: vehicles[5].id, trailerId: null, pinnedAt: daysAgo(29) }, // Мартынов — МАЗ 5440 (рейс в Динской, ждёт обратку)
     ],
   })
 
@@ -544,6 +630,6 @@ export async function seedDemo() {
 
   return {
     drivers: CORE_DRIVERS.length, vehicles: CORE_VEHICLES.length, trailers: CORE_TRAILERS.length,
-    orders: orders.length, trips: 4,
+    orders: orders.length, trips: 6,
   }
 }

@@ -42,8 +42,17 @@ export default function MapPickDialog({
       center: start ? [start.lat, start.lon] : ABINSK,
       zoom: start ? 15 : level === 'place' ? 8 : 13,
       attributionControl: false,
+      // один щелчок колеса — один уровень зума (как у привычных карт)
+      wheelPxPerZoomLevel: 120,
     })
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(map)
+    // тайлы — через наш прокси /api/map-tile (дисковый кэш + immutable):
+    // без прямых запросов к tile.openstreetmap.org — карта не «сереет»
+    L.tileLayer('/api/map-tile/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      updateWhenZooming: false,
+      keepBuffer: 5,
+      noWrap: true,
+    }).addTo(map)
     new MapCredit({ position: 'bottomright' }).addTo(map)
     const marker = L.circleMarker([0, 0], { radius: 8, color: '#1d4ed8', weight: 3, fillColor: '#3b82f6', fillOpacity: 0.6 })
     if (start) marker.setLatLng([start.lat, start.lon]).addTo(map)

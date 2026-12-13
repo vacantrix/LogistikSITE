@@ -1181,10 +1181,19 @@ function MonitorMap({ rows, selectedId, pickMode, onPick, follow, centerReq, gen
       const L = (await import('leaflet')).default
       if (cancelled || !containerRef.current || mapRef.current) return
       leafletRef.current = L
-      const map = L.map(containerRef.current).setView([45.0355, 38.9753], 8)
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      const map = L.map(containerRef.current, {
+        // один щелчок колеса — один уровень зума (директива «приближение
+        // мгновенное и корректное», как у привычных карт)
+        wheelPxPerZoomLevel: 120,
+      }).setView([45.0355, 38.9753], 8)
+      // тайлы — через наш прокси /api/map-tile (дисковый кэш + immutable):
+      // без прямых запросов к tile.openstreetmap.org — карта никогда не
+      // «сереет», скорость отдачи не зависит от внешней сети
+      L.tileLayer('/api/map-tile/{z}/{x}/{y}.png', {
         maxZoom: 18,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+        updateWhenZooming: false,
+        keepBuffer: 5,
+        noWrap: true,
       }).addTo(map)
       map.on('click', (e) => {
         if (pickRef.current.pickMode) pickRef.current.onPick(e.latlng.lat, e.latlng.lng)

@@ -11,7 +11,7 @@
  */
 import {
   CalendarCheck, CircleCheck, CircleX, ClipboardCheck, Factory, FilePen, Hourglass,
-  Inbox, Navigation, PackageCheck, PackageOpen, Truck, UserCheck, UserRoundX,
+  Inbox, Navigation, PackageCheck, PackageOpen, Repeat2, Search, Truck, UserCheck, UserRoundX,
   type LucideIcon,
 } from 'lucide-react'
 import { STATUS_LABELS, TRIP_STATUS_LABELS, ACK_LABELS, ORDER_STATUS_META, OUTCOME_LABELS } from '@/lib/kontur/constants'
@@ -70,12 +70,16 @@ export function AckStatusIcon({ status, shape = 'square' }: { status: string; sh
 }
 
 // Статус заказа — значок (словарь цветов ORDER_STATUS_META): новый — конверт,
-// запланирован — календарь, в рейсе — машина, выполнен — галочка
+// запланирован — календарь, в рейсе — машина, фазы обратного маршрута —
+// галочка/поиск/обратка, выполнен — галочка в круге
 const ORDER_ICON: Record<OrderDisplayStatus, LucideIcon> = {
   new: Inbox,
   planned: CalendarCheck,
   in_trip: Truck,
-  done: CircleCheck,
+  trip_done: CircleCheck,
+  backhaul_search: Search,
+  backhaul_done: Repeat2,
+  done: PackageCheck,
 }
 
 export function OrderStatusIcon({ status, shape = 'square' }: { status: OrderDisplayStatus; shape?: 'circle' | 'square' }) {

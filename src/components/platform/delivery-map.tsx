@@ -129,8 +129,20 @@ export default function DeliveryMap({ points, focusId, onBid }: {
     const el = containerRef.current
     if (!el || mapRef.current) return
     // стандартная строка «Leaflet | © OpenStreetMap» отключена — вместо неё значок «©»
-    const map = L.map(el, { center: [48.5, 38.0], zoom: 4, attributionControl: false })
-    L.tileLayer('/api/map-tile/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(map)
+    const map = L.map(el, {
+      center: [48.5, 38.0],
+      zoom: 4,
+      attributionControl: false,
+      // один щелчок колеса — один уровень зума (как у привычных карт)
+      wheelPxPerZoomLevel: 120,
+    })
+    // тайлы — быстрый режим прокси: без перезапроса при зуме, запас вокруг
+    L.tileLayer('/api/map-tile/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      updateWhenZooming: false,
+      keepBuffer: 5,
+      noWrap: true,
+    }).addTo(map)
     new MapCredit({ position: 'bottomright' }).addTo(map)
     // Leaflet гасит всплытие кликов из карточки — обработчик «Откликнуться» вешаем при открытии
     map.on('popupopen', (e: L.PopupEvent) => {

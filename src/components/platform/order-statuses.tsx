@@ -12,10 +12,11 @@
  *
  * 2) РОМБОВАЯ СХЕМА у каждой карточки: от «Заявки» линии РАСХОДЯТСЯ двумя
  *    диагоналями (верхняя стрелка ↑ — собственный транспорт: Новый заказ →
- *    Состав назначен → Водитель подтвердил → В рейсе; нижняя ↓ — привлечённый:
- *    Торги → Перевозчик выбран → Документы → Подтверждено → Рейс) и сходятся
- *    ромбом в общий финал — Выполнено → Архив. Схему можно свернуть в один
- *    компактный статус-чип с точкой текущего узла.
+ *    Состав назначен → Водитель подтвердил → В рейсе → Рейс выполнен → Поиск
+ *    заявки обратного маршрута → Обратная заявка выполнена; нижняя ↓ —
+ *    привлечённый: Торги → Перевозчик выбран → Документы → Подтверждено →
+ *    Рейс) и сходятся ромбом в общий финал — Выполнено → Архив. Схему можно
+ *    свернуть в один компактный статус-чип с точкой текущего узла.
  *
  * 3) ПЛИТКИ-СЛОИ контуров (очередь / свой / площадка / ATI.SU / всего) — значками
  *    и числами; клик по плитке ВЫКЛЮЧАЕТ слой ленты (погашенная плитка — слой
@@ -102,7 +103,7 @@ interface Row {
 
 type FilterKey =
   | 'queue' | 'draft' | 'market' | 'selected' | 'docs' | 'quarantine'
-  | 'own_new' | 'own_crew' | 'in_trip' | 'done'
+  | 'own_new' | 'own_crew' | 'in_trip' | 'own_trip_done' | 'own_backhaul_search' | 'own_backhaul_done' | 'done'
   | 'ati_pre' | 'ati_live' | 'ati_plan'
 
 const FILTER_META: Record<FilterKey, { label: string; dot: string }> = {
@@ -115,6 +116,9 @@ const FILTER_META: Record<FilterKey, { label: string; dot: string }> = {
   own_new: { label: 'Новый заказ', dot: 'bg-sky-500' },
   own_crew: { label: 'Состав', dot: 'bg-blue-600' },
   in_trip: { label: 'В рейсе', dot: 'bg-emerald-500' },
+  own_trip_done: { label: 'Рейс выполнен', dot: 'bg-teal-500' },
+  own_backhaul_search: { label: 'Поиск заявки обратного маршрута', dot: 'bg-violet-500' },
+  own_backhaul_done: { label: 'Обратная заявка выполнена', dot: 'bg-violet-600' },
   done: { label: 'Выполнено', dot: 'bg-teal-600' },
   ati_pre: { label: 'Предварительное', dot: 'bg-amber-500' },
   ati_live: { label: 'В силе', dot: 'bg-emerald-500' },
@@ -471,7 +475,14 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         const link: OrderTrip | undefined = links.get(o.id)
         const display = orderDisplayStatus(o, link)
         const pos = unifiedPositionOfOwnOrder(display, link?.trip.ackStatus)
-        const filter: FilterKey = display === 'new' ? 'own_new' : display === 'planned' ? 'own_crew' : display === 'in_trip' ? 'in_trip' : 'done'
+        const filter: FilterKey =
+          display === 'new' ? 'own_new'
+          : display === 'planned' ? 'own_crew'
+          : display === 'in_trip' ? 'in_trip'
+          : display === 'trip_done' ? 'own_trip_done'
+          : display === 'backhaul_search' ? 'own_backhaul_search'
+          : display === 'backhaul_done' ? 'own_backhaul_done'
+          : 'done'
         const dateMs = dateMsOf(o.loadDatePlan) ?? dateMsOf(o.createdAt) ?? Date.now()
         const cargo = parseCargo(o.product)
         out.push({
@@ -681,7 +692,8 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
           <>
             Единая лента всех заказов по датам погрузки: очередь «АЭМЗ потока», собственный парк, площадка заявок
             и биржа ATI.SU — один экран, слои включаются и выключаются плитками-счётчиками. Схема у карточек — ромб:
-            от «Заявки» линии расходятся на два маршрута, верхняя грань (стрелка вверх) — собственный транспорт,
+            от «Заявки» линии расходятся на два маршрута, верхняя грань (стрелка вверх) — собственный транспорт
+            с фазами обратных рейсов (Рейс выполнен → Поиск заявки обратного маршрута → Обратная заявка выполнена),
             нижняя (стрелка вниз) — привлечённый, и сходятся в общий финал «Выполнено → Архив»; карточки ATI.SU —
             чипом стадии сделки. У карточек — быстрый комментарий, копирование номера и переход в рабочий раздел.
             Лента обновляется сама.

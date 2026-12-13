@@ -51,11 +51,15 @@ type DisplayStatus = OrderDisplayStatus
 const ORDER_STATUS = ORDER_STATUS_META
 
 // Стадии жизненного цикла заказа (подсказки табов — по наведению вместо постоянных надписей):
-// «Новый» и «К планированию» объединены — статус один, состав назначается прямо из «Нового»
+// «Новый» и «К планированию» объединены — статус один, состав назначается прямо из «Нового»;
+// после «В рейсе» — фазы обратного маршрута (обратные рейсы ATI.SU)
 const STATUS_HINTS: Record<DisplayStatus, string> = {
   new: 'Файлом, из потока или вручную — ждут назначения состава',
   planned: 'Состав назначен — ожидает подтверждения водителя и выезда',
   in_trip: 'Рейсы выполняются — детали на карточках рейсов',
+  trip_done: 'Основной груз выгружен: машина освободилась в пункте выгрузки, документы догоняют, состав ещё не на базе',
+  backhaul_search: 'Обратный маршрут в работе: машина ждёт обратную загрузку — заявка ищется на бирже ATI.SU либо плечо обратки уже выполняется',
+  backhaul_done: 'Обратное плечо с грузом закрыто: заявка с биржи выполнена, состав добирается до базы',
   done: 'Рейсы завершены — документы закрываются',
 }
 
@@ -1032,7 +1036,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                               <Truck className="h-4 w-4" aria-hidden />
                             </Button>
                           )}
-                          {(d === 'planned' || d === 'in_trip' || d === 'done') && link && (
+                          {d !== 'new' && link && (
                             <Button
                               size="icon" variant="ghost"
                               className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
@@ -1394,7 +1398,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                       <Truck className="h-3.5 w-3.5" />Назначить состав
                     </Button>
                   )}
-                  {(d === 'planned' || d === 'in_trip' || d === 'done') && link && (
+                  {d !== 'new' && link && (
                     <Button size="sm" onClick={() => { setOpenCardId(null); setTripViewId(link.trip.id) }}>
                       <ClipboardList className="h-3.5 w-3.5" />Карточка рейса
                     </Button>
