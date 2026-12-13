@@ -94,6 +94,11 @@ import { pointInArea } from '@/lib/map-area'
 import { RF_WIDE_MIN_ZOOM, inRfWide } from '@/lib/rf-bounds'
 import { openAtiBackhaulSearch, cityOfPoint } from '@/lib/kontur/atisu/ati-link'
 import { OrgContactHint, fetchOrgContacts, orgKey, type OrgContactDTO } from './org-contact-hint'
+import {
+  AtiFilterState, atiFilterActiveCount, atiFilterActiveLabel, atiFilterPassDeal, atiFilterPassLoad,
+  AtiFilterControl, AtiFilterFields, buildAtiFilterOptions,
+  loadAtiFilterState, loadAtiFilterPinned, saveAtiFilterState,
+} from './ati-filter-panel'
 import { PIPELINE_META, PIPELINE_ORDER, dealPipelineStep, type AtiPipelineStep } from '@/lib/kontur/atisu/pipeline'
 import { kmBetween } from '@/lib/kontur/planner'
 import type { AtiBoardLoadDto, AtiDealDto, StateResponse } from '@/lib/kontur/client-types'
@@ -1336,296 +1341,6 @@ const LAYER_LABEL: Record<LayerKey, string> = {
   fleet: 'Парк',
 }
 
-// ——— ФИЛЬТРЫ КАТЕГОРИИ «ATI.su» (директива: «у Ати су заказов сделать
-// фильтры, которые возможно; рядом с кнопкой с календарём — раскрываются
-// и ЗАКРЕПЛЯЮТСЯ, пока не открепишь»). Применяются к ЕДИНОЙ категории
-// «ATI.su»: заявки биржи И грузы площадок. Числовые фильтры — диапазоны
-// «от–до», текстовые — подстроки (город/регион, груз, кузов, фирма);
-// «форма оплаты» — точное совпадение кода ATI; «только не взятые»
-// скрывает грузы/заявки, уже взятые с площадок в работу.
-// Значения и закрепление панели живут в localStorage — «пока не
-// открепишь» переживает перезагрузку вкладки ———
-export interface AtiFilterState {
-  from: string        // город/регион погрузки — подстрока
-  to: string          // город/регион выгрузки — подстрока
-  cargo: string       // груз — подстрока
-  bodies: string      // тип кузова — подстрока (тент / FTL / борт…)
-  firm: string        // фирма-грузовладелец заявки / название площадки груза
-  weightFrom: string  // вес, т — от (строки — поля ввода)
-  weightTo: string    // вес, т — до
-  volumeFrom: string   // объём, м³ — от
-  volumeTo: string    // объём, м³ — до
-  rateFrom: string    // ставка, ₽ — от
-  rateTo: string      // ставка, ₽ — до
-  kmFrom: string       // плечо, км — от
-  kmTo: string        // плечо, км — до
-  payment: string     // форма оплаты: '' = любая
-  notTaken: boolean   // скрыть взятые в заявки (source=board / груз заявки)
-}
-
-const ATI_PAYMENT_LABELS: Record<string, string> = {
-  'with-bargaining': 'торг возможен',
-  'rate-request': 'ставка по запросу',
-  'without-bargaining': 'без торга',
-  cashless: 'б/н',
-  cashless_vat: 'б/н с НДС',
-  cash: 'наличные',
-}
-
-const ATI_FILTER_EMPTY: AtiFilterState = {
-  from: '', to: '', cargo: '', bodies: '', firm: '',
-  weightFrom: '', weightTo: '', volumeFrom: '', volumeTo: '',
-  rateFrom: '', rateTo: '', kmFrom: '', kmTo: '',
-  payment: '', notTaken: false,
-}
-const ATI_FILTER_STORE_KEY = 'kontur.ordersmap.ati-filter.v1'
-
-/** число из поля фильтра (запятая допустима); пусто/не число — null */
-function atiNum(v: string): number | null {
-  const s = String(v).trim()
-  if (!s) return null
-  const n = Number(s.replace(',', '.'))
-  return Number.isFinite(n) ? n : null
-}
-/** подстрока (регистр не важен); пустой фильтр — всё проходит */
-function ciIncludes(where: string | null | undefined, what: string): boolean {
-  const w = what.trim()
-  if (!w) return true
-  return String(where ?? '').toLowerCase().includes(w.toLowerCase())
-}
-/** числовой диапазон «от–до»; null у сущности = не подходит под заданный диапазон */
-function atiRangePass(from: string, to: string, v: number | null): boolean {
-  const f = atiNum(from)
-  const t = atiNum(to)
-  if (f == null && t == null) return true
-  if (v == null) return false
-  if (f != null && v < f) return false
-  if (t != null && v > t) return false
-  return true
-}
-/** сколько условий фильтра задано (для бейджа на кнопке) */
-export function atiFilterActiveCount(f: AtiFilterState): number {
-  let n = 0
-  for (const [k, v] of Object.entries(f)) {
-    if (k === 'notTaken') { if (v) n++ } else if (String(v).trim() !== '') n++
-  }
-  return n
-}
-/** фильтр заявки биржи (фирма — по грузовладельцу заявки) */
-export function atiFilterPassDeal(d: AtiDealDto, f: AtiFilterState): boolean {
-  if (!ciIncludes(d.from, f.from) && !ciIncludes(d.fromRegion, f.from)) return false
-  if (!ciIncludes(d.to, f.to) && !ciIncludes(d.toRegion, f.to)) return false
-  if (!ciIncludes(d.cargo, f.cargo)) return false
-  if (!ciIncludes(d.bodies, f.bodies)) return false
-  if (!ciIncludes(d.carrierFirm, f.firm)) return false
-  if (!atiRangePass(f.weightFrom, f.weightTo, d.weightT)) return false
-  if (!atiRangePass(f.volumeFrom, f.volumeTo, d.volumeM3)) return false
-  if (!atiRangePass(f.rateFrom, f.rateTo, d.rate)) return false
-  if (!atiRangePass(f.kmFrom, f.kmTo, d.km)) return false
-  if (f.payment && d.payment !== f.payment) return false
-  if (f.notTaken && d.source === 'board') return false
-  return true
-}
-/** фильтр груза площадки (фирма — по названию площадки; notTaken — груз,
- * у которого уже есть активная заявка с тем же loadId) */
-export function atiFilterPassLoad(
-  l: AtiBoardLoadDto,
-  f: AtiFilterState,
-  claimedLoadIds: { has: (id: string) => boolean },
-): boolean {
-  if (!ciIncludes(l.from, f.from) && !ciIncludes(l.fromRegion, f.from)) return false
-  if (!ciIncludes(l.to, f.to) && !ciIncludes(l.toRegion, f.to)) return false
-  if (!ciIncludes(l.cargo, f.cargo)) return false
-  if (!ciIncludes(l.bodies, f.bodies)) return false
-  if (!ciIncludes(l.boardName, f.firm)) return false
-  if (!atiRangePass(f.weightFrom, f.weightTo, l.weightT)) return false
-  if (!atiRangePass(f.volumeFrom, f.volumeTo, l.volumeM3)) return false
-  if (!atiRangePass(f.rateFrom, f.rateTo, l.rate)) return false
-  if (!atiRangePass(f.kmFrom, f.kmTo, l.km)) return false
-  if (f.payment && l.payment !== f.payment) return false
-  if (f.notTaken && claimedLoadIds.has(l.loadId)) return false
-  return true
-}
-
-/** подпись числа фильтров для кнопки и панели */
-function atiFilterActiveLabel(n: number): string {
-  return n > 0 ? `задано ${n} ${plural(n, ['условие', 'условия', 'условий'])}` : 'условий нет — показано всё'
-}
-
-/** ——— ПОЛЯ ФИЛЬТРОВ «ATI.su»: один набор и для popover у кнопки, и для
- *  ЗАКРЕПЛЁННОЙ панели под тулбаром. Текстовые — подстроки, числовые —
- *  пары «от–до», оплата — код ATI, «только не взятые» — скрыть грузы и
- *  заявки, уже взятые с площадок в работу. Счётчик «подходит» — живой:
- *  сколько заявок и грузов слоя проходит фильтр прямо сейчас ——— */
-function AtiFilterFields(props: {
-  value: AtiFilterState
-  onChange: Dispatch<SetStateAction<AtiFilterState>>
-  dealsCount: number
-  loadsCount: number
-  footerExtra?: ReactNode
-}) {
-  const { value: v, onChange } = props
-  const set = <K extends keyof AtiFilterState>(k: K, val: AtiFilterState[K]) => onChange((s) => ({ ...s, [k]: val }))
-  const inp = 'h-7 rounded-md border border-slate-300 bg-white px-2 text-[11px] outline-none transition-colors focus:border-violet-400 focus:ring-2 focus:ring-violet-100'
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-        <label className="flex flex-col gap-0.5" title="Город или регион погрузки — подстрока (Воронеж, Красно…)">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Погрузка</span>
-          <input type="text" className={`${inp} w-full`} value={v.from} onChange={(e) => set('from', e.target.value)} placeholder="город/регион" aria-label="Фильтр: город погрузки" />
-        </label>
-        <label className="flex flex-col gap-0.5" title="Город или регион выгрузки — подстрока">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Выгрузка</span>
-          <input type="text" className={`${inp} w-full`} value={v.to} onChange={(e) => set('to', e.target.value)} placeholder="город/регион" aria-label="Фильтр: город выгрузки" />
-        </label>
-        <label className="flex flex-col gap-0.5" title="Груз — подстрока (трубы, металл…)">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Груз</span>
-          <input type="text" className={`${inp} w-full`} value={v.cargo} onChange={(e) => set('cargo', e.target.value)} placeholder="что везём" aria-label="Фильтр: груз" />
-        </label>
-        <label className="flex flex-col gap-0.5" title="Тип кузова — подстрока (тент, FTL, борт…)">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Кузов</span>
-          <input type="text" className={`${inp} w-full`} value={v.bodies} onChange={(e) => set('bodies', e.target.value)} placeholder="тент / FTL" aria-label="Фильтр: тип кузова" />
-        </label>
-        <label className="flex flex-col gap-0.5" title="У заявок — фирма-грузовладелец, у грузов площадок — название площадки">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Фирма / площадка</span>
-          <input type="text" className={`${inp} w-full`} value={v.firm} onChange={(e) => set('firm', e.target.value)} placeholder="по кем выставлено" aria-label="Фильтр: фирма или площадка" />
-        </label>
-        <label className="flex flex-col gap-0.5" title="Форма оплаты ATI.SU: точное совпадение кода">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Оплата</span>
-          <select className={`${inp} w-full`} value={v.payment} onChange={(e) => set('payment', e.target.value)} aria-label="Фильтр: форма оплаты">
-            <option value="">любая</option>
-            {Object.entries(ATI_PAYMENT_LABELS).map(([code, label]) => (
-              <option key={code} value={code}>{label}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-        <label className="flex flex-col gap-0.5" title="Вес груза, тонн: от — до (один край — без ограничения)">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Вес, т</span>
-          <span className="flex items-center gap-1">
-            <input type="text" inputMode="decimal" className={`${inp} w-full font-mono`} value={v.weightFrom} onChange={(e) => set('weightFrom', e.target.value)} placeholder="от" aria-label="Фильтр: вес от, тонн" />
-            <span className="text-slate-400" aria-hidden>–</span>
-            <input type="text" inputMode="decimal" className={`${inp} w-full font-mono`} value={v.weightTo} onChange={(e) => set('weightTo', e.target.value)} placeholder="до" aria-label="Фильтр: вес до, тонн" />
-          </span>
-        </label>
-        <label className="flex flex-col gap-0.5" title="Объём, м³: от — до">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Объём, м³</span>
-          <span className="flex items-center gap-1">
-            <input type="text" inputMode="decimal" className={`${inp} w-full font-mono`} value={v.volumeFrom} onChange={(e) => set('volumeFrom', e.target.value)} placeholder="от" aria-label="Фильтр: объём от, м³" />
-            <span className="text-slate-400" aria-hidden>–</span>
-            <input type="text" inputMode="decimal" className={`${inp} w-full font-mono`} value={v.volumeTo} onChange={(e) => set('volumeTo', e.target.value)} placeholder="до" aria-label="Фильтр: объём до, м³" />
-          </span>
-        </label>
-        <label className="flex flex-col gap-0.5" title="Ставка, ₽: от — до">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Ставка, ₽</span>
-          <span className="flex items-center gap-1">
-            <input type="text" inputMode="numeric" className={`${inp} w-full font-mono`} value={v.rateFrom} onChange={(e) => set('rateFrom', e.target.value)} placeholder="от" aria-label="Фильтр: ставка от, рублей" />
-            <span className="text-slate-400" aria-hidden>–</span>
-            <input type="text" inputMode="numeric" className={`${inp} w-full font-mono`} value={v.rateTo} onChange={(e) => set('rateTo', e.target.value)} placeholder="до" aria-label="Фильтр: ставка до, рублей" />
-          </span>
-        </label>
-        <label className="flex flex-col gap-0.5" title="Плечо (расстояние), км: от — до">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Плечо, км</span>
-          <span className="flex items-center gap-1">
-            <input type="text" inputMode="numeric" className={`${inp} w-full font-mono`} value={v.kmFrom} onChange={(e) => set('kmFrom', e.target.value)} placeholder="от" aria-label="Фильтр: плечо от, км" />
-            <span className="text-slate-400" aria-hidden>–</span>
-            <input type="text" inputMode="numeric" className={`${inp} w-full font-mono`} value={v.kmTo} onChange={(e) => set('kmTo', e.target.value)} placeholder="до" aria-label="Фильтр: плечо до, км" />
-          </span>
-        </label>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="flex select-none items-center gap-1.5 text-[11px] text-slate-700" title="Скрыть грузы и заявки, уже взятые с площадок в работу (изумрудная подсветка)">
-          <input
-            type="checkbox"
-            className="h-3.5 w-3.5 accent-violet-600"
-            checked={v.notTaken}
-            onChange={(e) => set('notTaken', e.target.checked)}
-            aria-label="Фильтр: только не взятые в заявки"
-          />
-          только не взятые в заявки
-        </label>
-        <span className="font-mono text-[11px] text-slate-500" title="Сколько сущностей слоя ATI.su проходит фильтр прямо сейчас">
-          подходит: {props.dealsCount} {plural(props.dealsCount, ['заявка', 'заявки', 'заявок'])} · {props.loadsCount} {plural(props.loadsCount, ['груз', 'груза', 'грузов'])}
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200/70 pt-1.5">
-        {atiFilterActiveCount(v) > 0 && (
-          <Button
-            variant="ghost" size="sm"
-            className="h-7 gap-1 px-2 text-[11px] text-slate-500 hover:text-slate-800"
-            onClick={() => onChange({ ...ATI_FILTER_EMPTY })}
-            title="Снять все условия фильтра"
-          >
-            <RotateCcw className="h-3 w-3" aria-hidden /> Сбросить
-          </Button>
-        )}
-        {props.footerExtra}
-      </div>
-    </div>
-  )
-}
-
-/** ——— КНОПКА ФИЛЬТРОВ «ATI.su» РЯДОМ С КАЛЕНДАРЁМ слоя (директива):
- *  клик — popover раскрывается; «Закрепить» — панель переезжает под
- *  тулбар и НЕ закрывается при клике вне, пока не открепишь ——— */
-function AtiFilterControl(props: {
-  value: AtiFilterState
-  onChange: Dispatch<SetStateAction<AtiFilterState>>
-  open: boolean
-  onOpenChange: Dispatch<SetStateAction<boolean>>
-  pinned: boolean
-  onPinToggle: () => void
-  dealsCount: number
-  loadsCount: number
-}) {
-  const n = atiFilterActiveCount(props.value)
-  return (
-    <Popover open={props.open} onOpenChange={props.onOpenChange}>
-      <PopoverTrigger asChild>
-        <Button
-          variant={n > 0 ? 'default' : 'ghost'} size="sm"
-          className="h-6 gap-1.5 px-1.5 font-mono text-[11px]"
-          aria-label={`Фильтры ATI.su · ${atiFilterActiveLabel(n)}`}
-          title={`Фильтры ATI.su (заявки и грузы биржи): ${atiFilterActiveLabel(n)}. Город погрузки/выгрузки, груз, кузов, фирма/площадка, вес, объём, ставка, плечо, форма оплаты, только не взятые. «Закрепить» — панель остаётся открытой под тулбаром, пока не открепишь`}
-        >
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />
-          <ListFilter className={`h-3 w-3 shrink-0 ${n > 0 ? 'text-white' : 'text-slate-400'}`} aria-hidden />
-          <span className={n > 0 ? 'text-white' : 'text-slate-400'}>фильтры{n > 0 ? ` · ${n}` : ''}</span>
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className="w-[420px] p-3" align="start">
-        <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
-          <span className="h-2 w-2 rounded-full" style={{ background: C_ATI }} aria-hidden />
-          ФИЛЬТРЫ ATI.SU — заявки и грузы биржи
-        </div>
-        <AtiFilterFields
-          value={props.value}
-          onChange={props.onChange}
-          dealsCount={props.dealsCount}
-          loadsCount={props.loadsCount}
-          footerExtra={
-            <>
-              <Button
-                variant={props.pinned ? 'outline' : 'default'} size="sm"
-                className="h-7 gap-1 px-2 text-[11px]"
-                onClick={() => { props.onPinToggle(); props.onOpenChange(false) }}
-                title={props.pinned ? 'Открепить панель фильтров (значения останутся)' : 'Закрепить панель под тулбаром: не закрывается при клике вне, пока не открепишь; значения сохраняются'}
-              >
-                {props.pinned ? <PinOff className="h-3 w-3" aria-hidden /> : <Pin className="h-3 w-3" aria-hidden />}
-                {props.pinned ? 'Открепить' : 'Закрепить'}
-              </Button>
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => props.onOpenChange(false)} title="Свернуть панель (значения фильтров продолжают действовать)">
-                Готово
-              </Button>
-            </>
-          }
-        />
-      </PopoverContent>
-    </Popover>
-  )
-}
-
 /** точка на карте с координатами города (агрегат) */
 interface CityAgg {
   key: string
@@ -1919,27 +1634,20 @@ export function OrdersMapMode({
   // перезагрузку вкладки); панель: popover при клике (раскрывается), а
   // «Закрепить» ставит её ПАНЕЛЬЮ ПОД ТУЛБАРОМ — не закрывается при клике
   // вне, пока не нажмёшь «Открепить» ———
-  const [atiFilter, setAtiFilter] = useState<AtiFilterState>(() => {
-    if (typeof window === 'undefined') return { ...ATI_FILTER_EMPTY }
-    try {
-      const raw = window.localStorage.getItem(ATI_FILTER_STORE_KEY)
-      if (raw) return { ...ATI_FILTER_EMPTY, ...(JSON.parse(raw)?.filter ?? {}) }
-    } catch { /* приватный режим — без сохранения */ }
-    return { ...ATI_FILTER_EMPTY }
-  })
-  const [atiFilterPinned, setAtiFilterPinned] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false
-    try {
-      return !!JSON.parse(window.localStorage.getItem(ATI_FILTER_STORE_KEY) ?? '{}')?.pinned
-    } catch { return false }
-  })
+  // ——— ФИЛЬТРЫ ATI.SU: состояние/закрепление — localStorage v2 (модуль
+  //  ati-filter-panel: разделы, комбобоксы, кузова-галочки, стрелочки) ———
+  const [atiFilter, setAtiFilter] = useState<AtiFilterState>(loadAtiFilterState)
+  const [atiFilterPinned, setAtiFilterPinned] = useState<boolean>(loadAtiFilterPinned)
   const [atiFilterOpen, setAtiFilterOpen] = useState(false)
   useEffect(() => {
-    try {
-      window.localStorage.setItem(ATI_FILTER_STORE_KEY, JSON.stringify({ filter: atiFilter, pinned: atiFilterPinned }))
-    } catch { /* приватный режим — без сохранения */ }
+    saveAtiFilterState(atiFilter, atiFilterPinned)
   }, [atiFilter, atiFilterPinned])
   const atiFilterN = atiFilterActiveCount(atiFilter)
+  // опции списков фильтра: вся география/грузы/кузовы, которые есть в данных
+  const atiFilterOptions = useMemo(
+    () => buildAtiFilterOptions(state.deals, boardLoads),
+    [state.deals, boardLoads],
+  )
   const addPin = useCallback((p: SuPin) => {
     // закладка уже есть — ОБНОВЛЯЕМ её данные (гео мог подтянуться позже —
     // словарь городов ATI грузится асинхронно; раньше устаревший пин без
@@ -3048,7 +2756,9 @@ export function OrdersMapMode({
                         (директива: «у кнопки с календарём сделать рядом
                         фильтры — раскрываются и закрепляются, пока не
                         открепишь»); порядок слоёв: АЭМЗ → ATI → [фильтры] →
-                        парк → контакты */}
+                        парк (панель — модуль ati-filter-panel: разделы
+                        География/Груз/Транспорт/Оплата, комбобоксы,
+                        кузова-галочки, стрелочки) */}
                     {key === 'fleet' && (
                       <AtiFilterControl
                         value={atiFilter}
@@ -3057,6 +2767,7 @@ export function OrdersMapMode({
                         onOpenChange={setAtiFilterOpen}
                         pinned={atiFilterPinned}
                         onPinToggle={() => setAtiFilterPinned((p) => !p)}
+                        options={atiFilterOptions}
                         dealsCount={atiAgg.total}
                         loadsCount={boardAgg.total}
                       />
@@ -3225,6 +2936,7 @@ export function OrdersMapMode({
               <AtiFilterFields
                 value={atiFilter}
                 onChange={setAtiFilter}
+                options={atiFilterOptions}
                 dealsCount={atiAgg.total}
                 loadsCount={boardAgg.total}
               />
