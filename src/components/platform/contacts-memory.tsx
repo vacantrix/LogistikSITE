@@ -543,7 +543,7 @@ function ContactCard({ contact, expanded, onToggle, onEdit, onAddDeal, onEditDea
             <BlockLink
               icon={Gavel}
               label="ATI.SU"
-              title="Открыть список сделок биржи в «Распределении и поиске» — заказы, по которым грузовладелец принял встречное предложение"
+              title="Открыть список сделок биржи в «Распределении и поиске обратных рейсов» — заказы, по которым грузовладелец принял встречное предложение"
               onClick={() => onNavigate('own-requests', { filters: { view: 'atisu' } })}
             />
             <BlockLink
@@ -841,7 +841,7 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Подвкладка «Контакты» раздела «Распределение и поиск»: шапка раздела
+      {/* Подвкладка «Контакты» раздела «Распределение и поиск обратных рейсов»: шапка раздела
           одна на весь раздел (workspace) — здесь компактная строка тетради
           с инструментами, без отдельного SectionHeader */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm">

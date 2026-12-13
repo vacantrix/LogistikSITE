@@ -57,7 +57,7 @@ import { activateAccount, api, getSessionToken, listAccounts } from '@/lib/api'
  *  group = intake — «АЭМЗ поток» (фиолетовая, первая слева: входящие заявки
  *  до распределения между контурами),
  *  attracted — «Привлечённый» (площадка, торги, сверка, реестры),
- *  own — «Собственный» («Распределение и поиск»: заказы АЭМЗ + биржа ATI.SU +
+ *  own — «Собственный» («Распределение и поиск обратных рейсов»: заказы АЭМЗ + биржа ATI.SU +
  *  память контактов одним разделом с картой и режимом «Список», планирование,
  *  мониторинг),
  *  funcs — «Функции» (справочники, отчёты, ИИ-помощник, избранное, журнал
@@ -89,16 +89,16 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   { key: 'edo', label: 'Подписать ЭДО', roles: ['logist', 'carrier', 'admin'], group: 'attracted', muted: true },
   { key: 'support', label: 'Обращения', roles: ['logist', 'carrier', 'admin'], group: 'attracted' },
 
-  // — «Распределение и поиск» — карта (заказы АЭМЗ + заявки ATI.SU сразу,
-  // цвета различимы) и реестр заказов; блоки-подвкладки «Заказы»/«ATI.SU»/
-  // «Контакты» убраны — биржа и тетрадь снова отдельные пункты ниже.
-  // Ключ остался own-requests: прежние гиперссылки, права и фильтры работают
-  // «ATI.SU» и «Память контактов» перенесены ВНУТРЬ «Распределения и поиска»
-  // (подвкладки «Биржа» и «Контакты»): одна рабочая точка для всей работы —
-  // карта заказов, грузы площадок и тетрадь контактов рядом. Ключи own-atisu /
-  // own-contacts из меню убраны; прежние гиперссылки (view=atisu / contacts)
+  // — «Распределение и поиск обратных рейсов» — карта (заказы АЭМЗ + заявки
+  // ATI.SU сразу, цвета различимы) и реестр заказов; блоки-подвкладки
+  // «Заказы»/«ATI.SU»/«Контакты» убраны — биржа и тетрадь снова отдельные пункты ниже.
+  // Ключ остался own-requests: прежние гиперссылки, права и фильтры работают.
+  // «ATI.SU» и «Память контактов» перенесены ВНУТРЬ раздела
+  // (подвкладки «Биржа» и «Контакты»): одна рабочая точка
+  // для всей работы — карта заказов, грузы площадок и тетрадь контактов рядом.
+  // Ключи own-atisu / own-contacts из меню убраны; прежние гиперссылки (view=atisu / contacts)
   // открывают подвкладки внутри раздела.
-  { key: 'own-requests', label: 'Распределение и поиск', roles: ['logist', 'admin'], group: 'own' },
+  { key: 'own-requests', label: 'Распределение и поиск обратных рейсов', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-planning', label: 'Планирование', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-monitor', label: 'Мониторинг', roles: ['logist', 'admin'], group: 'own' },
   { key: 'own-registry', label: 'Реестр рейсов и заказов', roles: ['logist', 'admin'], group: 'own' },
@@ -155,7 +155,7 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   support: { Icon: MessagesSquare, short: 'Обращения' },
   ai: { Icon: Bot, short: 'ИИ' },
   favorites: { Icon: Star, short: 'Избранное' },
-  'own-requests': { Icon: Waypoints, short: 'Распределение' },
+  'own-requests': { Icon: Waypoints, short: 'Обратные рейсы' },
   'own-planning': { Icon: CalendarDays, short: 'Планирование' },
   'own-monitor': { Icon: Radar, short: 'Мониторинг' },
   'own-registry': { Icon: Files, short: 'Реестр' },
@@ -185,7 +185,7 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   registry: 'Рейсы', // Реестр рейсов
   edo: 'ЭДО', // Подписать ЭДО
   journal: 'Журнал', // Журнал событий
-  'own-requests': 'Распределение', // Распределение и поиск
+  'own-requests': 'Обратные рейсы', // Распределение и поиск обратных рейсов
   'own-atisu': 'ATI.SU', // ATI.SU
   'own-contacts': 'Контакты', // Память контактов
   'ati-token': 'Токен ATI.SU', // Токен ATI.SU

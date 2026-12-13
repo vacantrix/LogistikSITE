@@ -8,7 +8,6 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { authFetch } from '@/lib/kontur/session-token'
-import { withBasePath } from '@/lib/kontur/base-path'
 import { useCan } from '@/components/platform/perms'
 import {
   CalendarDays, Check, ClipboardList, Eye, Map as MapIcon, MapPin, PenLine, Pin, Route,
@@ -32,7 +31,7 @@ import type { MatchCandidate, MatchResponse, Order, StateResponse } from '@/lib/
 import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK } from '@/lib/kontur/order-display'
 import { InfoTip, Pill, StatusChip, OrderStatusIcon, TripStatusIcon, AckStatusIcon } from './bits'
 import { TripView } from './TripView'
-import { OrdersMapMode, C_ATI, C_TAKEN, C_CONTACT } from './OrdersMapMode'
+import { OrdersMapMode, C_ATI, C_TAKEN } from './OrdersMapMode'
 import { PIPELINE_META, dealPipelineStep, type AtiPipelineStep } from '@/lib/kontur/atisu/pipeline'
 import { EditOrderDialog } from './EditOrderDialog'
 import { CallButton } from './CallButton'
@@ -42,7 +41,6 @@ import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { BASE_CITY } from '@/lib/zone-map-data'
 import type { AtiBoardLoadDto } from '@/lib/kontur/client-types'
-import { getSessionToken } from '@/lib/api'
 import { isHumanSource } from './AtiSuPanel'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
@@ -265,19 +263,8 @@ function MatchCandidateCard({ cand, orderId, actionLabel, onAction, onPin, disab
 }
 
 
-/** контакт тетради для зеркала карты в списке (поля — как в /api/contacts) */
-interface SuContactDTO {
-  id: string
-  name: string
-  company: string
-  kind: string
-  phone: string
-  email: string
-  rating: number
-  notes: string
-  dealsTotal: number
-  dealsDone: number
-}
+// Контакт тетради с карты и зеркала убран: категория «Контакты» — отдельный
+// раздел рядом с «Биржей» (подвкладка), а не слой карты
 
 /** «21.11» из ISO-даты; null, если даты нет */
 const suDay = (iso: string | null | undefined): string | null => {
@@ -295,10 +282,9 @@ const suDay = (iso: string | null | undefined): string | null => {
  *  наведение вида), кнопка «на карте» — то же; СИНХРОНИЗАЦИЯ (директива
  *  «синхронизируй их»): сущность, выбранная на карте, подсвечивается здесь
  *  кольцом — список всегда знает, что выбрано на карте ——— */
-function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap, sel }: {
+function SuListMirror({ deals, boardLoads, legByDealId, onOpenOnMap, sel }: {
   deals: StateResponse['deals']
   boardLoads: AtiBoardLoadDto[]
-  contacts: SuContactDTO[]
   /** связь «заявка → плечо рейса»: линейная стадия «назначен состав» */
   legByDealId: Map<string, { status: string }>
   onOpenOnMap: (e: { kind: 'deal' | 'board' | 'contact'; id: string }) => void
@@ -338,9 +324,6 @@ function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap, s
   const suLoads = boardLoads
     .filter((l) => inq(l.atiId != null ? `ATI ${l.atiId}` : l.cargoNumber, l.from, l.to, l.cargo, l.boardName))
     .slice(0, 60)
-  const suContacts = contacts
-    .filter((c) => inq(c.name, c.company, c.phone))
-    .slice(0, 40)
   const takenDeals = suDeals.filter((d) => d.source === 'board').length
 
   return (
@@ -359,7 +342,7 @@ function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap, s
           </label>
         </div>
         <p className="mt-1 text-[11px] text-slate-500" title="Директива: «раздел список пусть отражает в списочной форме раздел карты» — те же сущности, что точками на карте; кнопка строки показывает сущность на карте">
-          Те же сущности, что точками на карте раздела: заявки биржи, грузы площадок (взятые — НЕ пропадают, изумрудные) и контакты тетради. Кнопка «на карте» открывает карточку сущности, дугу-закладку и наводит вид карты на её город.
+          Те же сущности, что точками на карте раздела: заявки биржи и грузы площадок (взятые — НЕ пропадают, изумрудные). Кнопка «на карте» открывает карточку сущности, дугу-закладку и наводит вид карты на её город.
         </p>
 
         {/* ——— заявки биржи ATI.SU ——— */}
@@ -478,42 +461,6 @@ function SuListMirror({ deals, boardLoads, contacts, legByDealId, onOpenOnMap, s
           </div>
         </div>
 
-        {/* ——— контакты тетради ——— */}
-        <div className="mt-3">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_CONTACT }} aria-hidden />
-            Контакты тетради
-            <span className="font-mono text-slate-400">{suContacts.length}</span>
-          </div>
-          <div className="mt-1.5 grid gap-1.5">
-            {suContacts.map((c) => (
-              <div
-                key={c.id}
-                ref={(el) => { if (el) rowRefs.current.set(`contact:${c.id}`, el); else rowRefs.current.delete(`contact:${c.id}`) }}
-                role="button"
-                tabIndex={0}
-                aria-label={`Показать контакт ${c.name} на карте раздела`}
-                className={`flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-cyan-200 hover:bg-cyan-50/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan-300 cursor-pointer ${rowCls('contact', c.id)}`}
-                onClick={() => onOpenOnMap({ kind: 'contact', id: c.id })}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenOnMap({ kind: 'contact', id: c.id }) } }}
-                title="Клик по строке — показать контакт на карте раздела: карточка контакта и его город сделок (зеркало списка ↔ карта)"
-              >
-                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_CONTACT }} aria-hidden title="Город сделок контакта — сине-циановая точка на карте" />
-                <span className="w-[150px] shrink-0 truncate font-semibold text-slate-800" title={c.name}>{c.name}</span>
-                <span className="min-w-0 flex-1 truncate text-slate-500" title={c.company}>{c.company || '—'}</span>
-                <span className="shrink-0 tabular-nums text-slate-500" title="Сделок в тетради">{c.dealsTotal}</span>
-                <Button
-                  size="sm" variant="ghost" className="h-7 shrink-0 gap-1 px-2 text-[11px] text-slate-500 hover:bg-cyan-50 hover:text-cyan-700"
-                  onClick={() => onOpenOnMap({ kind: 'contact', id: c.id })}
-                  title="Показать на карте раздела: карточка контакта и его город сделок"
-                >
-                  <MapIcon className="h-3.5 w-3.5" aria-hidden />на карте
-                </Button>
-              </div>
-            ))}
-            {suContacts.length === 0 && <div className="rounded-lg border border-dashed border-slate-200 px-2.5 py-2 text-xs text-slate-400">контактов по фильтру нет</div>}
-          </div>
-        </div>
       </CardContent>
     </Card>
   )
@@ -523,7 +470,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
   state: StateResponse
   onChanged: () => void
   query?: string
-  /** вид раздела — карта или реестр: переключатель живёт в «Распределении и поиске»,
+  /** вид раздела — карта или реестр: переключатель живёт в «Распределении и поиске обратных рейсов»,
    *  карта — изначальный экран (удобство «списка» — по выбору пользователя) */
   view?: 'list' | 'map'
   /** общий «пульс» платформы + события WS-шины: слои грузов площадок и
@@ -556,7 +503,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
   const { toast } = useToast()
   const can = useCan()
 
-  // ——— режим раздела (управляется «Распределением и поиском»): реестр или карта —
+  // ——— режим раздела (управляется «Распределением и поиском обратных рейсов»): реестр или карта —
   // табы-статусы, поиск и дата фильтруют заказы ОБОИХ режимов; подсветка целей
   // (чипы и алерты) возвращает в реестр — вспышку строк видно
   const mode: 'list' | 'map' = view ?? 'list'
@@ -569,7 +516,6 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
   //  и список оставался пустым. Поэтому: (1) дёргаем API не чаще раза в 5 с,
   //  (2) ответ применяется ВСЕГДА — последний снимок просто выигрывает ———
   const [suLoads, setSuLoads] = useState<AtiBoardLoadDto[]>([])
-  const [suContacts, setSuContacts] = useState<SuContactDTO[]>([])
   const suFetchedAt = useRef(0)
   useEffect(() => {
     if (mode !== 'list') return
@@ -582,20 +528,13 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
         if (j?.loads) setSuLoads(j.loads.filter((l) => !l.removedAt))
       })
       .catch(() => {})
-    const t = getSessionToken()
-    fetch('/api/contacts', t ? { headers: { Authorization: `Bearer ${t}` } } : undefined)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { contacts?: SuContactDTO[] } | null) => {
-        if (j?.contacts) setSuContacts(j.contacts)
-      })
-      .catch(() => {})
   }, [mode, liveTick])
 
   // ——— drill-down: карточка рейса внутри раздела ———
   const [tripViewId, setTripViewId] = useState<string | null>(null)
 
   // Навигация из алерта-кнопки шапки: открыть карточку проблемного рейса
-  // (подсветка целей и карточка рейса живут в реестре — вид переключает «Распределение и поиск»)
+  // (подсветка целей и карточка рейса живут в реестре — вид переключает «Распределение и поиск обратных рейсов»)
   useEffect(() => {
     if (!focusTrip) return
     setTripViewId(focusTrip.id)
@@ -632,7 +571,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
       setTripViewId(null)
       setOpenCardId(null)
       setPlanOrder(null)
-      // вспышка строк — в реестре: вид «Список заказов» включает «Распределение и поиск»
+      // вспышка строк — в реестре: вид «Список заказов» включает «Распределение и поиск обратных рейсов»
     }
   }
   // колбэк родителя пересоздаётся каждый его рендер (пульс /api/state) — держим
@@ -926,7 +865,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
       </Tabs>
 
       {/* Фильтры реестра/карты: табы-статусы, поиск и дата действуют в обоих
-          видах — переключатель «Карта/Список» живёт в «Распределении и поиске» */}
+          видах — переключатель «Карта/Список» живёт в «Распределении и поиске обратных рейсов» */}
       <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
           <Select value={dateFilter} onValueChange={(v) => setDateFilter(v as DateFilter)}>
@@ -948,13 +887,6 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
             <div className="text-xs text-slate-500" title="Фильтр действует в обоих видах — в реестре и на карте">
               Заказов: <b className="text-slate-700">{orders.length}</b> из {state.orders.length}
             </div>
-            <Button
-              size="sm" variant="ghost" className="h-8 text-slate-500"
-              onClick={() => window.open(withBasePath('/phone-bridge/index.html'), '_blank', 'noopener')}
-              title="Демо-режим: звонок с телефона логиста"
-            >
-              <Smartphone className="h-3.5 w-3.5" />Мост на телефон
-            </Button>
           </div>
         </div>
       </div>
@@ -1131,14 +1063,13 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
 
       {/* ——— ЗЕРКАЛО КАРТЫ (директива «раздел список пусть отражает в
           списочной форме раздел карты»): заявки биржи + грузы площадок
-          (взятые НЕ пропадают — изумрудные) + контакты тетради — те же
-          сущности, что точками на карте; кнопка «на карте» открывает
-          сущность на карте раздела (карточка + дуга + наведение вида) ——— */}
+          (взятые НЕ пропадают — изумрудные) — те же сущности, что точками
+          на карте; кнопка «на карте» открывает сущность на карте раздела
+          (карточка + дуга + наведение вида) ——— */}
       {onOpenOnMap && (
         <SuListMirror
           deals={state.deals}
           boardLoads={suLoads}
-          contacts={suContacts}
           legByDealId={legByDealId}
           onOpenOnMap={(e) => onOpenOnMap(e)}
           sel={mapSel ?? null}

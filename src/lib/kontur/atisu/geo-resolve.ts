@@ -6,7 +6,7 @@
 // словарь DispatchAtiCity (вся страна) ОДНИМ запросом на вкладку (кэш на
 // уровне модуля: все карточки и диалоги делят один словарь) и даёт
 // resolveGeoPoint + ATI-запаску. Словарь приходил только на большую карту
-// «Распределения и поиска» — мини-карты показывали «без координат».
+// «Распределения и поиска обратных рейсов» — мини-карты показывали «без координат».
 import { useEffect, useState } from 'react'
 import { resolveGeoPoint, type GeoPoint } from '@/lib/geo-point'
 import { authFetch } from '@/lib/kontur/session-token'

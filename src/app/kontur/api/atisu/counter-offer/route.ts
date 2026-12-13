@@ -9,7 +9,7 @@ import { logDealEvent } from '@/lib/kontur/atisu/deal-events'
 export const dynamic = 'force-dynamic'
 
 // ВСТРЕЧНЫЕ ПРЕДЛОЖЕНИЯ на грузы ATI.SU — «отправка встречки прямо из
-// карточки груза» (карта «Распределения и поиска» и заявка «Биржи»).
+// карточки груза» (карта «Распределения и поиска обратных рейсов» и заявка «Биржи»).
 //
 //   GET  /api/atisu/counter-offer  → возможность и контакт токена:
 //        { configured, contact: { contactId, name, firmName } | null }

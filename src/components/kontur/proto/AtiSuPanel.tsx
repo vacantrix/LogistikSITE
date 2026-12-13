@@ -5,7 +5,7 @@
 // (директива: «когда берём — статус идёт дальше и попадает в категорию;
 // не терять недозвоны и договорённости»). Карты здесь НЕТ — все ВНЕШНИЕ
 // заказы (грузы закрытых площадок, не взятые в работу) живут в «Карте» и
-// «Списке» раздела «Распределение и поиск»; здесь — только наша работа по
+// «Списке» раздела «Распределение и поиск обратных рейсов»; здесь — только наша работа по
 // заявкам, чтобы понимать и не терять.
 //
 // Пайплайн ЛИНЕЕН (shared-модуль atisu/pipeline.ts):
@@ -53,6 +53,7 @@ import {
 } from 'lucide-react'
 import { SuRouteMiniMap } from '@/components/kontur/proto/route-mini-map'
 import { C_ATI, C_TAKEN } from '@/components/kontur/proto/OrdersMapMode'
+import { OrgContactHint, fetchOrgContacts, orgKey, type OrgContactDTO } from './org-contact-hint'
 
 type AtiStatus = {
   configured: boolean
@@ -179,7 +180,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
   /** переход в консоль «Планирования» — назначенный заказ виден в её пуле и графике */
   onOpenPlanning?: () => void
   /** грузы с площадок — ВНЕШНИЕ заказы: показать их на «Карте» раздела
-   *  «Распределение и поиск» (в бирже карты нет — директива) */
+   *  «Распределение и поиск обратных рейсов» (в бирже карты нет — директива) */
   onOpenExternalBoards?: () => void
   /** общий «пульс» платформы + мгновенные события WS-шины: реестр живой */
   liveTick: number
@@ -197,6 +198,15 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
   // грузы — внешние заказы «Карты»/«Списка», здесь их карточек нет);
   // «ещё не в заявках» считаем по связке с заявками клиента
   const [boardLoads, setBoardLoads] = useState<AtiBoardLoadDto[]>([])
+  // ——— тетрадь контактов для подсказки «Контакт организации» в карточках
+  // заявок (директива: контакт — категория за организациями, не статус):
+  // грузится один раз на вкладку (модульный кэш делит ответ с картой) ———
+  const [orgContacts, setOrgContacts] = useState<OrgContactDTO[]>([])
+  useEffect(() => {
+    let alive = true
+    void fetchOrgContacts().then((list) => { if (alive) setOrgContacts(list) })
+    return () => { alive = false }
+  }, [])
   const [boardsSync, setBoardsSync] = useState<BoardsSyncDto | null>(null)
   const [boardsInfo, setBoardsInfo] = useState<BoardInfoDto[]>([])
   const [boardsLoading, setBoardsLoading] = useState(false)
@@ -528,7 +538,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
                 <button
                   type="button"
                   className="inline-flex items-center gap-1 font-medium text-violet-700 hover:underline"
-                  title="Грузы с закрытых площадок — ВНЕШНИЕ заказы: открыть их на «Карте» раздела «Распределение и поиск»"
+                  title="Грузы с закрытых площадок — ВНЕШНИЕ заказы: открыть их на «Карте» раздела «Распределение и поиск обратных рейсов»"
                   onClick={() => onOpenExternalBoards?.()}
                 >
                   <MapPin className="h-3.5 w-3.5" aria-hidden />
@@ -780,6 +790,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
             flash={flashIds.has(d.id)}
             expanded={selectedId === d.id}
             basePoint={basePoint}
+            orgContacts={orgContacts}
             onToggle={() => setSelectedId(selectedId === d.id ? null : d.id)}
             runDealAction={runDealAction}
             runCounterAction={runCounterAction}
@@ -824,7 +835,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
 }
 
 // ——— карточка заявки: пайплайн, журнал шагов, «ранее с фирмой», шаги работы ———
-function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoint, onToggle, runDealAction, runCounterAction, onOpenTrip, planCandidates, onPlan }: {
+function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoint, onToggle, runDealAction, runCounterAction, onOpenTrip, planCandidates, onPlan, orgContacts }: {
   d: AtiDealDto
   /** все видимые заявки — для блока «ранее с фирмой» (последние 3) */
   deals: AtiDealDto[]
@@ -843,6 +854,9 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
   onOpenTrip?: (tripId: string) => void
   planCandidates: number
   onPlan: () => void
+  /** тетрадь контактов — подсказка «Контакт организации» (категория за
+   *  организациями по ИНН/КПП, не статус карты) */
+  orgContacts: OrgContactDTO[]
 }) {
   // локальные поля шагов работы: кому звонили, условия, причина отказа
   const [callTo, setCallTo] = useState('')
@@ -869,9 +883,11 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
   const canClaim = me?.role === 'logist' && !d.ownerId && d.status === 'active'
   const isDone = step === 'done'
 
-  // «ранее с фирмой»: последние 3 заявки того же грузовладельца (директива)
+  // ——— «ранее с фирмой»: последние 3 заказа организации (директива:
+  // сопоставление по организации — нормализованное имя; статусы — ВСЕ:
+  // завершённые и не завершённые, включая отказы) ———
   const firmAll = useMemo(
-    () => deals.filter((dd) => dd.carrierFirm === d.carrierFirm && dd.id !== d.id),
+    () => deals.filter((dd) => orgKey(dd.carrierFirm) === orgKey(d.carrierFirm) && dd.id !== d.id),
     [deals, d],
   )
   const firmRecent = useMemo(
@@ -920,7 +936,7 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
               размере»): дуга от погрузки «П» к выгрузке «В» этой заявки —
               как на большой карте раздела, только компактно и без других
               слоёв; цвет — категория на карте (взятая с площадки — изумруд) ——— */}
-          <div className="overflow-hidden rounded-lg border border-slate-100" title="Рейс этой заявки на маленькой карте: погрузка «П» → выгрузка «В», дуга со стрелкой — как на большой карте «Распределения и поиска»">
+          <div className="overflow-hidden rounded-lg border border-slate-100" title="Рейс этой заявки на маленькой карте: погрузка «П» → выгрузка «В», дуга со стрелкой — как на большой карте «Распределения и поиска обратных рейсов»">
             <SuRouteMiniMap from={d.from} to={d.to} color={d.source === 'board' && d.status === 'active' ? C_TAKEN : C_ATI} height={110} toTitle={`выгрузка: ${d.to}`} />
           </div>
 
@@ -1018,24 +1034,41 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
                 Ранее с фирмой «{d.carrierFirm}» · {firmAll.length} {plural(firmAll.length, ['заявка', 'заявки', 'заявок'])}
               </div>
               <div className="mt-1 space-y-1">
-                {firmRecent.map((dd) => (
-                  <div key={dd.id} className="rounded-md border border-slate-100 bg-white px-1.5 py-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono font-semibold text-slate-800">{dd.atiId != null ? `ATI ${dd.atiId}` : dd.loadId.slice(0, 8)}</span>
-                      <span className="min-w-0 flex-1 truncate text-slate-600" title={`${dd.from} → ${dd.to} · ${dd.cargo}`}>
-                        {dd.from} → {dd.to}
-                      </span>
-                      {dd.rate != null && <span className="shrink-0 font-mono text-[10px] text-slate-500">{dd.rate.toLocaleString('ru-RU')} ₽</span>}
-                      <span className="shrink-0 font-mono text-[10px] text-slate-400" title="Окно погрузки">{fmtDay(dd.loadDateFrom) ?? '—'}</span>
+                {firmRecent.map((dd) => {
+                  const st = dealPipelineStep(dd)
+                  const stMeta = PIPELINE_META[st]
+                  const isCancel = dd.status === 'cancelled'
+                  return (
+                    <div key={dd.id} className="rounded-md border border-slate-100 bg-white px-1.5 py-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-semibold text-slate-800">{dd.atiId != null ? `ATI ${dd.atiId}` : dd.loadId.slice(0, 8)}</span>
+                        <span
+                          className={`shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ${isCancel ? 'bg-slate-100 text-slate-500' : st === 'done' ? 'bg-emerald-50 text-emerald-700' : 'bg-sky-50 text-sky-700'}`}
+                          title={`Статус заказа: ${stMeta.label} — ${stMeta.hint}`}
+                        >
+                          {isCancel ? 'отказ' : stMeta.label.toLowerCase()}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-slate-600" title={`${dd.from} → ${dd.to} · ${dd.cargo}`}>
+                          {dd.from} → {dd.to}
+                        </span>
+                        {dd.rate != null && <span className="shrink-0 font-mono text-[10px] text-slate-500">{dd.rate.toLocaleString('ru-RU')} ₽</span>}
+                        <span className="shrink-0 font-mono text-[10px] text-slate-400" title="Окно погрузки">{fmtDay(dd.loadDateFrom) ?? '—'}</span>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
                 {firmAll.length > 3 && (
                   <div className="text-[10px] text-slate-400">и ещё {firmAll.length - 3} — вся история на «Карте» и в «Функциях → История заказов»</div>
                 )}
               </div>
             </div>
           )}
+
+          {/* «КОНТАКТ ОРГАНИЗАЦИИ» — служебная подсказка логисту (категория за
+              организациями по ИНН/КПП, не статус): с кем ранее работали,
+              внутренний рейтинг и отзывы, 3 последние заказа — завершённые
+              и нет. Раздел «Контакты» — рядом с «Биржей» */}
+          <OrgContactHint firmName={d.carrierFirm} contacts={orgContacts} />
 
           {/* ——— шаги работы: дозвоны → договорились ——— */}
           {callsEnabled && (

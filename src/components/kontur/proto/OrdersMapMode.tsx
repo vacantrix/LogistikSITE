@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * «Распределение и поиск» — вид «Карта» (контур собственного транспорта).
+ * «Распределение и поиск обратных рейсов» — вид «Карта» (контур собственного транспорта).
  *
  * ОДНА карта (без колонки карточек). Сотни точек по всей стране — соседи
  * на далёком зуме сливаются в ОДИН КРУЖОК, поделённый на СЕКТОРЫ по цветам
@@ -88,12 +88,12 @@ import { useToast } from '@/hooks/use-toast'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { withBasePath } from '@/lib/kontur/base-path'
 import { authFetch } from '@/lib/kontur/session-token'
-import { getSessionToken } from '@/lib/api'
 import { BASE_CITY } from '@/lib/zone-map-data'
 import { pinSize } from '@/lib/pin-scale'
 import { pointInArea } from '@/lib/map-area'
 import { RF_WIDE_MIN_ZOOM, inRfWide } from '@/lib/rf-bounds'
 import { openAtiBackhaulSearch, cityOfPoint } from '@/lib/kontur/atisu/ati-link'
+import { OrgContactHint, fetchOrgContacts, orgKey, type OrgContactDTO } from './org-contact-hint'
 import { PIPELINE_META, PIPELINE_ORDER, dealPipelineStep, type AtiPipelineStep } from '@/lib/kontur/atisu/pipeline'
 import { kmBetween } from '@/lib/kontur/planner'
 import type { AtiBoardLoadDto, AtiDealDto, StateResponse } from '@/lib/kontur/client-types'
@@ -632,14 +632,23 @@ function AtiCardOverlay(props: {
   }, [firmAtiId, firmNameQ, firmCityQ])
 
   // ——— история работы с фирмой ЭТОЙ карточки: последние заявки ТОЙ ЖЕ
-  // фирмы (активные и закрытые; назначенные в рейсы видны по leg.dealId)
+  // организации (активные и закрытые; назначенные в рейсы видны по leg.dealId)
+  // + тетрадь контактов для подсказки «Контакт организации» (категория за
+  // организациями по ИНН/КПП — грузится один раз, модульный кэш общий)
+  const [orgContacts, setOrgContacts] = useState<OrgContactDTO[]>([])
+  useEffect(() => {
+    let alive = true
+    void fetchOrgContacts().then((list) => { if (alive) setOrgContacts(list) })
+    return () => { alive = false }
+  }, [])
   const firmHistory = useMemo(() => {
     // имя фирмы: у заявки — грузовладелец сделки; у груза площадки — из
     // карточки фирмы (официальный API), когда она догрузится
     const firmName = d?.carrierFirm ?? (l && firm ? firm.firmName : null)
     if (!firmName) return []
+    const key = orgKey(firmName)
     return deals
-      .filter((dd) => dd.carrierFirm === firmName && dd.id !== (d?.id ?? ''))
+      .filter((dd) => orgKey(dd.carrierFirm) === key && dd.id !== (d?.id ?? ''))
       .slice()
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
   }, [d, l, firm, deals])
@@ -1270,6 +1279,18 @@ function AtiCardOverlay(props: {
         )}
       </div>
 
+      {/* «КОНТАКТ ОРГАНИЗАЦИИ» — служебная подсказка (категория за
+          организациями по ИНН/КПП, не статус): с кем работали, внутренние
+          отзывы, 3 последние заказа — завершённые и нет */}
+      <div className="mt-2">
+        <OrgContactHint
+          firmName={d?.carrierFirm ?? firm?.firmName ?? null}
+          inn={firm?.inn}
+          kpp={firm?.kpp}
+          contacts={orgContacts}
+        />
+      </div>
+
       {/* другие грузы этого же города — только груз площадки
           (слой читается сразу); клик — ОТКРЫТЬ/ПОДНЯТЬ карточку груза
           (не заменять содержимое этой карточки — открыто несколько) */}
@@ -1298,15 +1319,21 @@ function AtiCardOverlay(props: {
   )
 }
 
-/** Слои карты — «выбрать, что отображается»: значки с точками цветов */
-type LayerKey = 'aemz' | 'atisu' | 'fleet' | 'contacts'
-export const C_CONTACT = '#0891b2' // контакты тетради — сине-циановый
-const LAYER_COLOR: Record<LayerKey, string> = { aemz: C_UNLOAD, atisu: C_ATI, fleet: C_TRIP, contacts: C_CONTACT }
+/** Слои карты — «выбрать, что отображается»: значки с точками цветов.
+ *  Слоя «Контакты» (тетрадь) на карте больше НЕТ: контакт — не статус, а
+ *  отдельная категория по ИНН/КПП — живёт в подвкладке «Контакты» рядом с
+ *  кнопкой «Биржа», а на карточках заказов ATI.SU видна история работы с
+ *  фирмой. Прежние закладки/карточки контактов закрываются безопасно
+ *  (find по пустому списку → null) */
+type LayerKey = 'aemz' | 'atisu' | 'fleet'
+export const C_CONTACT = '#0891b2' // исторический цвет контактов тетради (закладки/карточки)
+const LAYER_COLOR: Record<LayerKey, string> = { aemz: C_UNLOAD, atisu: C_ATI, fleet: C_TRIP }
+// КРАТКИЕ понятные имена слоёв (бывшие: «заказы АЭМЗ», «ATI.su — заявки и
+// грузы биржи», «составы парка») — подпись точки + счётчик в подсказке
 const LAYER_LABEL: Record<LayerKey, string> = {
-  aemz: 'заказы АЭМЗ',
-  atisu: 'ATI.su — заявки и грузы биржи',
-  fleet: 'составы парка',
-  contacts: 'контакты',
+  aemz: 'Заказы',
+  atisu: 'Биржа',
+  fleet: 'Парк',
 }
 
 // ——— ФИЛЬТРЫ КАТЕГОРИИ «ATI.su» (директива: «у Ати су заказов сделать
@@ -1678,7 +1705,7 @@ export function OrdersMapMode({
   // что показывать на карте: заказы АЭМЗ и ЕДИНАЯ категория «ATI.su»
   // (заявки биржи + грузы площадок — один слой/чип/календарь) — ВКЛЮЧЕНЫ
   // СРАЗУ, составы парка — по желанию
-  const [show, setShow] = useState<Record<LayerKey, boolean>>({ aemz: true, atisu: true, fleet: false, contacts: true })
+  const [show, setShow] = useState<Record<LayerKey, boolean>>({ aemz: true, atisu: true, fleet: false })
   // инструменты карты (как «АЭМЗ поток»): обводка области и яркость слоёв
   const [drawMode, setDrawMode] = useState<'circle' | 'polygon' | null>(null)
   const [area, setArea] = useState<MapArea | null>(null)
@@ -1691,15 +1718,17 @@ export function OrdersMapMode({
   // погрузки сделки, составы — по дате погрузки текущего плеча рейса.
   // from без to — «от этого дня и дальше», to без from — «до этого дня»
   const [dateBy, setDateBy] = useState<Record<LayerKey, { from: Date | null; to: Date | null }>>({
-    aemz: { from: null, to: null }, atisu: { from: null, to: null }, fleet: { from: null, to: null }, contacts: { from: null, to: null },
+    aemz: { from: null, to: null }, atisu: { from: null, to: null }, fleet: { from: null, to: null },
   })
   // ——— слой «Грузы площадок»: грузы закрытых площадок ATI.SU (не взятые в
-  // заявки) + слой «Контакты»: города сделок из тетради — обе подвкладки
-  // «Распределения и поиска» теперь на ОДНОЙ карте. Данные — те же API,
-  // что кормят подвкладки «Биржа» и «Контакты»; координаты грузов — от
-  // биржи (fromLat/toLat), координаты контактов — resolveGeoPoint
+  // заявки) — подвкладка «Биржа» теперь на ОДНОЙ карте. Данные — тот же API,
+  // что кормит «Биржу»; координаты грузов — от биржи (fromLat/toLat).
+  // Слой «Контакты» (тетрадь) с карты УБРАН: контакт — не статус, а
+  // отдельная категория рядом с «Биржей»; состояние ниже — всегда пустое,
+  // чтобы старые закладки/карточки контактов закрылись безопасно
   const [boardLoads, setBoardLoads] = useState<AtiBoardLoadDto[]>([])
   const [contacts, setContacts] = useState<ContactPointDTO[]>([])
+  void setContacts
   // ——— ГЕО-СЛОВАРЬ ГОРОДОВ ATI.SU (DispatchAtiCity в БД, вся страна):
   // локальный справочник платформы знает ~60 городов погрузок АЭМЗ, а сделки
   // биржи ходят по всей России — города вне локального справочника (Липецк,
@@ -1736,15 +1765,8 @@ export function OrdersMapMode({
       .then((j) => {
         if (alive && j?.loads) setBoardLoads(j.loads.filter((l) => !l.removedAt))
       })
-    // тетрадь — ПЛАТФОРМЕННЫЙ API (/api/contacts) БЕЗ префикса /kontur:
-    // токен платформы вкладки — заголовком Authorization (cookie нет — не беда)
-    fetchJson<{ contacts?: ContactPointDTO[] }>(async () => {
-      const t = getSessionToken()
-      return fetch('/api/contacts', t ? { headers: { Authorization: `Bearer ${t}` } } : undefined)
-    })
-      .then((j) => {
-        if (alive && j?.contacts) setContacts(j.contacts)
-      })
+    // тетрадь контактов больше НЕ запрашивается картой: слой «Контакт» убран
+    // (категория живёт в подвкладке «Контакты» рядом с «Биржей»)
     // словарь городов ATI.SU — один раз с грузами: точки/дуги/наведение
     // для городов вне локального справочника (пустой ответ — деградация
     // до локальных справочников, citiesLoaded всё равно ставится — ждать нечего)
@@ -2207,34 +2229,6 @@ export function OrdersMapMode({
     return { byCity, noGeo: noGeo.size, outOfRf: outOfRf.size, total }
   }, [boardLive])
 
-  /** ——— слой «Контакты»: города сделок тетради (подвкладка «Контакты» на
-   *  той же карте) — точки сине-циановые; координаты — resolveGeoPoint по
-   *  городу из route («Абинск → Новороссийск»); payload — id контакта:
-   *  КЛИК — карточка контакта (телефон-звонок, фирмы, сделки) ——— */
-  const contactAgg = useMemo(() => {
-    const byCity = new Map<string, { lat: number; lng: number; label: string; contacts: ContactPointDTO[] }>()
-    const noGeo = new Set<string>()
-    for (const c of contacts) {
-      // города из маршрутов сделок контакта (route «Абинск → Новороссийск»);
-      // городов нет — контакт остаётся только в тетради (подвкладка «Контакты»)
-      const routes = c.deals.map((d) => String(d.route || '')).filter(Boolean)
-      const citiesOf = new Set<string>()
-      for (const r of routes) for (const part of r.split(/[→–—-]/)) {
-        const t = part.trim()
-        if (t) citiesOf.add(t)
-      }
-      for (const city of citiesOf) {
-        const g = resolveGeoPoint(city)
-        if (!g) { noGeo.add(city); continue }
-        if (!inRfWide(g.lat, g.lng)) continue
-        const cur = byCity.get(g.label) ?? { lat: g.lat, lng: g.lng, label: g.label, contacts: [] as ContactPointDTO[] }
-        cur.contacts.push(c)
-        byCity.set(g.label, cur)
-      }
-    }
-    return { byCity, noGeo: noGeo.size, total: contacts.length }
-  }, [contacts])
-
   /** ——— слой «Составы парка»: в рейсе (текущее плечо → точка выгрузки) и
    *  свободные (на базе) — занятость парка видна ярко до назначения ——— */
   const fleet = useMemo(() => {
@@ -2427,36 +2421,8 @@ export function OrdersMapMode({
       }
     }
 
-    // — контакты тетради (сине-циановые): города сделок из памяти контактов;
-    // в городе 2+ контактов — «паутинка» выбора (кружок-контакт); payload —
-    // id контакта: КЛИК — карточка контакта (телефон, компании, сделки)
-    if (show.contacts) {
-      for (const [label, agg] of contactAgg.byCity.entries()) {
-        if (!inArea(agg.lat, agg.lng)) continue
-        const c = agg.contacts[0]
-        if (!c) continue
-        const payload = JSON.stringify({ contactId: c.id, kind: 'contact', lat: agg.lat, lng: agg.lng })
-        out.push({
-          id: `contact-${label}`,
-          lat: agg.lat, lng: agg.lng, label: agg.label,
-          color: C_CONTACT,
-          count: agg.contacts.length,
-          icon: 'К',
-          dim: true,
-          payload,
-          items: agg.contacts.slice(0, 16).map((x) => ({
-            id: x.id,
-            label: x.name,
-            sub: `${x.company} · ${x.dealsTotal} ${plural(x.dealsTotal, ['сделка', 'сделки', 'сделок'])}`,
-            payload: JSON.stringify({ contactId: x.id, kind: 'contact', lat: agg.lat, lng: agg.lng }),
-          })),
-          title: agg.label,
-          subtitle: `тетрадь · ${agg.contacts.length} ${plural(agg.contacts.length, ['контакт', 'контакта', 'контактов'])} работали с городом`,
-          rows: agg.contacts.slice(0, 8).map((x) => `${x.name} · ${x.company}`),
-          note: 'сине-циановая точка — города сделок из тетради: клик — кружки-выборы контактов, затем карточка контакта и звонок',
-        })
-      }
-    }
+    // слой «Контакты» (тетрадь) с карты УБРАН — контакт не статус, а категория
+    // рядом с «Биржей» (директива пользователя; прежний блок городов сделок)
 
     // — составы парка: В РЕЙСЕ — янтарные у точки выгрузки текущего плеча;
     // СВОБОДНЫЕ — изумрудный кружок на базе (кандидаты «Назначить состав») —
@@ -2581,7 +2547,7 @@ export function OrdersMapMode({
       }
     }
     return out
-  }, [show.aemz, show.atisu, show.fleet, show.contacts, selected, cities, atiAgg, fleet, boardAgg, contactAgg, area, geoOf, visibleCards, state.deals, boardLoads, contacts, claimedByLoad])
+  }, [show.aemz, show.atisu, show.fleet, selected, cities, atiAgg, fleet, boardAgg, area, geoOf, visibleCards, state.deals, boardLoads, contacts, claimedByLoad])
 
   // ——— ТОЧКИ ВЫГРУЗКИ ЗАКЛАДОК (директива «точка выгрузки тоже должна
   //     быть видна, когда кликаешь на точку»): у каждой дуги закладки КОНЕЦ
@@ -2862,7 +2828,7 @@ export function OrdersMapMode({
       }
     }
     return out.slice(0, 8)
-  }, [quickQ, state.deals, boardLoads, contacts])
+  }, [quickQ, state.deals, boardLoads, contacts]) // contacts всегда пуст — слой тетради с карты убран, ветка остаётся безопасной
   /** выбор из быстрого поиска: открыть карточку сущности, поставить
    *  закладку-дугу и навести вид карты на её город */
   const openQuick = useCallback((r: { kind: 'deal' | 'board' | 'contact'; id: string; title: string; from: string }) => {
@@ -2966,19 +2932,17 @@ export function OrdersMapMode({
 
   const toggle = (key: LayerKey) => setShow((s) => ({ ...s, [key]: !s[key] }))
 
-  // подсказки значков слоёв — с счётчиками (наведение, как «АЭМЗ поток»)
+  // подсказки значков слоёв — КРАТКО: имя слоя, счётчик и одна фраза смысла
+  // (директива пользователя: «статусы кратко и понятно, но покороче»)
   const layerTitle = (key: LayerKey): string => {
     const on = show[key]
     if (key === 'aemz') {
-      return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.aemz} · ${aemzOrders.length} ${plural(aemzOrders.length, ['заказ', 'заказа', 'заказов'])} — бирюзовые точки выгрузки у заказчиков и зелёный завод`
+      return `${on ? 'Скрыть' : 'Показать'} «Заказы»: ${aemzOrders.length} ${plural(aemzOrders.length, ['заказ', 'заказа', 'заказов'])} — бирюзовые точки выгрузки`
     }
     if (key === 'atisu') {
-      return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.atisu} · ${atiAgg.total} ${plural(atiAgg.total, ['заявка', 'заявки', 'заявок'])} + ${boardAgg.total} ${plural(boardAgg.total, ['груз', 'груза', 'грузов'])} площадок — единая категория, точки ФИОЛЕТОВЫЕ: заявки биржи и грузы площадок одним цветом (способ добавления — бейдж в карточке); взятые с площадок НЕ пропадают — подсвечены изумрудным с бейджем «взята в заявки»; клик по точке с 2+ сущностями — кружки-выборы на карте`
+      return `${on ? 'Скрыть' : 'Показать'} «Биржа»: ${atiAgg.total} ${plural(atiAgg.total, ['заявка', 'заявки', 'заявок'])} + ${boardAgg.total} ${plural(boardAgg.total, ['груз', 'груза', 'грузов'])} площадок — фиолетовые точки; взятые — изумрудные`
     }
-    if (key === 'contacts') {
-      return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.contacts} · ${contactAgg.total} ${plural(contactAgg.total, ['контакт', 'контакта', 'контактов'])} — сине-циановые точки городов сделок из тетради (клик — карточка контакта и звонок)`
-    }
-    return `${on ? 'Скрыть' : 'Показать'}: ${LAYER_LABEL.fleet} · ${fleet.activeTrips.length} ${plural(fleet.activeTrips.length, ['в рейсе', 'в рейсе', 'в рейсе'])} · ${fleet.freeDrivers.length} ${plural(fleet.freeDrivers.length, ['свободен', 'свободно', 'свободно'])} — занятость парка до назначения состава`
+    return `${on ? 'Скрыть' : 'Показать'} «Парк»: ${fleet.activeTrips.length} ${plural(fleet.activeTrips.length, ['в рейсе', 'в рейсе', 'в рейсе'])} · ${fleet.freeDrivers.length} ${plural(fleet.freeDrivers.length, ['свободен', 'свободно', 'свободно'])} — занятость составов`
   }
 
   // счётчик точек на карте (после области)
@@ -3552,10 +3516,6 @@ export function OrdersMapMode({
               <Bookmark className="h-3.5 w-3.5 text-slate-400" aria-hidden />
               закладок: {pins.length}
             </span>
-            <span className="inline-flex items-center gap-1" title="Слой «Контакты» — сине-циановые точки городов сделок из тетради контактов; клик — карточка контакта, телефон и сделки">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_CONTACT }} aria-hidden />
-              тетрадь — контакты (циановый): клик — контакт + звонок
-            </span>
             <span className="inline-flex items-center gap-1" title="Клик по бирюзовой точке выгрузки (или синей погрузке) — заказ выбирается: точки мигают, рисуется яркая дуга направления и плашка с кнопкой Яндекс.Карт; в городе 2+ заказов — кружки-выборы; повторный клик — снять выбор">
               <span className="h-2.5 w-2.5 rounded-full opacity-30" style={{ background: C_LOAD }} aria-hidden />выбранная сущность — мигает, остальные тухнут
             </span>
@@ -3574,9 +3534,6 @@ export function OrdersMapMode({
               )}
               {show.atisu && boardAgg.outOfRf > 0 && (
                 <span className="text-slate-400" title="Грузы с погрузкой за широкой рамкой России (заграничные города) — на карту не идут">грузов вне рамки РФ: {boardAgg.outOfRf}</span>
-              )}
-              {show.contacts && contactAgg.noGeo > 0 && (
-                <span className="text-slate-400" title="Города сделок тетради без координат — на карту не идут">города тетради без координат: {contactAgg.noGeo}</span>
               )}
               {show.fleet && fleet.noGeo.length > 0 && (
                 <span className="text-slate-400" title={fleet.noGeo.join('; ')}>без маршрута: {fleet.noGeo.length}</span>

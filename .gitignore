@@ -131,3 +131,9 @@ tools/ocr-probe/__pycache__/
 /.docx-gen/
 # бывшие лаунчеры песочницы — заменены start-sandbox.sh и stand-supervise.sh
 /.zscripts/
+
+# прогретый кэш тайлов OSM (scripts/warm-tile-cache.mjs) — генерируется
+/.tile-cache/
+
+# состояние локального стенда (supervisor) — не для git
+/.run/
