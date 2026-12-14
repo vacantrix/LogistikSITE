@@ -358,7 +358,7 @@ export default function DirectoriesTab(props: TabProps) {
 }
 
 /** Раздел «Собственный парк АЭМЗ»: живые данные /api/state — шина WS и «пульс»
- *  платформы перечитывают их без перезагрузки, как в «Планировании» и «Мониторинге» */
+ *  платформы перечитывают их без перезагрузки, как в ленте «Исполнения рейсов» и «Мониторинге» */
 function OwnParkDirectory({ liveTick, onNavigate }: { liveTick: number; onNavigate?: (tab: TabKey, opts?: { filters?: Record<string, string> }) => void }) {
   const [state, setState] = useState<StateResponse | null>(null)
   const [error, setError] = useState('')

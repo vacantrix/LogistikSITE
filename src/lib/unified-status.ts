@@ -185,6 +185,36 @@ export function unifiedPositionOfRequest(status: string): UnifiedPosition {
   }
 }
 
+/** Рейс собственного парка на верхней грани ромба — позиция по САМОМУ РЕЙСУ
+ *  (раздел «Исполнение рейсов»): назначен состав → подтвердил → в рейсе →
+ *  фазы обратного маршрута → финал. Без заказа: у рейса своя лестница плеч. */
+export function unifiedPositionOfTrip(trip: {
+  status: string
+  ackStatus?: string | null
+  waitingReturn?: boolean
+  legs: { type: string; status: string }[]
+}): UnifiedPosition {
+  const closed = (l: { status: string }): boolean => l.status === 'completed' || l.status === 'cancelled'
+  if (trip.status === 'completed') return { rail: 'own', railStage: 6, endStage: 0 }
+  if (trip.status === 'cancelled') return { rail: 'own', railStage: 6, endStage: 1 }
+  const legs = trip.legs ?? []
+  const returns = legs.filter((l) => l.type === 'return')
+  if (returns.some((l) => l.status === 'completed')) {
+    // обратный груз закрыт, рейс ещё жив — состав добирается до базы
+    return { rail: 'own', railStage: 6, endStage: -1 }
+  }
+  const moving = legs.some((l) =>
+    ['en_route_to_loading', 'at_loading', 'loaded', 'en_route', 'at_unloading'].includes(l.status),
+  )
+  if (moving) return { rail: 'own', railStage: 3, endStage: -1 }
+  const mainDone = legs.filter((l) => l.type !== 'return').some((l) => l.status === 'unloaded' || closed(l))
+  const returnOpen = returns.some((l) => !closed(l))
+  if (mainDone && (returnOpen || trip.waitingReturn)) return { rail: 'own', railStage: 5, endStage: -1 }
+  if (mainDone) return { rail: 'own', railStage: 4, endStage: -1 }
+  // до выезда: подтверждение водителя решает, пройден ли узел ACK
+  return { rail: 'own', railStage: trip.ackStatus === 'acknowledged' ? 2 : 1, endStage: -1 }
+}
+
 /** Заказ СОБСТВЕННОГО парка (OrderDisplayStatus + подтверждение водителя рейса):
  *  фазы обратного маршрута (trip_done → backhaul_search → backhaul_done) —
  *  узлы 4–6 верхней ветки, финал «Выполнено» — как раньше */

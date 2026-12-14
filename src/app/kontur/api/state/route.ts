@@ -82,9 +82,6 @@ export async function GET() {
     eventsByDeal.set(e.dealId, arr)
   }
 
-  // Ручной план логиста — записи календаря «Планирования» на любую дату
-  const planEntries = await db.planEntry.findMany({ orderBy: [{ date: 'asc' }, { time: 'asc' }] })
-
   // Закрепления состава (водитель ↔ тягач ↔ прицеп) — для подбора и справочника
   const bindingRows = await db.vehicleBinding.findMany({ orderBy: { updatedAt: 'desc' } })
   const bindings = bindingRows.map((b) => ({
@@ -220,7 +217,6 @@ export async function GET() {
     orders,
     // карточки заявки: журнал шагов прикладывается к каждой видимой заявке
     deals: deals.map((d) => ({ ...d, events: eventsByDeal.get(d.id) ?? [] })),
-    planEntries,
     devices: devices.map((d) => ({ ...d, driver: d.driverId ? driverMap.get(d.driverId) || null : null })),
     drivers,
     vehicles,

@@ -23,7 +23,7 @@
  */
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
-  Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, CalendarDays, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
+  Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
   Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users, Waypoints,
 } from 'lucide-react'
@@ -58,8 +58,8 @@ import { activateAccount, api, getSessionToken, listAccounts } from '@/lib/api'
  *  до распределения по линиям работы),
  *  attracted — «Привлечённый» (площадка, торги, сверка, реестры),
  *  own — «Собственный» («Распределение и поиск обратных рейсов»: заказы АЭМЗ + биржа ATI.SU +
- *  память контактов одним разделом с картой и режимом «Список», планирование,
- *  мониторинг),
+ *  память контактов и мониторинг одним разделом с картой и режимом «Список»,
+ *  исполнение рейсов, сводный реестр),
  *  funcs — «Функции» (справочники, отчёты, ИИ-помощник, избранное, журнал
  *  событий, а также служебные разделы администрации: PaddleOCR, Облачная LLM,
  *  профили и доступы, база данных). Колонки открываются наведением (плавно),
@@ -75,7 +75,7 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // раздел по умолчанию после входа — остаётся «Площадка заявок»)
   { key: 'intake', label: 'АЭМЗ поток', roles: ['logist', 'admin'], group: 'intake' },
   // — «Статусы заказов»: единая лента всех заказов ПО ДАТАМ (тонкие
-  // разделители, как в «Планировании»); у каждой карточки схема-развилка:
+  // разделители, как в ленте «Исполнения рейсов»); у каждой карточки схема-развилка:
   // верхний маршрут (стрелка вверх) — собственный транспорт, нижний (стрелка
   // вниз) — привлечённый; фильтры по статусам + быстрый поиск
   { key: 'order-statuses', label: 'Статусы заказов', roles: ['logist', 'admin'], group: 'intake' },
@@ -99,11 +99,16 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // Ключи own-atisu / own-contacts из меню убраны; прежние гиперссылки (view=atisu / contacts)
   // открывают подвкладки внутри раздела.
   { key: 'own-requests', label: 'Распределение и поиск обратных рейсов', roles: ['logist', 'admin'], group: 'own' },
-  { key: 'own-planning', label: 'Планирование', roles: ['logist', 'admin'], group: 'own' },
-  { key: 'own-monitor', label: 'Мониторинг', roles: ['logist', 'admin'], group: 'own' },
+  // — «Исполнение рейсов» (бывшее «Планирование»): лента рейсов собственного
+  // транспорта по датам — как «Статусы заказов» у заявок. Ключ остался
+  // own-planning: прежние гиперссылки, права и фильтры работают
+  { key: 'own-planning', label: 'Исполнение рейсов', roles: ['logist', 'admin'], group: 'own' },
+  // — «Мониторинг» — НЕ отдельный раздел: подвкладка «Распределения и поиска
+  // обратных рейсов» (карта машин, треки, контрольные точки, простои,
+  // устройства). Прежние ссылки ?tab=own-monitor открывают подвкладку
   { key: 'own-registry', label: 'Реестр рейсов и заказов', roles: ['logist', 'admin'], group: 'own' },
   // — «Карта заказов» убрана: карты живут внутри рабочих разделов
-  // («Заказы» — вид «Карта», «Планирование» — вид «Карта», ATI.SU — карта),
+  // («Распределение и поиск» — подвкладки «Карта» и «Мониторинг»),
   // отдельного раздела больше нет
   { key: 'driver-app', label: 'Приложение водителя', roles: ['admin'], group: 'own' },
 
@@ -156,7 +161,10 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   ai: { Icon: Bot, short: 'ИИ' },
   favorites: { Icon: Star, short: 'Избранное' },
   'own-requests': { Icon: Waypoints, short: 'Обратные рейсы' },
-  'own-planning': { Icon: CalendarDays, short: 'Планирование' },
+  'own-planning': { Icon: ClipboardList, short: 'Исполнение' },
+  // own-monitor / own-atisu / own-contacts — бывшие прямые разделы: в меню их
+  // нет, ключи живут для прежних ссылок — они открывают подвкладки
+  // «Распределения и поиска обратных рейсов» (мониторинг / биржа / контакты)
   'own-monitor': { Icon: Radar, short: 'Мониторинг' },
   'own-registry': { Icon: Files, short: 'Реестр' },
   'own-atisu': { Icon: Gavel, short: 'ATI.SU' },
@@ -186,6 +194,7 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   edo: 'ЭДО', // Подписать ЭДО
   journal: 'Журнал', // Журнал событий
   'own-requests': 'Обратные рейсы', // Распределение и поиск обратных рейсов
+  'own-planning': 'Исполнение', // Исполнение рейсов
   'own-atisu': 'ATI.SU', // ATI.SU
   'own-contacts': 'Контакты', // Память контактов
   'ati-token': 'Токен ATI.SU', // Токен ATI.SU
@@ -328,8 +337,8 @@ function HeaderMenu({ group, items, tab, onNavigate }: {
 
 /** Разделы, закрытые правом: без права раздел не показывается в меню и не открывается.
  *  Значение — одно право или набор: набор значит «хотя бы одно из прав».
- *  Объединённые разделы: «Планирование» — график или вид «Сейчас» (бывшая
- *  «Занятость»), «Справочники» — привлечённый транспорт или собственный парк АЭМЗ. */
+ *  Объединённые разделы: «Исполнение рейсов» (бывшее «Планирование»),
+ *  «Справочники» — привлечённый транспорт или собственный парк АЭМЗ. */
 const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   board: 'section:board',
   intake: 'section:intake',
@@ -702,7 +711,7 @@ function AccountMenu({ user, profile, compact, canEditProfile, onLogout, onAddAc
               <EditField id="menu-email" label="Рабочая почта" type="email" value={draft.email} onChange={setField('email')} placeholder="name@company.ru" />
               {!isCarrier && (
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-normal text-slate-500" title="Точка, к которой платформа считает пробег: возвраты составов в «Планировании», «до точки N км» в заявках ATI.SU и якорь карты «АЭМЗ потока». По умолчанию — база АЭМЗ">
+                  <Label className="text-[11px] font-normal text-slate-500" title="Точка, к которой платформа считает пробег: возвраты составов в ленте «Исполнения рейсов», «до точки N км» в заявках ATI.SU и якорь карты «АЭМЗ потока». По умолчанию — база АЭМЗ">
                     Закреплённая точка
                   </Label>
                   <PointSelect

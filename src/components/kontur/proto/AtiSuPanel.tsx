@@ -177,7 +177,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
   onChanged?: () => void
   /** переход к карточке рейса в «Заказах» */
   onOpenTrip?: (tripId: string) => void
-  /** переход в консоль «Планирования» — назначенный заказ виден в её пуле и графике */
+  /** переход в ленту «Исполнения рейсов» — назначенный заказ виден там стадией исполнения */
   onOpenPlanning?: () => void
   /** грузы с площадок — ВНЕШНИЕ заказы: показать их на «Карте» раздела
    *  «Распределение и поиск обратных рейсов» (в бирже карты нет — директива) */
@@ -218,7 +218,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
     const t = setInterval(() => setNowTick(Date.now()), 60000)
     return () => clearInterval(t)
   }, [])
-  // после назначения показываем строку-подводку в консоль «Планирования»
+  // после назначения показываем строку-подводку в ленту «Исполнения рейсов»
   const [assignedHint, setAssignedHint] = useState<string | null>(null)
 
   // закреплённая точка профиля: к ней карточки считают «до точки N км»
@@ -690,7 +690,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
       {assignedHint && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-sm text-emerald-900">
           <span>{assignedHint}</span>
-          <Button size="icon" variant="outline" className="h-8 w-8" onClick={() => onOpenPlanning?.()} aria-label="Открыть раздел «Планирование»" title="Открыть раздел «Планирование» — там назначенные водители и составы">
+          <Button size="icon" variant="outline" className="h-8 w-8" onClick={() => onOpenPlanning?.()} aria-label="Открыть раздел «Исполнение рейсов»" title="Открыть раздел «Исполнение рейсов» — там стадии рейсов парка и составы">
             <ArrowRight className="h-4 w-4" aria-hidden />
           </Button>
         </div>
@@ -825,7 +825,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
           if (tripId) {
             const d = planDeal
             setAssignedHint(
-              `Назначено: ${d?.from} → ${d?.to}${d ? ` · ${d.cargo}` : ''}. Водитель получил уведомление — плечо видно в консоли «Планирования».`,
+              `Назначено: ${d?.from} → ${d?.to}${d ? ` · ${d.cargo}` : ''}. Водитель получил уведомление — плечо видно в ленте «Исполнения рейсов».`,
             )
           }
         }}

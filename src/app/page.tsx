@@ -58,21 +58,23 @@ function tabFromLocation(): TabKey | null {
   if (typeof window === 'undefined') return null
   const raw = new URLSearchParams(window.location.search).get('tab')
   if (!raw) return null
-  // Старые ссылки объединённых разделов: «Занятость» → вид «Сейчас» планирования,
-  // «Справочники парка» → раздел «Собственный парк» единого справочника
+  // Старые ссылки объединённых разделов: «Занятость» (бывшая) — раздел
+  // «Исполнение рейсов», «Справочники парка» → раздел «Собственный парк» единого справочника
   if (raw === 'own-occupancy') {
-    try { localStorage.setItem('aemz.plan.view', 'now') } catch { /* приватный режим */ }
     return 'own-planning'
   }
   if (raw === 'own-directory') {
     try { localStorage.setItem('aemz.directory.contour', 'own') } catch { /* приватный режим */ }
     return 'directory'
   }
-  // Старые прямые ссылки на бывшие разделы ATI.SU и «Память контактов» —
-  // они перенесены внутрь «Распределения и поиска обратных рейсов»: открываем раздел и
-  // оставляем подсказку, какую подвкладку показать («Биржа»/«Контакты»)
-  if (raw === 'own-atisu' || raw === 'own-contacts') {
-    try { localStorage.setItem('aemz.own.sub', raw === 'own-atisu' ? 'atisu' : 'contacts') } catch { /* приватный режим */ }
+  // Старые прямые ссылки на бывшие разделы ATI.SU, «Память контактов» и
+  // «Мониторинг» — они перенесены внутрь «Распределения и поиска обратных рейсов»:
+  // открываем раздел и оставляем подсказку, какую подвкладку показать
+  // («Биржа»/«Контакты»/«Мониторинг»)
+  if (raw === 'own-atisu' || raw === 'own-contacts' || raw === 'own-monitor') {
+    try {
+      localStorage.setItem('aemz.own.sub', raw === 'own-atisu' ? 'atisu' : raw === 'own-monitor' ? 'monitor' : 'contacts')
+    } catch { /* приватный режим */ }
     return 'own-requests'
   }
   return navFor('admin').some((n) => n.key === raw) ? (raw as TabKey) : null

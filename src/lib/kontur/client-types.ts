@@ -111,22 +111,10 @@ export type Alert = {
   /** Для device_* — устройство */
   deviceId?: string
 }
-// Ручной план логиста — запись календаря «Планирования» на любую дату
-export type PlanEntryDto = {
-  id: string; driverId: string; vehicleId?: string | null
-  date: string; time?: string | null; kind: string
-  point?: string | null; note?: string | null
-  createdByName?: string | null
-  closedAt?: string | null // событие закрыто (выполнено) — серый стиль, не пульсирует
-  closedByName?: string | null
-  createdAt?: string
-}
-
 export type StateResponse = {
   trips: Trip[]; orders: Order[]; devices: Device[]; drivers: Driver[]
   vehicles: Vehicle[]; trailers: Trailer[]; bindings: Binding[]
   deals: AtiDealDto[]
-  planEntries: PlanEntryDto[]
   needsReview: NeedsReviewEvent[]
   alerts: Alert[]
   /** закреплённая точка профиля (пусто — база АЭМЗ): к ней платформа считает

@@ -425,18 +425,6 @@ export async function seedDemo() {
     ],
   })
 
-  // --- Ручной план логиста (календарь «Планирования») ---
-  const planDay = (d: number) => {
-    const dt = new Date(Date.now() + d * 86400000)
-    return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`
-  }
-  await db.planEntry.createMany({
-    data: [
-      { driverId: drivers[6].id, vehicleId: vehicles[5].id, date: planDay(1), time: '09:00', kind: 'note', point: 'Абинск (АЭМЗ), сервисная зона', note: 'Плановая профилактика тормозной системы, пост №2', createdByName: 'Соколов Д. А.' },
-      { driverId: drivers[7].id, date: planDay(2), time: '14:00', kind: 'load', point: 'Краснодар, база «Кубань-Терминал»', note: 'Передать машину Юсупову после выгрузки', createdByName: 'Морозова А. С.' },
-    ],
-  })
-
   // --- Заявки ATI.SU (грузы, по которым договорились) ---
   const isoDay = (d: number) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10)
   await db.atiDeal.createMany({

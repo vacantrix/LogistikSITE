@@ -108,13 +108,17 @@ export type MonitorState = {
   meta: { staleMin: number; nearUnloadKm: number; pollSec: number; etaKmK: number; etaAvgKmh: number; generatedAt: string }
 }
 
-export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, focusDevice, onFocusDeviceConsumed }: {
+export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, focusDevice, onFocusDeviceConsumed, focusDriver, onFocusDriverConsumed }: {
   state?: StateResponse | null
   onOpenTrip?: (tripId: string) => void
   onOpenRequests?: () => void
   onChanged?: () => void
   focusDevice?: { id: string; ts: number } | null
   onFocusDeviceConsumed?: () => void
+  /** цель «на мониторинг» из ленты «Исполнения рейсов» (и других разделов):
+   *  выбрать водителя и навести карту на его машину */
+  focusDriver?: { id: string; ts: number } | null
+  onFocusDriverConsumed?: () => void
 }) {
   const { toast } = useToast()
   const [data, setData] = useState<MonitorState | null>(null)
@@ -196,6 +200,18 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
     if (!focusDevice) return
     consumedRef.current?.()
   }, [focusDevice])
+
+  // «На мониторинг» из другого раздела (лента «Исполнения рейсов»): выбрать
+  // водителя в карточке и навести карту на его машину; ts — страж повторных
+  // наведений, чтобы повторный клик по тому же водителю снова наводил карту
+  const driverConsumedRef = useRef(onFocusDriverConsumed)
+  driverConsumedRef.current = onFocusDriverConsumed
+  useEffect(() => {
+    if (!focusDriver) return
+    setSelectedId(focusDriver.id)
+    setCenterReq({ driverId: focusDriver.id, ts: Date.now() })
+    driverConsumedRef.current?.()
+  }, [focusDriver])
 
   async function deviceAction(action: string, deviceId: string, value?: boolean) {
     const res = await fetch('/api/devices', {

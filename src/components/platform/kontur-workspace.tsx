@@ -6,11 +6,16 @@
  * Разделы парка — нижний уровень навигации платформы: «Распределение и поиск обратных рейсов»
  * (слияние «Заказов», ATI.SU и «Памяти контактов»: карта заказов АЭМЗ по
  * умолчанию, биржа и составы парка — включаемые слои, режим «Список» — реестры),
- * «Планирование» (доска «Сейчас» + график «Гант»), «Мониторинг» и сводный
- * «Реестр рейсов и заказов». Данные по-прежнему отдаёт /kontur/api/state: один
- * источник для всех панелей. Справочники парка живут в единых «Справочниках»
- * платформы (раздел «Собственный парк»), занятость — вид «Сейчас» раздела
- * «Планирование».
+ * «Исполнение рейсов» (лента рейсов по датам со статусами исполнения, как
+ * «Статусы заказов») и сводный «Реестр рейсов и заказов». Данные по-прежнему
+ * отдаёт /kontur/api/state: один источник для всех панелей. Справочники
+ * парка живут в единых «Справочниках» платформы (раздел «Собственный
+ * парк»), исполнение — лента раздела «Исполнение рейсов».
+ *
+ * Мониторинг (карта машин сейчас, треки за период, контрольные точки,
+ * простои и устройства) — ПОДВКЛАДКА раздела «Распределение и поиск
+ * обратных рейсов»: рядом с картой заказов, списком и биржей — отдельного
+ * пункта меню больше нет (прошлые ссылки ?tab=own-monitor открывают её).
  *
  * Лента «Требует внимания» (чипы со счётчиками) живёт только в разделе
  * «Распределение и поиск обратных рейсов»: клик подсвечивает ВСЕ проблемные заказы реестра.
@@ -33,7 +38,7 @@ import type { StateResponse, Trip } from '@/lib/kontur/client-types'
 import { authFetch } from '@/lib/kontur/session-token'
 import { DistributionPanel } from '@/components/kontur/proto/DistributionPanel'
 import { MonitoringPanel } from '@/components/kontur/proto/MonitoringPanel'
-import { PlanningPanel } from '@/components/kontur/proto/PlanningPanel'
+import { TripExecutionPanel } from '@/components/kontur/proto/TripExecutionPanel'
 import { RegistryPanel } from '@/components/kontur/proto/RegistryPanel'
 import { AtiSuPanel } from '@/components/kontur/proto/AtiSuPanel'
 import ContactsMemoryTab from '@/components/platform/contacts-memory'
@@ -46,26 +51,26 @@ import ContactsMemoryTab from '@/components/platform/contacts-memory'
 
 const TITLES: Partial<Record<TabKey, string>> = {
   'own-requests': 'Распределение и поиск обратных рейсов',
-  'own-planning': 'Планирование',
-  'own-monitor': 'Мониторинг',
+  'own-planning': 'Исполнение рейсов',
   'own-registry': 'Реестр рейсов и заказов',
 }
 
 // Описания разделов — под значком «i» заголовка (постоянных надписей в интерфейсе нет)
 const TITLES_DESC: Partial<Record<TabKey, string>> = {
-  'own-requests': 'Изначальный экран — карта заказов АЭМЗ: точки погрузки и выгрузки, клик по карточке мигает точками. Заявки и грузы биржи ATI.SU — слой над картой (взятые — изумрудные), ЗАКРЕПЛЁННЫЕ ЗА ЛОГИСТАМИ: карточки и точки показывают только СВОИ заявки и общую очередь. Карточка заявки на карте — полная (данные ATI.SU целиком): клик по чипу стадии меняет статус (взята → не дозвонились → связались → договорились → документы → состав), быстрый поиск находит по ATI №/городу/фирме, «встречное предложение» отправляет СВОЮ цену грузовладельцу прямо по API биржи (cargo-counter-offers), «заключили — назначить водителя» передаёт груз дальше в системе. Подвкладки: «Список» — реестр заказов и зеркало карты, «Биржа» — внутренние заявки (пайплайн, без карты), «Контакты» — рабочая тетрадь.',
-  'own-planning': 'Единая доска работы парка в двух видах: «Сейчас» — кто чем занят в моменте, «График» — план во времени. Один поиск, одни фильтры и одна очередь планирования на оба вида.',
-  'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Заказы». Рабочие действия — в «Заказах» и «Планировании».',
+  'own-requests': 'Изначальный экран — карта заказов АЭМЗ: точки погрузки и выгрузки, клик по карточке мигает точками. Заявки и грузы биржи ATI.SU — слой над картой (взятые — изумрудные), ЗАКРЕПЛЁННЫЕ ЗА ЛОГИСТАМИ: карточки и точки показывают только СВОИ заявки и общую очередь. Карточка заявки на карте — полная (данные ATI.SU целиком): клик по чипу стадии меняет статус (взята → не дозвонились → связались → договорились → документы → состав), быстрый поиск находит по ATI №/городу/фирме, «встречное предложение» отправляет СВОЮ цену грузовладельцу прямо по API биржи (cargo-counter-offers), «заключили — назначить водителя» передаёт груз дальше в системе. Подвкладки: «Список» — реестр заказов и зеркало карты, «Биржа» — внутренние заявки (пайплайн, без карты), «Контакты» — рабочая тетрадь, «Мониторинг» — где машины сейчас: карта парка, трек за период с отклонениями и контрольными точками, простои и устройства водителей.',
+  'own-planning': 'Лента исполнения рейсов собственного транспорта по датам погрузки — как «Статусы заказов», но для рейсов парка: у каждой карточки ромбовая схема исполнения (Состав назначен → Водитель подтвердил → В рейсе → Рейс выполнен → Поиск заявки обратного маршрута → Обратная заявка выполнена → Выполнено), плечи с лестницей статусов, документы, груз и связанный заказ. Плитки-счётчики и фильтры по стадиям, быстрый поиск, живое обновление. Рабочие действия — в «Распределении и поиске обратных рейсов» и на подвкладке «Мониторинг».',
+  'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Заказы». Рабочие действия — в «Заказах» и «Исполнении рейсов».',
 }
 
 /** подвкладка «Распределения и поиска обратных рейсов» */
-type OwnSub = 'map' | 'list' | 'atisu' | 'contacts'
+type OwnSub = 'map' | 'list' | 'atisu' | 'contacts' | 'monitor'
 
 /** Переключатель подвкладок раздела «Распределение и поиск обратных рейсов»: ДВЕ ОТДЕЛЬНЫЕ
  * ГРУППЫ (директива «разделы карта и список раздели от биржа и контакты»).
  * Слева — заказы АЭМЗ: «Карта» | «Список» (зеркало карты в реестре). Справа,
- * за визуальным разделителем — «Биржа» (ATI.SU) и «Контакты» (память) —
- * бывшие отдельные пункты меню, теперь всё в одном разделе */
+ * за визуальным разделителем — «Биржа» (ATI.SU), «Контакты» (память) и
+ * «Мониторинг» (карта машин сейчас) — бывшие отдельные пункты меню, теперь
+ * всё в одном разделе */
 function OwnTabPills({ ownSub, onOwnSub, items }: {
   ownSub: OwnSub
   onOwnSub: (s: OwnSub) => void
@@ -105,11 +110,12 @@ function OwnSubTabs({ ownSub, onOwnSub }: { ownSub: OwnSub; onOwnSub: (s: OwnSub
   const sideItems: { key: OwnSub; label: string; title: string }[] = [
     { key: 'atisu', label: 'Биржа', title: 'Внутренние заявки ATI.SU — линейный пайплайн (взята → не дозвонились → связались → договорились → документы → состав): журнал дозвонов и договорённостей, встречное предложение по API биржи (своя цена грузовладельцу), последние заявки фирмы. Карты здесь нет — внешние грузы на «Карте» и в «Списке»' },
     { key: 'contacts', label: 'Контакты', title: 'Память контактов: с кем работали и какие сделки заключались' },
+    { key: 'monitor', label: 'Мониторинг', title: 'Где машины сейчас: онлайн-статусы и карта парка, трек за любой период с отклонениями от плановой линии, контрольные точки, долгие простои, устройства водителей' },
   ]
   return (
     <div className="flex w-fit flex-wrap items-center gap-2.5">
       <OwnTabPills ownSub={ownSub} onOwnSub={onOwnSub} items={viewItems} />
-      {/* визуальный разделитель двух групп: карта/список ↔ биржа/контакты */}
+      {/* визуальный разделитель двух групп: карта/список ↔ биржа/контакты/мониторинг */}
       <span className="h-6 w-px shrink-0 bg-slate-300" aria-hidden />
       <OwnTabPills ownSub={ownSub} onOwnSub={onOwnSub} items={sideItems} />
     </div>
@@ -132,6 +138,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   const [query, setQuery] = useState('')
   const [focusTrip, setFocusTrip] = useState<{ id: string; ts: number } | null>(null)
   const [focusDevice, setFocusDevice] = useState<{ id: string; ts: number } | null>(null)
+  // ——— цель «на мониторинг» из ленты «Исполнения рейсов»: водитель рейса —
+  // подвкладка «Мониторинг» + выбор и наведение карты на его машину ———
+  const [focusDriver, setFocusDriver] = useState<{ id: string; ts: number } | null>(null)
   // цель подсветки в реестре заказов — НЕ ОДНА строка, а все, что требует
   // внимания: чипы «Требует внимания» и гиперссылки подсвечивают каждый
   // подходящий заказ (например, все новые), прокручивая к первому
@@ -154,13 +163,13 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   }, [])
   const [error, setError] = useState('')
   // ——— подвкладки «Распределения и поиска обратных рейсов»: карта / список / биржа ATI.SU /
-  // тетрадь контактов — бывшие отдельные пункты меню. Изначально — «карта»;
-  // старая гиперссылка (?tab=own-atisu / own-contacts) оставила подсказку в
+  // тетрадь контактов / мониторинг — бывшие отдельные пункты меню. Изначально — «карта»;
+  // старая гиперссылка (?tab=own-atisu / own-contacts / own-monitor) оставила подсказку в
   // localStorage — сразу открываем нужную подвкладку
-  const [ownSub, setOwnSub] = useState<'map' | 'list' | 'atisu' | 'contacts'>(() => {
+  const [ownSub, setOwnSub] = useState<'map' | 'list' | 'atisu' | 'contacts' | 'monitor'>(() => {
     try {
       const v = localStorage.getItem('aemz.own.sub')
-      if (v === 'list' || v === 'atisu' || v === 'contacts') { localStorage.removeItem('aemz.own.sub'); return v }
+      if (v === 'list' || v === 'atisu' || v === 'contacts' || v === 'monitor') { localStorage.removeItem('aemz.own.sub'); return v }
     } catch { /* приватный режим */ }
     return 'map'
   })
@@ -171,20 +180,22 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
     const nextQ = navFilters.filters.q?.trim()
     if (nextQ && nextQ !== query) setQuery(nextQ)
   }, [navFilters])
-  // гиперссылки с view=atisu/contacts (тетрадь, нейросеть, прежние ссылки)
+  // гиперссылки с view=atisu/contacts/monitor (тетрадь, нейросеть, прежние ссылки)
   // открывают СООТВЕТСТВУЮЩУЮ подвкладку внутри «Распределения и поиска обратных рейсов»
   useEffect(() => {
     if (!navFilters || navFilters.tab !== 'own-requests') return
     const v = navFilters.filters.view
     if (v === 'atisu') setOwnSub('atisu')
     else if (v === 'contacts') setOwnSub('contacts')
+    else if (v === 'monitor') setOwnSub('monitor')
   }, [navFilters])
-  // прежние прямые пункты меню own-atisu / own-contacts (избранное, старые
+  // прежние прямые пункты меню own-atisu / own-contacts / own-monitor (избранное, старые
   // ссылки, URL с tab=) внутри workspace показывают ту же подвкладку
   // «Распределения и поиска обратных рейсов» — отдельного пункта в боксе меню больше нет
   useEffect(() => {
     if (tab === 'own-atisu') setOwnSub('atisu')
     else if (tab === 'own-contacts') setOwnSub('contacts')
+    else if (tab === 'own-monitor') setOwnSub('monitor')
   }, [tab])
   const registryQuery =
     navFilters && navFilters.tab === 'own-registry' ? { q: navFilters.filters.q?.trim() ?? '', ts: navFilters.ts } : null
@@ -216,11 +227,6 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
 
   const onChanged = useCallback(() => setReloadKey((k) => k + 1), [])
 
-  function openAtiDeals() {
-    // ATI.SU — подвкладка «Биржа» внутри «Распределения и поиска обратных рейсов»
-    onNavigate('own-requests')
-    setOwnSub('atisu')
-  }
   function openTripAnywhere(tripId: string) {
     onNavigate('own-requests')
     setFocusTrip({ id: tripId, ts: Date.now() })
@@ -237,6 +243,13 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   function openSuOnMap(e: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string }) {
     setOwnSub('map')
     setFocusSu({ kind: e.kind, id: e.id, ts: Date.now() })
+  }
+  /** «На мониторинг» из ленты «Исполнения рейсов»: подвкладка «Мониторинг»
+   *  раздела + наведение карты на машину водителя этого рейса */
+  function openMonitorSub(driverId: string) {
+    onNavigate('own-requests')
+    setOwnSub('monitor')
+    setFocusDriver({ id: driverId, ts: Date.now() })
   }
   // ——— чипы «Требуют внимания»: подсвечивают ВСЕ проблемные строки ———
   function openOrderRows(orderIds: string[]) {
@@ -256,8 +269,8 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
     if (orderIds.length > 0) openOrderRows(orderIds)
     else openTripAnywhere(trips[0].id)
   }
-  // Гиперссылка на заказ (№ в едином реестре, «К заказу» и элементы диаграммы
-  // в планировании): подсветка — не привилегия чипов «Требует внимания», любой
+  // Гиперссылка на заказ (№ в едином реестре, «К заказу» и плечо в ленте
+  // «Исполнения рейсов»): подсветка — не привилегия чипов «Требует внимания», любой
   // переход по ссылке ведёт прямо к строке в «Заказах» (подсветка + прокрутка,
   // гаснет сама). Номер не разрешился в заказ (внешний номер 1С или данные ещё
   // не загружены) — прежний путь: раздел «Заказы» с поиском по номеру.
@@ -271,7 +284,7 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
     onNavigate('own-requests')
   }
 
-  // «Новый» и «К планированию» объединены: вся незапланированная работа — «новые заказы»
+  // «Новый» и «К исполнению» объединены: вся незапланированная работа — «новые заказы»
   const newOrders = state?.orders.filter((o) => o.status === 'new' || o.status === 'ready_to_plan') ?? []
   const ackPending = state?.trips.filter((t) => t.ackStatus === 'pending' && t.status === 'active') ?? []
   const docsPending = state?.trips.filter((t) => t.legs.some((l) => l.docsPending)) ?? []
@@ -279,7 +292,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   const attentionTotal = newOrders.length + ackPending.length + docsPending.length + docsLost.length
   const showRequestAttention = can('section:ownRequests')
 
-  const title = TITLES[tab] ?? 'Собственный транспорт'
+  // прежние прямые заходы (own-monitor и др.) открывают подвкладку раздела
+  // «Распределение и поиск обратных рейсов» — шапка носит его название
+  const title = TITLES[tab === 'own-monitor' ? 'own-requests' : tab] ?? 'Собственный транспорт'
 
   return (
     // ключ перезапускает мягкое появление при смене раздела — в отличие
@@ -288,7 +303,7 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
     <div key={tab} className="space-y-4 animate-in fade-in slide-in-from-bottom-2 fill-mode-both duration-300 ease-out">
       {/* шапка — общий SectionHeader платформы: надзаголовок раздела тем же
           словарём, что и привлечённый транспорт (синий) и ИИ (янтарный) */}
-      <SectionHeader eyebrow="Собственный транспорт" tone="emerald" title={title} desc={TITLES_DESC[tab]}>
+      <SectionHeader eyebrow="Собственный транспорт" tone="emerald" title={title} desc={TITLES_DESC[tab === 'own-monitor' ? 'own-requests' : tab]}>
         <div className="flex flex-wrap items-center gap-2">
           {/* «Распределение и поиск обратных рейсов»: шаблон + загрузка файла и выгрузка раздела
               (Task: загрузка/выгрузка). Загрузка — по праву обработки заказов */}
@@ -381,12 +396,13 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
         </div>
       ) : (
         <>
-          {/* «Распределение и поиск обратных рейсов» — ОДИН раздел, ЧЕТЫРЕ подвкладки: карта и
+          {/* «Распределение и поиск обратных рейсов» — ОДИН раздел, ПЯТЬ подвкладок: карта и
               список (заказы АЭМЗ) + «Биржа» (ATI.SU: заявки и грузы площадок,
               бывший отдельный пункт) + «Контакты» (память контактов, бывший
-              отдельный пункт). Прежние прямые заходы own-atisu / own-contacts
-              открывают соответствующую подвкладку того же раздела */}
-          {(tab === 'own-requests' || tab === 'own-atisu' || tab === 'own-contacts') && (
+              отдельный пункт) + «Мониторинг» (карта парка, бывший отдельный
+              раздел). Прежние прямые заходы own-atisu / own-contacts /
+              own-monitor открывают соответствующую подвкладку того же раздела */}
+          {(tab === 'own-requests' || tab === 'own-atisu' || tab === 'own-contacts' || tab === 'own-monitor') && (
             <>
               <OwnSubTabs ownSub={ownSub} onOwnSub={setOwnSub} />
               {ownSub === 'map' || ownSub === 'list' ? (
@@ -416,22 +432,28 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
                   onOpenExternalBoards={() => setOwnSub('map')}
                   liveTick={tabProps.liveTick}
                 />
+              ) : ownSub === 'monitor' ? (
+                <MonitoringPanel
+                  state={state}
+                  onChanged={onChanged}
+                  focusDevice={focusDevice}
+                  onFocusDeviceConsumed={() => setFocusDevice(null)}
+                  focusDriver={focusDriver}
+                  onFocusDriverConsumed={() => setFocusDriver(null)}
+                  onOpenTrip={openTripAnywhere}
+                  onOpenRequests={() => { setOwnSub('list'); onNavigate('own-requests') }}
+                />
               ) : (
                 <ContactsMemoryTab {...tabProps} />
               )}
             </>
           )}
           {tab === 'own-planning' && (
-            <PlanningPanel state={state} onChanged={onChanged} onOpenTrip={openTripAnywhere} onOpenAtiDeals={openAtiDeals} onFindOrder={findOrder} />
-          )}
-          {tab === 'own-monitor' && (
-            <MonitoringPanel
+            <TripExecutionPanel
               state={state}
-              onChanged={onChanged}
-              focusDevice={focusDevice}
-              onFocusDeviceConsumed={() => setFocusDevice(null)}
               onOpenTrip={openTripAnywhere}
-              onOpenRequests={() => onNavigate('own-requests')}
+              onOpenMonitor={openMonitorSub}
+              onFindOrder={findOrder}
             />
           )}
           {tab === 'own-registry' && (
