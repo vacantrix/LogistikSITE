@@ -3,12 +3,12 @@
  * импортируется и на клиенте (раздел «Профили и доступы», подсказки), и на сервере,
  * и в сид-скриптах. Проверка прав — в src/lib/permissions.ts.
  *
- * Модель доступа «контур → должность → исключение»:
- *  1. Контур — роль учётной записи (администрация / логист / перевозчик). Определяет,
- *     какие права для пользователя вообще существуют: право вне контура не выдаётся
+ * Модель доступа «роль → должность → исключение»:
+ *  1. Роль учётной записи (администрация / логист / перевозчик; тип в коде — Contour). Определяет,
+ *     какие права для пользователя вообще существуют: право вне роли не выдаётся
  *     и всегда ложно (админу нельзя дать «Создание черновиков», перевозчику — «Отчёты»).
- *  2. Должность — именованный набор прав внутри контура (AccessTemplate).
- *     У каждого пользователя ровно одна; без неё действует должность контура по умолчанию.
+ *  2. Должность — именованный набор прав внутри роли (AccessTemplate).
+ *     У каждого пользователя ровно одна; без неё действует должность роли по умолчанию.
  *  3. Исключение — личное разрешение или запрет одного права сверх должности
  *     (PermException): с причиной и, по возможности, сроком.
  */
@@ -42,7 +42,7 @@ export type PermKey =
   | 'directory:edit'
   | 'directory:delete'
   | 'notify:agent'
-  // — Собственный транспорт (диспетчерский контур) —
+  // — Собственный транспорт (диспетчерская) —
   | 'own:process'
   | 'own:assign'
   | 'own:orderEdit'
@@ -89,7 +89,7 @@ export type PermKey =
   | 'admin:db'
   | 'archive:manage'
 
-/** Контур — роль учётной записи */
+/** Роль учётной записи (тип в коде — Contour) */
 export type Contour = 'admin' | 'logist' | 'carrier'
 /** @deprecated — то же, что Contour (старое имя) */
 export type PermRole = Contour
@@ -105,9 +105,9 @@ export interface PermItem {
   hint: string
   group: string
   risk: PermRisk
-  /** в каких контурах право существует */
+  /** в каких ролях право существует */
   contours: Contour[]
-  /** название для конкретного контура, если отличается («Подпись КЭП от АЭМЗ» / «от компании») */
+  /** название для конкретной роли, если отличается («Подпись КЭП от АЭМЗ» / «от компании») */
   labelBy?: Partial<Record<Contour, string>>
 }
 
@@ -126,7 +126,7 @@ export const RISK_LABELS: Record<Exclude<PermRisk, 'normal'>, string> = {
   critical: 'критичное',
 }
 
-// операционные права внутреннего контура есть и у администрации (максимум прав платформы, Task 113)
+// операционные права офиса есть и у администрации (максимум прав платформы, Task 113)
 const L: Contour[] = ['logist', 'admin']
 const C: Contour[] = ['carrier']
 const A: Contour[] = ['admin']
@@ -155,7 +155,7 @@ export const PERMS: PermItem[] = [
   { key: 'directory:delete', group: 'Справочники', contours: ['logist', 'carrier', 'admin'], risk: 'important', label: 'Удаление записей справочников', hint: 'Удаление записи справочника: снимок попадает в «Архив», просмотр — по выданному доступу' },
   { key: 'notify:agent', group: 'Справочники', contours: L, risk: 'normal', label: 'Уведомить агента', hint: 'Рассылка перевозчикам об истекающих документах' },
 
-  // ——— собственный транспорт (диспетчерский контур) ———
+  // ——— собственный транспорт (диспетчерская) ———
   { key: 'own:process', group: 'Собственный транспорт', contours: L, risk: 'important', label: 'Обработка заказов', hint: 'Перевод заказа в план и коррекции в «Заказах» собственного транспорта' },
   { key: 'own:assign', group: 'Собственный транспорт', contours: L, risk: 'critical', label: 'Назначение собственного состава', hint: 'Подбор и назначение тягача, прицепа и водителя на заказ, привязка состава' },
   { key: 'own:orderEdit', group: 'Собственный транспорт', contours: L, risk: 'important', label: 'Редактирование заказов', hint: 'Правка полей заказа и переназначение рейса/состава: смена водителя, тягача или прицепа — для случаев переназначения рейсов в работе' },
@@ -187,7 +187,7 @@ export const PERMS: PermItem[] = [
   { key: 'section:ownPlanning', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Планирование — вид «График»', hint: 'Вид «График» раздела «Планирование»: доска Ганта погрузок, выгрузок и возвратов' },
   { key: 'section:ownMonitor', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Мониторинг', hint: 'Вкладка «Мониторинг»: статусы, геолокация и устройства' },
   { key: 'section:ownRegistry', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Реестр рейсов и заказов', hint: 'Вкладка «Реестр рейсов и заказов»: все рейсы и заказы собственного транспорта — поиск и статусы, без рабочих действий' },
-  { key: 'section:ownDirectory', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Справочники парка', hint: 'Контур «Собственный парк» в единых «Справочниках»: водители, тягачи и прицепы АЭМЗ' },
+  { key: 'section:ownDirectory', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Справочники парка', hint: 'Раздел «Собственный парк» в единых «Справочниках»: водители, тягачи и прицепы АЭМЗ' },
   { key: 'section:driverApp', group: 'Разделы: функции', contours: A, risk: 'normal', label: 'Приложение водителя', hint: 'Вкладка «Приложение водителя»: веб-версия, APK, состояние сервиса и GPS' },
   { key: 'section:atiToken', group: 'Разделы: функции', contours: A, risk: 'important', label: 'Токен ATI.SU', hint: 'Вкладка «Токен ATI.SU» в «Функциях»: ключ доступа к API биржи (ENV имеет приоритет) и канал автоприёма заказов — интервал съёма и вебхук' },
   { key: 'section:adminUsers', group: 'Разделы: функции', contours: A, risk: 'critical', label: 'Профили и доступы', hint: 'Раздел «Профили и доступы» в «Функциях»: учётные записи, круговая схема прав, должности и исключения' },
@@ -210,13 +210,13 @@ export const isPermKey = (key: unknown): key is PermKey => typeof key === 'strin
 
 export const isContour = (v: unknown): v is Contour => v === 'admin' || v === 'logist' || v === 'carrier'
 
-/** Существует ли право в контуре */
+/** Существует ли право в роли */
 export const inContour = (contour: Contour, key: PermKey): boolean => BY_KEY.get(key)?.contours.includes(contour) ?? false
 
-/** Права контура в порядке каталога */
+/** Права роли в порядке каталога */
 export const permsFor = (contour: Contour): PermItem[] => PERMS.filter((p) => p.contours.includes(contour))
 
-/** Группы прав контура в порядке каталога */
+/** Группы прав роли в порядке каталога */
 export function permGroupsFor(contour: Contour): { title: string; items: PermItem[] }[] {
   const groups: { title: string; items: PermItem[] }[] = []
   for (const p of permsFor(contour)) {
@@ -227,7 +227,7 @@ export function permGroupsFor(contour: Contour): { title: string; items: PermIte
   return groups
 }
 
-/** Название права (с учётом контура, если оно там называется иначе) */
+/** Название права (с учётом роли, если оно там называется иначе) */
 export function permLabel(key: PermKey, contour?: Contour): string {
   const p = BY_KEY.get(key)
   if (!p) return key
@@ -244,7 +244,7 @@ export interface TemplateSeed {
   name: string
   description: string
   perms: PermKey[]
-  /** должность для новых учёток контура */
+  /** должность для новых учёток роли */
   isDefault?: boolean
 }
 
@@ -279,7 +279,7 @@ export const CARRIER_VIEW_SECTIONS: PermKey[] = [
 ]
 
 export const TEMPLATE_SEEDS: TemplateSeed[] = [
-  { contour: 'logist', name: 'Ведущий логист', description: 'Весь операционный контур: торги, сверка, рейсы, документы, отчёты и собственный парк.', perms: allOf('logist', ['profile:edit']) },
+  { contour: 'logist', name: 'Ведущий логист', description: 'Весь операционный фронт: торги, сверка, рейсы, документы, отчёты и собственный парк.', perms: allOf('logist', ['profile:edit']) },
   { contour: 'logist', name: 'Логист', description: 'Черновики заявок, документы перевозчику, справочники и планирование собственного парка. Назначение состава и ATI.SU — у ведущего логиста.', isDefault: true,
     perms: [
       'draft:create', 'draft:edit', 'draft:delete', 'docs:upload',
@@ -293,7 +293,7 @@ export const TEMPLATE_SEEDS: TemplateSeed[] = [
     perms: ['bid:submit', 'crew:assign', 'docs:request', 'edo:sign', 'directory:edit', ...CARRIER_VIEW_SECTIONS] },
   { contour: 'carrier', name: 'Диспетчер', description: 'Ставки, экипажи и документы. Без права подписи.', perms: ['bid:submit', 'crew:assign', 'docs:request', 'directory:edit', ...CARRIER_VIEW_SECTIONS] },
   { contour: 'carrier', name: 'Подписант', description: 'Подпись накладных и актов КЭП, на которого она оформлена, и документы по заявкам.', perms: ['edo:sign', 'docs:request', 'section:my', 'section:apply', 'section:edo', 'section:directory', 'section:support', 'section:archive'] },
-  { contour: 'admin', name: 'Администратор', description: 'Максимум прав: весь операционный контур логиста и собственного парка, учётные записи и доступы, база данных.', isDefault: true,
+  { contour: 'admin', name: 'Администратор', description: 'Максимум прав: весь операционный фронт логиста и собственного парка, учётные записи и доступы, база данных.', isDefault: true,
     perms: allOf('admin') },
   { contour: 'admin', name: 'Администратор доступа', description: 'Учётные записи, доступы, база данных и архив — без операций с заявками.',
     perms: ['admin:users', 'admin:db', 'archive:manage', 'reports:view', 'profile:edit', 'section:adminUsers', 'section:adminDb', 'section:archive', 'section:reports', 'section:support'] },

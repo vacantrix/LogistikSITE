@@ -77,7 +77,7 @@ const ACTION_PERM: Partial<Record<string, PermKey>> = {
 }
 
 /** Кто может выполнять действие. Перевозчик действует только от своего имени — carrierId берётся из сессии.
- *  Сотрудники внутреннего контура (логист и администрация) выполняют операционные действия.
+ *  Сотрудники офиса (логист и администрация) выполняют операционные действия.
  *  RBAC (Task 65): действие delete — это разрешение delete_current_orders роли «Логист»:
  *  удалять можно только текущие заявки (не завершённые рейсы — они в реестре и бухгалтерии). */
 const ACTION_ROLE: Record<string, Role> = {
@@ -98,7 +98,7 @@ const ACTION_ROLE: Record<string, Role> = {
   unquarantine: 'logist',
 }
 
-/** Проверка роли действия: перевозчик — только роль carrier, операционные действия — внутренний контур */
+/** Проверка роли действия: перевозчик — только роль carrier, операционные действия — офис */
 const roleAllows = (actionRole: Role, userRole: Role): boolean =>
   actionRole === 'carrier' ? userRole === 'carrier' : isStaff(userRole)
 
@@ -455,7 +455,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           break
         }
 
-        // ------- логист: карантин заявки (единый статус контура) -------
+        // ------- логист: карантин заявки (единый статус раздела) -------
         case 'quarantine': {
           if (r.status === 'QUARANTINE') fail('Заявка уже в карантине')
           if (r.status === 'CLOSED' || r.status === 'DELETED') fail('Завершённую или удалённую заявку в карантин не помещают')

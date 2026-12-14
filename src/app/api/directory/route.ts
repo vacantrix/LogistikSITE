@@ -52,7 +52,7 @@ export async function GET() {
 
   const carriers = await db.carrier.findMany({
     // собственный парк АЭМЗ (ownFleet) — не контрагент площадки: в списке
-    // привлечённых перевозчиков его нет, справочник парка — отдельный контур
+    // привлечённых перевозчиков его нет, справочник парка — отдельный раздел
     where: isStaff(auth.role) ? { ownFleet: false } : { id: auth.carrierId!, ownFleet: false },
     include: {
       drivers: { orderBy: { fullName: 'asc' } },
@@ -439,7 +439,7 @@ export async function PUT(req: NextRequest) {
  * только по выданному доступу (выдаёт администрация с правом archive:manage).
  *
  * Права (directory:delete): перевозчик удаляет только свои записи, логист — любые;
- * перевозчиков и грузы удаляет только внутренний контур. Запись, задействованная
+ * перевозчиков и грузы удаляет только офис. Запись, задействованная
  * в активных заявках или рейсах собственного парка, не удаляется — сначала
  * закройте их.
  */
@@ -472,7 +472,7 @@ export async function DELETE(req: NextRequest) {
       if (own === null) return NextResponse.json({ error: 'Запись не найдена' }, { status: 404 })
       if (!own) return forbidden()
 
-      // заявки привлечённого контура с этой записью в экипаже
+      // заявки площадке с этой записью в экипаже
       const where = kind === 'driver' ? { driverId: id } : kind === 'truck' ? { truckId: id } : { trailerId: id }
       const busyRequest = await db.request.findFirst({ where: { ...where, status: { in: ACTIVE_REQUEST } }, select: { number: true } })
       if (busyRequest) {

@@ -2,7 +2,7 @@
  * ЕДИНАЯ СИСТЕМА СТАТУСОВ — РОМБОВАЯ СХЕМА (Task: статусы заказов по датам).
  *
  * Трек перестал быть прямой линией из восьми «общих» этапов: от «Заявки» линии
- * РАСХОДЯТСЯ ДВУМЯ ДИАГОНАЛЯМИ РОМБОМ, и у каждой грани — свои, контурные узлы:
+ * РАСХОДЯТСЯ ДВУМЯ ДИАГОНАЛЯМИ РОМБОМ, и у каждой грани — свои узлы:
  *
  *            верхняя грань, стрелка ↑ — СОБСТВЕННЫЙ транспорт парка АЭМЗ
  *   Заявка ─╦─► Новый заказ → Состав назначен → Водитель подтвердил → В рейсе ─╫─►
@@ -38,7 +38,7 @@ export const UNIFIED_START: UnifiedNode = {
   key: 'intake',
   label: 'Заявка',
   dot: 'bg-violet-500',
-  tip: 'Заявка поступила в «АЭМЗ поток» (из 1С, файла или вручную) и ждёт распределения в контур',
+  tip: 'Заявка поступила в «АЭМЗ поток» (из 1С, файла или вручную) и ждёт распределения логистом',
 }
 
 /** Верхняя ветка — СОБСТВЕННЫЙ транспорт (стрелка вверх): 7 узлов.
@@ -50,7 +50,7 @@ export const UNIFIED_OWN: UnifiedNode[] = [
     key: 'own_new',
     label: 'Новый заказ',
     dot: 'bg-sky-500',
-    tip: 'Заказ создан в контуре «Собственный транспорт» и ждёт назначения состава',
+    tip: 'Заказ создан в разделе «Собственный транспорт» и ждёт назначения состава',
   },
   {
     key: 'own_crew',
@@ -154,13 +154,13 @@ export interface UnifiedPosition {
 }
 
 /** Заявка «АЭМЗ потока» (IntakeDTO.status): pending — ждёт распределения (развилка впереди);
- *  attracted/own — уже ушла в контур (в списке статусов такие не показываются: живут там). */
+ *  attracted/own — уже ушла в работу (в списке статусов такие не показываются: живут там). */
 export function unifiedPositionOfIntake(status: string): UnifiedPosition {
   const rail = status === 'own' ? 'own' : status === 'attracted' ? 'attracted' : 'pending'
   return { rail, railStage: -1, endStage: -1 }
 }
 
-/** Заявка ПРИВЛЁЧЁННОГО контура (RequestStatus) на нижней грани ромба */
+/** Заявка ПРИВЛЁЧЁННОГО транспорта (RequestStatus) на нижней грани ромба */
 export function unifiedPositionOfRequest(status: string): UnifiedPosition {
   switch (status) {
     case 'DRAFT':
@@ -185,7 +185,7 @@ export function unifiedPositionOfRequest(status: string): UnifiedPosition {
   }
 }
 
-/** Заказ СОБСТВЕННОГО контура (OrderDisplayStatus + подтверждение водителя рейса):
+/** Заказ СОБСТВЕННОГО парка (OrderDisplayStatus + подтверждение водителя рейса):
  *  фазы обратного маршрута (trip_done → backhaul_search → backhaul_done) —
  *  узлы 4–6 верхней ветки, финал «Выполнено» — как раньше */
 export function unifiedPositionOfOwnOrder(

@@ -38,7 +38,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, order: o })
   }
   if (body.action === 'plan') {
-    // Логистический контур: состав назначается только из собственного парка АЭМЗ.
+    // Диспетчерская: состав назначается только из собственного парка АЭМЗ.
     const order = await db.order.findUnique({ where: { id: body.orderId } })
     if (!order) {
       return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заказ не найден' } }, { status: 404 })

@@ -68,7 +68,7 @@ export default function AtiHistoryTab({ liveTick }: TabProps) {
   }, [])
 
   // плечи рейсов — необязательная догрузка (статус исполнения): без права на
-  // состояние контура история работает, чипы статусов просто без «в рейсе/выполнена»
+  // состояние раздела история работает, чипы статусов просто без «в рейсе/выполнена»
   const loadTrips = useCallback(async () => {
     try {
       const r = await authFetch('/api/state')
@@ -175,7 +175,7 @@ export default function AtiHistoryTab({ liveTick }: TabProps) {
             </button>
           ))}
           <span className="ml-auto text-[11px] text-slate-500">
-            {trips ? 'статусы исполнения — по рейсам контура' : 'рейсы недоступны — статусы без «в рейсе/выполнена»'}
+            {trips ? 'статусы исполнения — по рейсам парка' : 'рейсы недоступны — статусы без «в рейсе/выполнена»'}
           </span>
         </div>
       </div>

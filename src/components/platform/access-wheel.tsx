@@ -3,7 +3,7 @@
 /**
  * Круговая схема прав «по спецификациям» — игровое колесо выдачи доступа.
  *
- * Права контура раскладываются по четырём спецификациям платформы — тем же,
+ * Права роли раскладываются по четырём спецификациям платформы — тем же,
  * чем читаются колонки шапки: «АЭМЗ поток» (фиолетовый, первая слева —
  * входящие заявки), «Привлечённый транспорт» (синий), «Собственный
  * транспорт» (зелёный) и «Функции» (янтарный). Каждая спецификация — сектор
@@ -16,7 +16,7 @@
  *  — клик по сектору (или чипу легенды под кругом): спецификация выбирается —
  *    под кругом остаются только её права, администратор видит, что и откуда
  *    выдаётся; повторный клик снимает выбор;
- *  — центр круга — итог: сколько прав выдано из существующих в контуре.
+ *  — центр круга — итог: сколько прав выдано из существующих в роли.
  *
  * Схема показывает ИТОГОВОЕ состояние (должность + личные исключения), поэтому
  * администратор визуально понимает, в какую спецификацию «тыкать», чтобы
@@ -25,7 +25,7 @@
 import { useState } from 'react'
 import type { PermItem } from '@/lib/perm-catalog'
 
-/** Спецификация прав — «контур» колесной схемы, цвета согласованы с колонками шапки */
+/** Спецификация прав — «роль» колесной схемы, цвета согласованы с колонками шапки */
 export type WheelSpecId = 'intake' | 'attracted' | 'own' | 'funcs'
 
 interface SpecMeta {
@@ -141,14 +141,14 @@ function layoutSpans(counts: number[], total: number, min: number): number[] {
 }
 
 export function AccessWheel({ groups, stateOf, selected, onSelect, contourLabel, maxW = 380 }: {
-  /** группы прав контура (permGroupsFor) */
+  /** группы прав роли (permGroupsFor) */
   groups: { title: string; items: PermItem[] }[]
   /** итоговое состояние права (должность + исключения) */
   stateOf: (key: string) => WheelPermState
   /** выбранная спецификация (фильтр списка под кругом) */
   selected: WheelSpecId | null
   onSelect: (id: WheelSpecId | null) => void
-  /** подпись контура в центре круга */
+  /** подпись роли в центре круга */
   contourLabel: string
   /** размер колеса на экране, px (в диалоге выдачи прав — крупнее) */
   maxW?: number
@@ -277,7 +277,7 @@ export function AccessWheel({ groups, stateOf, selected, onSelect, contourLabel,
           )
         })}
 
-        {/* центр: сводка контура или наведённой спецификации */}
+        {/* центр: сводка роли или наведённой спецификации */}
         <circle cx={CX} cy={CY} r={R_IN - 6} fill="#ffffff" stroke="#e2e8f0" strokeWidth={2} />
         <text
           key={focusName || 'total'}
@@ -288,7 +288,7 @@ export function AccessWheel({ groups, stateOf, selected, onSelect, contourLabel,
           {focus ? focusGranted : grantedTotal}
         </text>
         <text x={CX} y={CY - 4} textAnchor="middle" fill="#64748b" style={{ fontSize: 11.5 }}>
-          из {focusCount} прав{focus ? '' : ' контура'}
+          из {focusCount} прав{focus ? '' : ' роли'}
         </text>
         <text
           key={`${focusName}-name`}

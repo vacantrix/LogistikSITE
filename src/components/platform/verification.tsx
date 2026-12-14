@@ -1036,7 +1036,7 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
                       <NoticeLine>
                         <div className="font-medium text-slate-900">Пакет на сверке</div>
                         <div className="mt-0.5 text-xs text-slate-600">
-                          Решение (утвердить / на доработку) принимает сотрудник внутреннего контура с правом «Решения сверки».
+                          Решение (утвердить / на доработку) принимает сотрудник офиса с правом «Решения сверки».
                         </div>
                       </NoticeLine>
                     ) : (

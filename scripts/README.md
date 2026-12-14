@@ -32,5 +32,5 @@
 | `ensure-schema.sh` | безопасное дополнение общей базы: Dispatch*-таблицы диспетчерской без потери платформенных (`npm run db:ensure`; аналог publish/ensure-platform-schema.ps1 для Linux/macOS) |
 | `diadoc-check.mjs` | проверка подключения к Диадоку без отправок (`bun run diadoc:check`) |
 | `github-connect.sh` | подключение GitHub-репозитория к проекту |
-| `kontur-ati-deal-snapshot.cjs` | сохранение/восстановление живой ATI-сделки автоприёма (save/restore; переживает демо-ресет контура) |
+| `kontur-ati-deal-snapshot.cjs` | сохранение/восстановление живой ATI-сделки автоприёма (save/restore; переживает демо-ресет раздела) |
 | `kontur-fill-memory-contacts.cjs` | наполнение тетради логиста: контакты и сделки по городам локального справочника карты (сине-циановые точки «Распределения и поиска») |

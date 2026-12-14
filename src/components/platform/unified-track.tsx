@@ -215,7 +215,7 @@ export function UnifiedTrack({ position }: { position: UnifiedPosition }) {
   const finished = endStage >= 0
   const archived = endStage >= 1
 
-  // «Заявка»: текущая для очереди и черновика, пройдена — для ушедших в контур
+  // «Заявка»: текущая для очереди и черновика, пройдена — для ушедших в работу
   const startState: NodeState = pending || railStage < 0 ? 'current' : 'passed'
   // финал общий: Выполнено текущий → Архив будущий; в архиве — Выполнено пройден
   const doneState: NodeState = archived ? 'passed' : finished ? 'current' : 'future'

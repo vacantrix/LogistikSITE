@@ -49,7 +49,7 @@ export type RoleKind = 'admin' | 'logist' | 'carrier'
 export interface TabProps {
   /** какой перевозчик выбран в шапке (действия агента); для логиста — null */
   activeCarrierId: string | null
-  /** вид платформы: внутренний контур АЭМЗ или кабинет перевозчика */
+  /** вид платформы: офис АЭМЗ или кабинет перевозчика */
   role: RoleKind
   /** переход на другой раздел (например «Перейти к торгам»).
    *  opts.filters — раздел открывается с применёнными фильтрами/поиском
@@ -97,7 +97,7 @@ export function useLiveTab(load: () => unknown, liveTick: number, ms = 15_000) {
 export function RoleNotice({ role }: { role: RoleKind }) {
   return (
     <EmptyState
-      title={role === 'admin' ? 'Раздел для логистов и перевозчиков' : role === 'logist' ? 'Раздел доступен только перевозчикам' : 'Раздел внутреннего контура АЭМЗ'}
+      title={role === 'admin' ? 'Раздел для логистов и перевозчиков' : role === 'logist' ? 'Раздел доступен только перевозчикам' : 'Раздел офиса АЭМЗ'}
       hint={role === 'logist'
         ? 'Переключите роль в шапке на перевозчика, чтобы работать с площадкой от его имени'
         : 'Этот раздел доступен сотрудникам отдела логистики. Переключите роль в шапке, чтобы вернуться в кабинет перевозчика.'}
@@ -290,7 +290,7 @@ export function WithTip({ tip, children }: { tip: ReactNode; children: ReactNode
   )
 }
 
-/** Цвет надзаголовка раздела — код контура, как в рядах навигации шапки:
+/** Цвет надзаголовка раздела — код направления, как в рядах навигации шапки:
  *  синий привлечённый транспорт, янтарный ИИ, зелёный собственный, серый — управление. */
 export type SectionTone = 'blue' | 'amber' | 'emerald' | 'slate'
 
@@ -351,7 +351,7 @@ export function KpiCard({ icon, label, value, hint, tone = 'blue' }: { icon: Rea
 /**
  * Компактная KPI-плитка-счётчик: число с точкой-индикатором (или значком) и подпись,
  * без круга-иконки. Клик работает фильтром, active — плитка выбрана. Единая
- * анатомия плиток обоих контуров: сводка «Заявок 1С», KPI «Мониторинга», «Занятость».
+ * анатомия плиток всей платформы: сводка «Заявок 1С», KPI «Мониторинга», «Занятость».
  */
 export function KpiTile({ value, label, dot, icon, hint, active = false, onClick }: {
   value: ReactNode
@@ -389,7 +389,7 @@ export function KpiTile({ value, label, dot, icon, hint, active = false, onClick
  * фигуркой и жирным счётчиком рядом — БЕЗ текста. Слово чипа (что это и
  * что сделает клик) появляется при наведении подсказкой и остаётся в
  * aria-label; цифра остаётся на виду — она и есть суть ленты. Клик ведёт
- * к проблеме. Единый вид лент внимания обоих контуров — «Площадка заявок»,
+ * к проблеме. Единый вид лент внимания всей платформы — «Площадка заявок»,
  * «Собственный транспорт», ATI.SU и «Поток заявок».
  */
 export function AttentionChip({ dot, icon: Figure, shape = 'circle', label, count, trailing, onClick, title }: {
@@ -461,7 +461,7 @@ export function AttentionChip({ dot, icon: Figure, shape = 'circle', label, coun
 }
 
 /** Пилюля-метка события/флага: мягкая заливка без рамки — как бейджи уведомлений.
- *  Единая пилюля статусов и меток обоих контуров (px-2 py-0.5 text-[11px]). */
+ *  Единая пилюля статусов и меток всей платформы (px-2 py-0.5 text-[11px]). */
 export function Pill({ className = '', children, title }: { className?: string; children: ReactNode; title?: string }) {
   return (
     <span title={title} className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${className}`}>

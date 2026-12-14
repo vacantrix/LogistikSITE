@@ -55,8 +55,8 @@ export function AccessWheelDialog({ user, templates, meId, onEditCard, onClose, 
 }) {
   const { toast } = useToast()
   const today = todayIso()
-  // роль (контур) — прописывается прямо здесь: смена переводит на основную
-  // должность нового контура и снимает личные исключения (как в карточке профиля)
+  // роль — прописывается прямо здесь: смена переводит на основную
+  // должность новой роли и снимает личные исключения (как в карточке профиля)
   const [role, setRole] = useState<RoleKind>(user.role)
   const contour = role
   const own = useMemo(() => templates.filter((t) => t.contour === contour), [templates, contour])
@@ -75,7 +75,7 @@ export function AccessWheelDialog({ user, templates, meId, onEditCard, onClose, 
   const catalog = permsFor(contour)
   const groups = permGroupsFor(contour)
 
-  /** Смена роли в колесе: новый контур — основная должность, личные исключения снимаются */
+  /** Смена роли в колесе: новая роль — основная должность, личные исключения снимаются */
   const pickRole = (v: string) => {
     const next = v as RoleKind
     if (next === role) return
@@ -121,9 +121,9 @@ export function AccessWheelDialog({ user, templates, meId, onEditCard, onClose, 
     if (roleChanged) {
       lines.push({ sign: '•', text: `Роль: «${CONTOUR_META[user.role].label}» → «${CONTOUR_META[contour].label}»` })
       if (user.exceptions.length > 0) {
-        lines.push({ sign: '•', text: `Личные исключения снимаются (${user.exceptions.length}) — новый контур свои должности и права` })
+        lines.push({ sign: '•', text: `Личные исключения снимаются (${user.exceptions.length}) — новая роль приносит свои должности и права` })
       }
-      lines.push({ sign: '•', text: `Должность: «${user.templateName}» → «${tpl?.name ?? '—'}» (контур «${CONTOUR_META[contour].label}»)` })
+      lines.push({ sign: '•', text: `Должность: «${user.templateName}» → «${tpl?.name ?? '—'}» (роль «${CONTOUR_META[contour].label}»)` })
       return lines
     }
     if (templateId !== user.templateId) {
@@ -217,7 +217,7 @@ export function AccessWheelDialog({ user, templates, meId, onEditCard, onClose, 
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Роль и должность</div>
               <div className="grid gap-2 sm:grid-cols-2">
                 <Select value={role} onValueChange={pickRole}>
-                  <SelectTrigger aria-label="Роль (контур)" className="w-full" disabled={meId === user.id}>
+                  <SelectTrigger aria-label="Роль" className="w-full" disabled={meId === user.id}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -240,7 +240,7 @@ export function AccessWheelDialog({ user, templates, meId, onEditCard, onClose, 
               )}
               {roleChanged && (
                 <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  Смена роли переводит на выбранную должность нового контура и снимает личные исключения.
+                  Смена роли переводит на выбранную должность новой роли и снимает личные исключения.
                   Перевозчиком может стать только учётка с привязкой к компании — она задаётся в карточке профиля.
                 </p>
               )}
@@ -334,7 +334,7 @@ export function AccessWheelDialog({ user, templates, meId, onEditCard, onClose, 
               </button>
               {showSees && (
                 <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
-                  {effOn.length === 0 && <li>Только просмотр разделов своего контура</li>}
+                  {effOn.length === 0 && <li>Только просмотр разделов своей роли</li>}
                   {effOn.map((p) => <li key={p.key}>{p.hint}</li>)}
                 </ul>
               )}

@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
   const res = NextResponse.json({ ok: true })
   if (!headerToken || headerToken === cookieToken) {
     res.cookies.set(SESSION_COOKIE, '', { ...sessionCookieOptions, maxAge: 0 })
-    // Единый выход: платформа и Контур используют разные cookie, поэтому
+    // Единый выход: платформа и диспетчерская используют разные cookie, поэтому
     // гасим обе. Иначе после выхода из платформы /kontur остался бы открыт.
     res.cookies.set(DISPATCH_SESSION_COOKIE, '', {
       httpOnly: true,

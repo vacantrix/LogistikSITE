@@ -120,7 +120,7 @@ export async function POST(req: NextRequest) {
       const fromText = regionFromText(str(body?.address, 400))
       const region = str(body?.region) || fromText.region
       const county = str(body?.county) || fromText.county
-      // значения, уже введённые в базе: внутренний контур видит всех, перевозчик — только своих водителей.
+      // значения, уже введённые в базе: офис видит всех, перевозчик — только своих водителей.
       // Сюда попадают только пользователи с сессией — X-API-Key-запросы без сессии не доходят до справочников
       if (auth instanceof NextResponse) return NextResponse.json({ items: [] })
       const rows = await db.driver.findMany({

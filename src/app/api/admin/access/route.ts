@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
 /**
  * «Профили и доступы» (право admin:users): должности, исключения, журнал изменений.
  *
- * GET  — должности контуров, доступ каждого пользователя (должность, исключения, итог с источником),
+ * GET  — должности ролей, доступ каждого пользователя (должность, исключения, итог с источником),
  *        журнал изменений доступа.
  * POST — { op: 'template-save' | 'template-delete' | 'template-default' | 'user-access', … }.
  *        Каждое сохранение: проверки → запись → журнал ACCESS_CHANGED → live PERMS_CHANGED,
@@ -156,14 +156,14 @@ export async function POST(req: NextRequest) {
       const existing = id ? await db.accessTemplate.findUnique({ where: { id }, include: { perms: true } }) : null
       if (id && !existing) fail('Должность не найдена — обновите страницу')
       const contour = existing ? existing.contour : body?.contour
-      if (!isContour(contour)) fail('Укажите контур: логист, перевозчик или администрация')
+      if (!isContour(contour)) fail('Укажите роль: логист, перевозчик или администрация')
       const c = contour as Contour
       if (name.length < 2) fail('Укажите название должности')
       const foreign = (rawPerms as unknown[]).filter((k) => !isPermKey(k) || !inContour(c, k))
-      if (foreign.length) fail(`Эти права не существуют для контура «${CONTOUR_LABELS[c]}»: ${foreign.map((k) => isPermKey(k) ? permLabel(k) : String(k)).join(', ')}`)
+      if (foreign.length) fail(`Эти права не существуют для роли «${CONTOUR_LABELS[c]}»: ${foreign.map((k) => isPermKey(k) ? permLabel(k) : String(k)).join(', ')}`)
       const perms = new Set(rawPerms as PermKey[])
       const clash = await db.accessTemplate.findFirst({ where: { contour: c, name, ...(id ? { id: { not: id } } : {}) } })
-      if (clash) fail(`Должность «${name}» уже есть в контуре «${CONTOUR_LABELS[c]}»`)
+      if (clash) fail(`Должность «${name}» уже есть у роли «${CONTOUR_LABELS[c]}»`)
 
       if (existing && c === 'admin') {
         const list = await allAccess()
@@ -221,13 +221,13 @@ export async function POST(req: NextRequest) {
       const userId = typeof body?.userId === 'string' ? body.userId : ''
       const user = await db.user.findUnique({ where: { id: userId }, include: { exceptions: true } })
       if (!user || !isContour(user.role)) fail('Пользователь не найден — обновите страницу')
-      // смена роли (контура) прямо из колеса: новый контур определяет и должность,
+      // смена роли прямо из колеса: новая роль определяет и должность,
       // и допустимые права; прежние личные исключения снимаются
       const roleRaw = body?.role
       const role: string = roleRaw === undefined ? user!.role : (typeof roleRaw === 'string' ? roleRaw : '')
       const roleChanged = role !== user!.role
       if (roleChanged) {
-        if (!isContour(role)) fail('Укажите контур: логист, перевозчик или администрация')
+        if (!isContour(role)) fail('Укажите роль: логист, перевозчик или администрация')
         if (user!.id === auth.id) fail('Нельзя сменить роль себе: вы потеряете доступ к этому разделу')
         if (role === 'carrier' && !user!.carrierId) {
           fail('Учётке перевозчика нужна привязка к компании — укажите её в карточке профиля, затем смените роль')
@@ -236,7 +236,7 @@ export async function POST(req: NextRequest) {
       const c = (roleChanged ? role : user!.role) as Contour
       const templateId = typeof body?.templateId === 'string' ? body.templateId : ''
       const tpl = await db.accessTemplate.findUnique({ where: { id: templateId }, include: { perms: true } })
-      if (!tpl || tpl.contour !== c) fail(`Выберите должность контура «${CONTOUR_LABELS[c]}»`)
+      if (!tpl || tpl.contour !== c) fail(`Выберите должность роли «${CONTOUR_LABELS[c]}»`)
       const tplPerms = new Set(tpl!.perms.map((p) => p.key).filter((k): k is PermKey => isPermKey(k) && inContour(c, k)))
 
       const rawEx = Array.isArray(body?.exceptions) ? body.exceptions as Record<string, unknown>[] : []
@@ -244,7 +244,7 @@ export async function POST(req: NextRequest) {
       const seen = new Set<string>()
       const exceptions: ExceptionInput[] = rawEx.map((e) => {
         const key = e?.key
-        if (!isPermKey(key) || !inContour(c, key)) fail(`Право «${String(key)}» не существует для контура «${CONTOUR_LABELS[c]}»`)
+        if (!isPermKey(key) || !inContour(c, key)) fail(`Право «${String(key)}» не существует для роли «${CONTOUR_LABELS[c]}»`)
         const k = key as PermKey
         if (seen.has(k)) fail(`Исключение «${permLabel(k, c)}» указано дважды`)
         seen.add(k)
@@ -265,7 +265,7 @@ export async function POST(req: NextRequest) {
       })
 
       // не остаться без администратора и не снять доступ к разделу у себя;
-      // уход с контура администрации — та же защита: кто-то должен остаться у руля
+      // уход с роли администрации — та же защита: кто-то должен остаться у руля
       const list = await allAccess()
       const current = list.find((x) => x.row.id === user!.id)?.access
       const afterAccess: Access = {
@@ -288,7 +288,7 @@ export async function POST(req: NextRequest) {
       }
 
       await db.$transaction(async (tx) => {
-        // смена роли: новый контур, та же компания только для перевозчика, сессии завершаются
+        // смена роли: новая роль, та же компания только для перевозчика, сессии завершаются
         await tx.user.update({
           where: { id: user!.id },
           data: {

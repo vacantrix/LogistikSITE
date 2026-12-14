@@ -8,9 +8,9 @@
  * Контакты выводятся карточками, клик по карточке раскрывает её сделки; добавление
  * и правка — в диалогах, перечисления (тип, статус, рейтинг) — кнопками-чипами.
  *
- * Раздел перенесён в контур «Собственный транспорт» (рядом с ATI.SU): тетрадь
+ * Раздел перенесён в «Собственный транспорт» (рядом с ATI.SU): тетрадь
  * связана с биржей и заказами парка. В каждой карточке — проверка «катались ли»:
- * по контуру собственного транспорта (/api/state) видно, сколько сделок ATI.SU,
+ * по разделу собственного транспорта (/api/state) видно, сколько сделок ATI.SU,
  * заказов и рейсов совпадает с контактом, и ссылками можно уйти прямо в нужный
  * раздел — ATI.SU, «Заказы», «Планирование», «Мониторинг» (гиперссылки по сайту).
  */
@@ -160,9 +160,9 @@ const STATUS_META: Record<string, { label: string; badge: string }> = {
 
 const DIRECTION_LABEL: Record<string, string> = { load: 'Груз', truck: 'Машина' }
 
-// ——— проверка «катались ли» (контур собственного транспорта) ———
+// ——— проверка «катались ли» (раздел собственного транспорта) ———
 
-/** доступ к контуру собственного транспорта — тем же списком, что «Карта заказов» */
+/** доступ к разделу собственного транспорта — тем же списком, что «Карта заказов» */
 const OWN_PERMS: PermKey[] = [
   'section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory',
@@ -201,7 +201,7 @@ function contactKeys(c: ContactDTO): { names: Set<string>; phone: string } {
   return { names, phone: phoneKey(c.phone) }
 }
 
-/** Сверка контакта с контуром: сделки ATI.SU, заказы и водители/рейсы парка */
+/** Сверка контакта с разделом: сделки ATI.SU, заказы и водители/рейсы парка */
 function ridingOf(c: ContactDTO, own: StateResponse | null): RidingStat {
   const empty: RidingStat = { atiDeals: 0, orders: 0, drivers: 0, rows: [], routes: [] }
   if (!own) return empty
@@ -424,7 +424,7 @@ const RIDING_LABEL: Record<string, string> = {
 
 
 /** Карточка контакта: шапка кликабельна и раскрывает блок сделок; ниже — сверка
- *  «катались ли» и гиперссылки в нужные блоки контура собственного транспорта */
+ *  «катались ли» и гиперссылки в нужные блоки раздела собственного транспорта */
 function ContactCard({ contact, expanded, onToggle, onEdit, onAddDeal, onEditDeal, onDeleteContact, onDeleteDeal, riding, canNavigate, onNavigate }: {
   contact: ContactDTO
   expanded: boolean
@@ -434,9 +434,9 @@ function ContactCard({ contact, expanded, onToggle, onEdit, onAddDeal, onEditDea
   onEditDeal: (deal: DealDTO) => void
   onDeleteContact: () => void
   onDeleteDeal: (deal: DealDTO) => void
-  /** сверка с контуром собственного транспорта (null — контур недоступен) */
+  /** сверка с разделом собственного транспорта (null — раздел недоступен) */
   riding: RidingStat | null
-  /** можно ли уходить гиперссылками в разделы контура */
+  /** можно ли уходить гиперссылками в разделы платформы */
   canNavigate: boolean
   /** переход в нужный блок (ATI.SU, заказы, планирование, мониторинг) */
   onNavigate: (tab: TabKey, opts?: { filters?: Record<string, string> }) => void
@@ -525,7 +525,7 @@ function ContactCard({ contact, expanded, onToggle, onEdit, onAddDeal, onEditDea
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
             <span className="font-medium text-slate-500">Проверка: катались —</span>
             {ridingTotal(riding) > 0 ? (
-              <Badge className="border-emerald-200 bg-emerald-50 text-emerald-700" title="Сверка с контуром собственного транспорта: сделки ATI.SU, заказы и рейсы, где фигурирует этот контакт">
+              <Badge className="border-emerald-200 bg-emerald-50 text-emerald-700" title="Сверка с разделом собственного транспорта: сделки ATI.SU, заказы и рейсы, где фигурирует этот контакт">
                 {[
                   riding.atiDeals > 0 ? `${riding.atiDeals} ${RIDING_LABEL.atiDeals}` : '',
                   riding.orders > 0 ? `${riding.orders} ${RIDING_LABEL.orders}` : '',
@@ -533,7 +533,7 @@ function ContactCard({ contact, expanded, onToggle, onEdit, onAddDeal, onEditDea
                 ].filter(Boolean).join(' · ')}
               </Badge>
             ) : (
-              <Badge className="border-slate-200 bg-slate-100 text-slate-500" title="В контуре собственного транспорта ни одной совпадающей сделки, заказа или рейса">не катались — записей нет</Badge>
+              <Badge className="border-slate-200 bg-slate-100 text-slate-500" title="В разделе собственного транспорта ни одной совпадающей сделки, заказа или рейса">не катались — записей нет</Badge>
             )}
           </div>
         )}
@@ -571,7 +571,7 @@ function ContactCard({ contact, expanded, onToggle, onEdit, onAddDeal, onEditDea
           <div className="mt-3 border-t border-slate-100 pt-3">
             {riding && riding.rows.length > 0 && (
               <div className="mb-3 rounded-lg border border-emerald-100 bg-emerald-50/60 p-2.5">
-                <div className="text-xs font-semibold text-emerald-800">Катались — совпадения в контуре</div>
+                <div className="text-xs font-semibold text-emerald-800">Катались — совпадения в разделе</div>
                 <ul className="mt-1 space-y-0.5">
                   {riding.rows.slice(0, 6).map((r) => (
                     <li key={r} className="text-xs text-emerald-900/80">{r}</li>
@@ -652,8 +652,8 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
   const [search, setSearch] = useState('')
   const [kindFilter, setKindFilter] = useState('all')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
-  // контур собственного транспорта — для проверки «катались ли»: сделки ATI.SU,
-  // заказы и водители парка; без права на контур проверка просто не показывается
+  // раздел собственного транспорта — для проверки «катались ли»: сделки ATI.SU,
+  // заказы и водители парка; без права на раздел проверка просто не показывается
   const [own, setOwn] = useState<StateResponse | null>(null)
 
   const [contactDialog, setContactDialog] = useState<{ open: boolean; edit: ContactDTO | null }>({ open: false, edit: null })
@@ -679,15 +679,15 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
     }
   }, [])
 
-  // контур собственного транспорта для проверки «катались ли» — тихо, без спиннера:
-  // недоступен контур — проверка не показывается, тетрадь работает как раньше
+  // раздел собственного транспорта для проверки «катались ли» — тихо, без спиннера:
+  // недоступен раздел — проверка не показывается, тетрадь работает как раньше
   const loadOwn = useCallback(async () => {
     if (!canOwn) return
     try {
       const res = await authFetch('/api/state')
       if (res.ok) setOwn(await res.json())
     } catch {
-      /* контур недоступен — проверка не показывается */
+      /* раздел недоступен — проверка не показывается */
     }
   }, [canOwn])
 
@@ -701,7 +701,7 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
   }, [loadOwn])
   useLiveTab(() => { void load(); void loadOwn() }, liveTick, 30_000)
 
-  // сверка «катались ли» для каждого контакта — пересчитывается при новых контактах/контуре
+  // сверка «катались ли» для каждого контакта — пересчитывается при новых контактах/данных раздела
   const ridingBy = useMemo(() => {
     const map = new Map<string, RidingStat>()
     if (!own) return map
@@ -850,7 +850,7 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
           Память контактов
         </div>
         <div className="min-w-0 flex-1 text-xs leading-snug text-slate-500" title="Рабочая тетрадь рядом с биржей: с кем работали и какие сделки заключались — перевозчики, грузовладельцы, водители и менеджеры биржи, включая тех, с кем не сложилось. В каждой карточке — проверка «катались ли»: сверка с заказами, сделками биржи и рейсами парка.">
-          с кем работали и какие сделки заключались — в каждой карточке проверка «катались ли» и гиперссылки в нужные блоки контура
+          с кем работали и какие сделки заключались — в каждой карточке проверка «катались ли» и гиперссылки в нужные блоки раздела
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* загрузка и выгрузка рабочей тетради: свой шаблон (Task: загрузка/выгрузка) */}

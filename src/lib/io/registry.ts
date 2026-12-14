@@ -173,7 +173,7 @@ function driverStatusLabel(v: string): string {
 
 // ——————————————————————————————— справочники ———————————————————————————————
 
-/** колонка «Компания»: нужна логисту в привлечённом контуре, не нужна в парке */
+/** колонка «Компания»: нужна логисту в разделе привлечённого транспорта, не нужна в парке */
 function companyColumn(withCompany: boolean, example: string): IoColumn[] {
   return withCompany
     ? [{ key: 'company', header: 'Компания (перевозчик)', width: 24, required: true, example }]
@@ -245,7 +245,7 @@ async function importDirectoryRows<T extends { id: string }>(opts: {
   return report
 }
 
-/** водитель (единый справочник, оба контура) */
+/** водитель (единый справочник парка) */
 function driversDataset(withCompany: boolean): IoDataset {
   const own = !withCompany
   return {
@@ -352,7 +352,7 @@ function driversDataset(withCompany: boolean): IoDataset {
   }
 }
 
-/** тягачи (единый справочник, оба контура) */
+/** тягачи (единый справочник парка) */
 function trucksDataset(withCompany: boolean): IoDataset {
   const own = !withCompany
   return {
@@ -447,7 +447,7 @@ function trucksDataset(withCompany: boolean): IoDataset {
   }
 }
 
-/** прицепы (единый справочник, оба контура) */
+/** прицепы (единый справочник парка) */
 function trailersDataset(withCompany: boolean): IoDataset {
   const own = !withCompany
   return {
@@ -567,7 +567,7 @@ const ORDER_SOURCE_LABEL: Record<string, string> = {
 
 /** связь заказ → рейс (плечо с orderId) для отображаемого статуса */
 async function orderLinks(): Promise<Map<string, { tripStatus: string; legStatus: string }>> {
-  // Trip и Leg в контурном клиенте без связей — собираем вручную, как /api/state
+  // Trip и Leg в prisma-клиенте диспетчерской без связей — собираем вручную, как /api/state
   const [trips, legs] = await Promise.all([
     kdb.trip.findMany({ select: { id: true, status: true } }),
     kdb.leg.findMany({ select: { tripId: true, orderId: true, status: true } }),
@@ -1002,7 +1002,7 @@ const journalDataset: IoDataset = {
     { key: 'message', header: 'Что произошло', width: 60, example: 'Логист создал заявку ЗП-0042' },
     { key: 'actor', header: 'Кто', width: 24, example: 'Егорова А. (logist)' },
     { key: 'level', header: 'Уровень', width: 10, example: 'INFO' },
-    { key: 'contour', header: 'Контур', width: 15, example: 'платформа' },
+    { key: 'contour', header: 'Источник', width: 15, example: 'платформа' },
     { key: 'source', header: 'Источник', width: 22, example: 'api/requests' },
     { key: 'requestNumber', header: 'Заявка', width: 14, example: 'ЗП-0042' },
     { key: 'carrierName', header: 'Перевозчик', width: 24, example: 'ООО «Транс-Лайн»' },

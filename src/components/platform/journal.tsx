@@ -7,8 +7,8 @@
  * Два вида, переключение в шапке раздела:
  *  — «События» — каждое событие показывает, кто его сделал, что произошло,
  *    когда и с каким объектом:
- *      · действия всех пользователей обоих контуров: платформа (привлечённый
- *        транспорт) и диспетчерская (собственный транспорт) — с пометкой контура;
+ *      · действия всех пользователей единой платформы: площадка (привлечённый
+ *        транспорт) и диспетчерская (собственный транспорт) — с пометкой источника;
  *      · входы и попытки входа (неудачные — предупреждением);
  *      · клики и переходы человека в интерфейсе — русскими словами;
  *      · заявки, ставки, документы, рейсы, справочники, контакты, ИИ, служебное;
@@ -476,7 +476,7 @@ function JournalRow({ e, day, expanded, onToggle }: {
           {/* кто сделал — на узких экранах, где колонки нет */}
           <span className="md:hidden"> <span className="text-slate-400">— {actor}</span></span>
         </span>
-        {/* контекст: заявка / перевозчик / контур */}
+        {/* контекст: заявка / перевозчик / источник */}
         <span className="hidden shrink-0 items-center gap-1 sm:flex">
           {e.requestNumber && (
             <Badge variant="outline" className="whitespace-nowrap border-slate-200 bg-white font-mono text-[11px] text-slate-700">
@@ -510,7 +510,7 @@ function JournalRow({ e, day, expanded, onToggle }: {
             {(e.objectType || e.objectId) && (
               <Chip label="Объект" value={[e.objectType, e.objectId?.slice(0, 12)].filter(Boolean).join(' · ')} mono />
             )}
-            <Chip label="Контур" value={contourLabel(e.contour)} />
+            <Chip label="Источник" value={contourLabel(e.contour)} />
             {e.ip && <Chip label="IP" value={e.ip} mono />}
           </div>
           {(e.before || e.after) && (

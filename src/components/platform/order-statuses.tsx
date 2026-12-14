@@ -18,7 +18,7 @@
  *    Рейс) и сходятся ромбом в общий финал — Выполнено → Архив. Схему можно
  *    свернуть в один компактный статус-чип с точкой текущего узла.
  *
- * 3) ПЛИТКИ-СЛОИ контуров (очередь / свой / площадка / ATI.SU / всего) — значками
+ * 3) ПЛИТКИ-СЛОИ ленты (очередь / свой / площадка / ATI.SU / всего) — значками
  *    и числами; клик по плитке ВЫКЛЮЧАЕТ слой ленты (погашенная плитка — слой
  *    скрыт) и возвращает его снова, «Всего» — включает все слои разом.
  *
@@ -35,7 +35,7 @@
  *    заявки, клиенту, грузу, городам и комментариям.
  *
  * Данные: /api/intake (очередь потока), /api/requests (площадка), /kontur/api/atisu/deals (биржа),
- * /api/state (контур собственного парка). Раздел только читает: рабочие
+ * /api/state (раздел собственного парка). Раздел только читает: рабочие
  * действия остаются в профильных разделах (сделки биржи — в «ATI.SU»).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -67,13 +67,13 @@ import type { IntakeDTO, RequestDTO } from '@/lib/types'
 import type { AtiDealDto, StateResponse } from '@/lib/kontur/client-types'
 import { useCan } from '@/components/platform/perms'
 
-// ——— строка ленты: один заказ любого контура ———
+// ——— строка ленты: один заказ любого направления ———
 interface Row {
   key: string
   contour: 'queue' | 'own' | 'attracted' | 'atisu'
   /** позиция на схеме-развилке (у сделок ATI.SU ромба нет — стадия чипом) */
   position?: UnifiedPosition
-  /** сделка ATI.SU: стадия согласования на бирже (контур atisu) */
+  /** сделка ATI.SU: стадия согласования на бирже (слой atisu) */
   ati?: { stage: 'preliminary' | 'full' | 'planned'; driverName: string | null }
   /** ставка по сделке ATI.SU (₽) */
   rate?: number | null
@@ -125,11 +125,11 @@ const FILTER_META: Record<FilterKey, { label: string; dot: string }> = {
   ati_plan: { label: 'Назначен', dot: 'bg-blue-600' },
 }
 
-/** пузырь контура заказа: сплошная цветная пилюля с иконкой */
+/** пузырь направления заказа: сплошная цветная пилюля с иконкой */
 const CONTOUR_META: Record<Row['contour'], { label: string; icon: LucideIcon; bubble: string; title: string }> = {
   queue: {
     label: 'поток', icon: Inbox, bubble: 'bg-violet-100 text-violet-700',
-    title: 'Очередь «АЭМЗ потока» — ждёт распределения в контур',
+    title: 'Очередь «АЭМЗ потока» — ждёт распределения логистом',
   },
   own: {
     label: 'собственный', icon: Truck, bubble: 'bg-emerald-100 text-emerald-700',
@@ -145,7 +145,7 @@ const CONTOUR_META: Record<Row['contour'], { label: string; icon: LucideIcon; bu
   },
 }
 
-/** тона плиток-счётчиков контуров */
+/** тона плиток-счётчиков слоёв */
 const TILE_TONE: Record<string, { chip: string; active: string }> = {
   violet: { chip: 'bg-violet-100 text-violet-600', active: 'border-violet-300 bg-violet-50/70 ring-1 ring-violet-200' },
   emerald: { chip: 'bg-emerald-100 text-emerald-600', active: 'border-emerald-300 bg-emerald-50/70 ring-1 ring-emerald-200' },
@@ -361,7 +361,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   const [error, setError] = useState<string | null>(null)
   /** активные фильтры статусов (пусто — показываем всё) */
   const [active, setActive] = useState<Set<FilterKey>>(() => new Set())
-  /** включённые СЛОИ ленты (контуры); погашенный слой прячет его карточки */
+  /** включённые СЛОИ ленты; погашенный слой прячет его карточки */
   const [layers, setLayers] = useState<Set<Row['contour']>>(() => new Set(['queue', 'own', 'attracted', 'atisu']))
   /** быстрый поиск: номер, клиент, груз, города, комментарий */
   const [q, setQ] = useState('')
@@ -404,7 +404,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   useEffect(() => { void load() }, [load])
   useLiveTab(() => { void load({ silent: true }) }, liveTick, 15_000)
 
-  // ——— строки ленты: все контуры одним списком ———
+  // ——— строки ленты: все направления одним списком ———
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = []
 
@@ -433,7 +433,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
       })
     }
 
-    // привлечённый контур — площадка заявок
+    // привлечённый транспорт — площадка заявок
     for (const r of requests ?? []) {
       if (r.status === 'DELETED') continue
       const pos = unifiedPositionOfRequest(r.status)
@@ -468,7 +468,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
       })
     }
 
-    // собственный контур — парк АЭМЗ
+    // собственный парк АЭМЗ
     if (ownState && hasOwn) {
       const links = tripLinksByOrder(ownState.trips)
       for (const o of ownState.orders) {
@@ -707,7 +707,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         <LoadingBlock label="Загружаем статусы заказов" />
       ) : (
         <>
-          {/* ——— плитки-СЛОИ контуров: клик — вкл/выкл слой ленты ——— */}
+          {/* ——— плитки-СЛОИ ленты: клик — вкл/выкл слой ——— */}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             <StatTile icon={Inbox} tone="violet" value={byContour.queue} label="Очередь"
               on={layers.has('queue')} onClick={() => toggleLayer('queue')}
@@ -728,7 +728,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
               title="Все заказы всех слоёв. Клик — включить все слои ленты" />
           </div>
           <p className="px-1 text-[11px] leading-relaxed text-slate-400">
-            Плитки — слои ленты: клик выключает контур и возвращает его снова (погашенная плитка — слой скрыт),
+            Плитки — слои ленты: клик выключает слой и возвращает его снова (погашенная плитка — слой скрыт),
             «Всего» — включает все слои разом.
           </p>
 
@@ -833,7 +833,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                     const CM = CONTOUR_META[r.contour]
                     return (
                       <div key={r.key} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5">
-                        {/* строка-заголовок: номер, пузырь контура, шапка, быстрые действия */}
+                        {/* строка-заголовок: номер, пузырь направления, шапка, быстрые действия */}
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="font-mono text-xs font-semibold text-slate-900">№{r.number}</span>
                           <span className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold ${CM.bubble}`} title={CM.title}>
@@ -903,7 +903,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                           </p>
                         )}
 
-                        {/* сделка ATI.SU — стадия чипом (ромб контуров её не описывает);
+                        {/* сделка ATI.SU — стадия чипом (ромб статусов её не описывает);
                             остальным — ромбовая схема или компактный статус свёрнутой карточки */}
                         {r.contour === 'atisu' ? (
                           <div className="mt-2">
@@ -994,7 +994,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   )
 }
 
-/** плитка-слой контура: значок + число + подпись; клик ВКЛ/ВЫКЛ слой ленты
+/** плитка-слой ленты: значок + число + подпись; клик ВКЛ/ВЫКЛ слой
  *  (погашенная пунктирная плитка — слой скрыт), «Всего» — включает все слои */
 function StatTile({ icon: Icon, value, label, tone, on, active = false, onClick, title }: {
   icon: LucideIcon; value: number; label: string; tone: keyof typeof TILE_TONE

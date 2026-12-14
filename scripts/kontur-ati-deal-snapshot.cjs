@@ -1,5 +1,5 @@
 // Снапшот/восстановление живой ATI-сделки (автоприём Липецк→Балаково, №113850)
-// вокруг демо-ресета контура: seedDemo() затирает DispatchAtiDeal/Event.
+// вокруг демо-ресета раздела: seedDemo() затирает DispatchAtiDeal/Event.
 // bun ati-deal-snapshot.cjs save|restore [файл]
 const { Database } = require('bun:sqlite')
 const mode = process.argv[2] || 'save'

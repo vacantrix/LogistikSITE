@@ -26,7 +26,7 @@ $PortalDataDir = Join-Path $PublishDir 'data'
 $PortalAuthScript = Join-Path $PublishDir 'portal-auth.mjs'
 $TunaExe = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\tuna.exe'
 
-# Диспетчерская «Контур» работает внутри платформы (маршрут /kontur на порту
+# Диспетчерская работает внутри платформы (маршрут /kontur на порту
 # $PlatformPort). С этапа объединения баз её таблицы живут в общей базе
 # платформы с префиксом Dispatch (см. prisma/kontur.prisma), поэтому отдельный
 # файл базы не нужен. Исходный LogistikSITEnow2/db/custom.db остаётся резервом

@@ -442,7 +442,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
   const [now, setNow] = useState<number | null>(null)
   // сортировка таблицы (Task 49): null — как пришло с сервера (новые сверху)
   const [sort, setSort] = useState<SortState>(null)
-  // персонал внутреннего контура (логист и администрация) видит площадку целиком и выполняет решения — по правам (Task 110/111)
+  // персонал офиса (логист и администрация) видит площадку целиком и выполняет решения — по правам (Task 110/111)
   const isStaff = role === 'logist' || role === 'admin'
   // права платформы (Task 111): нет права — функция полностью исчезает из интерфейса
   // (сервер проверяет то же самое). Роль-гейты сохранены: ставки — только перевозчик,
@@ -1134,7 +1134,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                                 now={now}
                                 busy={busyId === r.id}
                                 // права (Task 111): поднять/продлить/предложить — по правам,
-                                // у внутреннего контура (логист и администрация)
+                                // у офиса (логист и администрация)
                                 canRaise={isStaff && can('request:raise')}
                                 canExtend={isStaff && can('request:extend')}
                                 canOffer={isStaff && can('request:offer')}
@@ -1351,7 +1351,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                 ))}
               </div>
 
-              {/* внутренний контур: состояние комплекта документов прямо в деталях заявки */}
+              {/* офис: состояние комплекта документов прямо в деталях заявки */}
               {isStaff && (
                 <div>
                   <h4 className="mb-2 text-sm font-semibold text-slate-900">Комплект документов ({detailReq.documents.length})</h4>

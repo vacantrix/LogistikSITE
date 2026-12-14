@@ -71,8 +71,8 @@ try {
     $healthy = $false
 }
 
-# Диспетчерская «Контур» — теперь часть монолита на :3000.
-# /kontur/api/auth/accounts удалён вместе с 1С-контуром; живой API без сессии
+# Диспетчерская — теперь часть монолита на :3000.
+# /kontur/api/auth/accounts удалён вместе с 1С-интеграцией; живой API без сессии
 # отвечает 401/403, а 404 означал бы старую сборку.
 try {
     $state = Invoke-WebRequest -Uri "http://127.0.0.1:$PlatformPort/kontur/api/state" -UseBasicParsing -TimeoutSec 15

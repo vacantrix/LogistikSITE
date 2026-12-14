@@ -23,7 +23,7 @@ import { activateAccount, listAccounts, saveSessionToken } from '@/lib/api'
 import type { SavedAccount } from '@/lib/accounts'
 import { LogoMark } from '@/components/platform/logo-mark'
 
-/** Демо-доступы (демо-контур): пароль один, логины разные.
+/** Демо-доступы (демо-стенд): пароль один, логины разные.
  *  Task 113 — подписаны персонажами платформы (ФИО, как в проформах). */
 export const DEMO_ACCOUNTS: { login: string; name: string; role: 'admin' | 'logist' | 'carrier' }[] = [
   { login: 'admin', name: 'Громова Елена Викторовна · администратор платформы', role: 'admin' },
@@ -159,7 +159,7 @@ export function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
           <div className="mb-6 flex flex-col items-center text-center">
             <LogoMark className="h-14 w-14 drop-shadow-lg" />
             <h1 className="mt-4 text-2xl font-bold text-slate-900">АЭМЗ Поток</h1>
-            <p className="mt-1 text-sm text-slate-500">Заявки, торги, собственный парк и рейсы — в одном контуре</p>
+            <p className="mt-1 text-sm text-slate-500">Заявки, торги, собственный парк и рейсы — в одной системе</p>
           </div>
 
           {/* Мультиаккаунт (Task 74): быстрый вход в сохранённые аккаунты этого браузера */}

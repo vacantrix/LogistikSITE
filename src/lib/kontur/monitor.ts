@@ -1,6 +1,6 @@
 // Онлайн-мониторинг машины и водителя (раздел «Мониторинг»).
 // Источник данных — телеметрия приложения водителя: POST /api/driver/telemetry.
-// Контур тестовый: реального приложения на руках нет, до подключения работает
+// Стенд тестовый: реального приложения на руках нет, до подключения работает
 // симулятор из интерфейса (statusSource=test_sim) и демо-инициализация.
 //
 // Системные (выводимые) статусы — не отправляются приложением:
@@ -14,7 +14,11 @@ import { Prisma } from '@/generated/kontur-client'
 import {
   CONSTANTS, LADDER_TO_MONITOR, MONITOR_DRIVER_STATUSES,
 } from '@/lib/kontur/constants'
-import { bearingDeg, cityGeo, haversineKm, interpolate, progressOnSegment, type LatLng } from '@/lib/kontur/geo'
+import {
+  bearingDeg, cityGeo, haversineKm, interpolate, pointAtKm, polylineLengthKm,
+  positionAlongPolylineKm, progressOnSegment, headingAtKm, type LatLng, type Poly,
+} from '@/lib/kontur/geo'
+import { geoJsonFromCoords, waypointsFromJson } from '@/lib/kontur/yandex-route'
 
 // Версия «потерявшегося» демо-водителя: keepalive его не оживляет —
 // в демо всегда должен быть один без связи (старая версия приложения).
@@ -36,10 +40,139 @@ export type TelemetryInput = {
   source?: 'app' | 'test_sim'
 }
 
-/** Точка на маршруте текущего плеча по прогрессу (для демо-инициализации) */
-function positionOnLeg(load: LatLng, unload: LatLng, t: number): { lat: number; lng: number; headingDeg: number } {
-  const p = interpolate(load, unload, t)
-  return { lat: p[0], lng: p[1], headingDeg: Math.round(bearingDeg(load, unload)) }
+// ——— Демо-плановые маршруты: опорные точки через города между адресами ———
+// В живой системе линию строит офис: ссылка Яндекс.Карт (точная геометрия) или
+// OSRM по опорным точкам (см. yandex-route.ts). Демо строит правдоподобную
+// линию: города по пути с лёгкими изгибами — по ней же едет симулятор.
+
+/** Детерминированный генератор (стабильные демо-данные без «миганий») */
+function prng(seed: number): () => number {
+  let s = seed % 2147483647
+  if (s <= 0) s += 2147483646
+  return () => {
+    s = (s * 16807) % 2147483647
+    return (s - 1) / 2147483646
+  }
+}
+
+/** Промежуточные города на пути a→b: проекция на отрезок 0.15–0.85,
+ *  боковое отклонение от прямой не больше 35 км (объезд по трассе) */
+function viaCityPoints(a: LatLng, b: LatLng): LatLng[] {
+  const total = haversineKm(a, b)
+  if (total < 60) return []
+  const found: { t: number; p: LatLng }[] = []
+  for (const p of Object.values(CITY_LIST)) {
+    // доля пути до проекции города на прямую a→b
+    const t = Math.max(0, Math.min(1, projectT(a, b, p)))
+    if (t < 0.15 || t > 0.85) continue
+    const proj = interpolate(a, b, t)
+    if (haversineKm(p, proj) > 35) continue
+    if (haversineKm(p, a) < 5 || haversineKm(p, b) < 5) continue
+    found.push({ t, p })
+  }
+  found.sort((x, y) => x.t - y.t)
+  // не больше двух: старт → крупный узел → финиш
+  const picked: LatLng[] = []
+  for (const f of found) {
+    if (picked.length >= 2) break
+    if (picked.every((q) => haversineKm(q, f.p) > 40)) picked.push(f.p)
+  }
+  return picked
+}
+
+const CITY_LIST: LatLng[] = Object.values({
+  'абинск': [44.8684, 38.1587],
+  'краснодар': [45.0355, 38.9753],
+  'славянск-на-кубани': [45.2585, 38.1256],
+  'крымск': [44.9308, 37.9909],
+  'динская': [45.2065, 39.2333],
+  'кореновск': [45.4708, 38.6272],
+  'горячий ключ': [44.6303, 39.1337],
+  'усть-лабинск': [45.2158, 39.6889],
+  'тихорецк': [45.8567, 40.1265],
+  'лабинск': [44.6383, 40.7303],
+  'армавир': [44.9892, 41.1266],
+  'геленджик': [44.5622, 38.0848],
+})
+
+/** Доля пути a→b, на которой лежит p (проекция на отрезок) */
+function projectT(a: LatLng, b: LatLng, p: LatLng): number {
+  const ax = a[1], ay = a[0], bx = b[1], by = b[0]
+  const dx = bx - ax, dy = by - ay
+  const len2 = dx * dx + dy * dy
+  if (len2 < 1e-12) return 0
+  return ((p[1] - ax) * dx + (p[0] - ay) * dy) / len2
+}
+
+/** Перпендикулярное смещение точки на offset км (для изгибов и «объездов») */
+function perpendicularOffset(p: LatLng, dir: LatLng, offsetKm: number): LatLng {
+  const latRad = (p[0] * Math.PI) / 180
+  const dx = dir[1] - p[1]
+  const dy = dir[0] - p[0]
+  const len = Math.hypot(dx, dy) || 1
+  const nx = -dy / len, ny = dx / len // перпендикуляр в градусах
+  return [p[0] + ny * offsetKm / 111, p[1] + nx * offsetKm / (111 * Math.max(0.3, Math.cos(latRad)))]
+}
+
+/** Демо-маршрут плеча: [город старта, узлы по пути, город финиша] + линия с
+ *  изгибами (8–12 км на сегмент, лёгкие дуги — не прямая). */
+function buildDemoRoute(load: LatLng, unload: LatLng, seed: number): { waypoints: LatLng[]; geometry: LatLng[] } {
+  const rnd = prng(seed)
+  const waypoints = [load, ...viaCityPoints(load, unload), unload]
+  const geometry: LatLng[] = [waypoints[0]!]
+  for (let w = 0; w + 1 < waypoints.length; w++) {
+    const a = waypoints[w]!
+    const b = waypoints[w + 1]!
+    const segKm = haversineKm(a, b)
+    const steps = Math.max(1, Math.ceil(segKm / 10))
+    for (let i = 1; i <= steps; i++) {
+      const base = interpolate(a, b, i / steps)
+      // дуга: синус по ходу сегмента, амплитуда 0.3–1.1 км — линия живая
+      const arc = Math.sin((i / steps) * Math.PI) * (0.3 + rnd() * 0.8)
+      const p = perpendicularOffset(base, b, arc * (w % 2 === 0 ? 1 : -1))
+      if (geometry.length === 0 || haversineKm(geometry[geometry.length - 1]!, p) > 0.05) geometry.push(p)
+    }
+  }
+  return { waypoints, geometry }
+}
+
+/** Демо-трек по плановой линии: движение с шагом ~2.5 мин, один долгий
+ *  простой, участок «объезда» (отклонение 2.5–5 км с возвратом на линию).
+ *  Последняя точка — текущая позиция на дистанции targetKm. */
+function demoTrackOnRoute(line: Poly, targetKm: number, seed: number): { lat: number; lng: number; speedKmh: number; atMin: number }[] {
+  const rnd = prng(seed * 7 + 3)
+  const stepKm = 2.4 + rnd() * 0.9 // ~2.5 мин при 60 км/ч
+  const stopAt = targetKm > 25 ? targetKm * (0.3 + rnd() * 0.12) : -1 // простой на трети пути
+  const stopMin = 16 + rnd() * 22
+  const devFrom = targetKm > 30 ? targetKm * (0.55 + rnd() * 0.15) : -1 // «объезд» ближе к концу
+  const devLen = 5 + rnd() * 4
+  const devOff = 2.5 + rnd() * 2.5
+  const devSide = rnd() > 0.5 ? 1 : -1
+
+  const pts: { lat: number; lng: number; speedKmh: number; atMin: number }[] = []
+  let km = 0
+  let min = 0
+  while (km < targetKm - stepKm) {
+    let p = pointAtKm(line, km)!
+    if (devFrom > 0 && km > devFrom && km < devFrom + devLen) {
+      const arc = Math.sin(Math.PI * (km - devFrom) / devLen)
+      p = perpendicularOffset(p, pointAtKm(line, km + 2) ?? p, devOff * arc * devSide)
+    }
+    pts.push({ lat: p[0], lng: p[1], speedKmh: 46 + rnd() * 26, atMin: min })
+    km += stepKm
+    min += 2.5
+    if (stopAt > 0 && km >= stopAt && km < stopAt + stepKm) {
+      // долгий простой: машина стоит, точки идут нулевой скоростью
+      const sp = pointAtKm(line, km) ?? p
+      for (let s = 0; s < Math.ceil(stopMin / 2.5); s++) {
+        pts.push({ lat: sp[0], lng: sp[1], speedKmh: 0, atMin: min })
+        min += 2.5
+      }
+    }
+  }
+  const last = pointAtKm(line, targetKm) ?? pointAtKm(line, Math.max(0, targetKm))!
+  pts.push({ lat: last[0], lng: last[1], speedKmh: 0, atMin: min })
+  return pts
 }
 
 /**
@@ -154,8 +287,12 @@ export async function applyLadderStatus(driverId: string | undefined, ladderStat
 }
 
 // ---------------------------------------------------------------------------
-// Демо-инициализация (тестовый контур): расставляет водителей по маршрутам
+// Демо-инициализация (тестовый стенд): расставляет водителей по маршрутам
 // активных рейсов. Идемпотентна — работает один раз, дальше только телеметрия.
+//
+// Каждому текущему плечу активного рейса строится демо-плановый маршрут
+// (опорные точки — города по пути + линия с изгибами): по нему едет машина,
+// слоем мониторинга видны контрольные точки, долгий простой и «объезд».
 // ---------------------------------------------------------------------------
 
 export async function ensureMonitorSeed(): Promise<void> {
@@ -178,6 +315,8 @@ export async function ensureMonitorSeed(): Promise<void> {
   const now = Date.now()
   const rows: Prisma.DriverOnlineCreateManyInput[] = []
   const trackRows: Prisma.DriverGeoPointCreateManyInput[] = []
+  const legRouteUpdates: { legId: string; waypoints: LatLng[]; geometry: LatLng[] }[] = []
+  const plans = new Map<string, { waypoints: LatLng[]; geometry: LatLng[] }>()
 
   // Показательные роли демо (назначаем по фактическому статусу плеча):
   // одна поломка в пути, один плановый отдых, один «потерялся» (нет связи).
@@ -192,13 +331,24 @@ export async function ensureMonitorSeed(): Promise<void> {
     const unload = cityGeo(leg.unloadPoint)
     if (!load || !unload) return
 
+    // Плановый маршрут плеча: живой (ссылка Яндекс.Карт/OSRM) не трогаем,
+    // пустому — демо-линия через города по пути. По линии едет машина.
+    let plan = plans.get(trip.id)
+    if (!plan) {
+      plan = buildDemoRoute(load, unload, 137 + i * 17)
+      plans.set(trip.id, plan)
+      if (!leg.routeWaypoints) legRouteUpdates.push({ legId: leg.id, waypoints: plan.waypoints, geometry: plan.geometry })
+    }
+    const line = plan.geometry
+    const totalKm = polylineLengthKm(line)
+
     // Приложение установлено у первых 9 машин (все стадии лестницы в демо);
     // остальные — «не установлено», чтобы в реестре была видна разница
     const hasApp = i < 9
     const legStatus = leg.status
     const base = LADDER_TO_MONITOR[legStatus] ?? 'idle'
 
-    // Позиция по стадии плеча
+    // Позиция по стадии плеча — доля плановой линии
     let t = 0.5
     if (legStatus === 'assigned' || legStatus === 'en_route_to_loading') t = 0.08
     else if (legStatus === 'at_loading' || legStatus === 'loaded') t = 0.02
@@ -228,8 +378,9 @@ export async function ensureMonitorSeed(): Promise<void> {
       appVersion = DEMO_LOST_APP_VERSION
     }
 
-    const pos = positionOnLeg(load, unload, t)
-    const moving = status === 'en_route' || status === 'en_route_loading'
+    const targetKm = totalKm * t
+    const cur = pointAtKm(line, targetKm) ?? load
+    const moving = status === 'en_route' || status === 'en_route_loading' || status === 'empty_return'
     const seenAt = new Date(now - seenAgoSec * 1000)
 
     rows.push({
@@ -240,30 +391,31 @@ export async function ensureMonitorSeed(): Promise<void> {
       statusSetAt: new Date(now - 40 * 60000),
       statusSource: 'test_sim',
       comment,
-      lat: pos.lat,
-      lng: pos.lng,
+      lat: cur[0],
+      lng: cur[1],
       speedKmh: status === 'breakdown' || status === 'rest' ? 0 : moving ? 58 + ((i * 13) % 20) : 0,
-      headingDeg: pos.headingDeg,
+      headingDeg: Math.round(headingAtKm(line, targetKm)),
       pointAt: seenAt,
       lastSeenAt: seenAt,
       appInstalled: hasApp,
       appVersion,
     })
 
-    // Короткий трек позади текущей позиции (для полилинии на карте)
+    // Трек за рейс по плановой линии: движение + долгий простой + «объезд».
+    // Последняя точка трека = текущая позиция (время seenAt).
     if (hasApp && t > 0.05) {
-      const steps = 6
-      for (let k = steps; k >= 0; k--) {
-        const tk = Math.max(0, t - k * 0.03)
-        const p = interpolate(load, unload, tk)
+      const sim = demoTrackOnRoute(line, targetKm, 137 + i * 17)
+      const endMs = seenAt.getTime()
+      const totalMin = sim[sim.length - 1]?.atMin ?? 0
+      for (const p of sim) {
         trackRows.push({
           driverId: trip.driverId,
           tripId: trip.id,
-          lat: p[0],
-          lng: p[1],
-          speedKmh: moving ? 58 : 0,
+          lat: p.lat,
+          lng: p.lng,
+          speedKmh: moving ? p.speedKmh : p.atMin === totalMin ? 0 : p.speedKmh,
           status,
-          at: new Date(seenAt.getTime() - k * 120000),
+          at: new Date(endMs - (totalMin - p.atMin) * 60000),
         })
       }
     }
@@ -271,6 +423,21 @@ export async function ensureMonitorSeed(): Promise<void> {
 
   if (rows.length > 0) await db.driverOnline.createMany({ data: rows })
   if (trackRows.length > 0) await db.driverGeoPoint.createMany({ data: trackRows })
+
+  // Плановые маршруты пустых плеч: опорные точки + линия (демо-источник osrm —
+  // «линия по точкам», как у реального OSRM-построения)
+  for (const u of legRouteUpdates) {
+    await db.leg.update({
+      where: { id: u.legId },
+      data: {
+        routeWaypoints: JSON.stringify(u.waypoints.map((p) => [Math.round(p[0] * 1e6) / 1e6, Math.round(p[1] * 1e6) / 1e6])),
+        routeGeometry: geoJsonFromCoords(u.geometry.map((p) => [Math.round(p[1] * 1e6) / 1e6, Math.round(p[0] * 1e6) / 1e6])),
+        routeSource: 'osrm',
+        routeDistanceM: Math.round(polylineLengthKm(u.geometry) * 1000),
+        routeUpdatedAt: new Date(),
+      },
+    }).catch(() => {})
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -354,7 +521,7 @@ function etaMinutes(kmStraight: number): number {
   return Math.round((driveH + breaks * (CONSTANTS.ETA_BREAK_MIN / 60)) * 60)
 }
 
-/** Плечо в контуре мониторинга (подмножество модели Leg) */
+/** Плечо в разделе мониторинга (подмножество модели Leg) */
 type MonitorLeg = {
   id: string
   seq: number
@@ -370,6 +537,7 @@ type MonitorLeg = {
   docsPending: boolean
   docsLost: boolean
   orderId: string | null
+  routeWaypoints: string | null // опорные точки планового маршрута (движение демо по линии)
 }
 
 /** Текущее (незакрытое) плечо рейса */
@@ -401,17 +569,37 @@ async function demoKeepalive(
     const data: Record<string, unknown> = {
       lastSeenAt: new Date(now - (15 + Math.floor(Math.random() * 50)) * 1000),
     }
-    if (r.lat != null && r.lng != null && r.tripId && ['en_route', 'en_route_loading'].includes(r.status)) {
+    if (r.lat != null && r.lng != null && r.tripId && ['en_route', 'en_route_loading', 'empty_return'].includes(r.status)) {
       const leg = pickCurrentLeg(legs, r.tripId)
+      const wps = leg ? waypointsFromJson(leg.routeWaypoints) : []
+      const line: Poly = wps.length >= 2 ? wps.map((w) => [w.lat, w.lng] as LatLng) : []
       const load = leg ? cityGeo(leg.loadPoint) : null
       const unload = leg ? cityGeo(leg.unloadPoint) : null
-      if (load && unload) {
-        const t = progressOnSegment(load, unload, [r.lat, r.lng])
-        if (t < 0.98) {
-          const p = interpolate(load, unload, Math.min(0.98, t + 0.004 + Math.random() * 0.01))
-          data.lat = p[0]
-          data.lng = p[1]
-          data.pointAt = data.lastSeenAt
+      if (line.length >= 2 || (load && unload)) {
+        const trackLine = line.length >= 2 ? line : [load!, unload!]
+        // движение — по плановой линии (трек и позиция не разъезжаются)
+        const total = polylineLengthKm(trackLine)
+        const cur = positionAlongPolylineKm([r.lat, r.lng], trackLine)
+        if (cur != null && cur < total - 1) {
+          const next = Math.min(total, cur + 1.5 + Math.random() * 3)
+          const p = pointAtKm(trackLine, next)
+          if (p) {
+            data.lat = p[0]
+            data.lng = p[1]
+            data.headingDeg = Math.round(headingAtKm(trackLine, next))
+            data.pointAt = data.lastSeenAt
+            // история трека продолжает расти — слой мониторинга видит свежий хвост
+            await db.driverGeoPoint.create({
+              data: {
+                driverId: r.driverId,
+                tripId: r.tripId,
+                lat: p[0],
+                lng: p[1],
+                speedKmh: 46 + Math.floor(Math.random() * 20),
+                at: data.lastSeenAt as Date,
+              },
+            }).catch(() => {})
+          }
         }
       }
     }

@@ -58,7 +58,7 @@ export interface DriverVerifyItem {
   birthDate: string
   carrierId: string
   carrierName: string
-  /** собственный парк АЭМЗ (единый справочник, оба контура) */
+  /** собственный парк АЭМЗ (единый справочник парка) */
   isOwn: boolean
   verifyStatus: DriverVerifyStatus
   verifiedAt: string | null
@@ -326,7 +326,7 @@ function lastCheckOf(
   }
 }
 
-/** Единый список водителей для экрана «Водители»: оба контура + последняя проверка */
+/** Единый список водителей для экрана «Водители»: весь парк + последняя проверка */
 export async function driverVerifyList(): Promise<DriverVerifyItem[]> {
   const drivers = await db.driver.findMany({
     include: { carrier: { select: { name: true, ownFleet: true } } },

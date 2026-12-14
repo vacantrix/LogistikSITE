@@ -1,12 +1,12 @@
 /**
- * Серверная часть системы прав: «контур → должность → исключения».
+ * Серверная часть системы прав: «роль → должность → исключения».
  * Каталог прав и стартовые должности — src/lib/perm-catalog.ts.
  *
  * Итоговое право пользователя (allowedFor — единственный источник истины для API):
- *  1. право должно существовать в контуре его роли, иначе — нет (без обращения к БД);
+ *  1. право должно существовать в его роли, иначе — нет (без обращения к БД);
  *  2. действующее личное исключение (PermException, срок не истёк) — разрешить / запретить;
  *  3. иначе — есть ли право в должности (AccessTemplate); без должности — должность
- *     контура по умолчанию.
+ *     роли по умолчанию.
  *
  * Первый запуск после обновления (ensureAccess): заводятся стартовые должности, и каждому
  * пользователю подбирается должность, ближайшая к его прежним правам (матрица RolePerm +
@@ -57,7 +57,7 @@ const LEGACY_DEFAULTS: Record<Contour, PermKey[]> = {
     'own:process', 'own:assign', 'own:plan', 'own:atisu', 'own:directory',
   ],
   carrier: ['bid:submit', 'crew:assign', 'docs:request', 'edo:sign', 'edo:send', 'directory:edit'],
-  // Task 113 (z.ai): администрация — максимум прав платформы (все права, фильтр по контуру ниже)
+  // Task 113 (z.ai): администрация — максимум прав платформы (все права, фильтр по роли ниже)
   admin: [
     'draft:create', 'draft:edit', 'draft:delete', 'request:publish', 'request:delete', 'request:quarantine', 'request:extend',
     'request:raise', 'request:offer', 'verify:decide', 'docs:upload', 'edo:sync', 'edo:sign', 'edo:send',
@@ -102,7 +102,7 @@ async function migrateUsers(): Promise<void> {
       if (o) return o === 'allow'
       return matrix.get(`${contour}:${key}`) ?? LEGACY_DEFAULTS[contour].includes(key)
     }))
-    // ближайшая должность контура: меньше всего расхождений, при равенстве — по умолчанию
+    // ближайшая должность роли: меньше всего расхождений, при равенстве — по умолчанию
     const candidates = templates.filter((t) => t.contour === contour)
     if (candidates.length === 0) continue
     const scored = candidates.map((t) => {
@@ -154,7 +154,7 @@ async function seedTemplates(): Promise<void> {
 }
 
 /**
- * Новое право «Карантин заявки» появляется у существующих должностей контура:
+ * Новое право «Карантин заявки» появляется у существующих должностей роли:
  * у кого было удаление заявок, тот управляет и карантином. Идемпотентно.
  */
 async function backfillQuarantinePerm(): Promise<void> {
@@ -240,7 +240,7 @@ async function backfillOwnTransportPerms(): Promise<void> {
 
 /**
  * Право «Редактирование заказов» (own:orderEdit): новые правки полей заказа и
- * переназначение рейса/состава. Выдаётся существующим должностям контуров
+ * переназначение рейса/состава. Выдаётся существующим должностям ролей
  * логиста и администрации, у которых уже есть назначение собственного
  * состава (own:assign) — кто назначал составы, тот может и переназначить.
  * Идемпотентно.
@@ -259,7 +259,7 @@ async function backfillOrderEditPerm(): Promise<void> {
 /**
  * Новый раздел «Приложение водителя» (администрация). Старые должности уже
  * содержат section:*, поэтому backfillSectionPerms их не трогает — выдаём
- * право адресно всем шаблонам контура «Администрация». Идемпотентно.
+ * право адресно всем должностям роли «Администрация». Идемпотентно.
  */
 async function backfillDriverAppPerm(): Promise<void> {
   const templates = await db.accessTemplate.findMany({
@@ -275,7 +275,7 @@ async function backfillDriverAppPerm(): Promise<void> {
 /**
  * Новый раздел «Облачная LLM» (права нейросети ИИ-помощника) — администрация.
  * Существующие должности уже хранят свои section:*, поэтому backfillSectionPerms их
- * не трогает — выдаём право адресно всем шаблонам контура «Администрация»,
+ * не трогает — выдаём право адресно всем должностям роли «Администрация»,
  * у которых уже есть «PaddleOCR» (section:neural): кто управлял распознаванием,
  * тот управляет и правами облачной LLM. Идемпотентно.
  */
@@ -293,7 +293,7 @@ async function backfillLlmPerm(): Promise<void> {
 /**
  * Новые разделы «ИИ-помощник» и «Память контактов» (логист + администрация).
  * Существующие должности уже хранят свои section:*, поэтому новые права выдаём
- * адресно шаблонам контуров «логист» и «администрация». Идемпотентно.
+ * адресно должностям ролей «логист» и «администрация». Идемпотентно.
  */
 async function backfillAiPerms(): Promise<void> {
   const templates = await db.accessTemplate.findMany({
@@ -316,7 +316,7 @@ async function backfillAiPerms(): Promise<void> {
 
 /**
  * Архив платформы: новые права появляются у существующих должностей (идемпотентно):
- *  — section:archive (вид раздела) — всем должностям всех контуров;
+ *  — section:archive (вид раздела) — всем должностям всех ролей;
  *  — archive:manage (все записи + выдача доступа) — администрации с правом
  *    на учётные записи или базу данных;
  *  — directory:delete (удаление записей справочников — снимок уходит в архив) —
@@ -366,7 +366,7 @@ async function backfillAtiBackhaulPerms(): Promise<void> {
 
 /**
  * Новый раздел «АЭМЗ поток» (логист + администрация): входящие заявки до
- * распределения между контурами. Существующие должности уже хранят свои
+ * распределения по линиям работы. Существующие должности уже хранят свои
  * section:*, поэтому новое право выдаём адресно: кто видел «Черновики заявок»
  * (или любой раздел привлечённого транспорта), тот видит и поток. Идемпотентно.
  */
@@ -439,7 +439,7 @@ export const ACCESS_SELECT = {
 
 type AccessRow = Prisma.UserGetPayload<{ select: typeof ACCESS_SELECT }>
 
-/** Доступ из строки пользователя: должность своего контура, иначе должность по умолчанию */
+/** Доступ из строки пользователя: должность своей роли, иначе должность по умолчанию */
 export function accessFromRow(row: AccessRow, defaults: Map<Contour, DefaultTpl>): Access | null {
   if (!isContour(row.role)) return null
   const contour = row.role
@@ -496,7 +496,7 @@ export function effective(access: Access, key: PermKey, now = new Date()): { on:
 
 /**
  * Есть ли у пользователя право. Единственный источник истины для API-маршрутов.
- * Право вне контура роли — всегда нет, без обращения к базе.
+ * Право вне роли учётки — всегда нет, без обращения к базе.
  */
 export async function allowedFor(user: PermUser, key: PermKey): Promise<boolean> {
   if (!isContour(user.role) || !inContour(user.role, key)) return false
@@ -528,7 +528,7 @@ export const invalidateUserPermCache = (_userId?: string): void => invalidateAcc
 /** @deprecated — сбрасывает весь кэш доступа */
 export const invalidatePermCache = invalidateAccessCache
 
-/** Должность по умолчанию для новой учётки контура */
+/** Должность по умолчанию для новой учётки роли */
 export async function defaultTemplateId(contour: Contour): Promise<string | null> {
   await ensureAccess()
   return (await defaultTemplates()).get(contour)?.id ?? null

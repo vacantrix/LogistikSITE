@@ -116,13 +116,13 @@ MapLibre worker отдаётся по `/driver/maplibre-gl-worker.mjs`; без �
 |---|---|---|
 | `DATABASE_URL` | `file:../db/custom.db` | база модуля |
 | `KONTUR_1C_URL` | `http://127.0.0.1:3001/kontur` | источник заявок автономного стенда |
-| `KONTUR_DRIVER_URL` | `http://127.0.0.1:3002` | адрес модуля для «Контура» |
+| `KONTUR_DRIVER_URL` | `http://127.0.0.1:3002` | адрес модуля для платформы |
 | `DRIVER_BRIDGE_URL` | `http://127.0.0.1:3102/driver/api/driver/v1/ingest` | приём рейса из платформы |
 | `DRIVER_APP_INGEST_TOKEN` | демо-токен стенда | подпись ingest-запроса |
 | `OSRM_BASE_URL` | публичные OSRM | резервная геометрия |
 
 Демо-токен и пароли стенда не являются production-секретами; для боевого
-контура задайте свои значения (см. [../security.md](../security.md)).
+боевого стенда задайте свои значения (см. [../security.md](../security.md)).
 
 ## 9. Проверка
 

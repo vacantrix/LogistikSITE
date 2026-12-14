@@ -713,7 +713,7 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
               className="resize-none"
             />
             <p className="text-[11px] text-muted-foreground">
-              Причина сохраняется в журнале контура и в карточке заявки. {quarantineReason.length}/500
+              Причина сохраняется в журнале платформы и в карточке заявки. {quarantineReason.length}/500
             </p>
           </div>
           </div>

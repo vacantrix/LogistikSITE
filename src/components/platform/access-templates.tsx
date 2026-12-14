@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * Вкладка «Должности»: наборы прав внутри контура. Показываются только права выбранного
- * контура; изменения сохраняются через окно со списком изменений и затронутых людей.
+ * Вкладка «Должности»: наборы прав внутри роли. Показываются только права выбранной
+ * роли; изменения сохраняются через окно со списком изменений и затронутых людей.
  */
 import { useEffect, useMemo, useState } from 'react'
 import { Loader2, Plus, Star } from 'lucide-react'
@@ -116,7 +116,7 @@ export function AccessTemplates({ data, onSaved }: { data: AccessDataDTO; onSave
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Контур">
+        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Роль">
           {CONTOUR_ORDER.map((c) => (
             <button
               key={c}
@@ -129,7 +129,7 @@ export function AccessTemplates({ data, onSaved }: { data: AccessDataDTO; onSave
             </button>
           ))}
         </div>
-        <span className="text-sm text-slate-500">Показаны только права контура «{CONTOUR_META[contour].label}»</span>
+        <span className="text-sm text-slate-500">Показаны только права роли «{CONTOUR_META[contour].label}»</span>
       </div>
 
       <div className="grid items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
@@ -175,7 +175,7 @@ export function AccessTemplates({ data, onSaved }: { data: AccessDataDTO; onSave
               {draft.id && selected && (
                 <div className="flex flex-wrap items-center gap-3 text-sm sm:col-span-2">
                   {selected.isDefault ? (
-                    <span className="inline-flex items-center gap-1 text-slate-600"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden /> Назначается новым учёткам контура</span>
+                    <span className="inline-flex items-center gap-1 text-slate-600"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden /> Назначается новым учёткам роли</span>
                   ) : (
                     <Button variant="ghost" size="sm" className="h-8 px-2 text-violet-700" disabled={busy}
                       onClick={() => void run(() => api.accessTemplateDefault(selected.id), `«${selected.name}» — основная должность для новых учёток`)}>

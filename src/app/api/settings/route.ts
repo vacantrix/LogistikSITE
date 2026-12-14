@@ -12,14 +12,14 @@ const num = (v: unknown): number | null => {
   return v == null || v === '' || !Number.isFinite(n) ? null : n
 }
 
-/** GET /api/settings — пороги уверенности и правила проверки (внутренний контур) */
+/** GET /api/settings — пороги уверенности и правила проверки (офис) */
 export async function GET() {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
   return NextResponse.json(toSettingsDTO(await db.setting.findUnique({ where: { id: 'main' } })))
 }
 
-/** PUT /api/settings — обновить пороги и правила (внутренний контур) */
+/** PUT /api/settings — обновить пороги и правила (офис) */
 export async function PUT(req: NextRequest) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth

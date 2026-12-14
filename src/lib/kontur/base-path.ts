@@ -1,4 +1,4 @@
-// Боевой контур: диспетчерская смонтирована под /kontur на vacantrix.ru.
+// Боевой режим: диспетчерская смонтирована под /kontur на vacantrix.ru.
 // Next.js basePath (next.config.ts) добавляет префикс к страницам и статике,
 // но не к программным fetch('/api/...'), поэтому клиентские запросы идут
 // через apiFetch/withBasePath.
@@ -13,7 +13,7 @@ export function withBasePath(path: string): string {
 /** Токен активной вкладки единой платформы (lib/accounts.ts) */
 const PLATFORM_KEY = 'aemz_session_token'
 
-/** fetch с токеном вкладки: панели Контура ходят и через apiFetch, не только authFetch */
+/** fetch с токеном вкладки: панели диспетчерской ходят и через apiFetch, не только authFetch */
 function fetchWithSession(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers)
   try {

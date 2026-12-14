@@ -124,7 +124,7 @@ const check = (ok, name, detail) => { results.push(ok); console.log(`${ok ? 'PAS
   check(r.status === 200 && dbDocs > 0 && etrn.length > 0, 'ЭДО: ЭТрН демо-рейса видна', `документов в БД=${dbDocs}, ETRN в API=${etrn.length}`)
 }
 
-// ——— 7. Контур: звонки, автоприём ATI, состояние ———
+// ——— 7. Диспетчерская: звонки, автоприём ATI, состояние ———
 {
   const dbTasks = await one('DispatchCallTask')
   const r = await api(logist1, '/kontur/api/call')
@@ -136,7 +136,7 @@ const check = (ok, name, detail) => { results.push(ok); console.log(`${ok ? 'PAS
   check(s.status === 200 && !!st, 'Автоприём ATI: состояние отдаётся', `lastTrigger=${st?.lastTrigger}, totalImported=${st?.totalImported}`)
 
   const c = await api(logist1, '/kontur/api/state')
-  check(c.status === 200, 'Контур: /api/state отвечает', `HTTP ${c.status}`)
+  check(c.status === 200, 'Диспетчерская: /api/state отвечает', `HTTP ${c.status}`)
 }
 
 // ——— 8. Фото справочника и файл обмена ———

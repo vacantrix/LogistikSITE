@@ -1,6 +1,6 @@
 // Движок правил B5 (ТЗ v5.0): лестница, артефакты, seq/часы, барьер корректировки,
 // отмена корректировки, замена состава, пакетный разбор —
-// аудит в единый журнал платформы (PlatformLog, контур dispatcher).
+// аудит в единый журнал платформы (PlatformLog, источник dispatcher).
 import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
 import { CONSTANTS, TRANSITIONS, FILE_REQUIRED_STATUS } from '@/lib/kontur/constants'
@@ -39,7 +39,7 @@ function minutesBetween(a: Date, b: Date): number {
 }
 
 // Аудит движка — единый журнал платформы: импорт audit из '@/lib/kontur/audit';
-// все места движка пишут через него (PlatformLog, контур dispatcher + JSONL)
+// все места движка пишут через него (PlatformLog, источник dispatcher + JSONL)
 
 // B5.4: docs_pending / docs_lost выводятся из required_files принятых не-superseded
 // событий и состояния файлов

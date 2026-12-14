@@ -40,7 +40,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish\build-driver.ps1
 `build-public.ps1` собирает standalone-бандл платформы, синхронизирует
 `.next/static` и `public`, пишет `publish/build-manifest.json`.
 `build-driver.ps1` делает то же для `driver/` и (по флагу `-WithKontur`)
-для автономного «Контура».
+для автономного стенда (legacy).
 
 ## 3. OCR
 
@@ -100,7 +100,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish\stop-all.ps1
 | OCR-шлюз | 3020 | только localhost |
 | PaddleOCR | 3031 | только localhost |
 | Диадок-мок | 3040 | только localhost |
-| Автономный «Контур» | 3001 | только localhost (legacy) |
+| Автономный стенд (legacy) | 3001 | только localhost |
 
 ## 6. Домены и TLS
 

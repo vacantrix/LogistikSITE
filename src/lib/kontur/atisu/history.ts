@@ -73,7 +73,7 @@ export function dealExecution(
   return { kind: 'active', label: 'активна', cls: 'bg-sky-50 text-sky-700' }
 }
 
-/** карта сделок → плечи рейсов из состояния контура (leg.dealId) */
+/** карта сделок → плечи рейсов из состояния раздела (leg.dealId) */
 export function legsByDealIdFrom(
   trips: StateResponse['trips'],
 ): Map<string, { tripId: string; status: string }> {

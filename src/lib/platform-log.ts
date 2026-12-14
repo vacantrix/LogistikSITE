@@ -3,7 +3,7 @@
  *
  * Пишем две копии одного события:
  *  1) PlatformLog в базе платформы — для экрана «Журнал событий», фильтров и статистики;
- *  2) publish/logs/contour-audit.jsonl — единый сквозной журнал контура: платформа
+ *  2) publish/logs/contour-audit.jsonl — единый сквозной журнал платформы:
  *     и диспетчерская пишут туда в одном формате (кто, что, объект, до/после, IP).
  *
  * Запись fire-and-forget: бизнес-операция не должна падать из-за журнала.
@@ -89,7 +89,7 @@ export async function plog(entry: PlatformLogEntry): Promise<void> {
     console.error('[platform-log] write failed', e)
   }
 
-  // сквозной журнал контура — даже если запись в БД не удалась
+  // сквозной журнал платформы — даже если запись в БД не удалась
   await writeContourAudit({
     contour: 'platform',
     action: entry.type,

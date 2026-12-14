@@ -1,4 +1,4 @@
-﻿# АЭМЗ Поток — единый боевой запуск (монолит: платформа + Контур).
+﻿# АЭМЗ Поток — единый боевой запуск (монолит платформы).
 # Поднимает OCR, платформу с диспетчерской и ИИ-помощником GigaChat,
 # локальный шлюз, Caddy и API приложения Drivemobile, проверяет публичный
 # HTTPS и открывает сайт в браузере. Запускается ярлыком с рабочего стола.
@@ -131,7 +131,7 @@ if (-not $firewallOk) {
 }
 
 # --- 2. Запуск стека --------------------------------------------------------
-Write-Step "Запускаю портал, платформу с Контуром, шлюз, OCR, Drivemobile и Caddy..."
+Write-Step "Запускаю портал, платформу с диспетчерской, шлюз, OCR, Drivemobile и Caddy..."
 Write-Host "  Первый запуск OCR занимает до 3 минут. Не закрывайте окно." -ForegroundColor DarkGray
 
 $started = Get-Date
@@ -178,7 +178,7 @@ Write-Step "Проверяю платформу и Drivemobile..."
 
 $konturPid = Get-PortOwner $PlatformPort
 $driverPid = Get-PortOwner $DriverApiPort
-# /kontur/api/auth/accounts удалён вместе с 1С-контуром. Проверяем живой API
+# /kontur/api/auth/accounts удалён вместе с 1С-интеграцией. Проверяем живой API
 # диспетчерской: без сессии он отвечает 401/403, а не 404.
 $konturApiOk = ($konturPid -gt 0) -and (Wait-HttpStatus -Url "http://127.0.0.1:$PlatformPort/kontur/api/state" -Accept @(200, 401, 403) -TimeoutSec 20)
 $driverApiOk = ($driverPid -gt 0) -and (Wait-HttpOk -Url "http://127.0.0.1:$DriverApiPort/driver/api/driver/v1/sync/pull?cursor=0" -TimeoutSec 20)

@@ -144,7 +144,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   return sessionFromToken(store.get(SESSION_COOKIE)?.value)
 }
 
-/** Роли с доступом к внутреннему контуру (всё, кроме кабинета перевозчика) */
+/** Роли с доступом к офису платформы (всё, кроме кабинета перевозчика) */
 export const STAFF_ROLES: Role[] = ['admin', 'logist']
 
 export const isStaff = (role: Role): boolean => role === 'admin' || role === 'logist'

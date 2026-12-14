@@ -11,9 +11,9 @@
 //   2) KPI-плитки парка — клик работает фильтром реестра и карты;
 //   3) карта + карточка объекта (прогресс, ETA, груз, документы, хронология);
 //   4) реестр парка с поиском;
-//   5) системный мониторинг контура (обмен с 1С, SLA назначений) и таблица
+//   5) системный мониторинг платформы (обмен с 1С, SLA назначений) и таблица
 //      устройств водителей с разбором (бывший отдельный раздел «Устройства»);
-//   6) тестовый контур — симулятор приложения в диалоге (после релиза приложения отключается).
+//   6) симулятор приложения в диалоге (после релиза приложения отключается).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Map as LMap, Marker as LMarker, Polyline as LPolyline } from 'leaflet'
@@ -33,6 +33,7 @@ import type { StateResponse } from '@/lib/kontur/client-types'
 import { fmtDateTime } from '@/lib/kontur/client-types'
 import { bearingDeg, haversineKm, interpolate, progressOnSegment, type LatLng } from '@/lib/kontur/geo'
 import { DotWord, InfoTip, Pill, StatusChip } from './bits'
+import { DriverTrackLayer } from './DriverTrackLayer'
 import { KpiTile } from '@/components/platform/common'
 import { MONITOR_STATUS_HEX } from '@/lib/palette'
 import { DriverPhoto } from '@/components/platform/driver-photo'
@@ -129,11 +130,21 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
   const [contractOpen, setContractOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  // Симулятор приложения водителя (тестовый контур)
+  // Симулятор приложения водителя (демо-стенд)
   const [simDriverId, setSimDriverId] = useState('')
   const [autoMove, setAutoMove] = useState(false)
   const [pickMode, setPickMode] = useState(false)
   const [comment, setComment] = useState('')
+
+  // Слой мониторинга: трек за период, контрольные точки, простои, отклонения.
+  // Компонент монтируется открытым (ключ = водитель — смена водителя пересоздаёт слой)
+  const [trackDriver, setTrackDriver] = useState<MonitorRow | null>(null)
+  const [trackOpen, setTrackOpen] = useState(false)
+
+  const openTrackLayer = useCallback((r: MonitorRow) => {
+    setTrackDriver(r)
+    setTrackOpen(true)
+  }, [])
 
   const dataRef = useRef<MonitorState | null>(null)
   dataRef.current = data
@@ -346,7 +357,7 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
   const simRow = allRows.find((r) => r.driverId === simDriverId) ?? null
   const summary = data?.summary
 
-  // SLA-счётчики контура (из /api/state)
+  // SLA-счётчики платформы (из /api/state)
   const ackPending = state?.trips.filter((t) => t.ackStatus === 'pending' && t.status === 'active').length ?? 0
   const docsPendingCount = state?.trips.reduce((n, t) => n + t.legs.filter((l) => l.docsPending).length, 0) ?? 0
   const docsLostCount = state?.trips.reduce((n, t) => n + t.legs.filter((l) => l.docsLost).length, 0) ?? 0
@@ -391,7 +402,7 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
               <RotateCcw className="mr-1 h-3.5 w-3.5" />Обновить
             </Button>
             <Button size="sm" variant="outline" className="h-8" onClick={() => setSimOpen(true)}>
-              <Beaker className="mr-1 h-3.5 w-3.5 text-amber-600" />Тестовый контур
+              <Beaker className="mr-1 h-3.5 w-3.5 text-amber-600" />Симулятор
             </Button>
             <Button size="sm" variant="ghost" className="h-8 text-slate-500" onClick={() => setContractOpen(true)}>
               <BookOpen className="mr-1 h-3.5 w-3.5" />Контракт API
@@ -445,6 +456,7 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
             onFollow={setFollow}
             onLocate={(driverId) => setCenterReq({ driverId, ts: Date.now() })}
             onOpenTrip={onOpenTrip}
+            onOpenTrack={openTrackLayer}
             etaMeta={data.meta}
           />
         </div>
@@ -509,6 +521,11 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
                         <div className="flex items-center gap-1.5">
                           <span className="font-medium text-slate-800">{r.fullName}</span>
                           <CallButton phone={r.phone} name={r.fullName} driverId={r.driverId} withLabel={false} className="h-6 w-6 p-0" />
+                          <Button size="sm" variant="ghost" className="h-6 w-6 p-0" aria-label="Слой мониторинга"
+                            title="Слой мониторинга: трек за период, контрольные точки, простои, отклонения"
+                            onClick={(e) => { e.stopPropagation(); openTrackLayer(r) }}>
+                            <MapPinned className="h-3.5 w-3.5 text-slate-500" />
+                          </Button>
                         </div>
                         <div className="text-xs text-slate-500">
                           {r.vehicle ? `${r.vehicle.plate} · ${r.vehicle.brand}` : 'ТС не назначено'}
@@ -594,7 +611,7 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
         </CardContent>
       </Card>
 
-      {/* 5. Системный мониторинг контура */}
+      {/* 5. Системный мониторинг платформы */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <SystemCard
           title="Устройства и покрытие"
@@ -693,7 +710,7 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
         </CardContent>
       </Card>
 
-      {/* 6а. Диалог: симулятор приложения водителя (тестовый контур) */}
+      {/* 6а. Диалог: симулятор приложения водителя (демо-стенд) */}
       <Dialog open={simOpen} onOpenChange={setSimOpen}>
         <DialogContent fullscreen>
           <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
@@ -848,6 +865,11 @@ export function MonitoringPanel({ state, onOpenTrip, onOpenRequests, onChanged, 
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Слой мониторинга: трек за период, контрольные точки, простои, отклонения */}
+      {trackOpen && trackDriver && (
+        <DriverTrackLayer key={trackDriver.driverId} row={trackDriver} onClose={() => setTrackOpen(false)} />
+      )}
     </div>
   )
 }
@@ -873,13 +895,14 @@ function Row2({ label, children }: { label: string; children: React.ReactNode })
   )
 }
 
-function ObjectCard({ row, nowTick, follow, onFollow, onLocate, onOpenTrip, etaMeta }: {
+function ObjectCard({ row, nowTick, follow, onFollow, onLocate, onOpenTrip, onOpenTrack, etaMeta }: {
   row: MonitorRow | null
   nowTick: number
   follow: boolean
   onFollow: (v: boolean) => void
   onLocate: (driverId: string) => void
   onOpenTrip?: (tripId: string) => void
+  onOpenTrack: (row: MonitorRow) => void
   etaMeta: MonitorState['meta']
 }) {
   if (!row) {
@@ -925,6 +948,10 @@ function ObjectCard({ row, nowTick, follow, onFollow, onLocate, onOpenTrip, etaM
         <div className="flex flex-wrap items-center gap-2 border-y border-slate-100 py-2">
           <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => onLocate(row.driverId)} title="Показать объект на карте">
             <LocateFixed className="mr-1 h-3.5 w-3.5 text-slate-500" />На карте
+          </Button>
+          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => onOpenTrack(row)}
+            title="Слой мониторинга: где водитель сейчас, трек за период с отклонениями от маршрута, контрольные точки, простои">
+            <MapPinned className="mr-1 h-3.5 w-3.5 text-slate-500" />Слой мониторинга
           </Button>
           <label className="flex items-center gap-2 text-xs text-slate-600" title="Карта следует за объектом при обновлении телеметрии">
             <Switch checked={follow} onCheckedChange={onFollow} aria-label="Следить за объектом" />
@@ -1070,7 +1097,7 @@ const ACTOR_LABELS: Record<string, string> = {
 }
 
 // ---------------------------------------------------------------------------
-// Системный мониторинг контура (обмен с 1С, устройства, SLA)
+// Системный мониторинг платформы (обмен с 1С, устройства, SLA)
 // ---------------------------------------------------------------------------
 
 function SystemCard({ title, icon, items, note, action }: {

@@ -2,7 +2,7 @@
  * Персональные уведомления (Task 69) — серверная сторона.
  *
  * Кто какие события получает:
- *  — Внутренний контур (все пользователи с ролями logist и admin):
+ *  — Офис (все пользователи с ролями logist и admin):
  *      BID_PLACED      — перевозчик подал ставку на заявку площадки;
  *      CREW_ASSIGNED   — перевозчик указал/утвердил экипаж по выигранному рейсу;
  *      DOCS_READY      — комплект документов прошёл авто-проверку, заявка на сверке;
@@ -83,7 +83,7 @@ async function logistRecipients(n: NotifyPayload): Promise<{ id: string }[]> {
   const need = NOTIFY_PERM[n.type]
   const out: { id: string }[] = []
   for (const u of users) {
-    // администрация видит весь контур; логист — только свою группу транспорта
+    // администрация видит всё; логист — только свою группу транспорта
     if (n.requestId && u.role === 'logist' && !scopeAllows(u.transportScope, truckType)) continue
     if (need && !(await allowedFor({ id: u.id, role: u.role as 'admin' | 'logist' | 'carrier' }, need))) continue
     out.push({ id: u.id })

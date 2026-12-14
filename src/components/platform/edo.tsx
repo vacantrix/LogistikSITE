@@ -99,7 +99,7 @@ export default function EdoTab({ role, liveTick }: TabProps) {
   const [etrnFor, setEtrnFor] = useState<{ requestId: string; requestNumber: string; doc: EdoDocDTO } | null>(null)
   const [syncing, setSyncing] = useState(false)
 
-  // роли в шапке раздела больше не подписываются — контур виден в надзаголовке;
+  // роли в шапке раздела больше не подписываются — направление видно в надзаголовке;
   // подписи и отправки — по гранулярным правам (Task 111), сверка Диадока — edo:sync
   // права платформы (Task 111): сверка статусов Диадока — edo:sync (сервер проверяет то же самое);
   // без права кнопка «Обновить статусы» не отображается — остаётся пояснение «сверяет логист»
@@ -377,7 +377,7 @@ function DocKit({ title, hint, docs, pack, role, busy, onSign, onPreview, footer
             // через Диадок идёт накладная рейса в работе или уже отправленная; у закрытых
             // до подключения Диадока рейсов накладная подписана в платформе — показываем её подписи
             const viaDiadoc = diadocEnabled && doc.kind === 'ETRN' && (Boolean(doc.diadoc) || pack.request.status === 'CONFIRMED')
-            // подписание — по праву edo:sign (внутренний контур и исполнитель рейса)
+            // подписание — по праву edo:sign (сотрудники АЭМЗ и исполнитель рейса)
             const canSign = !viaDiadoc && !mySideDone && !(doc.aemzSigned && doc.partySigned) && can('edo:sign')
             return (
               <div key={doc.id} className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">

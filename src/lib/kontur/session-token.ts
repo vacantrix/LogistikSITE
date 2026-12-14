@@ -34,7 +34,7 @@ export function authFetch(input: RequestInfo | URL, init?: RequestInit): Promise
   const headers = new Headers(init?.headers)
   try {
     // Сначала сессия этой вкладки платформы: в объединённом интерфейсе
-    // именно она определяет, кто смотрит Контур. Старый токен диспетчерской —
+    // именно она определяет, кто смотрит раздел диспетчерской. Старый токен —
     // только резерв для отдельного кабинета.
     const platform = window.sessionStorage.getItem(PLATFORM_KEY)
     const token = platform || window.localStorage.getItem(KEY)

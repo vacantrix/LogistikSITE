@@ -54,7 +54,7 @@
   `ownerId/ownerName` в `AtiDeal`, `source='board'`.
 - `prisma/schema.prisma`: `Profile.pinnedPoint`, `IntakeRequest.ownerId/ownerName`.
 - Применение к общей базе — аддитивно `publish/sync-platform-schema.py` (обычный
-  `prisma db push` по живой базе недопустим: два контура делят таблицы).
+  `prisma db push` по живой базе недопустим: платформа и диспетчерская делят таблицы).
 
 ## Проверено
 - Живой съём: 347 грузов (8 новых, 15 снятых за сутки), 9 площадок, баланс без изменений.

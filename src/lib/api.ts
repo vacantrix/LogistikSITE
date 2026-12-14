@@ -169,7 +169,7 @@ export const api = {
     return fetch(`/api/requests${qs.toString() ? `?${qs}` : ''}`, withAuth({ cache: 'no-store' })).then(json<{ requests: RequestDTO[] }>)
   },
   getRequest: (id: string) => fetch(`/api/requests/${id}`, withAuth({ cache: 'no-store' })).then(json<{ request: RequestDTO }>),
-  // ——— АЭМЗ поток: входящие заявки до распределения между контурами ———
+  // ——— АЭМЗ поток: входящие заявки до распределения между привлечённым и собственным транспортом ———
   listIntake: () => fetch('/api/intake', withAuth({ cache: 'no-store' })).then(json<{ intake: IntakeDTO[]; basePoint?: string }>),
   createIntake: (body: Record<string, unknown>) =>
     fetch('/api/intake', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ intake: IntakeDTO }>),
@@ -413,7 +413,7 @@ export const api = {
 
   /** Состояние модуля «Приложение водителя» для панели «Функции» (section:driverApp).
    *  Роут платформы /api/driver-app/status — без префикса /kontur: панель живёт
-   *  в платформенном разделе, а не в диспетчерском контуре, поэтому запрос идёт
+   *  в платформенном разделе, а не в диспетчерской, поэтому запрос идёт
    *  напрямую через withAuth (раньше authFetch добавлял basePath и ловил 404) */
   driverAppStatus: () => fetch('/api/driver-app/status', withAuth({ cache: 'no-store' })).then(json<DriverAppStatusDTO>),
 
@@ -439,7 +439,7 @@ export const api = {
     fetch('/api/admin/files', withAuth({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content }) })).then(json<{ ok: boolean; path: string; size: number; mtime: string }>),
 
   /** Журнал событий и логи платформы (Task 76, логист и администрация):
-   *  лента всех действий обоих контуров + статистика за 24 ч */
+   *  лента всех действий платформы + статистика за 24 ч */
   platformLog: (params?: { level?: string; q?: string; limit?: number; contour?: string; type?: string; source?: string; actor?: string; kind?: string; actorLogin?: string; actorName?: string }) => {
     const sp = new URLSearchParams(Object.entries(params ?? {}).filter(([, v]) => v !== undefined && v !== '') as [string, string][])
     return fetch(`/api/platform-log${sp.toString() ? `?${sp}` : ''}`, withAuth({ cache: 'no-store' })).then(json<PlatformLogDTO>)

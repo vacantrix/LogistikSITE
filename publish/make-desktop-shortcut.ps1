@@ -35,7 +35,7 @@ $shortcut.TargetPath = $powershell
 $shortcut.Arguments = "-NoProfile -NoLogo -ExecutionPolicy Bypass -File `"$launcher`""
 $shortcut.WorkingDirectory = $PublishDir
 $shortcut.IconLocation = "$iconPath,0"
-$shortcut.Description = 'АЭМЗ Поток — боевой запуск: портал, OCR, HTTPS, Контур и Drivemobile'
+$shortcut.Description = 'АЭМЗ Поток — боевой запуск: портал, OCR, HTTPS, диспетчерская и Drivemobile'
 $shortcut.WindowStyle = 1
 $shortcut.Save()
 

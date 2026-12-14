@@ -214,7 +214,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       }
     }
 
-    const konturUser = await getSessionUser() // роль и имя для аудита контура
+    const konturUser = await getSessionUser() // роль и имя для журнала платформы
     const order = await kdb.order.create({
       data: {
         externalId: `INTAKE-${intake.number}`,
@@ -351,5 +351,5 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     return NextResponse.json({ intake: updated, order: { id: order.id, number: order.number }, tripId: tripIdOut, legId: legIdOut, driverNotified })
   }
 
-  return NextResponse.json({ error: 'Неизвестный контур распределения' }, { status: 400 })
+  return NextResponse.json({ error: 'Неизвестное направление распределения' }, { status: 400 })
 }

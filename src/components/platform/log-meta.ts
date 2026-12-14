@@ -26,8 +26,8 @@ export const TECH_KIND_META: Record<TechLogKind, { label: string; hint: string }
 
 /** Где произошло действие: платформа или диспетчерская (собственный транспорт) */
 export const CONTOUR_META: Record<string, { label: string; hint: string }> = {
-  platform: { label: 'Платформа', hint: 'Действие в контуре привлечённого транспорта' },
-  dispatcher: { label: 'Диспетчерская', hint: 'Действие в контуре собственного транспорта' },
+  platform: { label: 'Платформа', hint: 'Действие в площадке привлечённого транспорта' },
+  dispatcher: { label: 'Диспетчерская', hint: 'Действие в диспетчерской собственного транспорта' },
 }
 
 export const contourLabel = (contour: string): string =>
@@ -101,7 +101,7 @@ export const TYPE_LABEL: Record<string, string> = {
   SERVER_ERROR: 'Сбой сервера', ACTION_FAILED: 'Сбой действия', FINALIZE_FAILED: 'Сбой итогов', CLIENT_ERROR: 'Ошибка интерфейса',
 }
 
-/** Объекты диспетчерской (собственный транспорт) — коды из аудита контура */
+/** Объекты диспетчерской (собственный транспорт) — коды из журнала диспетчерской */
 const KONTUR_OBJECTS: Record<string, string> = {
   order: 'Заявка', leg: 'Рейс', trip: 'Рейс', status_event: 'Статус рейса',
   driver: 'Водитель', vehicle: 'Тягач', trailer: 'Прицеп',

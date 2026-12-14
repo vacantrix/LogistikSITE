@@ -5,8 +5,8 @@ import { db as platformDb } from '@/lib/db'
 export const dynamic = 'force-dynamic'
 
 // Карточка рейса: плечи, таймлайн (status_events + trip_events), документы, аудит.
-// Аудит — из единого журнала платформы (PlatformLog, контур dispatcher):
-// отдельной таблицы аудита контура больше нет.
+// Аудит — из единого журнала платформы (PlatformLog, источник dispatcher):
+// отдельной таблицы аудита диспетчерской больше нет.
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const trip = await db.trip.findUnique({ where: { id } })

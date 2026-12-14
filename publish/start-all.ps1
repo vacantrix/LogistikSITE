@@ -41,7 +41,7 @@ Write-Output "portal files: OK (catalog, previews, 6 installers, Drivemobile APK
 # 0.2. Схема платформы в общей базе. После обновления сборки появляются новые
 # таблицы и колонки (архив, приёмка, проверка водителей, ATI, сессии ИИ).
 # Рабочую базу не пересоздаём: проверяем недостающее и добавляем только его
-# (prisma db push на рабочей базе запрещён — он удалит таблицы другого контура).
+# (prisma db push на рабочей базе запрещён — он удалит таблицы диспетчерской).
 $python = Get-Command python -ErrorAction SilentlyContinue
 if (-not $python) {
     Write-Output "ERROR: python not found; cannot verify the platform database schema."
@@ -195,7 +195,7 @@ if ((Get-PortOwner $PortalAuthPort) -eq 0) {
     exit 1
 }
 
-# 4.1 API приложения водителя (:3102). Диспетчерская «Контур» теперь
+# 4.1 API приложения водителя (:3102). Диспетчерская теперь
 # работает внутри платформы на $PlatformPort, отдельный процесс :3101 не нужен.
 & (Join-Path $PublishDir 'start-drivemobile.ps1')
 if ((Get-PortOwner $DriverApiPort) -eq 0) {

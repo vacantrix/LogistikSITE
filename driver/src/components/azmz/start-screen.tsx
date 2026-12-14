@@ -144,7 +144,7 @@ export function StartScreen() {
 
   const active = orders.find((o) => o.number === activeOrderNumber) ?? null
   // DISPATCH — рейс уже назначен этому водителю, но ещё ждёт его подтверждения.
-  // Именно его водитель и «берёт» кнопкой: ACCEPT снимает pending-ack в контуре.
+  // Именно его водитель и «берёт» кнопкой: ACCEPT снимает pending-ack в приложении.
   const assigned = orders.find((o) => o.status === 'ASSIGNED' || o.status === 'DISPATCH') ?? null
   const doneCount = pretrip.filter((p) => p.done).length
   const allDone = pretrip.length > 0 && doneCount === pretrip.length

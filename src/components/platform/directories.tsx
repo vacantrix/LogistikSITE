@@ -1,16 +1,16 @@
 'use client'
 
 /**
- * «Справочники» — ЕДИНЫЙ справочник платформы в двух контурах (без вариаций):
+ * «Справочники» — ЕДИНЫЙ справочник парка платформы (без вариаций):
  *  «Собственный парк АЭМЗ» — водители, тягачи и прицепы завода (данные
  *  диспетчерской, /api/state — живые, как во всём собственном транспорте);
  *  «Привлечённый транспорт» — кадры и техника перевозчиков: логисту — весь
- *  парк, перевозчику — только свой. Оба контура живут в одном разделе с одним
- *  переключателем; выбор запоминается. Контур видно по правам: справочники
+ *  парк, перевозчику — только свой. Оба парка живут в одном разделе с одним
+ *  переключателем; выбор запоминается. Раздел видно по правам: справочники
  *  привлечённого транспорта — section:directory, собственный парк —
- *  section:ownDirectory (перевозчику контур парка не положен по определению).
+ *  section:ownDirectory (перевозчику парк АЭМЗ не положен по определению).
  *
- * Контур «Привлечённый транспорт»: ровно три раздела (водители, тягачи, прицепы),
+ * Раздел «Привлечённый транспорт»: ровно три раздела (водители, тягачи, прицепы),
  * каждый открывается на весь экран с табличным списком и фильтрами. На главной
  * странице — сводка «Кадры и техника»: кто и когда добавлен, что истекает.
  * Справочник грузов — внутренняя сущность платформы: в интерфейсе не
@@ -280,11 +280,11 @@ function DirFilterBar({ query, onQuery, expiry, onExpiry, withExpiry, count, chi
   )
 }
 
-/** Где запоминается выбранный контур единого справочника */
+/** Где запоминается выбранный парк единого справочника */
 const CONTOUR_KEY = 'aemz.directory.contour'
 type DirectoryContour = 'attracted' | 'own'
 
-/** Единый справочник: один раздел — два контура парка. Переключатель виден,
+/** Единый справочник: один экран — оба парка. Переключатель виден,
  *  когда доступны оба; иначе раздел сразу открывает единственный разрешённый. */
 export default function DirectoriesTab(props: TabProps) {
   const can = useCan()
@@ -297,7 +297,7 @@ export default function DirectoriesTab(props: TabProps) {
     } catch { /* приватный режим — дефолт */ }
     return 'attracted'
   })
-  // права загрузились/изменились: контур должен оставаться разрешённым.
+  // права загрузились/изменились: выбранный парк должен оставаться разрешённым.
   // Каноничный паттерн «корректировка при смене входа» (до коммита, без эффектов)
   const [permSnap, setPermSnap] = useState({ attracted: canAttracted, own: canOwn })
   if (permSnap.attracted !== canAttracted || permSnap.own !== canOwn) {
@@ -334,8 +334,8 @@ export default function DirectoriesTab(props: TabProps) {
         </button>
       </div>
       <InfoTip label="Единый справочник">
-        Один справочник на оба контура парка. Переключение запоминается — в следующий
-        раз раздел откроется на том же контуре. Право «Справочники парка» открывает
+        Один справочник на оба парка. Переключение запоминается — в следующий
+        раз раздел откроется на том же выборе. Право «Справочники парка» открывает
         собственный парк АЭМЗ, «Справочники» — привлечённый транспорт.
       </InfoTip>
     </div>
@@ -357,7 +357,7 @@ export default function DirectoriesTab(props: TabProps) {
   )
 }
 
-/** Контур «Собственный парк АЭМЗ»: живые данные /api/state — шина WS и «пульс»
+/** Раздел «Собственный парк АЭМЗ»: живые данные /api/state — шина WS и «пульс»
  *  платформы перечитывают их без перезагрузки, как в «Планировании» и «Мониторинге» */
 function OwnParkDirectory({ liveTick, onNavigate }: { liveTick: number; onNavigate?: (tab: TabKey, opts?: { filters?: Record<string, string> }) => void }) {
   const [state, setState] = useState<StateResponse | null>(null)
@@ -391,7 +391,7 @@ function OwnParkDirectory({ liveTick, onNavigate }: { liveTick: number; onNaviga
   )
 }
 
-/** Контур «Привлечённый транспорт»: кадры и техника перевозчиков */
+/** Раздел «Привлечённый транспорт»: кадры и техника перевозчиков */
 function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: TabProps) {
   const { toast } = useToast()
   const [carriers, setCarriers] = useState<CarrierDTO[] | null>(null)
@@ -429,7 +429,7 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
   const [flashRow, setFlashRow] = useState<{ id: string; ts: number } | null>(null)
 
   // подсветка записи после перехода: прокрутка к строке и мягкое затухание (~3,3 с,
-  // как у чипов «Требуют внимания» в разделах контура)
+  // как у чипов «Требуют внимания» в разделах парка)
   useEffect(() => {
     if (!flashRow) return
     const scrollTimer = window.setTimeout(() => {
@@ -917,7 +917,7 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
         })}
       </div>
 
-      {/* Компании-исполнители (внутренний контур): смена роли компании — правом directory:edit (права, Task 111) */}
+      {/* Компании-исполнители (офис): смена роли компании — правом directory:edit (права, Task 111) */}
       {isStaff && can('directory:edit') && (carriers ?? []).length > 0 && (
         <Card className="mt-4 shadow-sm">
           <CardContent className="p-4">
@@ -1195,7 +1195,7 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
 
           <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
           <div className="w-full max-w-lg space-y-3">
-            {/* перевозчик записи: внутренний контур выбирает, перевозчику запись принадлежит его аккаунту */}
+            {/* перевозчик записи: офис выбирает, перевозчику запись принадлежит его аккаунту */}
             {isStaff && dialogKind && (
               <div className="space-y-1.5">
                 <Label>Перевозчик</Label>

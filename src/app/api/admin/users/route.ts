@@ -100,11 +100,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `Логин «${login}» уже занят` }, { status: 400 })
   }
 
-  // должность: выбранная (только своего контура) или по умолчанию для контура
+  // должность: выбранная (только своей роли) или по умолчанию для роли
   let templateId: string | null = typeof body?.templateId === 'string' && body.templateId ? body.templateId : null
   if (templateId) {
     const tpl = await db.accessTemplate.findUnique({ where: { id: templateId } })
-    if (!tpl || tpl.contour !== role) return NextResponse.json({ error: 'Выберите должность того же контура, что и роль' }, { status: 400 })
+    if (!tpl || tpl.contour !== role) return NextResponse.json({ error: 'Должность должна соответствовать роли учётки' }, { status: 400 })
   } else {
     templateId = await defaultTemplateId(role as Contour)
   }
@@ -163,21 +163,21 @@ export async function PUT(req: NextRequest) {
       if (existing.role === 'admin' && (await holdersWithout(existing.id)) === 0) {
         return NextResponse.json({ error: 'Нельзя сменить роль: больше ни у кого нет права «Профили и доступы»' }, { status: 400 })
       }
-      // новая роль — новый контур: должность по умолчанию контура, прежние исключения снимаются
+      // новая роль — новая должность по умолчанию роли, прежние исключения снимаются
       patch.role = role
       patch.templateId = await defaultTemplateId(role as Contour)
     }
   }
 
-  // должность: смена прямо в карточке профиля — контур должен совпадать с ролью
-  // (при смене роли должность обязана принадлежать новому контуру или сбросится на основную)
+  // должность: смена прямо в карточке профиля — роль должности должна совпадать с ролью учётки
+  // (при смене роли должность обязана принадлежать новой роли или сбросится на основную)
   if (body?.templateId !== undefined) {
     const tId = typeof body.templateId === 'string' && body.templateId ? body.templateId : null
     if (tId) {
       const effectiveRole = String(patch.role ?? existing.role)
       const tpl = await db.accessTemplate.findUnique({ where: { id: tId } })
       if (!tpl || tpl.contour !== effectiveRole) {
-        return NextResponse.json({ error: 'Выберите должность того же контура, что и роль' }, { status: 400 })
+        return NextResponse.json({ error: 'Должность должна соответствовать роли учётки' }, { status: 400 })
       }
       patch.templateId = tId
     }

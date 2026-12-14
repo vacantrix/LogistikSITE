@@ -2,7 +2,7 @@
  * Журнал аудита диспетчерской (собственный транспорт АЭМЗ).
  *
  * Единый журнал: отдельной таблицы DispatchAuditLog больше нет — каждое действие
- * контура пишется напрямую в общий журнал платформы PlatformLog (contour =
+ * диспетчерской пишется напрямую в общий журнал платформы PlatformLog (contour =
  * dispatcher) и в сквозной JSONL-файл (writeContourAudit). Так «Журнал событий»
  * и «Логи платформы» показывают всё, включая собственный транспорт.
  */
@@ -19,7 +19,7 @@ export interface AuditEntry {
   comment?: string | null
 }
 
-/** Записать действие контура в единый журнал (PlatformLog + JSONL).
+/** Записать действие диспетчерской в единый журнал (PlatformLog + JSONL).
  *  Сбой журнала не должен ломать операцию — writeContourAudit глотает ошибки. */
 export async function audit(entry: AuditEntry): Promise<void> {
   await writeContourAudit({

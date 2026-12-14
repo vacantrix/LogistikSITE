@@ -67,7 +67,7 @@ export interface DriverVerifyCheckDTO {
   issues: string[]
 }
 
-/** водитель в едином списке нейропроверки (оба контура) */
+/** водитель в едином списке нейропроверки (весь парк) */
 export interface DriverVerifyItemDTO {
   id: string
   fullName: string
@@ -640,7 +640,7 @@ export interface AdminUserDTO {
   role: SessionRole
   carrierId: string | null
   carrierName: string | null
-  /** должность (набор прав внутри контура роли) */
+  /** должность (набор прав внутри роли) */
   templateId: string | null
   /** специализация логиста: all | tent | board (см. lib/transport-scope) */
   transportScope: string
@@ -648,15 +648,15 @@ export interface AdminUserDTO {
   profile: ProfileDTO | null
 }
 
-// ——— Доступ: контур → должность → исключения ———
+// ——— Доступ: роль → должность → исключения ———
 
-/** Должность — набор прав внутри контура */
+/** Должность — набор прав внутри роли */
 export interface AccessTemplateDTO {
   id: string
   contour: SessionRole
   name: string
   description: string
-  /** должность для новых учёток контура */
+  /** должность для новых учёток роли */
   isDefault: boolean
   perms: string[]
   /** сколько пользователей на должности (включая тех, кому она назначена по умолчанию) */
@@ -691,7 +691,7 @@ export interface AccessUserDTO {
   exceptions: AccessExceptionDTO[]
   /** итоговые права (ключи) */
   effective: string[]
-  /** источник каждого права контура: должность или исключение */
+  /** источник каждого права роли: должность или исключение */
   sources: Record<string, 'template' | 'exception'>
 }
 
@@ -715,7 +715,7 @@ export interface AccessDataDTO {
 export interface AccessUserInput {
   userId: string
   templateId: string
-  /** смена роли (контура) прямо из колеса прав: должность и исключения пересчитываются под неё */
+  /** смена роли прямо из колеса прав: должность и исключения пересчитываются под неё */
   role?: string
   exceptions: { key: string; effect: 'allow' | 'deny'; reason: string; expiresAt: string | null }[]
 }

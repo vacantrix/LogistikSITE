@@ -2,9 +2,9 @@
 
 /**
  * «Профили и доступы» — раздел администрации (право admin:users).
- * Доступ устроен как «контур → должность → исключения»:
- *  — контур — роль учётки: определяет, какие права для человека вообще существуют;
- *  — должность — набор прав внутри контура (вкладка «Должности»);
+ * Доступ устроен как «роль → должность → исключения»:
+ *  — роль — зона доступа учётки: определяет, какие права для человека вообще существуют;
+ *  — должность — набор прав внутри роли (вкладка «Должности»);
  *  — исключения — личная правка одного права, с причиной и сроком.
  * Флоу доступа — колесом: карточка создаётся как сейчас, дальше кнопка
  * «Доступы и права» (после создания и при редактировании в строке) выкидывает
@@ -237,7 +237,7 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
         <TabsContent value="users">
           <Card className="gap-0 border-slate-200 py-0 shadow-sm">
             <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 p-3">
-              <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Контур">
+              <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Роль">
                 {(['all', ...CONTOUR_ORDER] as Filter[]).map((f) => (
                   <button
                     key={f}
@@ -449,7 +449,7 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
 
                 {editingRoleChange && (
                   <p className="sm:col-span-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    Смена роли переводит на основную должность нового контура и снимает личные исключения — переключатели колеса задают их заново.
+                    Смена роли переводит на основную должность новой роли и снимает личные исключения — переключатели колеса задают их заново.
                   </p>
                 )}
 
@@ -467,7 +467,7 @@ export default function AdminUsersTab({ liveTick }: TabProps) {
                       </SelectContent>
                     </Select>
                     <p className="text-xs text-muted-foreground">
-                      Логист видит и берёт в работу только заявки своей группы. Администрация видит весь контур.
+                      Логист видит и берёт в работу только заявки своей группы. Администрация видит всё.
                     </p>
                   </div>
                 )}
