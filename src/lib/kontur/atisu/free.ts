@@ -1,23 +1,14 @@
 // Бесплатные методы ATI.SU — реальные вызовы api.ati.su (проверены живыми запросами).
 // Платные сервисы — в paid-stubs.ts (заглушки, запросы не отправляются).
+//
+// Словари читаются ТОЛЬКО методом v3 GET /gw/dictionaries/v1/{name} — методы
+// v1.0/dictionaries официально устарели («Методы версии v1.0 устарели…»,
+// документация «Словари для работы с грузами»), поэтому в коде их больше нет.
 import { atiGet, atiPost } from './client'
-import type { AtiBalance, AtiBoardLoad, AtiBoardLoadsPage, AtiCity, AtiDictionaryItem, AtiTruck, AtiTrucksCount } from './types'
+import type { AtiBalance, AtiBoardLoad, AtiBoardLoadsPage, AtiCity, AtiTruck, AtiTrucksCount } from './types'
 
-// ---- Словари (v1.0/dictionaries/*) — кэш на 24 часа ----
-
-export const DICTIONARIES = ['cargoTypes', 'carTypes', 'loadingTypes', 'packTypes', 'ownerships', 'moneyTypes'] as const
-export type DictionaryName = (typeof DICTIONARIES)[number]
-
-const dictCache = new Map<string, { at: number; items: AtiDictionaryItem[] }>()
+/** срок жизни кэшей словарей (24 часа): официальный словарь меняется редко */
 const DICT_TTL_MS = 24 * 3600 * 1000
-
-export async function getDictionary(name: DictionaryName): Promise<AtiDictionaryItem[]> {
-  const hit = dictCache.get(name)
-  if (hit && Date.now() - hit.at < DICT_TTL_MS) return hit.items
-  const items = await atiGet<AtiDictionaryItem[]>(`/v1.0/dictionaries/${name}`)
-  dictCache.set(name, { at: Date.now(), items })
-  return items
-}
 
 // ---- ОФИЦИАЛЬНЫЕ словари модели cargoes.on_boards — ровно те, на которые
 // ссылается документация метода by-boards (dict: GET /gw/dictionaries/v1/…):

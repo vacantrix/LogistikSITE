@@ -49,7 +49,7 @@ type AtiFirmSummaryRaw = {
 /** кэш карточек: фирма меняется редко, клики по одной точке частые */
 const TTL_MS = 24 * 60 * 60 * 1000
 const cache = new Map<string, { at: number; firm: AtiFirmSummary }>()
-const inflight = new Map<string, Promise<AtiFirmSummary>>()
+const inflight = new Map<string, Promise<AtiFirmSummary | null>>()
 
 /** детерминированный ГПСЧ — та же функция, что в paid-stubs (стабильность карточки) */
 function seeded(seedStr: string): () => number {
@@ -136,6 +136,10 @@ export type FirmSummaryResult = {
  * Карточка фирмы по коду АТИ — с кэшем на 24 часа и дедупликацией одновременных
  * вызовов (клик по точке во время лётного запроса не рождает второй).
  * hint — известные поля сделки (имя/город): без токена превращаются в демо-карточку.
+ *
+ * По несуществующему коду ATI.SU отвечает 200 с телом null (проверено живым
+ * вызовом): карточки нет — мусорная «live»-карточка «АТИ undefined» не строится
+ * и не кэшируется, наружу уходит firm=null с ошибкой «фирма не найдена».
  */
 export async function firmSummary(
   atiId: number,
@@ -145,9 +149,14 @@ export async function firmSummary(
   const hit = cache.get(key)
   if (hit && Date.now() - hit.at < TTL_MS) return { firm: hit.firm, source: hit.firm.source === 'live' ? 'live' : 'stub' }
 
-  const run = (async () => {
+  const run = (async (): Promise<AtiFirmSummary | null> => {
     try {
       const raw = await atiGet<AtiFirmSummaryRaw>(`/v1.0/firms/summary/${atiId}`)
+      // null/пустой ответ (фирма не существует или удалена) — карточки нет;
+      // кэшируем пустой результат, чтобы не дёргать биржу тем же кодом снова
+      if (!raw || typeof raw !== 'object' || raw.ati_id == null) {
+        return null
+      }
       const firm = toFirm(raw)
       cache.set(key, { at: Date.now(), firm })
       return firm
@@ -160,5 +169,8 @@ export async function firmSummary(
 
   inflight.set(key, run)
   const firm = await run.finally(() => inflight.delete(key))
+  if (!firm) {
+    return { firm: null, source: 'live', error: `Фирма с кодом АТИ ${atiId} не найдена на ATI.SU (удалена или не существует)` }
+  }
   return { firm, source: firm.source === 'live' ? 'live' : 'stub' }
 }

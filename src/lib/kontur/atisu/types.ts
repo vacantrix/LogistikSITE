@@ -1,16 +1,6 @@
 // Типы интеграции ATI.SU (api.ati.su) — обратные рейсы, волна 2.
 // Модели по официальной документации разработчиков ATI.SU (ati.su/developers).
 
-/** Элемент словаря ATI.SU (v1.0/dictionaries/*) */
-export type AtiDictionaryItem = {
-  Id: number
-  Id2?: string
-  Name: string
-  NameEng?: string
-  ShortName?: string
-  [key: string]: unknown
-}
-
 /** Ответ GET /v1.0/balance — баланс контакта (руб.) */
 export type AtiBalance = number
 

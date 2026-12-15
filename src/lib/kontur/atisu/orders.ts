@@ -201,13 +201,14 @@ export async function resolveCityGeos(ids: number[]): Promise<Map<number, CityGe
           if (f.lat != null && f.lng != null) cityGeoMemory.set(f.id, { lat: f.lat, lng: f.lng })
           missing.delete(f.id)
         }
-        // новых нет (createMany упирается в существующие id) — координаты
-        // дописываем в уже сохранённые строки AtiCity: иначе города, попавшие
-        // в кэш раньше geo_point, остаются без lat/lng навсегда
+        // новых нет (createMany упирается в существующие id) — в уже сохранённые
+        // строки AtiCity дописываем ИМЯ и координаты из словаря: API — источник
+        // истины, старые имена/координаты (напр., посаженные демо до этой
+        // правки) затягиваются в правильные при первом съёме с ключом
         const upserts = [...new Map(found.map((f) => [f.id, f])).values()]
         for (const f of upserts) {
           await db.atiCity
-            .update({ where: { id: f.id }, data: { lat: f.lat, lng: f.lng } })
+            .update({ where: { id: f.id }, data: { name: f.name, lat: f.lat, lng: f.lng } })
             .catch(() => { /* строки может не быть — createMany ниже её создаст */ })
         }
         await db.atiCity.createMany({ data: upserts.filter((f) => f.lat != null && f.lng != null) }).catch(() => { /* гонка с параллельным съёмом — кэш в памяти уже обновлён */ })
@@ -819,6 +820,7 @@ export async function refreshWebhookStatus(): Promise<WebhookState> {
 
 // ---------- демо-приём (стенд без ключа биржи) ----------
 
+/** Демо-направления: [город погрузки, регион, город выгрузки, регион] */
 const DEMO_DIRECTIONS: [string, string, string, string][] = [
   ['Москва', 'Московская обл.', 'Нижний Новгород', 'Нижегородская обл.'],
   ['Санкт-Петербург', 'Ленинградская обл.', 'Казань', 'Республика Татарстан'],
@@ -826,6 +828,21 @@ const DEMO_DIRECTIONS: [string, string, string, string][] = [
   ['Самара', 'Самарская обл.', 'Волгоград', 'Волгоградская обл.'],
   ['Новосибирск', 'Новосибирская обл.', 'Омск', 'Омская обл.'],
 ]
+/** Координаты демо-городов (центры): тест вебхука сеет их в кэш процесса
+ *  вместе с именами, чтобы демо-сделка выглядела как настоящая и не ходила
+ *  в словарь ATI за несуществующими кодами 900001/900002 */
+const DEMO_CITY_GEO: Record<string, { lat: number; lng: number }> = {
+  'Москва': { lat: 55.7558, lng: 37.6173 },
+  'Нижний Новгород': { lat: 56.3269, lng: 44.0059 },
+  'Санкт-Петербург': { lat: 59.9423, lng: 30.3064 },
+  'Казань': { lat: 55.7963, lng: 49.1088 },
+  'Екатеринбург': { lat: 56.8389, lng: 60.6057 },
+  'Челябинск': { lat: 55.1602, lng: 61.4026 },
+  'Самара': { lat: 53.1959, lng: 50.1002 },
+  'Волгоград': { lat: 48.708, lng: 44.5153 },
+  'Новосибирск': { lat: 55.0302, lng: 82.9204 },
+  'Омск': { lat: 54.9885, lng: 73.3242 },
+}
 const DEMO_CARGO = ['Металлоконструкции в упаковке', 'Оборудование на паллетах', 'Станки в деревянной упаковке', 'Автозапчасти в коробках']
 const DEMO_FIRMS = ['ООО «Промтех»', 'АО «Металлобаза»', 'ООО «УралМашСервис»', 'ООО «Транзит-Л»']
 
@@ -896,10 +913,10 @@ export async function testWebhookMessage(): Promise<{ created: number; updated: 
       last_date: iso(new Date(tomorrow.getTime() + 86400000)),
       note: 'Тент, задняя загрузка',
       loading: {
-        city_id: 1,
+        city_id: 900001,
         loading_cargos: [{ name: DEMO_CARGO[Math.floor(Math.random() * DEMO_CARGO.length)], weight: 18, volume: 60 }],
       },
-      unloading: { city_id: 2 },
+      unloading: { city_id: 900002 },
     },
     deal: {
       deal_id: id,
@@ -912,15 +929,22 @@ export async function testWebhookMessage(): Promise<{ created: number; updated: 
         contact: { name: 'Пётр', surname: 'Смирнов', phone: '+7 900 000-00-00' },
       },
       points: [
-        { point_type: 1, city_id: 1, address: 'ул. Заводская, 1', participant_name: d[0] },
-        { point_type: 2, city_id: 2, address: 'ул. Складская, 2', participant_name: d[2] },
+        { point_type: 1, city_id: 900001, address: 'ул. Заводская, 1', participant_name: d[0] },
+        { point_type: 2, city_id: 900002, address: 'ул. Складская, 2', participant_name: d[2] },
       ],
     },
   }
-  // названия городов для демо-точек не идут в словарь (нет ключа) — подставим их
-  // в кэш, чтобы тест показывал человеческие направления
-  cityMemory.set(1, d[0])
-  cityMemory.set(2, d[2])
+  // названия городов для демо-точек не идут в словарь (нет ключа) — сеем их
+  // в кэш процесса ВМЕСТЕ С КООРДИНАТАМИ (иначе resolveCityGeos считает город
+  // нерешённым и ходит в словарь ATI). Коды 900001/900002 — ЗАВЕДОМО
+  // НЕСУЩЕСТВУЮЩИЕ в словаре ATI: раньше демо занимало коды 1 и 2 (реальные
+  // города ATI) и портило кэш процесса и БД неверными именами
+  cityMemory.set(900001, d[0])
+  cityMemory.set(900002, d[2])
+  const g1 = DEMO_CITY_GEO[d[0]]
+  const g2 = DEMO_CITY_GEO[d[2]]
+  if (g1) cityGeoMemory.set(900001, g1)
+  if (g2) cityGeoMemory.set(900002, g2)
   const msg: AtiWebhookMessage = {
     topic: 'orders',
     is_retry: false,
