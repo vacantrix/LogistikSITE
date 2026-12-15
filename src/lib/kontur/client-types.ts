@@ -174,6 +174,24 @@ export type AtiDealDto = {
   toRegion: string | null
   km: number | null
   bodies: string | null
+  /** числовые коды carTypes (через запятую) — точное сопоставление с фильтрами */
+  bodyIds?: string | null
+  /** типы загрузки (верхняя, боковая…) — через запятую */
+  loadingTypes?: string | null
+  koniki?: boolean | null
+  roundTrip?: boolean | null
+  partialLoad?: boolean | null
+  adr?: number | null
+  hydrolift?: boolean | null
+  pallets?: number | null
+  lengthM?: number | null
+  widthM?: number | null
+  heightM?: number | null
+  prepayPct?: number | null
+  loadType?: string | null
+  trucksCount?: number | null
+  /** экипаж: 2 водителя (requirements.team_driving) */
+  teamDriving?: boolean | null
   cargo: string
   weightT: number | null
   volumeM3: number | null
@@ -244,6 +262,24 @@ export type AtiBoardLoadDto = {
   toLng: number | null
   km: number | null
   bodies: string | null
+  /** числовые коды carTypes (через запятую) */
+  bodyIds?: string | null
+  /** типы загрузки через запятую */
+  loadingTypes?: string | null
+  koniki?: boolean | null
+  roundTrip?: boolean | null
+  partialLoad?: boolean | null
+  adr?: number | null
+  hydrolift?: boolean | null
+  pallets?: number | null
+  lengthM?: number | null
+  widthM?: number | null
+  heightM?: number | null
+  prepayPct?: number | null
+  loadType?: string | null
+  trucksCount?: number | null
+  /** экипаж: 2 водителя */
+  teamDriving?: boolean | null
   cargo: string
   weightT: number | null
   volumeM3: number | null

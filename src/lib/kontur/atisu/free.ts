@@ -19,6 +19,32 @@ export async function getDictionary(name: DictionaryName): Promise<AtiDictionary
   return items
 }
 
+// ---- Словарь кузовов грузов (marshak): dictionary_item_id → имя. Именно
+// эти коды приходят в truck.body_types выдачи грузов (проверено живым
+// запросом: 100=контейнер, 200=тентованный, 300=рефрижератор, 400=изотерм,
+// 500=фургон, 700=цельномет., 1100=бортовой…). Кэш 24 часа. ----
+
+const marshakCache = { at: 0, map: new Map<number, string>() }
+
+export type MarshakCarType = { dictionary_item_id: number; attributes?: { car_type?: string; short?: string } }
+
+export async function getMarshakCarTypes(): Promise<Map<number, string>> {
+  if (marshakCache.map.size > 0 && Date.now() - marshakCache.at < DICT_TTL_MS) return marshakCache.map
+  const raw = await atiGet<MarshakCarType[] | { items?: MarshakCarType[] }>('/gw/marshak/v1/dictionaries/cartypes')
+  const list = Array.isArray(raw) ? raw : (raw?.items ?? [])
+  const map = new Map<number, string>()
+  for (const it of list) {
+    if (typeof it?.dictionary_item_id === 'number' && it.attributes?.car_type) {
+      map.set(it.dictionary_item_id, String(it.attributes.car_type).trim())
+    }
+  }
+  if (map.size > 0) {
+    marshakCache.map = map
+    marshakCache.at = Date.now()
+  }
+  return map
+}
+
 // ---- Гео-словарь городов (by-ids), кэш ----
 
 const cityCache = new Map<number, AtiCity>()

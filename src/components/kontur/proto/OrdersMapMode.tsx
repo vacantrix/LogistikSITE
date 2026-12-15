@@ -732,8 +732,41 @@ function AtiCardOverlay(props: {
           <span className="truncate font-medium text-slate-800" title={x.cargo}>{x.cargo}</span>
           <span className="text-slate-500">вес / объём</span>
           <span className="font-mono text-slate-800">{x.weightT ?? '—'} т · {x.volumeM3 ?? '—'} м³</span>
-          <span className="text-slate-500" title="Требования к машине: типы кузова">требования</span>
+          <span className="text-slate-500" title="Требования к машине: типы кузова (справочник carTypes биржи)">требования</span>
           <span className="font-medium text-slate-800" title={x.bodies ?? undefined}>{x.bodies ?? '—'}</span>
+          {(x.loadingTypes ?? undefined) && (
+            <>
+              <span className="text-slate-500" title="Тип загрузки (справочник loadingTypes биржи)">загрузка</span>
+              <span className="text-slate-800" title={x.loadingTypes ?? undefined}>{x.loadingTypes}</span>
+            </>
+          )}
+          {(x.lengthM != null || x.widthM != null || x.heightM != null) && (
+            <>
+              <span className="text-slate-500" title="Требуемые габариты кузова (Д×Ш×В)">габариты</span>
+              <span className="font-mono text-slate-800">{x.lengthM ?? '—'} × {x.widthM ?? '—'} × {x.heightM ?? '—'} м</span>
+            </>
+          )}
+          {(x.koniki === true || x.partialLoad === true || x.roundTrip === true || (x.adr != null && x.adr > 0) || x.hydrolift === true || (x.pallets != null && x.pallets > 0)) && (
+            <>
+              <span className="text-slate-500" title="Особые условия груза из выдачи биржи">условия</span>
+              <span className="text-slate-800">
+                {[
+                  x.koniki === true ? 'коники' : null,
+                  x.partialLoad === true ? 'догруз' : null,
+                  x.roundTrip === true ? 'кругорейс' : null,
+                  x.hydrolift === true ? 'гидроборт' : null,
+                  x.adr != null && x.adr > 0 ? `ADR ${x.adr}` : null,
+                  x.pallets != null && x.pallets > 0 ? `${x.pallets} палет` : null,
+                ].filter(Boolean).join(' · ')}
+              </span>
+            </>
+          )}
+          {x.prepayPct != null && x.prepayPct > 0 && (
+            <>
+              <span className="text-slate-500">предоплата</span>
+              <span className="font-mono text-slate-800">{x.prepayPct}%</span>
+            </>
+          )}
           <span className="text-slate-500">погрузка</span>
           <span className="font-mono text-slate-800">{fmtDay(x.loadDateFrom)}{x.loadDateTo ? `–${fmtDay(x.loadDateTo)}` : ''}</span>
           <span className="text-slate-500">ставка</span>
@@ -1634,8 +1667,9 @@ export function OrdersMapMode({
   // перезагрузку вкладки); панель: popover при клике (раскрывается), а
   // «Закрепить» ставит её ПАНЕЛЬЮ ПОД ТУЛБАРОМ — не закрывается при клике
   // вне, пока не нажмёшь «Открепить» ———
-  // ——— ФИЛЬТРЫ ATI.SU: состояние/закрепление — localStorage v2 (модуль
-  //  ati-filter-panel: разделы, комбобоксы, кузова-галочки, стрелочки) ———
+  // ——— ФИЛЬТРЫ ATI.SU: состояние/закрепление — localStorage v3 (модуль
+  //  ati-filter-panel: ПОЛНЫЙ набор биржи — география/даты/весь каталог
+  //  грузов и кузовов/типы загрузки/оплата/доп. параметры/габариты/площадки) ———
   const [atiFilter, setAtiFilter] = useState<AtiFilterState>(loadAtiFilterState)
   const [atiFilterPinned, setAtiFilterPinned] = useState<boolean>(loadAtiFilterPinned)
   const [atiFilterOpen, setAtiFilterOpen] = useState(false)

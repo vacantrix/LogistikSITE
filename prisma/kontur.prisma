@@ -345,7 +345,22 @@ model AtiDeal {
   to            String
   toRegion      String?
   km            Int?
-  bodies        String? // «тент / реф» — строка для карточки
+  bodies        String? // имена типов кузова (через запятую) — как в грузах площадок
+  bodyIds       String? // числовые коды carTypes (через запятую)
+  loadingTypes  String? // типы загрузки (через запятую, справочник loadingTypes)
+  koniki        Boolean? // коники
+  roundTrip     Boolean? // кругорейс
+  partialLoad   Boolean? // догруз
+  adr           Int? // класс ADR
+  hydrolift     Boolean? // гидроборт
+  pallets       Int? // палеты
+  lengthM       Float? // длина кузова, м
+  widthM        Float? // ширина кузова, м
+  heightM       Float? // высота кузова, м
+  prepayPct     Int? // предоплата, %
+  loadType      String? // ftl / ltl
+  trucksCount   Int? // машин под груз
+  teamDriving   Boolean? // экипаж 2 водителя
   cargo         String
   weightT       Float?
   volumeM3      Float?
@@ -436,7 +451,22 @@ model AtiBoardLoad {
   toLat        Float? // координаты города выгрузки — как fromLat/fromLng
   toLng        Float?
   km           Int?
-  bodies       String? // строка типов кузова для карточки
+  bodies       String? // имена типов кузова (через запятую) — по справочнику carTypes из выдачи биржи
+  bodyIds      String? // числовые коды carTypes тех же кузовов (через запятую) — для точного сопоставления с фильтрами
+  loadingTypes String? // типы загрузки (верхняя, боковая, задняя…) — по справочнику loadingTypes
+  koniki       Boolean? // коники (перевозка металла/леса)
+  roundTrip    Boolean? // кругорейс
+  partialLoad  Boolean? // догруз (сборный груз, partial_load)
+  adr          Int? // класс опасности ADR (0/null — не опасный)
+  hydrolift    Boolean? // есть гидроборт
+  pallets      Int? // вместимость, палет
+  lengthM      Float? // требуемая длина кузова, м
+  widthM       Float? // требуемая ширина кузова, м
+  heightM      Float? // требуемая высота кузова, м
+  prepayPct    Int? // предоплата, %
+  loadType     String? // ftl — полная загрузка / ltl — сборная (не путать с кузовом!)
+  trucksCount  Int? // машин под груз
+  teamDriving  Boolean? // экипаж: 2 водителя (requirements.team_driving)
   cargo        String
   weightT      Float?
   volumeM3     Float?

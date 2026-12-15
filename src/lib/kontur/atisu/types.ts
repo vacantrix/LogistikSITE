@@ -62,8 +62,10 @@ export type AtiCity = {
   size?: number
 }
 
-/** Груз в точке маршрута (модель вебхука cargoes.on_boards, сокращено) */
+/** Груз в точке маршрута (модель выдачи биржи, сокращено) */
 export type AtiLoadCargo = {
+  /** код справочника cargoTypes — каноничное наименование груза ATI.SU */
+  name_id?: number
   name?: string
   weight?: { type?: string; quantity?: number }
   volume?: { quantity?: number }
@@ -94,9 +96,49 @@ export type AtiBoardLoad = {
   }
   truck?: {
     trucks_count?: number
+    /** ftl — полная загрузка, ltl — сборная (НЕ тип кузова!) */
     load_type?: string
+    /** числовые коды справочника /gw/marshak/v1/dictionaries/cartypes
+     *  (dictionary_item_id: 100=контейнер, 200=тент, 300=реф, 400=изотерм…) */
     body_types?: number[]
+    /** способы загрузки — битовые коды справочника loadingTypes (1=верхняя, 2=боковая, 4=задняя…) */
+    body_loading?: { types?: number[]; is_all_required?: boolean }
+    /** способы разгрузки — те же коды loadingTypes */
+    body_unloading?: { types?: number[]; is_all_required?: boolean }
     required_capacity?: number
+    /** коники для перевозки металла/леса */
+    koniki?: boolean
+    /** книжка МДП (TIR) */
+    tir?: boolean
+    /** книжка ЕКМТ */
+    ekmt?: boolean
+    /** класс опасности ADR (0/отсутствует — не опасный) */
+    adr_types?: number
+    /** есть гидроборт */
+    hydrolift?: boolean
+    /** готовы к догрузу (сборный груз) */
+    partial_load?: boolean
+    /** вместимость, палет */
+    pallets?: number
+    /** требуемая грузоподъёмность, т */
+    weight?: number | null
+    /** требуемый объём, м³ */
+    volume?: number | null
+    /** требуемая длина кузова, м */
+    length?: number | null
+    /** требуемая ширина кузова, м */
+    width?: number | null
+    /** требуемая высота кузова, м */
+    height?: number | null
+    /** требования к машине: лесовоз, автопоезд, пневмоподвеска, экипаж 2 водителя */
+    requirements?: {
+      logging_truck?: boolean
+      road_train?: boolean
+      air_suspension?: boolean
+      team_driving?: boolean
+    }
+    /** документы: TIR, CMR, T1, медкарта */
+    documents?: { tir?: boolean; cmr?: boolean; t1?: boolean; medical_card?: boolean }
   }
   payment?: {
     type?: string

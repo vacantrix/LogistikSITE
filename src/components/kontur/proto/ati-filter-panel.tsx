@@ -1,69 +1,111 @@
 'use client'
 
 // ---------------------------------------------------------------------------
-// Панель фильтров категории «ATI.su» слоя карты «Распределение и поиск
-// обратных рейсов» — переработка по директиве пользователя:
+// ПАНЕЛЬ ФИЛЬТРОВ ATI.SU (v3 — ПОЛНЫЙ набор, как в поиске грузов биржи).
+// Слои карты «Распределение и поиск обратных рейсов» + витрина «Биржа».
 //
-//  • Погрузка/Выгрузка — КРАСИВЫЕ выпадающие списки (комбобоксы с поиском)
-//    по фактической географии грузов: города, регионы, деревни, пгт — всё,
-//    что есть в данных ATI.SU (заявки биржи + грузы закрытых площадок);
-//  • Груз — выпадающий список из грузов ATI.SU, которые есть (плюс живой
-//    поиск свободным текстом, если пункта нет в списке);
-//  • Транспортное средство — типы кузовов ATI.SU (справочник биржи),
-//    выбираются ГАЛОЧКАМИ (несколько сразу — «ИЛИ»);
-//  • Фирма — УБРАНА (не параметр поиска в работе логиста);
-//  • Плечо — УБРАНО (не параметр: расстояние — свойство маршрута);
-//  • Вес / Объём / Ставка — поля «от–до» со СТРЕЛКАМИ вверх и вниз
-//    (клик ▲▼ — шаг значения; можно и ввести вручную);
-//  • панель разделена на РАЗДЕЛЫ: География · Груз · Транспортное
-//    средство · Оплата и ставка · Прочее;
-//  • фильтр даты погрузки живёт в календаре слоя на тулбаре карты.
+// Разделы — как у ATI.SU:
+//   ГЕОГРАФИЯ: погрузка/выгрузка (комбобоксы по фактической географии грузов)
+//     + «точно по погрузке/выгрузке» (точное совпадение вместо подстроки);
+//   ДАТА ПОГРУЗКИ: «только сегодня» и точные даты (от–до);
+//   ГРУЗ: полное справочное наименование (весь каталог ATI.SU ~120 позиций
+//     + контейнеры), вес и объём «от–до» со стрелками;
+//   ТРАНСПОРТНОЕ СРЕДСТВО: ВСЕ типы кузовов биржи (~75) — группами
+//     (закрытые/открытые/специализированные/контейнеры) + быстрые группы
+//     «все закр.+изотерм» / «все открытые»;
+//   ТИП ЗАГРУЗКИ: верхняя, боковая, задняя, с полной растентовкой… —
+//     галочками (справочник loadingTypes из выдачи биржи);
+//   ОПЛАТА И СТАВКА: форма оплаты, с предоплатой, без ставки, мин. ставка ₽
+//     и ₽/км — как фильтры «Оплата» биржи;
+//   ДОП. ПАРАМЕТРЫ: показать только — с кониками / кругорейсы / опасные
+//     (ADR); скрыть из поиска — опасные (ADR);
+//   ГАБАРИТЫ И ДОГРУЗ: длина/ширина/высота от–до, догруз, палеты до,
+//     скрыть без габаритов;
+//   ПЛОЩАДКИ: галочки по фактическим площадкам среза.
 //
-// Значения фильтра и закрепление панели — localStorage (v2, с миграцией v1).
+// Данные для фильтров берутся из снимка биржи (mapBoardLoad): truck.body_types
+// → carTypes (имена+коды), truck.loading_types → loadingTypes, koniki,
+// partial_load, adr_types, палеты и габариты кузова, предоплата, кругорейс.
+// Значения фильтра и закрепление панели — localStorage (v3, миграция v2/v1).
 // ---------------------------------------------------------------------------
 import { useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/kontur/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Check, ChevronDown, ChevronUp, ListFilter, MapPin, Package, Pin, PinOff, RotateCcw, Search, SlidersHorizontal, Truck, Wallet, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Calendar, ListFilter, MapPin, Package, Pin, PinOff, RotateCcw, Search, SlidersHorizontal, Store, Truck, Wallet, X } from 'lucide-react'
 import { C_ATI } from '@/components/kontur/proto/OrdersMapMode'
-import { MARKET_CITIES, CARGO_NAMES } from '@/lib/kontur/atisu/market-stubs'
+import {
+  ATI_BODY_GROUPS, ATI_BODY_QUICK, ATI_CARGO_TYPES, ATI_CONTAINER_TYPES,
+  ATI_LOADING_TYPES, ATI_PAYMENT_FILTERS, bodyNamesOf,
+} from '@/lib/kontur/atisu/filter-taxonomy'
 import type { AtiBoardLoadDto, AtiDealDto } from '@/lib/kontur/client-types'
 
-// ——— состояние фильтра (v2: без фирмы и плеча, кузова — массив) ———
+// ——— состояние фильтра (v3: полный набор фильтров ATI.SU) ———
 export interface AtiFilterState {
+  // География
   from: string        // пункт погрузки — из списка географии (или подстрока)
   to: string          // пункт выгрузки
-  cargo: string       // груз — из списка грузов ATI.SU (или подстрока)
-  bodies: string[]    // типы кузова ATI.SU — галочки, «ИЛИ»
-  weightFrom: string  // вес, т — от (строки; пусто = без ограничения)
+  exactFrom: boolean  // «точно по Загрузке» — точное совпадение, не подстрока
+  exactTo: boolean    // «точно по Разгрузке»
+  // Дата погрузки (доп. условие к календарю слоя на тулбаре)
+  todayOnly: boolean  // «Только сегодня»
+  dateFrom: string    // точные даты: от (YYYY-MM-DD; пусто = без ограничения)
+  dateTo: string      // точные даты: до
+  // Груз
+  cargo: string       // груз — из каталога ATI.SU (или подстрока)
+  weightFrom: string  // вес, т — от
   weightTo: string    // вес, т — до
   volumeFrom: string  // объём, м³ — от
   volumeTo: string    // объём, м³ — до
+  // Транспортное средство
+  bodies: string[]    // типы кузова — галочки (весь справочник биржи), «ИЛИ»
+  // Тип загрузки
+  loadings: string[]  // верхняя/боковая/задняя… — галочки, «ИЛИ»
+  // Оплата и ставка
+  payment: string     // форма оплаты ATI: '' = любая
+  prepayOnly: boolean // только с предоплатой
+  noRate: boolean     // без ставки (ставка не указана)
   rateFrom: string    // ставка, ₽ — от
   rateTo: string      // ставка, ₽ — до
-  payment: string     // форма оплаты ATI: '' = любая
-  notTaken: boolean   // скрыть взятые в заявки
-}
-
-/** официальные формы оплаты ATI.SU, встречающиеся в грузах */
-const ATI_PAYMENT_LABELS: Record<string, string> = {
-  'with-bargaining': 'торг возможен',
-  'rate-request': 'ставка по запросу',
-  'without-bargaining': 'без торга',
-  cashless_vat: 'б/н с НДС',
-  cashless: 'б/н без НДС',
-  cash: 'наличные',
-  card: 'на карту',
+  perKmFrom: string   // мин. ставка, ₽/км — от
+  // Доп. параметры — показать только:
+  konikiOnly: boolean   // с кониками
+  roundTripOnly: boolean // кругорейсы
+  adrShow: boolean      // опасные грузы (ADR)
+  adrHide: boolean      // скрыть опасные (ADR)
+  teamHide: boolean     // скрыть экипаж (2 водителя)
+  // Габариты и догруз
+  noDims: boolean    // скрыть без габаритов
+  lengthFrom: string // длина, м — от
+  lengthTo: string   // длина, м — до
+  widthFrom: string  // ширина, м — от
+  widthTo: string    // ширина, м — до
+  heightFrom: string // высота, м — от
+  heightTo: string   // высота, м — до
+  partialOnly: boolean // догруз (сборный груз)
+  palletsTo: string  // палеты — до, шт.
+  // Площадки
+  boards: string[]   // галочки по площадкам среза
+  // Прочее
+  notTaken: boolean  // скрыть взятые в заявки
 }
 
 export const ATI_FILTER_EMPTY: AtiFilterState = {
-  from: '', to: '', cargo: '', bodies: [],
-  weightFrom: '', weightTo: '', volumeFrom: '', volumeTo: '',
-  rateFrom: '', rateTo: '', payment: '', notTaken: false,
+  from: '', to: '', exactFrom: false, exactTo: false,
+  todayOnly: false, dateFrom: '', dateTo: '',
+  cargo: '', weightFrom: '', weightTo: '', volumeFrom: '', volumeTo: '',
+  bodies: [], loadings: [],
+  payment: '', prepayOnly: false, noRate: false,
+  rateFrom: '', rateTo: '', perKmFrom: '',
+  konikiOnly: false, roundTripOnly: false, adrShow: false, adrHide: false, teamHide: false,
+  noDims: false, lengthFrom: '', lengthTo: '', widthFrom: '', widthTo: '',
+  heightFrom: '', heightTo: '', partialOnly: false, palletsTo: '',
+  boards: [],
+  notTaken: false,
 }
-export const ATI_FILTER_STORE_KEY = 'kontur.ordersmap.ati-filter.v2'
-/** прежний ключ (v1) — из него мигрируем значения один раз */
+export const ATI_FILTER_STORE_KEY = 'kontur.ordersmap.ati-filter.v3'
+/** прежние ключи (v1/v2) — из них мигрируем значения один раз */
+const ATI_FILTER_STORE_KEY_V2 = 'kontur.ordersmap.ati-filter.v2'
 const ATI_FILTER_STORE_KEY_V1 = 'kontur.ordersmap.ati-filter.v1'
 
 function plural(n: number, forms: [string, string, string]): string {
@@ -81,12 +123,20 @@ function atiNum(v: string): number | null {
   const n = Number(s.replace(',', '.'))
   return Number.isFinite(n) ? n : null
 }
-/** подстрока (регистр не важен); пустой фильтр — всё проходит */
-function ciIncludes(where: string | null | undefined, what: string): boolean {
+
+/** география проходит? exact — точное совпадение (вместе с регионом), иначе подстрока */
+function placePass(place: string | null | undefined, region: string | null | undefined, what: string, exact: boolean): boolean {
   const w = what.trim()
   if (!w) return true
-  return String(where ?? '').toLowerCase().includes(w.toLowerCase())
+  const wl = w.toLowerCase()
+  if (exact) {
+    const p = String(place ?? '').trim().toLowerCase()
+    const r = String(region ?? '').trim().toLowerCase()
+    return p === wl || r === wl
+  }
+  return String(place ?? '').toLowerCase().includes(wl) || String(region ?? '').toLowerCase().includes(wl)
 }
+
 /** числовой диапазон «от–до»; null у сущности = не подходит под диапазон */
 function atiRangePass(from: string, to: string, v: number | null): boolean {
   const f = atiNum(from)
@@ -97,9 +147,13 @@ function atiRangePass(from: string, to: string, v: number | null): boolean {
   if (t != null && v > t) return false
   return true
 }
-/** кузовы сущности — список строк (у заявки/груза строка через запятую) */
+/** кузовы сущности — нормализованный список */
 function bodyListOf(bodies: string | null | undefined): string[] {
-  return String(bodies ?? '')
+  return bodyNamesOf(bodies)
+}
+/** список значений поля «через запятую» */
+function csvList(v: string | null | undefined): string[] {
+  return String(v ?? '')
     .split(/[,;/]/)
     .map((s) => s.trim())
     .filter(Boolean)
@@ -108,36 +162,149 @@ function bodyListOf(bodies: string | null | undefined): string[] {
 function bodiesPass(entityBodies: string | null | undefined, selected: string[]): boolean {
   if (selected.length === 0) return true
   const list = bodyListOf(entityBodies)
-  return selected.some((sel) => list.some((b) => {
-    const a = b.toLowerCase()
+  return selected.some((sel) => {
     const s = sel.toLowerCase()
-    return a === s || a.includes(s) || s.includes(a)
-  }))
+    return list.some((b) => {
+      const a = b.toLowerCase()
+      return a === s || a.includes(s) || s.includes(a)
+    })
+  })
+}
+/** выбранные типы загрузки проходят? (пересечение списков) */
+function loadingsPass(entityLoadings: string | null | undefined, selected: string[]): boolean {
+  if (selected.length === 0) return true
+  const list = csvList(entityLoadings)
+  return selected.some((sel) => {
+    const s = sel.toLowerCase()
+    return list.some((b) => {
+      const a = b.toLowerCase()
+      return a === s || a.includes(s) || s.includes(a)
+    })
+  })
+}
+/** дата погрузки сущности → время: ISO (YYYY-MM-DD), «ДД.ММ» (заявки биржи), «ДД.ММ.ГГГГ» */
+function parseLoadDate(s: string | null | undefined): number | null {
+  if (!s) return null
+  const str = s.trim()
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(str)
+  if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])).getTime()
+  const ru = /^(\d{2})\.(\d{2})(?:\.(\d{4}))?/.exec(str)
+  if (ru) {
+    const year = ru[3] ? Number(ru[3]) : new Date().getFullYear()
+    return new Date(year, Number(ru[2]) - 1, Number(ru[1])).getTime()
+  }
+  const t = new Date(str).getTime()
+  return Number.isFinite(t) ? t : null
+}
+/** дата-фильтр (сегодня/точные даты) по окну погрузки (ISO или ДД.ММ) */
+function datePass(f: AtiFilterState, loadDateFrom: string | null | undefined, loadDateTo: string | null | undefined): boolean {
+  const dayMs = 86400000
+  if (f.todayOnly) {
+    const now = new Date()
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    const todayEnd = todayStart + dayMs
+    const from = parseLoadDate(loadDateFrom)
+    if (from == null) return false
+    const to = parseLoadDate(loadDateTo) ?? from
+    return from < todayEnd && to + dayMs > todayStart
+  }
+  const df = f.dateFrom.trim() ? new Date(f.dateFrom).getTime() : null
+  const dt = f.dateTo.trim() ? new Date(f.dateTo).getTime() + dayMs : null
+  if (df == null && dt == null) return true
+  const from = parseLoadDate(loadDateFrom)
+  if (from == null) return true // без даты — не прячем работу
+  const to = parseLoadDate(loadDateTo) ?? from
+  return from < (dt ?? Infinity) && to + dayMs > (df ?? -Infinity)
+}
+/** общие фильтры заявки и груза (всё, кроме географии и notTaken) */
+function commonPass(
+  x: {
+    cargo: string
+    bodies: string | null
+    loadingTypes?: string | null
+    weightT: number | null
+    volumeM3: number | null
+    rate: number | null
+    perKm: number | null
+    payment: string | null
+    prepayPct?: number | null
+    koniki?: boolean | null
+    roundTrip?: boolean | null
+    partialLoad?: boolean | null
+    adr?: number | null
+    teamDriving?: boolean | null
+    pallets?: number | null
+    lengthM?: number | null
+    widthM?: number | null
+    heightM?: number | null
+  },
+  f: AtiFilterState,
+): boolean {
+  if (!ciIncludes(x.cargo, f.cargo)) return false
+  if (!bodiesPass(x.bodies, f.bodies)) return false
+  if (!loadingsPass(x.loadingTypes, f.loadings)) return false
+  if (!atiRangePass(f.weightFrom, f.weightTo, x.weightT)) return false
+  if (!atiRangePass(f.volumeFrom, f.volumeTo, x.volumeM3)) return false
+  // оплата и ставка
+  if (f.payment && x.payment !== f.payment) return false
+  if (f.prepayOnly && !(x.prepayPct != null && x.prepayPct > 0)) return false
+  if (f.noRate && x.rate != null) return false
+  if (!atiRangePass(f.rateFrom, f.rateTo, x.rate)) return false
+  if (atiNum(f.perKmFrom) != null && !(x.perKm != null && x.perKm >= (atiNum(f.perKmFrom) as number))) return false
+  // доп. параметры
+  if (f.konikiOnly && x.koniki !== true) return false
+  if (f.roundTripOnly && x.roundTrip !== true) return false
+  if (f.adrShow && !(x.adr != null && x.adr > 0)) return false
+  if (f.adrHide && x.adr != null && x.adr > 0) return false
+  if (f.teamHide && x.teamDriving === true) return false
+  // габариты и догруз
+  if (f.noDims && x.lengthM == null && x.widthM == null && x.heightM == null) return false
+  if (!atiRangePass(f.lengthFrom, f.lengthTo, x.lengthM ?? null)) return false
+  if (!atiRangePass(f.widthFrom, f.widthTo, x.widthM ?? null)) return false
+  if (!atiRangePass(f.heightFrom, f.heightTo, x.heightM ?? null)) return false
+  if (f.partialOnly && x.partialLoad !== true) return false
+  if (atiNum(f.palletsTo) != null && !(x.pallets != null && x.pallets <= (atiNum(f.palletsTo) as number))) return false
+  return true
+}
+/** подстрока (регистр не важен); пустой фильтр — всё проходит */
+function ciIncludes(where: string | null | undefined, what: string): boolean {
+  const w = what.trim()
+  if (!w) return true
+  return String(where ?? '').toLowerCase().includes(w.toLowerCase())
 }
 /** сколько условий фильтра задано (для бейджа на кнопке) */
 export function atiFilterActiveCount(f: AtiFilterState): number {
   let n = 0
   if (f.from.trim()) n++
   if (f.to.trim()) n++
+  if (f.exactFrom || f.exactTo) n++
+  if (f.todayOnly || f.dateFrom.trim() || f.dateTo.trim()) n++
   if (f.cargo.trim()) n++
   if (f.bodies.length > 0) n++
+  if (f.loadings.length > 0) n++
   if (atiNum(f.weightFrom) != null || atiNum(f.weightTo) != null) n++
   if (atiNum(f.volumeFrom) != null || atiNum(f.volumeTo) != null) n++
-  if (atiNum(f.rateFrom) != null || atiNum(f.rateTo) != null) n++
   if (f.payment) n++
+  if (f.prepayOnly || f.noRate) n++
+  if (atiNum(f.rateFrom) != null || atiNum(f.rateTo) != null || atiNum(f.perKmFrom) != null) n++
+  if (f.konikiOnly || f.roundTripOnly || f.adrShow || f.adrHide || f.teamHide) n++
+  if (f.noDims) n++
+  if (atiNum(f.lengthFrom) != null || atiNum(f.lengthTo) != null
+    || atiNum(f.widthFrom) != null || atiNum(f.widthTo) != null
+    || atiNum(f.heightFrom) != null || atiNum(f.heightTo) != null) n++
+  if (f.partialOnly || atiNum(f.palletsTo) != null) n++
+  if (f.boards.length > 0) n++
   if (f.notTaken) n++
   return n
 }
 /** фильтр заявки биржи */
 export function atiFilterPassDeal(d: AtiDealDto, f: AtiFilterState): boolean {
-  if (!ciIncludes(d.from, f.from) && !ciIncludes(d.fromRegion, f.from)) return false
-  if (!ciIncludes(d.to, f.to) && !ciIncludes(d.toRegion, f.to)) return false
-  if (!ciIncludes(d.cargo, f.cargo)) return false
-  if (!bodiesPass(d.bodies, f.bodies)) return false
-  if (!atiRangePass(f.weightFrom, f.weightTo, d.weightT)) return false
-  if (!atiRangePass(f.volumeFrom, f.volumeTo, d.volumeM3)) return false
-  if (!atiRangePass(f.rateFrom, f.rateTo, d.rate)) return false
-  if (f.payment && d.payment !== f.payment) return false
+  if (!placePass(d.from, d.fromRegion, f.from, f.exactFrom)) return false
+  if (!placePass(d.to, d.toRegion, f.to, f.exactTo)) return false
+  if (!datePass(f, d.loadDateFrom, d.loadDateTo)) return false
+  if (!commonPass(d, f)) return false
+  // фильтр площадок — про ИНВЕНТАРЬ площадок (грузы): заявки не отфильтровываем,
+  // это наша работа, а не витрина площадки
   if (f.notTaken && d.source === 'board') return false
   return true
 }
@@ -147,14 +314,11 @@ export function atiFilterPassLoad(
   f: AtiFilterState,
   claimedLoadIds: { has: (id: string) => boolean },
 ): boolean {
-  if (!ciIncludes(l.from, f.from) && !ciIncludes(l.fromRegion, f.from)) return false
-  if (!ciIncludes(l.to, f.to) && !ciIncludes(l.toRegion, f.to)) return false
-  if (!ciIncludes(l.cargo, f.cargo)) return false
-  if (!bodiesPass(l.bodies, f.bodies)) return false
-  if (!atiRangePass(f.weightFrom, f.weightTo, l.weightT)) return false
-  if (!atiRangePass(f.volumeFrom, f.volumeTo, l.volumeM3)) return false
-  if (!atiRangePass(f.rateFrom, f.rateTo, l.rate)) return false
-  if (f.payment && l.payment !== f.payment) return false
+  if (!placePass(l.from, l.fromRegion, f.from, f.exactFrom)) return false
+  if (!placePass(l.to, l.toRegion, f.to, f.exactTo)) return false
+  if (!datePass(f, l.loadDateFrom, l.loadDateTo)) return false
+  if (!commonPass(l, f)) return false
+  if (f.boards.length > 0 && !f.boards.some((b) => b === l.boardName || b === l.boardId)) return false
   if (f.notTaken && claimedLoadIds.has(l.loadId)) return false
   return true
 }
@@ -163,9 +327,8 @@ export function atiFilterActiveLabel(n: number): string {
   return n > 0 ? `задано ${n} ${plural(n, ['условие', 'условия', 'условий'])}` : 'условий нет — показано всё'
 }
 
-// ——— ОПЦИИ СПИСКОВ: всё, что есть в ATI.SU-данных слоя (заявки + грузы
-//  площадок), плюс базовые справочники биржи — города выдачи, грузы и
-//  официальные типы кузовов ATI.SU ———
+// ——— ОПЦИИ СПИСКОВ: весь каталог ATI.SU + фактическая география и грузы
+// из данных среза (заявки + грузы площадок) ———
 
 /** пункт географии: город/деревня/пгт (без пометки) или регион (tag) */
 export interface FilterOption { value: string; tag?: string }
@@ -175,16 +338,11 @@ export interface AtiFilterOptions {
   toPlaces: FilterOption[]
   cargos: FilterOption[]
   bodies: string[]
+  loadings: string[]
+  boards: string[]
 }
 
-/** официальные типы кузовов ATI.SU (справочник биржи, carTypes) */
-export const ATI_BODY_TYPES = [
-  'тент', 'бортовая', 'рефрижератор', 'изотерм', 'цельномет.', 'контейнерная',
-  'автоцистерна', 'самосвал', 'лесовоз', 'панелевоз', 'зерновоз',
-  'бетоносмеситель', 'металловоз', 'площадка', 'фургон',
-]
-
-/** собрать опции фильтров из фактических данных слоя */
+/** собрать опции фильтров: каталоги биржи + фактические данные среза */
 export function buildAtiFilterOptions(deals: AtiDealDto[], loads: AtiBoardLoadDto[]): AtiFilterOptions {
   const places = new Map<string, FilterOption>()
   const pushPlace = (name: string | null | undefined, tag?: string) => {
@@ -205,6 +363,11 @@ export function buildAtiFilterOptions(deals: AtiDealDto[], loads: AtiBoardLoadDt
     const v = String(b ?? '').trim()
     if (v) bodies.set(v.toLowerCase(), v)
   }
+  const boards = new Map<string, string>()
+  const pushBoard = (name: string | null | undefined) => {
+    const v = String(name ?? '').trim()
+    if (v && v !== 'ATI.SU') boards.set(v.toLowerCase(), v)
+  }
 
   for (const d of deals) {
     pushPlace(d.from); pushPlace(d.fromRegion, 'регион')
@@ -216,14 +379,18 @@ export function buildAtiFilterOptions(deals: AtiDealDto[], loads: AtiBoardLoadDt
     pushPlace(l.from); pushPlace(l.fromRegion, 'регион')
     pushPlace(l.to); pushPlace(l.toRegion, 'регион')
     pushCargo(l.cargo)
+    pushBoard(l.boardName)
     for (const b of bodyListOf(l.bodies)) pushBody(b)
   }
-  // базовая география выдачи (демо-набор биржи) и грузы биржи — чтобы списки
-  // были содержательны и без съёма площадок
-  for (const c of MARKET_CITIES) { pushPlace(c) }
-  for (const c of CARGO_NAMES) pushCargo(c)
-  // официальные типы кузовов ATI.SU — всегда доступны галочками
-  for (const b of ATI_BODY_TYPES) pushBody(b)
+  // ПОЛНЫЙ каталог грузов биржи: наименования + контейнеры (фильтры «Груз»
+  // и «Кузов» видят весь справочник даже без съёма площадок)
+  for (const c of [...ATI_CARGO_TYPES, ...ATI_CONTAINER_TYPES]) pushCargo(c)
+  // весь справочник кузовов биржи — группами
+  for (const g of ATI_BODY_GROUPS) for (const b of g.items) pushBody(b)
+  // все типы загрузки биржи
+  const loadings = [...ATI_LOADING_TYPES]
+  // площадки, которые есть в срезе
+  const boardList = [...boards.values()].sort((a, b) => a.localeCompare(b, 'ru'))
 
   const byRu = (a: FilterOption, b: FilterOption) => a.value.localeCompare(b.value, 'ru')
   return {
@@ -231,6 +398,8 @@ export function buildAtiFilterOptions(deals: AtiDealDto[], loads: AtiBoardLoadDt
     toPlaces: [...places.values()].sort(byRu),
     cargos: [...cargos.values()].sort(byRu),
     bodies: [...bodies.values()],
+    loadings,
+    boards: boardList,
   }
 }
 
@@ -276,8 +445,6 @@ function Combo({ label, value, options, onChange, placeholder, ariaLabel, title 
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // открытие: чистый поиск + фокус в поле (в следующем кадре — поповер
-  // монтируется); setState — в обработчике события, не в эффекте
   const openChange = (v: boolean) => {
     setOpen(v)
     if (v) {
@@ -393,20 +560,35 @@ function ComboRow({ option, selected, onClick }: { option: FilterOption; selecte
   )
 }
 
-/** ЧЕКБОКС-СПИСОК (транспортное средство из ATI.SU — галочками, несколько) */
-function CheckCombo({ label, options, selected, onChange, ariaLabel, title }: {
+/** ЧЕКБОКС-СПИСОК В ПОПОВЕРЕ (несколько значений из большого списка) */
+function CheckCombo({ label, options, selected, onChange, ariaLabel, title, placeholder, searchPlaceholder, groups }: {
   label: string
   options: string[]
   selected: string[]
   onChange: (v: string[]) => void
   ariaLabel: string
   title?: string
+  placeholder?: string
+  searchPlaceholder?: string
+  /** заголовки групп, вставляемые перед диапазами опций (для кузовов биржи) */
+  groups?: { title: string; count: number }[]
 }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const ql = q.trim().toLowerCase()
   const filtered = ql ? options.filter((o) => o.toLowerCase().includes(ql)) : options
   const toggle = (o: string) => onChange(selected.includes(o) ? selected.filter((x) => x !== o) : [...selected, o])
+
+  // группы применяются только к несведённому списку (без поиска)
+  let groupStarts: Map<number, string> = new Map()
+  if (groups && groups.length > 0 && !ql) {
+    let i = 0
+    for (const g of groups) {
+      groupStarts.set(i, g.title)
+      i += g.count
+    }
+  }
+
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <Popover open={open} onOpenChange={(v) => { setOpen(v); if (v) setQ('') }}>
@@ -420,7 +602,7 @@ function CheckCombo({ label, options, selected, onChange, ariaLabel, title }: {
           >
             <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
             <span className="min-w-0 flex-1 truncate text-slate-700">
-              {selected.length === 0 ? 'любой' : selected.length === 1 ? selected[0] : `${selected[0]} +${selected.length - 1}`}
+              {selected.length === 0 ? (placeholder ?? 'любой') : selected.length === 1 ? selected[0] : `${selected[0]} +${selected.length - 1}`}
             </span>
             {selected.length > 0 && (
               <span className="rounded-full bg-violet-600 px-1.5 text-[9px] font-bold text-white">{selected.length}</span>
@@ -434,20 +616,26 @@ function CheckCombo({ label, options, selected, onChange, ariaLabel, title }: {
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="найти кузов…"
+              placeholder={searchPlaceholder ?? 'найти…'}
               className="h-7 w-full bg-transparent text-[12px] outline-none placeholder:text-slate-400"
-              aria-label={`Поиск типа кузова`}
+              aria-label={ariaLabel}
             />
           </div>
           <div className="max-h-52 overflow-y-auto py-1 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300">
-            {filtered.map((o) => (
-              <label
-                key={o}
-                className="flex cursor-pointer select-none items-center gap-2 px-2.5 py-1.5 text-[12px] text-slate-700 hover:bg-violet-50"
-              >
-                <Checkbox checked={selected.includes(o)} onCheckedChange={() => toggle(o)} aria-label={`Кузов: ${o}`} />
-                <span className="min-w-0 flex-1 truncate">{o}</span>
-              </label>
+            {filtered.map((o, i) => (
+              <div key={o}>
+                {groupStarts.get(i) && (
+                  <div className="mt-1 border-t border-dashed border-slate-200 px-2.5 pt-1 pb-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-400 first:border-t-0 first:mt-0">
+                    {groupStarts.get(i)}
+                  </div>
+                )}
+                <label
+                  className="flex cursor-pointer select-none items-center gap-2 px-2.5 py-1.5 text-[12px] text-slate-700 hover:bg-violet-50"
+                >
+                  <Checkbox checked={selected.includes(o)} onCheckedChange={() => toggle(o)} aria-label={`${label}: ${o}`} />
+                  <span className="min-w-0 flex-1 truncate">{o}</span>
+                </label>
+              </div>
             ))}
             {filtered.length === 0 && <div className="px-2.5 py-2 text-[11px] text-slate-400">не найдено</div>}
           </div>
@@ -541,8 +729,43 @@ function RangeStep({ label, unit, from, to, onFrom, onTo, step, fromLabel, toLab
   )
 }
 
+/** маленький чекбокс-ряд доп. параметра */
+function Flag({ checked, onChange, label, title }: { checked: boolean; onChange: (v: boolean) => void; label: string; title?: string }) {
+  return (
+    <label className="flex select-none items-center gap-1.5 text-[11px] text-slate-700" title={title}>
+      <Checkbox checked={checked} onCheckedChange={(c) => onChange(c === true)} aria-label={label} />
+      {label}
+    </label>
+  )
+}
+
+/** дата «от/до» в одном ряду */
+function DateRange({ from, to, onFrom, onTo }: { from: string; to: string; onFrom: (v: string) => void; onTo: (v: string) => void }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <input
+        type="date"
+        value={from}
+        onChange={(e) => onFrom(e.target.value)}
+        aria-label="Фильтр: дата погрузки от"
+        title="Точная дата погрузки — от"
+        className="h-8 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-[12px] text-slate-800 outline-none focus:border-violet-300 focus:ring-2 focus:ring-violet-200"
+      />
+      <span className="shrink-0 text-slate-300" aria-hidden>–</span>
+      <input
+        type="date"
+        value={to}
+        onChange={(e) => onTo(e.target.value)}
+        aria-label="Фильтр: дата погрузки до"
+        title="Точная дата погрузки — до"
+        className="h-8 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-[12px] text-slate-800 outline-none focus:border-violet-300 focus:ring-2 focus:ring-violet-200"
+      />
+    </span>
+  )
+}
+
 // ---------------------------------------------------------------------------
-// ПАНЕЛЬ ФИЛЬТРОВ — разделы: География · Груз · Транспорт · Оплата · Прочее
+// ПАНЕЛЬ ФИЛЬТРОВ — разделы как у биржи ATI.SU
 // ---------------------------------------------------------------------------
 
 export function AtiFilterFields(props: {
@@ -556,18 +779,49 @@ export function AtiFilterFields(props: {
   const { value: v, onChange } = props
   const set = <K extends keyof AtiFilterState>(k: K, val: AtiFilterState[K]) => onChange((s) => ({ ...s, [k]: val }))
   // активных условий по разделам — бейдж в шапке каждого раздела
-  const geoN = (v.from.trim() ? 1 : 0) + (v.to.trim() ? 1 : 0)
+  const geoN = (v.from.trim() ? 1 : 0) + (v.to.trim() ? 1 : 0) + (v.exactFrom || v.exactTo ? 1 : 0)
+  const dateN = (v.todayOnly || v.dateFrom.trim() || v.dateTo.trim()) ? 1 : 0
   const cargoN = (v.cargo.trim() ? 1 : 0)
     + (atiNum(v.weightFrom) != null || atiNum(v.weightTo) != null ? 1 : 0)
     + (atiNum(v.volumeFrom) != null || atiNum(v.volumeTo) != null ? 1 : 0)
   const bodyN = v.bodies.length > 0 ? 1 : 0
-  const payN = (v.payment ? 1 : 0) + (atiNum(v.rateFrom) != null || atiNum(v.rateTo) != null ? 1 : 0)
+  const loadN = v.loadings.length > 0 ? 1 : 0
+  const payN = (v.payment ? 1 : 0) + (v.prepayOnly || v.noRate ? 1 : 0)
+    + (atiNum(v.rateFrom) != null || atiNum(v.rateTo) != null || atiNum(v.perKmFrom) != null ? 1 : 0)
+  const extraN = (v.konikiOnly || v.roundTripOnly || v.adrShow || v.adrHide || v.teamHide) ? 1 : 0
+  const dimN = (v.noDims ? 1 : 0)
+    + (atiNum(v.lengthFrom) != null || atiNum(v.lengthTo) != null
+      || atiNum(v.widthFrom) != null || atiNum(v.widthTo) != null
+      || atiNum(v.heightFrom) != null || atiNum(v.heightTo) != null ? 1 : 0)
+    + (v.partialOnly || atiNum(v.palletsTo) != null ? 1 : 0)
+  const boardN = v.boards.length > 0 ? 1 : 0
   const otherN = v.notTaken ? 1 : 0
+
+  // быстрые группы кузовов биржи: «все закр.+изотерм» / «все открытые»
+  const quickGroup = (key: 'closed' | 'open') => {
+    const grp = ATI_BODY_GROUPS.find((g) => g.key === key)
+    if (!grp) return
+    const allOn = grp.items.every((b) => v.bodies.includes(b))
+    set('bodies', allOn
+      ? v.bodies.filter((b) => !grp.items.includes(b))
+      : [...new Set([...v.bodies, ...grp.items])])
+  }
+
+  // группы для чек-комбобокса кузовов: только группы, целиком попавшие в опции
+  const bodyGroups = props.options.bodies.length > 0
+    ? ATI_BODY_GROUPS
+        .map((g) => ({
+          title: g.title,
+          count: props.options.bodies.filter((b) => g.items.includes(b)).length,
+        }))
+        .filter((g) => g.count > 0)
+    : []
+
   return (
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         {/* —— РАЗДЕЛ: ГЕОГРАФИЯ —— */}
-        <Section icon={MapPin} title="География" active={geoN} hint="Города, регионы, деревни и пгт — вся география грузов ATI.SU, которая есть в данных. Дата погрузки — в календаре слоя на тулбаре карты">
+        <Section icon={MapPin} title="География" active={geoN} hint="Города, регионы, деревни и пгт — вся география грузов ATI.SU в данных. «Точно» — совпадение без подстрок (как «точно по Загрузке/Разгрузке» биржи)">
           <div className="grid grid-cols-1 gap-1.5">
             <Combo
               label="Погрузка" value={v.from} options={props.options.fromPlaces}
@@ -575,23 +829,38 @@ export function AtiFilterFields(props: {
               ariaLabel="Фильтр: пункт погрузки"
               title="Откуда: город, регион, деревня или пгт из фактической географии грузов ATI.SU"
             />
+            <Flag checked={v.exactFrom} onChange={(x) => set('exactFrom', x)} label="точно по погрузке (без подстрок)" title="Искать точное совпадение пункта погрузки, а не подстроку — как флажок «точно по Загрузке» на ATI.SU" />
             <Combo
               label="Выгрузка" value={v.to} options={props.options.toPlaces}
               onChange={(x) => set('to', x)} placeholder="куда — город/регион"
               ariaLabel="Фильтр: пункт выгрузки"
               title="Куда: город, регион, деревня или пгт из фактической географии грузов ATI.SU"
             />
+            <Flag checked={v.exactTo} onChange={(x) => set('exactTo', x)} label="точно по выгрузке (без подстрок)" title="Искать точное совпадение пункта выгрузки — как флажок «точно по Разгрузке» на ATI.SU" />
+          </div>
+        </Section>
+
+        {/* —— РАЗДЕЛ: ДАТА ПОГРУЗКИ —— */}
+        <Section icon={Calendar} title="Дата погрузки" active={dateN} hint="«Только сегодня» и точные даты — дополнительное условие к календарю слоя на тулбаре карты (пересечение диапазонов)">
+          <div className="grid grid-cols-1 gap-1.5">
+            <div className="flex flex-wrap gap-3">
+              <Flag checked={v.todayOnly} onChange={(x) => { set('todayOnly', x); if (x) { set('dateFrom', ''); set('dateTo', '') } }} label="только сегодня" title="Грузы с окном погрузки, пересекающим сегодняшний день" />
+              {(v.dateFrom.trim() || v.dateTo.trim()) && (
+                <Flag checked={false} onChange={() => { set('dateFrom', ''); set('dateTo', '') }} label="убрать точные даты" title="Сбросить точный диапазон дат погрузки" />
+              )}
+            </div>
+            <DateRange from={v.dateFrom} to={v.dateTo} onFrom={(x) => { set('dateFrom', x); if (x) set('todayOnly', false) }} onTo={(x) => { set('dateTo', x); if (x) set('todayOnly', false) }} />
           </div>
         </Section>
 
         {/* —— РАЗДЕЛ: ГРУЗ —— */}
-        <Section icon={Package} title="Груз" active={cargoN} hint="Грузы — из ATI.SU (что есть в выдаче). Вес и объём — от/до со стрелками">
+        <Section icon={Package} title="Груз" active={cargoN} hint="Полный справочник наименований грузов ATI.SU (все ~120 позиций + контейнеры) и грузы из фактического среза; вес и объём — от/до со стрелками">
           <div className="grid grid-cols-1 gap-1.5">
             <Combo
-              label="Груз" value={v.cargo} options={props.options.cargos}
-              onChange={(x) => set('cargo', x)} placeholder="что везём — из грузов ATI.SU"
-              ariaLabel="Фильтр: груз"
-              title="Грузы из выдачи ATI.SU, которые есть в данных; можно ввести свой текст — станет подстрокой"
+              label="Наименование груза" value={v.cargo} options={props.options.cargos}
+              onChange={(x) => set('cargo', x)} placeholder="что везём — весь каталог ATI.SU"
+              ariaLabel="Фильтр: наименование груза"
+              title="Грузы из полного справочника ATI.SU + фактический срез; можно ввести свой текст — станет подстрокой"
             />
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               <RangeStep label="Вес, т" unit="т" step={1}
@@ -607,34 +876,133 @@ export function AtiFilterFields(props: {
         </Section>
 
         {/* —— РАЗДЕЛ: ТРАНСПОРТНОЕ СРЕДСТВО —— */}
-        <Section icon={Truck} title="Транспортное средство" active={bodyN} hint="Типы кузовов — справочник ATI.SU; выбираются галочками, работает «ИЛИ»">
+        <Section icon={Truck} title="Транспортное средство" active={bodyN} hint="ВСЕ типы кузовов справочника биржи (~75) группами: закрытые и изотермические, открытые, специализированные, контейнерные; выбирается галочками, работает «ИЛИ». Быстрые группы — как «все закр.+изотерм» на ATI.SU">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
+              {ATI_BODY_QUICK.map((q) => {
+                const grp = ATI_BODY_GROUPS.find((g) => g.key === q.key)
+                const allOn = grp ? grp.items.every((b) => v.bodies.includes(b)) : false
+                const someOn = grp ? grp.items.some((b) => v.bodies.includes(b)) : false
+                return (
+                  <button
+                    key={q.key} type="button"
+                    onClick={() => quickGroup(q.key)}
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${allOn ? 'border-violet-400 bg-violet-100 text-violet-800' : someOn ? 'border-violet-300 bg-white text-violet-700' : 'border-slate-300 bg-white text-slate-500 hover:border-violet-300'}`}
+                    aria-label={`Быстрая группа кузовов: ${q.label}`}
+                    title={`Включить/выключить всю группу «${q.label}» (как переключатель биржи)`}
+                  >
+                    {allOn ? '✓ ' : ''}{q.label}
+                  </button>
+                )
+              })}
+            </div>
+            <CheckCombo
+              label="Тип кузова (весь справочник)" options={props.options.bodies} selected={v.bodies}
+              onChange={(x) => set('bodies', x)} groups={bodyGroups}
+              ariaLabel="Фильтр: типы кузова — галочки"
+              placeholder="любой кузов"
+              searchPlaceholder="найти кузов…"
+              title="Все типы кузовов справочника ATI.SU (carTypes): тент, фургон, реф, трал, цистерна, контейнеры… — из данных среза биржи"
+            />
+          </div>
+        </Section>
+
+        {/* —— РАЗДЕЛ: ТИП ЗАГРУЗКИ —— */}
+        <Section icon={Truck} title="Тип загрузки" active={loadN} hint="Как грузят: верхняя, боковая, задняя, с полной растентовкой, со снятием перекладин/стоек, без ворот, гидроборт, аппарели, с обрешеткой, с бортами, боковая с 2-х сторон, налив — справочник loadingTypes биржи; приходит в срезе с грузов площадок">
           <CheckCombo
-            label="Кузов (ATI.SU)" options={props.options.bodies} selected={v.bodies}
-            onChange={(x) => set('bodies', x)}
-            ariaLabel="Фильтр: типы кузова — галочки"
-            title="Тип кузова из справочника ATI.SU — галочками; можно несколько (например, тент и бортовая)"
+            label="Способ загрузки" options={props.options.loadings} selected={v.loadings}
+            onChange={(x) => set('loadings', x)}
+            ariaLabel="Фильтр: типы загрузки — галочки"
+            placeholder="любая загрузка"
+            searchPlaceholder="найти тип загрузки…"
+            title="Тип загрузки из справочника loadingTypes ATI.SU — несколько галочек работают как «ИЛИ»"
           />
         </Section>
 
         {/* —— РАЗДЕЛ: ОПЛАТА И СТАВКА —— */}
-        <Section icon={Wallet} title="Оплата и ставка" active={payN} hint="Форма оплаты — как в грузах ATI.SU; ставка — от/до со стрелками">
+        <Section icon={Wallet} title="Оплата и ставка" active={payN} hint="Форма оплаты груза ATI.SU, предоплата, «без ставки», мин. ставка ₽ и ₽/км — как фильтры «Оплата» биржи">
           <div className="grid grid-cols-1 gap-1.5">
             <Combo
               label="Форма оплаты" value={v.payment}
-              options={Object.entries(ATI_PAYMENT_LABELS).map(([value, label]) => ({ value: label }))}
+              options={ATI_PAYMENT_FILTERS.map((p) => ({ value: p.label }))}
               onChange={(label) => {
-                const code = Object.entries(ATI_PAYMENT_LABELS).find(([, l]) => l === label)?.[0] ?? ''
-                set('payment', code)
+                const found = ATI_PAYMENT_FILTERS.find((p) => p.label === label)
+                set('payment', found?.key ?? '')
               }}
               placeholder="любая"
               ariaLabel="Фильтр: форма оплаты"
-              title="Форма оплаты груза ATI.SU"
+              title="Форма оплаты груза ATI.SU: б/н с НДС, б/н без НДС, наличные, на карту, торг возможен, без торга, ставка по запросу"
             />
+            <div className="flex flex-wrap gap-3">
+              <Flag checked={v.prepayOnly} onChange={(x) => set('prepayOnly', x)} label="с предоплатой" title="Только грузы с указанной предоплатой (payment.prepayment.percent > 0)" />
+              <Flag checked={v.noRate} onChange={(x) => set('noRate', x)} label="без ставки" title="Грузы, где ставка не указана (фильтр «Без ставки» биржи)" />
+            </div>
             <RangeStep label="Ставка, ₽" unit="₽" step={1000}
               from={v.rateFrom} to={v.rateTo} onFrom={(x) => set('rateFrom', x)} onTo={(x) => set('rateTo', x)}
               fromLabel="Фильтр: ставка от, рублей" toLabel="Фильтр: ставка до, рублей"
             />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Мин. ставка, ₽/км</span>
+              <NumStep unit="₽/км" value={v.perKmFrom} onChange={(x) => set('perKmFrom', x)} placeholder="от" step={1} ariaLabel="Фильтр: минимальная ставка, рублей за километр" />
+            </div>
           </div>
+        </Section>
+
+        {/* —— РАЗДЕЛ: ДОП. ПАРАМЕТРЫ —— */}
+        <Section icon={SlidersHorizontal} title="Доп. параметры" active={extraN} hint="Показать только: с кониками (металл/лес), кругорейсы, опасные грузы (ADR). Скрыть из поиска: опасные грузы (ADR). Приходят в срезе грузов площадок (truck.koniki, is_round_trip, adr_types)">
+          <div className="grid grid-cols-1 gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Показать только:</span>
+            <div className="flex flex-wrap gap-3">
+              <Flag checked={v.konikiOnly} onChange={(x) => set('konikiOnly', x)} label="с кониками" title="Только грузы, где нужны коники (перевозка металлопроката, леса)" />
+              <Flag checked={v.roundTripOnly} onChange={(x) => set('roundTripOnly', x)} label="кругорейсы" title="Только кругорейсы (is_round_trip)" />
+              <Flag checked={v.adrShow} onChange={(x) => { set('adrShow', x); if (x) set('adrHide', false) }} label="опасные грузы (ADR)" title="Показать только опасные грузы (ADR)" />
+            </div>
+            <span className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Скрыть из поиска:</span>
+            <div className="flex flex-wrap gap-3">
+              <Flag checked={v.adrHide} onChange={(x) => { set('adrHide', x); if (x) set('adrShow', false) }} label="опасные грузы (ADR)" title="Скрыть опасные грузы (ADR) из выдачи" />
+              <Flag checked={v.teamHide} onChange={(x) => set('teamHide', x)} label="экипаж (2 водителя)" title="Скрыть грузы, где требуется экипаж из двух водителей (requirements.team_driving)" />
+            </div>
+          </div>
+        </Section>
+
+        {/* —— РАЗДЕЛ: ГАБАРИТЫ И ДОГРУЗ —— */}
+        <Section icon={Package} title="Габариты и догруз" active={dimN} hint="Требуемые габариты кузова (truck.length/width/height из выдачи биржи), догруз (partial_load) и вместимость в палетах (pallets)">
+          <div className="grid grid-cols-1 gap-1.5">
+            <Flag checked={v.noDims} onChange={(x) => set('noDims', x)} label="скрыть без габаритов" title="Не показывать грузы, у которых не указаны габариты кузова" />
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+              <RangeStep label="Длина, м" unit="м" step={1}
+                from={v.lengthFrom} to={v.lengthTo} onFrom={(x) => set('lengthFrom', x)} onTo={(x) => set('lengthTo', x)}
+                fromLabel="Фильтр: длина кузова от, м" toLabel="Фильтр: длина кузова до, м"
+              />
+              <RangeStep label="Ширина, м" unit="м" step={0.5}
+                from={v.widthFrom} to={v.widthTo} onFrom={(x) => set('widthFrom', x)} onTo={(x) => set('widthTo', x)}
+                fromLabel="Фильтр: ширина кузова от, м" toLabel="Фильтр: ширина кузова до, м"
+              />
+              <RangeStep label="Высота, м" unit="м" step={0.5}
+                from={v.heightFrom} to={v.heightTo} onFrom={(x) => set('heightFrom', x)} onTo={(x) => set('heightTo', x)}
+                fromLabel="Фильтр: высота кузова от, м" toLabel="Фильтр: высота кузова до, м"
+              />
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <Flag checked={v.partialOnly} onChange={(x) => set('partialOnly', x)} label="догруз" title="Только грузы, где грузовладелец готов к догрузу (сборный груз, partial_load)" />
+              <div className="flex w-28 min-w-0 flex-col gap-0.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Палеты, до</span>
+                <NumStep unit="шт" value={v.palletsTo} onChange={(x) => set('palletsTo', x)} placeholder="шт." step={1} ariaLabel="Фильтр: палеты до, штук" />
+              </div>
+            </div>
+          </div>
+        </Section>
+
+        {/* —— РАЗДЕЛ: ПЛОЩАДКИ —— */}
+        <Section icon={Store} title="Площадки" active={boardN} hint="Закрытые площадки ATI.SU, где висят грузы среза (по ним фирма имеет доступ). Галочки — показывать грузы только выбранных площадок">
+          <CheckCombo
+            label="Площадки среза" options={props.options.boards} selected={v.boards}
+            onChange={(x) => set('boards', x)}
+            ariaLabel="Фильтр: площадки — галочки"
+            placeholder="все площадки"
+            searchPlaceholder="найти площадку…"
+            title="Площадки закрытых групп, с которых сняты грузы (бесплатный канал by-boards)"
+          />
         </Section>
       </div>
 
@@ -693,17 +1061,17 @@ export function AtiFilterControl(props: {
           variant={n > 0 ? 'default' : 'ghost'} size="sm"
           className="h-6 gap-1.5 px-1.5 font-mono text-[11px]"
           aria-label={`Фильтры ATI.su · ${atiFilterActiveLabel(n)}`}
-          title={`Фильтры ATI.su (заявки и грузы биржи): ${atiFilterActiveLabel(n)}. Погрузка и выгрузка (города, регионы, деревни, пгт), груз, кузов — галочками, вес, объём, ставка со стрелками, форма оплаты, только не взятые. «Закрепить» — панель остаётся открытой под тулбаром, пока не открепишь`}
+          title={`Фильтры ATI.su — полный набор, как в поиске грузов биржи: ${atiFilterActiveLabel(n)}. География (+точно), дата погрузки, груз (весь каталог), кузова (весь справочник, группами), тип загрузки, оплата и ставка (предоплата, без ставки, ₽/км), доп. параметры (коники, кругорейсы, ADR), габариты и догруз, площадки. «Закрепить» — панель остаётся открытой под тулбаром`}
         >
           <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />
           <ListFilter className={`h-3 w-3 shrink-0 ${n > 0 ? 'text-white' : 'text-slate-400'}`} aria-hidden />
           <span className={n > 0 ? 'text-white' : 'text-slate-400'}>фильтры{n > 0 ? ` · ${n}` : ''}</span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[520px] p-3" align="start">
+      <PopoverContent className="w-[560px] p-3" align="start">
         <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
           <span className="h-2 w-2 rounded-full" style={{ background: C_ATI }} aria-hidden />
-          ФИЛЬТРЫ ATI.SU — заявки и грузы биржи
+          ФИЛЬТРЫ ATI.SU — полный набор биржи
         </div>
         <AtiFilterFields
           value={props.value}
@@ -733,36 +1101,49 @@ export function AtiFilterControl(props: {
   )
 }
 
-// ——— хранилище (v2 + миграция v1: фирма и плечо выброшены, bodies → массив) ———
+// ——— хранилище (v3 + миграция v2/v1) ———
+
+function fromV2(old: Record<string, unknown>): AtiFilterState {
+  return {
+    ...ATI_FILTER_EMPTY,
+    from: String(old.from ?? ''),
+    to: String(old.to ?? ''),
+    cargo: String(old.cargo ?? ''),
+    bodies: Array.isArray(old.bodies) ? (old.bodies as string[]).map(String) : [],
+    weightFrom: String(old.weightFrom ?? ''),
+    weightTo: String(old.weightTo ?? ''),
+    volumeFrom: String(old.volumeFrom ?? ''),
+    volumeTo: String(old.volumeTo ?? ''),
+    rateFrom: String(old.rateFrom ?? ''),
+    rateTo: String(old.rateTo ?? ''),
+    payment: String(old.payment ?? ''),
+    notTaken: !!old.notTaken,
+  }
+}
 
 export function loadAtiFilterState(): AtiFilterState {
   if (typeof window === 'undefined') return { ...ATI_FILTER_EMPTY }
   try {
-    const raw2 = window.localStorage.getItem(ATI_FILTER_STORE_KEY)
-    if (raw2) {
-      const parsed = JSON.parse(raw2)?.filter
+    const raw3 = window.localStorage.getItem(ATI_FILTER_STORE_KEY)
+    if (raw3) {
+      const parsed = JSON.parse(raw3)?.filter
       if (parsed && Array.isArray(parsed.bodies)) return { ...ATI_FILTER_EMPTY, ...parsed }
     }
-    // миграция v1 (прежняя форма: строковые поля, кузов — строка, была фирма и плечо)
+    // миграция v2 (панель разделов: комбобоксы, кузова-галочки, стрелочки)
+    const raw2 = window.localStorage.getItem(ATI_FILTER_STORE_KEY_V2)
+    if (raw2) {
+      const parsed = JSON.parse(raw2)?.filter
+      if (parsed && Array.isArray(parsed.bodies)) return fromV2(parsed)
+    }
+    // миграция v1 (строковые поля, кузов — строка)
     const raw1 = window.localStorage.getItem(ATI_FILTER_STORE_KEY_V1)
     if (raw1) {
       const old = JSON.parse(raw1)?.filter
       if (old) {
-        return {
-          ...ATI_FILTER_EMPTY,
-          from: String(old.from ?? ''),
-          to: String(old.to ?? ''),
-          cargo: String(old.cargo ?? ''),
+        return fromV2({
+          ...old,
           bodies: old.bodies ? [String(old.bodies)] : [],
-          weightFrom: String(old.weightFrom ?? ''),
-          weightTo: String(old.weightTo ?? ''),
-          volumeFrom: String(old.volumeFrom ?? ''),
-          volumeTo: String(old.volumeTo ?? ''),
-          rateFrom: String(old.rateFrom ?? ''),
-          rateTo: String(old.rateTo ?? ''),
-          payment: String(old.payment ?? ''),
-          notTaken: !!old.notTaken,
-        }
+        })
       }
     }
   } catch { /* приватный режим — без сохранения */ }
@@ -772,7 +1153,9 @@ export function loadAtiFilterState(): AtiFilterState {
 export function loadAtiFilterPinned(): boolean {
   if (typeof window === 'undefined') return false
   try {
-    const raw = window.localStorage.getItem(ATI_FILTER_STORE_KEY) ?? window.localStorage.getItem(ATI_FILTER_STORE_KEY_V1)
+    const raw = window.localStorage.getItem(ATI_FILTER_STORE_KEY)
+      ?? window.localStorage.getItem(ATI_FILTER_STORE_KEY_V2)
+      ?? window.localStorage.getItem(ATI_FILTER_STORE_KEY_V1)
     return !!JSON.parse(raw ?? '{}')?.pinned
   } catch { return false }
 }
@@ -780,7 +1163,8 @@ export function loadAtiFilterPinned(): boolean {
 export function saveAtiFilterState(f: AtiFilterState, pinned: boolean): void {
   try {
     window.localStorage.setItem(ATI_FILTER_STORE_KEY, JSON.stringify({ filter: f, pinned }))
-    // старый ключ убираем — миграция выполнена
+    // старые ключи убираем — миграция выполнена
+    window.localStorage.removeItem(ATI_FILTER_STORE_KEY_V2)
     window.localStorage.removeItem(ATI_FILTER_STORE_KEY_V1)
   } catch { /* приватный режим — без сохранения */ }
 }
