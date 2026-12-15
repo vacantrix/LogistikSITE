@@ -62,95 +62,128 @@ export type AtiCity = {
   size?: number
 }
 
-/** Груз в точке маршрута (модель выдачи биржи, сокращено) */
+/** Габариты груза (cargos[].sizes): значение + выделение на бирже */
+export type AtiCargoSize = { value: number; is_highlighted?: boolean }
+
+/** Груз в точке маршрута — модель cargoes.on_boards (документация ATI.SU).
+ *  Поля со значением null в выдаче отсутствуют. */
 export type AtiLoadCargo = {
-  /** код справочника cargoTypes — каноничное наименование груза ATI.SU */
+  /** каноничное наименование груза. dict: GET /gw/dictionaries/v1/cargo_typ → dictionary_item_id */
   name_id?: number
+  /** наименование, как ввёл грузовладелец */
   name?: string
+  cargo_id?: number
+  /** вес: type «tons» — тонны, «kilos» — килограммы */
   weight?: { type?: string; quantity?: number }
   volume?: { quantity?: number }
+  /** упаковка. dict type: GET /gw/dictionaries/v1/pack_types (4 = «палетты») */
+  packaging?: { type?: number; quantity?: number }
+  /** габариты груза — именно они показываются в поиске биржи как длина/ширина/высота */
+  sizes?: {
+    length?: AtiCargoSize
+    width?: AtiCargoSize
+    height?: AtiCargoSize
+  }
 }
 
-/** Груз с закрытых площадок (GET /gw/search_loads/integration/v1/loads/search/by-boards) */
+/** Груз с закрытых площадок — модель cargoes.on_boards по официальной
+ *  документации GET /gw/search_loads/integration/v1/loads/search/by-boards.
+ *  Комментарии к полям — из описания метода (как в документации). */
 export type AtiBoardLoad = {
   cargo_id: string
   cargo_number: string
   added_at: string
   updated_at?: string
   refreshed_at?: string
+  /** Id фирмы-владельца груза */
+  persistent_user_id?: number
   ati_id?: number
   route: {
     loading: {
       city_id: number
       address?: string
-      dates?: { type?: string; first_date?: string; last_date?: string }
+      coordinates?: { longitude: number; latitude: number }
+      organization?: { name?: string; ownership?: number }
+      near_cities?: number[]
+      dates?: { type?: string; is_available_tomorrow?: boolean; first_date?: string; last_date?: string }
       cargos?: AtiLoadCargo[]
     }
     unloading: {
       city_id: number
       address?: string
-      dates?: { first_date?: string; last_date?: string }
+      coordinates?: { longitude: number; latitude: number }
+      organization?: { name?: string; ownership?: number }
+      near_cities?: number[]
+      dates?: { type?: string; first_date?: string; last_date?: string }
+      cargos?: AtiLoadCargo[]
     }
     way_points?: unknown[]
+    /** кругорейс */
     is_round_trip?: boolean
   }
+  /** Требования к транспорту — все поля по документации */
   truck?: {
+    /** сколько машин нужно */
     trucks_count?: number
-    /** ftl — полная загрузка, ltl — сборная (НЕ тип кузова!) */
+    /** загрузка: ftl — отдельной машиной, dont-care — не важно */
     load_type?: string
-    /** числовые коды справочника /gw/marshak/v1/dictionaries/cartypes
-     *  (dictionary_item_id: 100=контейнер, 200=тент, 300=реф, 400=изотерм…) */
+    /** типы кузова. dict: GET /gw/dictionaries/v1/cartypes → dictionary_item_id */
     body_types?: number[]
-    /** способы загрузки — битовые коды справочника loadingTypes (1=верхняя, 2=боковая, 4=задняя…) */
+    /** способы погрузки. dict: GET /gw/dictionaries/v1/load_type; is_all_required — нужны все перечисленные */
     body_loading?: { types?: number[]; is_all_required?: boolean }
-    /** способы разгрузки — те же коды loadingTypes */
+    /** способы разгрузки — те же коды load_type */
     body_unloading?: { types?: number[]; is_all_required?: boolean }
-    required_capacity?: number
-    /** коники для перевозки металла/леса */
-    koniki?: boolean
-    /** книжка МДП (TIR) */
-    tir?: boolean
-    /** книжка ЕКМТ */
-    ekmt?: boolean
-    /** класс опасности ADR (0/отсутствует — не опасный) */
-    adr_types?: number
-    /** есть гидроборт */
-    hydrolift?: boolean
-    /** готовы к догрузу (сборный груз) */
-    partial_load?: boolean
-    /** вместимость, палет */
-    pallets?: number
-    /** требуемая грузоподъёмность, т */
-    weight?: number | null
-    /** требуемый объём, м³ */
-    volume?: number | null
-    /** требуемая длина кузова, м */
-    length?: number | null
-    /** требуемая ширина кузова, м */
-    width?: number | null
-    /** требуемая высота кузова, м */
-    height?: number | null
-    /** требования к машине: лесовоз, автопоезд, пневмоподвеска, экипаж 2 водителя */
+    /** температурный режим, °C (нижняя/верхняя граница) */
+    temperature?: { from?: number; to?: number }
+    /** разрешения: книжка TIR, накладная CMR, декларация T1, медкнижка */
+    documents?: { tir?: boolean; cmr?: boolean; t1?: boolean; medical_card?: boolean }
+    /** требования к машине: logging_truck — коники, road_train — сцепка,
+     *  air_suspension — пневмоход, team_driving — экипаж из двух водителей */
     requirements?: {
       logging_truck?: boolean
       road_train?: boolean
       air_suspension?: boolean
       team_driving?: boolean
     }
-    /** документы: TIR, CMR, T1, медкарта */
-    documents?: { tir?: boolean; cmr?: boolean; t1?: boolean; medical_card?: boolean }
+    /** класс опасности груза ADR */
+    adr?: number
+    /** сколько нужно ремней */
+    belts_count?: number
+    /** нужен трекинг через АТИ Водитель */
+    is_tracking?: boolean
+    /** требуемая грузоподъёмность, т */
+    required_capacity?: number
   }
+  /** Условия оплаты — модель payment cargoes.on_boards */
   payment?: {
+    /** with-bargaining — с торгом, without-bargaining — без торга, rate-request — запрос ставки, auction — торги */
     type?: string
-    rate?: number
-    rate_with_vat?: number
-    rates_with_vat?: { rate_with_vat: number; vat_percent: number }[]
-    prepayment?: { percent?: number }
+    /** id торгов при type=auction */
+    auction_id?: string
+    /** прямой договор с грузовладельцем */
+    direct_offer?: boolean
+    prepayment?: { percent?: number; using_fuel?: boolean }
+    /** delayed-payment — с отсрочкой, on-unloading — на выгрузке */
     payment_mode?: { type?: string; payment_delay_days?: number }
+    /** Id валюты ставок. dict: GET /gw/marshak/v1/currency */
+    currency_type?: number
+    /** ставка безнал с НДС */
+    rate_with_vat?: number
+    /** ставка безнал без НДС */
+    rate_without_vat?: number
+    /** ставка наличными */
+    cash?: number
+    /** наличные можно перевести на карту */
+    on_card?: boolean
   }
   note?: string
+  /** Id контактов фирмы-владельца, указанных в грузе (контакты — платный метод) */
+  contacts?: number[]
+  /** расстояние маршрута, км; 0 — маршрут ещё не посчитан */
   distance?: number
+  /** число встречных предложений («Предложений: N») */
   offer_count?: number
+  /** размещения на площадках: id + reservation_enabled — перевозчики могут забронировать груз */
   boards?: { id: string; reservation_enabled?: boolean }[]
 }
 

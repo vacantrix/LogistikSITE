@@ -35,7 +35,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Check, ChevronDown, ChevronUp, Calendar, ListFilter, MapPin, Package, Pin, PinOff, RotateCcw, Search, SlidersHorizontal, Store, Truck, Wallet, X } from 'lucide-react'
 import { C_ATI } from '@/components/kontur/proto/OrdersMapMode'
 import {
-  ATI_BODY_GROUPS, ATI_BODY_QUICK, ATI_CARGO_TYPES, ATI_CONTAINER_TYPES,
+  ATI_BODY_GROUPS, ATI_BODY_QUICK, ATI_CARGO_TYPES,
   ATI_LOADING_TYPES, ATI_PAYMENT_FILTERS, bodyNamesOf,
 } from '@/lib/kontur/atisu/filter-taxonomy'
 import type { AtiBoardLoadDto, AtiDealDto } from '@/lib/kontur/client-types'
@@ -69,11 +69,17 @@ export interface AtiFilterState {
   rateTo: string      // ставка, ₽ — до
   perKmFrom: string   // мин. ставка, ₽/км — от
   // Доп. параметры — показать только:
-  konikiOnly: boolean   // с кониками
-  roundTripOnly: boolean // кругорейсы
+  konikiOnly: boolean   // с кониками (requirements.logging_truck)
+  roadTrainOnly: boolean // сцепка (requirements.road_train)
+  airSuspOnly: boolean  // пневмоход (requirements.air_suspension)
+  roundTripOnly: boolean // кругорейсы (route.is_round_trip)
   adrShow: boolean      // опасные грузы (ADR)
   adrHide: boolean      // скрыть опасные (ADR)
   teamHide: boolean     // скрыть экипаж (2 водителя)
+  tirNeed: boolean      // нужна книжка TIR (documents.tir)
+  cmrNeed: boolean      // нужна накладная CMR (documents.cmr)
+  t1Need: boolean       // нужна декларация T1 (documents.t1)
+  medCardNeed: boolean  // нужна медкнижка (documents.medical_card)
   // Габариты и догруз
   noDims: boolean    // скрыть без габаритов
   lengthFrom: string // длина, м — от
@@ -82,8 +88,13 @@ export interface AtiFilterState {
   widthTo: string    // ширина, м — до
   heightFrom: string // высота, м — от
   heightTo: string   // высота, м — до
+  tempFrom: string   // температура от, °C (truck.temperature.from)
+  tempTo: string     // температура до, °C (truck.temperature.to)
   partialOnly: boolean // догруз (сборный груз)
   palletsTo: string  // палеты — до, шт.
+  // Оплата — доп. условия
+  auctionOnly: boolean // только торги (payment.type=auction)
+  delayTo: string       // отсрочка не более, банковских дней
   // Площадки
   boards: string[]   // галочки по площадкам среза
   // Прочее
@@ -97,9 +108,13 @@ export const ATI_FILTER_EMPTY: AtiFilterState = {
   bodies: [], loadings: [],
   payment: '', prepayOnly: false, noRate: false,
   rateFrom: '', rateTo: '', perKmFrom: '',
-  konikiOnly: false, roundTripOnly: false, adrShow: false, adrHide: false, teamHide: false,
+  konikiOnly: false, roadTrainOnly: false, airSuspOnly: false, roundTripOnly: false,
+  adrShow: false, adrHide: false, teamHide: false,
+  tirNeed: false, cmrNeed: false, t1Need: false, medCardNeed: false,
   noDims: false, lengthFrom: '', lengthTo: '', widthFrom: '', widthTo: '',
-  heightFrom: '', heightTo: '', partialOnly: false, palletsTo: '',
+  heightFrom: '', heightTo: '', tempFrom: '', tempTo: '',
+  partialOnly: false, palletsTo: '',
+  auctionOnly: false, delayTo: '',
   boards: [],
   notTaken: false,
 }
@@ -229,14 +244,25 @@ function commonPass(
     payment: string | null
     prepayPct?: number | null
     koniki?: boolean | null
+    roadTrain?: boolean | null
+    airSuspension?: boolean | null
     roundTrip?: boolean | null
     partialLoad?: boolean | null
     adr?: number | null
     teamDriving?: boolean | null
+    tir?: boolean | null
+    cmr?: boolean | null
+    t1?: boolean | null
+    medicalCard?: boolean | null
     pallets?: number | null
     lengthM?: number | null
     widthM?: number | null
     heightM?: number | null
+    tempFrom?: number | null
+    tempTo?: number | null
+    payMode?: string | null
+    payDelayDays?: number | null
+    auctionId?: string | null
   },
   f: AtiFilterState,
 ): boolean {
@@ -247,21 +273,45 @@ function commonPass(
   if (!atiRangePass(f.volumeFrom, f.volumeTo, x.volumeM3)) return false
   // оплата и ставка
   if (f.payment && x.payment !== f.payment) return false
+  if (f.auctionOnly && x.auctionId == null && x.payment !== 'auction') return false
   if (f.prepayOnly && !(x.prepayPct != null && x.prepayPct > 0)) return false
   if (f.noRate && x.rate != null) return false
   if (!atiRangePass(f.rateFrom, f.rateTo, x.rate)) return false
   if (atiNum(f.perKmFrom) != null && !(x.perKm != null && x.perKm >= (atiNum(f.perKmFrom) as number))) return false
-  // доп. параметры
+  // отсрочка: не более N банковских дней (payment_mode.payment_delay_days)
+  const delayTo = atiNum(f.delayTo)
+  if (delayTo != null) {
+    if (x.payMode != null && x.payMode !== 'delayed-payment') return false
+    if (x.payDelayDays == null || x.payDelayDays > delayTo) return false
+  }
+  // доп. параметры (требования к машине — truck.requirements)
   if (f.konikiOnly && x.koniki !== true) return false
+  if (f.roadTrainOnly && x.roadTrain !== true) return false
+  if (f.airSuspOnly && x.airSuspension !== true) return false
   if (f.roundTripOnly && x.roundTrip !== true) return false
   if (f.adrShow && !(x.adr != null && x.adr > 0)) return false
   if (f.adrHide && x.adr != null && x.adr > 0) return false
   if (f.teamHide && x.teamDriving === true) return false
-  // габариты и догруз
+  // разрешения — truck.documents
+  if (f.tirNeed && x.tir !== true) return false
+  if (f.cmrNeed && x.cmr !== true) return false
+  if (f.t1Need && x.t1 !== true) return false
+  if (f.medCardNeed && x.medicalCard !== true) return false
+  // габариты груза (cargos[].sizes) и догруз
   if (f.noDims && x.lengthM == null && x.widthM == null && x.heightM == null) return false
   if (!atiRangePass(f.lengthFrom, f.lengthTo, x.lengthM ?? null)) return false
   if (!atiRangePass(f.widthFrom, f.widthTo, x.widthM ?? null)) return false
   if (!atiRangePass(f.heightFrom, f.heightTo, x.heightM ?? null)) return false
+  // температурный режим (truck.temperature): пересечение диапазонов
+  const tf = atiNum(f.tempFrom)
+  const tt = atiNum(f.tempTo)
+  if (tf != null || tt != null) {
+    if (x.tempFrom == null && x.tempTo == null) return false
+    const lo = x.tempFrom ?? -100
+    const hi = x.tempTo ?? 100
+    if (tf != null && hi < tf) return false
+    if (tt != null && lo > tt) return false
+  }
   if (f.partialOnly && x.partialLoad !== true) return false
   if (atiNum(f.palletsTo) != null && !(x.pallets != null && x.pallets <= (atiNum(f.palletsTo) as number))) return false
   return true
@@ -287,12 +337,15 @@ export function atiFilterActiveCount(f: AtiFilterState): number {
   if (f.payment) n++
   if (f.prepayOnly || f.noRate) n++
   if (atiNum(f.rateFrom) != null || atiNum(f.rateTo) != null || atiNum(f.perKmFrom) != null) n++
-  if (f.konikiOnly || f.roundTripOnly || f.adrShow || f.adrHide || f.teamHide) n++
+  if (f.konikiOnly || f.roadTrainOnly || f.airSuspOnly || f.roundTripOnly || f.adrShow || f.adrHide || f.teamHide) n++
+  if (f.tirNeed || f.cmrNeed || f.t1Need || f.medCardNeed) n++
   if (f.noDims) n++
   if (atiNum(f.lengthFrom) != null || atiNum(f.lengthTo) != null
     || atiNum(f.widthFrom) != null || atiNum(f.widthTo) != null
     || atiNum(f.heightFrom) != null || atiNum(f.heightTo) != null) n++
+  if (atiNum(f.tempFrom) != null || atiNum(f.tempTo) != null) n++
   if (f.partialOnly || atiNum(f.palletsTo) != null) n++
+  if (f.auctionOnly || atiNum(f.delayTo) != null) n++
   if (f.boards.length > 0) n++
   if (f.notTaken) n++
   return n
@@ -382,9 +435,9 @@ export function buildAtiFilterOptions(deals: AtiDealDto[], loads: AtiBoardLoadDt
     pushBoard(l.boardName)
     for (const b of bodyListOf(l.bodies)) pushBody(b)
   }
-  // ПОЛНЫЙ каталог грузов биржи: наименования + контейнеры (фильтры «Груз»
-  // и «Кузов» видят весь справочник даже без съёма площадок)
-  for (const c of [...ATI_CARGO_TYPES, ...ATI_CONTAINER_TYPES]) pushCargo(c)
+  // ПОЛНЫЙ официальный каталог грузов биржи (справочник cargo_typ, 122 позиции:
+  // наименования и контейнеры) — виден весь справочник даже без съёма площадок
+  for (const c of ATI_CARGO_TYPES) pushCargo(c)
   // весь справочник кузовов биржи — группами
   for (const g of ATI_BODY_GROUPS) for (const b of g.items) pushBody(b)
   // все типы загрузки биржи
@@ -786,13 +839,16 @@ export function AtiFilterFields(props: {
     + (atiNum(v.volumeFrom) != null || atiNum(v.volumeTo) != null ? 1 : 0)
   const bodyN = v.bodies.length > 0 ? 1 : 0
   const loadN = v.loadings.length > 0 ? 1 : 0
-  const payN = (v.payment ? 1 : 0) + (v.prepayOnly || v.noRate ? 1 : 0)
+  const payN = (v.payment ? 1 : 0) + (v.prepayOnly || v.noRate || v.auctionOnly ? 1 : 0)
     + (atiNum(v.rateFrom) != null || atiNum(v.rateTo) != null || atiNum(v.perKmFrom) != null ? 1 : 0)
-  const extraN = (v.konikiOnly || v.roundTripOnly || v.adrShow || v.adrHide || v.teamHide) ? 1 : 0
+    + (atiNum(v.delayTo) != null ? 1 : 0)
+  const extraN = (v.konikiOnly || v.roadTrainOnly || v.airSuspOnly || v.roundTripOnly || v.adrShow || v.adrHide || v.teamHide) ? 1 : 0
+    + (v.tirNeed || v.cmrNeed || v.t1Need || v.medCardNeed ? 1 : 0)
   const dimN = (v.noDims ? 1 : 0)
     + (atiNum(v.lengthFrom) != null || atiNum(v.lengthTo) != null
       || atiNum(v.widthFrom) != null || atiNum(v.widthTo) != null
       || atiNum(v.heightFrom) != null || atiNum(v.heightTo) != null ? 1 : 0)
+    + (atiNum(v.tempFrom) != null || atiNum(v.tempTo) != null ? 1 : 0)
     + (v.partialOnly || atiNum(v.palletsTo) != null ? 1 : 0)
   const boardN = v.boards.length > 0 ? 1 : 0
   const otherN = v.notTaken ? 1 : 0
@@ -920,7 +976,7 @@ export function AtiFilterFields(props: {
         </Section>
 
         {/* —— РАЗДЕЛ: ОПЛАТА И СТАВКА —— */}
-        <Section icon={Wallet} title="Оплата и ставка" active={payN} hint="Форма оплаты груза ATI.SU, предоплата, «без ставки», мин. ставка ₽ и ₽/км — как фильтры «Оплата» биржи">
+        <Section icon={Wallet} title="Оплата и ставка" active={payN} hint="Условия оплаты — модель payment cargoes.on_boards: тип (с торгом / без торга / запрос ставки / торги), предоплата (prepayment.percent), ставки с НДС и без (rate_with_vat / rate_without_vat), отсрочка (payment_mode.payment_delay_days)">
           <div className="grid grid-cols-1 gap-1.5">
             <Combo
               label="Форма оплаты" value={v.payment}
@@ -931,11 +987,12 @@ export function AtiFilterFields(props: {
               }}
               placeholder="любая"
               ariaLabel="Фильтр: форма оплаты"
-              title="Форма оплаты груза ATI.SU: б/н с НДС, б/н без НДС, наличные, на карту, торг возможен, без торга, ставка по запросу"
+              title="Тип условий оплаты из модели биржи: ставка с торгом, без торга, запрос ставки, торги (payment.type)"
             />
             <div className="flex flex-wrap gap-3">
               <Flag checked={v.prepayOnly} onChange={(x) => set('prepayOnly', x)} label="с предоплатой" title="Только грузы с указанной предоплатой (payment.prepayment.percent > 0)" />
               <Flag checked={v.noRate} onChange={(x) => set('noRate', x)} label="без ставки" title="Грузы, где ставка не указана (фильтр «Без ставки» биржи)" />
+              <Flag checked={v.auctionOnly} onChange={(x) => set('auctionOnly', x)} label="только торги" title="Только грузы с торгами (payment.type=auction, есть auction_id)" />
             </div>
             <RangeStep label="Ставка, ₽" unit="₽" step={1000}
               from={v.rateFrom} to={v.rateTo} onFrom={(x) => set('rateFrom', x)} onTo={(x) => set('rateTo', x)}
@@ -945,46 +1002,63 @@ export function AtiFilterFields(props: {
               <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Мин. ставка, ₽/км</span>
               <NumStep unit="₽/км" value={v.perKmFrom} onChange={(x) => set('perKmFrom', x)} placeholder="от" step={1} ariaLabel="Фильтр: минимальная ставка, рублей за километр" />
             </div>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Отсрочка не более, банковских дней</span>
+              <NumStep unit="дн" value={v.delayTo} onChange={(x) => set('delayTo', x)} placeholder="дней" step={1} ariaLabel="Фильтр: отсрочка платежа не более, банковских дней" />
+            </div>
           </div>
         </Section>
 
         {/* —— РАЗДЕЛ: ДОП. ПАРАМЕТРЫ —— */}
-        <Section icon={SlidersHorizontal} title="Доп. параметры" active={extraN} hint="Показать только: с кониками (металл/лес), кругорейсы, опасные грузы (ADR). Скрыть из поиска: опасные грузы (ADR). Приходят в срезе грузов площадок (truck.koniki, is_round_trip, adr_types)">
+        <Section icon={SlidersHorizontal} title="Доп. параметры" active={extraN} hint="Требования к машине (truck.requirements): коники (logging_truck), сцепка (road_train), пневмоход (air_suspension), экипаж (team_driving); кругорейс (route.is_round_trip); опасный класс (truck.adr); разрешения (truck.documents: TIR, CMR, T1, медкнижка) — всё из модели cargoes.on_boards">
           <div className="grid grid-cols-1 gap-1">
             <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Показать только:</span>
             <div className="flex flex-wrap gap-3">
-              <Flag checked={v.konikiOnly} onChange={(x) => set('konikiOnly', x)} label="с кониками" title="Только грузы, где нужны коники (перевозка металлопроката, леса)" />
-              <Flag checked={v.roundTripOnly} onChange={(x) => set('roundTripOnly', x)} label="кругорейсы" title="Только кругорейсы (is_round_trip)" />
-              <Flag checked={v.adrShow} onChange={(x) => { set('adrShow', x); if (x) set('adrHide', false) }} label="опасные грузы (ADR)" title="Показать только опасные грузы (ADR)" />
+              <Flag checked={v.konikiOnly} onChange={(x) => set('konikiOnly', x)} label="с кониками" title="Только грузы, где нужны коники (requirements.logging_truck — металл, лес)" />
+              <Flag checked={v.roadTrainOnly} onChange={(x) => set('roadTrainOnly', x)} label="сцепка" title="Только грузы со сцепкой (requirements.road_train)" />
+              <Flag checked={v.airSuspOnly} onChange={(x) => set('airSuspOnly', x)} label="пневмоход" title="Только грузы с пневмоподвеской (requirements.air_suspension)" />
+              <Flag checked={v.roundTripOnly} onChange={(x) => set('roundTripOnly', x)} label="кругорейсы" title="Только кругорейсы (route.is_round_trip)" />
+              <Flag checked={v.adrShow} onChange={(x) => { set('adrShow', x); if (x) set('adrHide', false) }} label="опасные грузы (ADR)" title="Показать только опасные грузы (truck.adr > 0)" />
             </div>
             <span className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Скрыть из поиска:</span>
             <div className="flex flex-wrap gap-3">
               <Flag checked={v.adrHide} onChange={(x) => { set('adrHide', x); if (x) set('adrShow', false) }} label="опасные грузы (ADR)" title="Скрыть опасные грузы (ADR) из выдачи" />
               <Flag checked={v.teamHide} onChange={(x) => set('teamHide', x)} label="экипаж (2 водителя)" title="Скрыть грузы, где требуется экипаж из двух водителей (requirements.team_driving)" />
             </div>
+            <span className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Нужны документы (truck.documents):</span>
+            <div className="flex flex-wrap gap-3">
+              <Flag checked={v.tirNeed} onChange={(x) => set('tirNeed', x)} label="TIR" title="Грузы, где нужна книжка МДП TIR (documents.tir)" />
+              <Flag checked={v.cmrNeed} onChange={(x) => set('cmrNeed', x)} label="CMR" title="Грузы, где нужна накладная CMR (documents.cmr)" />
+              <Flag checked={v.t1Need} onChange={(x) => set('t1Need', x)} label="T1" title="Грузы, где нужна декларация T1 (documents.t1)" />
+              <Flag checked={v.medCardNeed} onChange={(x) => set('medCardNeed', x)} label="медкнижка" title="Грузы, где нужна медкнижка (documents.medical_card)" />
+            </div>
           </div>
         </Section>
 
         {/* —— РАЗДЕЛ: ГАБАРИТЫ И ДОГРУЗ —— */}
-        <Section icon={Package} title="Габариты и догруз" active={dimN} hint="Требуемые габариты кузова (truck.length/width/height из выдачи биржи), догруз (partial_load) и вместимость в палетах (pallets)">
+        <Section icon={Package} title="Габариты и догруз" active={dimN} hint="Габариты груза — cargos[].sizes из модели cargoes.on_boards (длина/ширина/высота груза, не кузова); температура — truck.temperature (для рефгрузов); догруз — load_type ≠ «ftl»; палеты — упаковка «палетты» (справочник pack_types, код 4) с количеством">
           <div className="grid grid-cols-1 gap-1.5">
-            <Flag checked={v.noDims} onChange={(x) => set('noDims', x)} label="скрыть без габаритов" title="Не показывать грузы, у которых не указаны габариты кузова" />
+            <Flag checked={v.noDims} onChange={(x) => set('noDims', x)} label="скрыть без габаритов" title="Не показывать грузы, у которых не указаны габариты (cargos[].sizes)" />
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
               <RangeStep label="Длина, м" unit="м" step={1}
                 from={v.lengthFrom} to={v.lengthTo} onFrom={(x) => set('lengthFrom', x)} onTo={(x) => set('lengthTo', x)}
-                fromLabel="Фильтр: длина кузова от, м" toLabel="Фильтр: длина кузова до, м"
+                fromLabel="Фильтр: длина груза от, м" toLabel="Фильтр: длина груза до, м"
               />
               <RangeStep label="Ширина, м" unit="м" step={0.5}
                 from={v.widthFrom} to={v.widthTo} onFrom={(x) => set('widthFrom', x)} onTo={(x) => set('widthTo', x)}
-                fromLabel="Фильтр: ширина кузова от, м" toLabel="Фильтр: ширина кузова до, м"
+                fromLabel="Фильтр: ширина груза от, м" toLabel="Фильтр: ширина груза до, м"
               />
               <RangeStep label="Высота, м" unit="м" step={0.5}
                 from={v.heightFrom} to={v.heightTo} onFrom={(x) => set('heightFrom', x)} onTo={(x) => set('heightTo', x)}
-                fromLabel="Фильтр: высота кузова от, м" toLabel="Фильтр: высота кузова до, м"
+                fromLabel="Фильтр: высота груза от, м" toLabel="Фильтр: высота груза до, м"
               />
             </div>
+            <RangeStep label="Температура, °C" unit="°C" step={1}
+              from={v.tempFrom} to={v.tempTo} onFrom={(x) => set('tempFrom', x)} onTo={(x) => set('tempTo', x)}
+              fromLabel="Фильтр: температура от, градусов" toLabel="Фильтр: температура до, градусов"
+            />
             <div className="flex flex-wrap items-end gap-3">
-              <Flag checked={v.partialOnly} onChange={(x) => set('partialOnly', x)} label="догруз" title="Только грузы, где грузовладелец готов к догрузу (сборный груз, partial_load)" />
+              <Flag checked={v.partialOnly} onChange={(x) => set('partialOnly', x)} label="догруз" title="Только грузы, где возможен догруз (load_type ≠ «ftl»: грузовладелец не требует отдельную машину)" />
               <div className="flex w-28 min-w-0 flex-col gap-0.5">
                 <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Палеты, до</span>
                 <NumStep unit="шт" value={v.palletsTo} onChange={(x) => set('palletsTo', x)} placeholder="шт." step={1} ariaLabel="Фильтр: палеты до, штук" />

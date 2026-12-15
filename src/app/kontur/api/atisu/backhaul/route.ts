@@ -72,7 +72,7 @@ export async function GET(req: Request) {
       cargo: l.route?.loading?.cargos?.map((c) => c.name).filter(Boolean).join(', ') || null,
       weight_t: l.route?.loading?.cargos?.reduce((m, c) => Math.max(m, c.weight?.type === 'kilos' ? (c.weight.quantity ?? 0) / 1000 : (c.weight?.quantity ?? 0)), 0) || null,
       first_date: l.route?.loading?.dates?.first_date ?? null,
-      rate: l.payment?.rate ?? l.payment?.rate_with_vat ?? l.payment?.rates_with_vat?.[0]?.rate_with_vat ?? null,
+      rate: l.payment?.rate_with_vat ?? l.payment?.rate_without_vat ?? null,
       distance_km: l.distance ?? null,
     }))
     const matches = rows.filter((r) => cityMatches(String(r.from), from) && cityMatches(String(r.to), to))

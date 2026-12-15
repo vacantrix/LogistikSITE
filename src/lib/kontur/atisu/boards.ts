@@ -22,8 +22,8 @@
 import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
 import { atiGet, atisuConfiguredAsync } from './client'
-import { searchLoadsByBoards, getDictionary, getMarshakCarTypes } from './free'
-import { matchBodyToCatalog, loadingTypeName } from './filter-taxonomy'
+import { searchLoadsByBoards, getCarTypesMap, getGwDictionary } from './free'
+import { matchBodyToCatalog, staticLoadTypeMap } from './filter-taxonomy'
 import { resolveCityGeos } from './orders'
 import type { AtiBoardLoad } from './types'
 
@@ -145,58 +145,80 @@ function boolOf(v: unknown): boolean | null {
   return null
 }
 
-// Словарь кузовов ГРУЗОВ (marshak: dictionary_item_id → имя) и типов
-// загрузки (loadingTypes, битовые коды: 1=верхняя, 2=боковая, 4=задняя…).
-// Прежний баг: в bodies писался load_type ('ftl') — признак полной/
-// сборной загрузки, а НЕ тип кузова. Настоящие кузова — truck.body_types
-// (коды словаря marshak: 100=контейнер, 200=тент, 300=реф…), типы
-// загрузки — truck.body_loading.types + body_unloading.types. Проверено
-// живыми запросами к api.ati.su (api-panda-portal).
-let marshakMap: Map<number, string> | null = null
-let marshakAt = 0
+// Словари по ИНСТРУКЦИИ метода by-boards (ссылки dict: в документации):
+//   truck.body_types           → GET /gw/dictionaries/v1/cartypes
+//   body_loading/unloading.types → GET /gw/dictionaries/v1/load_type
+//   cargos[].name_id           → GET /gw/dictionaries/v1/cargo_typ
+//   cargos[].packaging.type    → GET /gw/dictionaries/v1/pack_types
+// Кэш 24 часа; при недоступности живого словаря срабатывает статический
+// официальный набор из filter-taxonomy (те же коды и имена).
+let cartypesMap: Map<number, string> | null = null
+let cartypesAt = 0
 
-async function getMarshakMap(): Promise<Map<number, string>> {
-  if (marshakMap && Date.now() - marshakAt < 24 * 3600 * 1000) return marshakMap
+async function getCartypesMap(): Promise<Map<number, string>> {
+  if (cartypesMap && Date.now() - cartypesAt < 24 * 3600 * 1000) return cartypesMap
   try {
-    const m = await getMarshakCarTypes()
+    const m = await getCarTypesMap()
     if (m.size > 0) {
-      marshakMap = m
-      marshakAt = Date.now()
+      cartypesMap = m
+      cartypesAt = Date.now()
     }
   } catch {
-    // недоступен — останутся сырые коды (фильтры всё равно работают по имени)
+    // недоступен — фильтры работают по кодам bodyIds
   }
-  return marshakMap ?? new Map()
+  return cartypesMap ?? new Map()
 }
 
-let loadingTypesMap: Map<number, string> | null = null
-let loadingTypesAt = 0
+let loadTypeMap: Map<number, string> | null = null
+let loadTypeAt = 0
 
-async function getLoadingTypesMap(): Promise<Map<number, string>> {
-  if (loadingTypesMap && Date.now() - loadingTypesAt < 24 * 3600 * 1000) return loadingTypesMap
+async function getLoadTypeMap(): Promise<Map<number, string>> {
+  if (loadTypeMap && Date.now() - loadTypeAt < 24 * 3600 * 1000) return loadTypeMap
+  const m = new Map<number, string>()
   try {
-    const items = await getDictionary('loadingTypes')
-    const m = new Map<number, string>()
-    for (const it of items) {
-      if (typeof it.Id === 'number') m.set(it.Id, String(it.Name ?? '').trim())
-    }
-    if (m.size > 0) {
-      loadingTypesMap = m
-      loadingTypesAt = Date.now()
-    }
+    for (const it of await getGwDictionary('load_type')) m.set(it.id, it.name)
   } catch {
-    // недоступен — предсказанные имена
+    // недоступен — ниже статический официальный набор
   }
-  return loadingTypesMap ?? new Map()
+  if (m.size > 0) {
+    loadTypeMap = m
+    loadTypeAt = Date.now()
+    return m
+  }
+  return staticLoadTypeMap()
 }
 
-/** Снимок груза площадки → поля строки AtiBoardLoad (города — по словарю) */
+let cargoTypMap: Map<number, string> | null = null
+let cargoTypAt = 0
+
+async function getCargoTypMap(): Promise<Map<number, string>> {
+  if (cargoTypMap && Date.now() - cargoTypAt < 24 * 3600 * 1000) return cargoTypMap
+  const m = new Map<number, string>()
+  try {
+    for (const it of await getGwDictionary('cargo_typ')) m.set(it.id, it.name)
+  } catch {
+    // недоступен — сырая строка грузовладельца
+  }
+  if (m.size > 0) {
+    cargoTypMap = m
+    cargoTypAt = Date.now()
+  }
+  return m
+}
+
+/** Код способа «гидроборт» в словаре load_type (+ типы гидроборта:
+ *  электрический/гидравлический/пневматический/дизельный компрессор) */
+const HYDROLIFT_CODES = new Set([256, 16384, 32768, 131072, 262144])
+
+/** Снимок груза площадки → поля строки AtiBoardLoad. Все пути — по
+ *  официальной модели cargoes.on_boards (документация by-boards). */
 async function mapBoardLoad(c: AtiBoardLoad, boardNameById: Map<string, string>): Promise<{
   loadId: string
   atiId: number | null
   cargoNumber: string | null
   boardId: string | null
   boardName: string | null
+  boardIds: string | null
   from: string
   fromRegion: string | null
   fromLat: number | null
@@ -209,16 +231,26 @@ async function mapBoardLoad(c: AtiBoardLoad, boardNameById: Map<string, string>)
   bodies: string | null
   bodyIds: string | null
   loadingTypes: string | null
+  loadingAll: boolean | null
   koniki: boolean | null
+  roadTrain: boolean | null
+  airSuspension: boolean | null
   roundTrip: boolean | null
   partialLoad: boolean | null
   adr: number | null
+  tempFrom: number | null
+  tempTo: number | null
+  tir: boolean | null
+  cmr: boolean | null
+  t1: boolean | null
+  medicalCard: boolean | null
   hydrolift: boolean | null
   pallets: number | null
   lengthM: number | null
   widthM: number | null
   heightM: number | null
   prepayPct: number | null
+  prepayFuel: boolean | null
   loadType: string | null
   trucksCount: number | null
   teamDriving: boolean | null
@@ -228,6 +260,13 @@ async function mapBoardLoad(c: AtiBoardLoad, boardNameById: Map<string, string>)
   loadDateFrom: string | null
   loadDateTo: string | null
   rate: number | null
+  rateNoVat: number | null
+  cashRate: number | null
+  onCard: boolean | null
+  payMode: string | null
+  payDelayDays: number | null
+  auctionId: string | null
+  reservation: boolean | null
   perKm: number | null
   payment: string | null
   note: string | null
@@ -238,65 +277,83 @@ async function mapBoardLoad(c: AtiBoardLoad, boardNameById: Map<string, string>)
   const loadCity = loading?.city_id
   const unloadCity = unloading?.city_id
   if (typeof loadCity !== 'number' || typeof unloadCity !== 'number') return null
-  const [geos, marshak, loadingTypesDict, cargoTypes] = await Promise.all([
+  const [geos, cartypes, loadTypes, cargoTyp] = await Promise.all([
     resolveCityGeos([loadCity, unloadCity]),
-    getMarshakMap(),
-    getLoadingTypesMap(),
-    getDictionary('cargoTypes').catch(() => [] as { Id: number; Name: string }[]),
+    getCartypesMap(),
+    getLoadTypeMap(),
+    getCargoTypMap(),
   ])
-  const cargoNameById = new Map<number, string>()
-  for (const it of cargoTypes) if (typeof it.Id === 'number') cargoNameById.set(it.Id, String(it.Name ?? '').trim())
 
   const cargos = loading?.cargos ?? []
-  // наименование груза: каноничный тип из справочника cargoTypes по name_id
-  // (100% грузов его имеют) — тогда фильтр «Наименование груза» говорит на
-  // языке официального каталога биржи; без кода — сырая строка грузовладельца
+  // наименование груза: каноничный тип из официального словаря cargo_typ
+  // по name_id (dict-ссылка документации) — фильтр «Наименование груза»
+  // говорит на языке каталога биржи; без кода — сырая строка грузовладельца
   const cargoNames = [...new Set(cargos.map((x) => {
-    if (typeof x?.name_id === 'number' && cargoNameById.has(x.name_id)) return cargoNameById.get(x.name_id)!
+    if (typeof x?.name_id === 'number' && cargoTyp.has(x.name_id)) return cargoTyp.get(x.name_id)!
     return typeof x?.name === 'string' && x.name.trim() ? x.name.trim() : null
   }).filter((n): n is string => !!n))]
   let weightT: number | null = null
   let volumeM3: number | null = null
+  let pallets: number | null = null
+  let lengthM: number | null = null
+  let widthM: number | null = null
+  let heightM: number | null = null
   for (const g of cargos) {
-    const w = num(g?.weight?.quantity)
+    // вес: type «kilos» — килограммы (переводим в тонны), иначе тонны
+    let w = num(g?.weight?.quantity)
+    if (w != null && g?.weight?.type === 'kilos') w = w / 1000
     if (w != null) weightT = (weightT ?? 0) + w
     const v = num(g?.volume?.quantity)
     if (v != null) volumeM3 = (volumeM3 ?? 0) + v
+    // палеты — упаковка «палетты» (pack_types, код 4) с количеством
+    if (g?.packaging?.type === 4) {
+      const q = num(g.packaging.quantity)
+      if (q != null) pallets = (pallets ?? 0) + q
+    }
+    // габариты груза — cargos[].sizes (как в поиске биржи), берём максимум
+    const l = num(g?.sizes?.length?.value)
+    if (l != null) lengthM = Math.max(lengthM ?? 0, l)
+    const wd = num(g?.sizes?.width?.value)
+    if (wd != null) widthM = Math.max(widthM ?? 0, wd)
+    const h = num(g?.sizes?.height?.value)
+    if (h != null) heightM = Math.max(heightM ?? 0, h)
   }
 
-  // ——— ТИПЫ КУЗОВА: truck.body_types — коды словаря marshak
-  // (100=контейнер, 200=тент, 300=реф…). Прежний баг: писали load_type ———
+  // ——— ТИПЫ КУЗОВА: truck.body_types — коды официального словаря
+  // /gw/dictionaries/v1/cartypes (100=контейнер, 200=тентованный,
+  // 300=рефрижератор, 400=изотермический…) ———
   const bodyTypeIds = Array.isArray(c.truck?.body_types) ? c.truck.body_types : []
   const bodyNames = bodyTypeIds
-    .map((id) => {
-      const dictName = marshak.get(id) ?? null
-      return dictName ? matchBodyToCatalog(dictName) : null
-    })
+    .map((id) => cartypes.get(id) ?? null)
     .filter((x): x is string => !!x)
   const bodies = bodyNames.length > 0
     ? bodyNames.join(', ')
-    : c.truck?.load_type === 'ftl' || c.truck?.load_type === 'ltl'
-      ? (c.truck?.load_type === 'ftl' ? 'полная загрузка (FTL)' : 'сборный груз (LTL)')
-      : null
+    : null
 
-  // ——— ТИПЫ ЗАГРУЗКИ/РАЗГРУЗКИ: truck.body_loading.types +
-  // truck.body_unloading.types — битовые коды справочника loadingTypes ———
+  // ——— СПОСОБЫ ПОГРУЗКИ/РАЗГРУЗКИ: truck.body_loading.types +
+  // truck.body_unloading.types — коды официального словаря load_type
+  // (1=верхняя, 2=боковая, 4=задняя, 8=с полной растентовкой, 256=гидроборт…) ———
   const loadingTypeIds = [
     ...(Array.isArray(c.truck?.body_loading?.types) ? c.truck.body_loading.types : []),
     ...(Array.isArray(c.truck?.body_unloading?.types) ? c.truck.body_unloading.types : []),
   ]
   const loadingTypeNames = [...new Set(loadingTypeIds
-    .map((id) => loadingTypeName(id, loadingTypesDict.get(id) ?? null) ?? loadingTypesDict.get(id) ?? null)
+    .map((id) => loadTypes.get(id) ?? null)
     .filter((x): x is string => !!x))]
 
-  // ставка: показываем с НДС (заголовок биржи), иначе первую из шкалы
-  const rate =
-    num(c.payment?.rate_with_vat)
-    ?? num((c.payment?.rates_with_vat ?? [])[0]?.rate_with_vat)
-    ?? null
+  // гидроборт — код 256 в способах погрузки/разгрузки (+ типы гидроборта)
+  const hydrolift = loadingTypeIds.some((id) => HYDROLIFT_CODES.has(id))
+
+  // догруз: load_type «ftl» — груз отдельной машиной (догруз невозможен),
+  // «dont-care» — не важно (готовы к догрузу) — по описанию модели
+  const partialLoad = c.truck?.load_type != null ? c.truck.load_type !== 'ftl' : null
+
+  // ставка: заголовок биржи — безнал с НДС; есть и без НДС, и наличные
+  const rate = num(c.payment?.rate_with_vat) ?? num(c.payment?.rate_without_vat) ?? null
   const km = num(c.distance)
 
-  const firstBoard = c.boards?.[0]?.id ?? null
+  const boardIdsAll = (c.boards ?? []).map((b) => b.id).filter((x): x is string => !!x)
+  const firstBoard = boardIdsAll[0] ?? null
 
   return {
     loadId: c.cargo_id,
@@ -304,6 +361,7 @@ async function mapBoardLoad(c: AtiBoardLoad, boardNameById: Map<string, string>)
     cargoNumber: c.cargo_number ?? null,
     boardId: firstBoard,
     boardName: firstBoard ? boardNameById.get(firstBoard) ?? null : null,
+    boardIds: boardIdsAll.length > 0 ? boardIdsAll.join(',') : null,
     from: geos.get(loadCity)?.name ?? `Город ${loadCity}`,
     fromRegion: null,
     fromLat: geos.get(loadCity)?.lat ?? null,
@@ -316,25 +374,45 @@ async function mapBoardLoad(c: AtiBoardLoad, boardNameById: Map<string, string>)
     bodies,
     bodyIds: bodyTypeIds.length > 0 ? bodyTypeIds.join(',') : null,
     loadingTypes: loadingTypeNames.length > 0 ? loadingTypeNames.join(', ') : null,
-    koniki: boolOf(c.truck?.koniki),
+    loadingAll: boolOf(c.truck?.body_loading?.is_all_required),
+    // требования к машине — truck.requirements (модель cargoes.on_boards)
+    koniki: boolOf(c.truck?.requirements?.logging_truck),
+    roadTrain: boolOf(c.truck?.requirements?.road_train),
+    airSuspension: boolOf(c.truck?.requirements?.air_suspension),
+    teamDriving: boolOf(c.truck?.requirements?.team_driving),
     roundTrip: boolOf(c.route?.is_round_trip),
-    partialLoad: boolOf(c.truck?.partial_load),
-    adr: num(c.truck?.adr_types),
-    hydrolift: boolOf(c.truck?.hydrolift),
-    pallets: num(c.truck?.pallets),
-    lengthM: num(c.truck?.length),
-    widthM: num(c.truck?.width),
-    heightM: num(c.truck?.height),
+    partialLoad,
+    // класс опасности — truck.adr (НЕ adr_types: того поля в модели нет)
+    adr: num(c.truck?.adr),
+    tempFrom: num(c.truck?.temperature?.from),
+    tempTo: num(c.truck?.temperature?.to),
+    // разрешения — truck.documents
+    tir: boolOf(c.truck?.documents?.tir),
+    cmr: boolOf(c.truck?.documents?.cmr),
+    t1: boolOf(c.truck?.documents?.t1),
+    medicalCard: boolOf(c.truck?.documents?.medical_card),
+    hydrolift,
+    pallets,
+    lengthM,
+    widthM,
+    heightM,
     prepayPct: num(c.payment?.prepayment?.percent),
+    prepayFuel: boolOf(c.payment?.prepayment?.using_fuel),
     loadType: c.truck?.load_type ?? null,
     trucksCount: num(c.truck?.trucks_count),
-    teamDriving: boolOf(c.truck?.requirements?.team_driving),
     cargo: cargoNames.slice(0, 2).join(', ') || 'Груз с площадки',
     weightT,
     volumeM3,
     loadDateFrom: loading?.dates?.first_date ?? null,
     loadDateTo: loading?.dates?.last_date ?? unloading?.dates?.first_date ?? null,
     rate,
+    rateNoVat: num(c.payment?.rate_without_vat),
+    cashRate: num(c.payment?.cash),
+    onCard: boolOf(c.payment?.on_card),
+    payMode: c.payment?.payment_mode?.type ?? null,
+    payDelayDays: num(c.payment?.payment_mode?.payment_delay_days),
+    auctionId: c.payment?.type === 'auction' ? c.payment?.auction_id ?? null : null,
+    reservation: (c.boards ?? []).some((b) => b.reservation_enabled === true) ? true : null,
     perKm: rate != null && km != null && km > 0 ? Math.round(rate / km) : null,
     payment: c.payment?.type ?? null,
     note: c.note ?? null,
@@ -401,46 +479,29 @@ export async function runBoardsSync(trigger: 'manual' | 'auto'): Promise<BoardsS
     const boards = await listBoards().catch(() => [] as BoardInfo[])
     const boardNameById = new Map(boards.map((b) => [b.id, b.name]))
 
-    // записываем/обновляем снимки — батчами, не построчно: новые сразу
-    // пачкой, неизменившиеся — одной пометкой «живой на площадке»
+    // записываем/обновляем снимки: новые — сразу пачкой, существующие —
+    // ПОЛНЫМИ данными каждого съёма (mapBoardLoad читает богатую модель
+    // cargoes.on_boards; писать «только изменённое» нельзя — при расширении
+    // mapping'а старые строки остались бы с полями прошлой версии)
     const now = new Date()
-    const existing = await db.atiBoardLoad.findMany({ select: { loadId: true, removedAt: true, from: true, to: true, rate: true, cargo: true, loadDateFrom: true, fromLat: true, fromLng: true, toLat: true, toLng: true } })
-    const existingById = new Map(existing.map((e) => [e.loadId, e]))
+    const existing = await db.atiBoardLoad.findMany({ select: { loadId: true } })
+    const existingIds = new Set(existing.map((e) => e.loadId))
     const toCreate: Parameters<typeof db.atiBoardLoad.createMany>[0]['data'] = []
-    type Mapped = NonNullable<Awaited<ReturnType<typeof mapBoardLoad>>>
-    const changedUpdates: { loadId: string; data: Mapped }[] = []
-    const sameIds: string[] = []
+    const toUpdate: { loadId: string; data: NonNullable<Awaited<ReturnType<typeof mapBoardLoad>>> }[] = []
     for (const c of seenRaw.values()) {
       const data = await mapBoardLoad(c, boardNameById)
       if (!data) continue
-      const before = existingById.get(data.loadId)
-      if (!before) {
+      if (!existingIds.has(data.loadId)) {
         toCreate.push({ ...data, seenAt: now })
         res.created++
       } else {
-        const changed =
-          before.removedAt != null
-          || before.from !== data.from || before.to !== data.to
-          || before.rate !== data.rate || before.cargo !== data.cargo
-          || before.loadDateFrom !== data.loadDateFrom
-          // городам могли поздно прийти координаты (geo_point словаря) —
-          // тогда дописываем их в существующие снимки, иначе старые грузы
-          // остаются без lat/lng и пропадают с карты
-          || (data.fromLat != null && before.fromLat == null)
-          || (data.fromLng != null && before.fromLng == null)
-          || (data.toLat != null && before.toLat == null)
-          || (data.toLng != null && before.toLng == null)
-        if (changed) changedUpdates.push({ loadId: data.loadId, data })
-        else sameIds.push(data.loadId)
+        toUpdate.push({ loadId: data.loadId, data })
       }
     }
     if (toCreate.length > 0) await db.atiBoardLoad.createMany({ data: toCreate })
-    for (const u of changedUpdates) {
+    for (const u of toUpdate) {
       await db.atiBoardLoad.update({ where: { loadId: u.loadId }, data: { ...u.data, seenAt: now, removedAt: null } })
       res.updated++
-    }
-    if (sameIds.length > 0) {
-      await db.atiBoardLoad.updateMany({ where: { loadId: { in: sameIds } }, data: { seenAt: now, removedAt: null } })
     }
     res.seen = seenRaw.size
 
@@ -538,19 +599,37 @@ export async function claimBoardLoad(loadId: string, actor: { id: string; fullNa
     bodies: load.bodies,
     bodyIds: load.bodyIds,
     loadingTypes: load.loadingTypes,
+    loadingAll: load.loadingAll,
     koniki: load.koniki,
+    roadTrain: load.roadTrain,
+    airSuspension: load.airSuspension,
     roundTrip: load.roundTrip,
     partialLoad: load.partialLoad,
     adr: load.adr,
+    tempFrom: load.tempFrom,
+    tempTo: load.tempTo,
+    tir: load.tir,
+    cmr: load.cmr,
+    t1: load.t1,
+    medicalCard: load.medicalCard,
     hydrolift: load.hydrolift,
     pallets: load.pallets,
     lengthM: load.lengthM,
     widthM: load.widthM,
     heightM: load.heightM,
     prepayPct: load.prepayPct,
+    prepayFuel: load.prepayFuel,
     loadType: load.loadType,
     trucksCount: load.trucksCount,
     teamDriving: load.teamDriving,
+    boardIds: load.boardIds,
+    reservation: load.reservation,
+    rateNoVat: load.rateNoVat,
+    cashRate: load.cashRate,
+    onCard: load.onCard,
+    payMode: load.payMode,
+    payDelayDays: load.payDelayDays,
+    auctionId: load.auctionId,
     cargo: load.cargo,
     weightT: load.weightT,
     volumeM3: load.volumeM3,

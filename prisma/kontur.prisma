@@ -345,22 +345,40 @@ model AtiDeal {
   to            String
   toRegion      String?
   km            Int?
-  bodies        String? // имена типов кузова (через запятую) — как в грузах площадок
+  bodies        String? // имена типов кузова — официальный словарь /gw/dictionaries/v1/cartypes
   bodyIds       String? // числовые коды carTypes (через запятую)
-  loadingTypes  String? // типы загрузки (через запятую, справочник loadingTypes)
+  loadingTypes  String? // способы погрузки/разгрузки — /gw/dictionaries/v1/load_type
+  loadingAll    Boolean? // нужны ВСЕ перечисленные способы
   koniki        Boolean? // коники
+  roadTrain     Boolean? // сцепка
+  airSuspension Boolean? // пневмоход
   roundTrip     Boolean? // кругорейс
-  partialLoad   Boolean? // догруз
+  partialLoad   Boolean? // догруз возможен
   adr           Int? // класс ADR
+  tempFrom      Int? // температурный режим от, °C
+  tempTo        Int? // температурный режим до, °C
+  tir           Boolean? // нужна книжка TIR
+  cmr           Boolean? // нужна накладная CMR
+  t1            Boolean? // нужна декларация T1
+  medicalCard   Boolean? // нужна медкнижка
   hydrolift     Boolean? // гидроборт
-  pallets       Int? // палеты
-  lengthM       Float? // длина кузова, м
-  widthM        Float? // ширина кузова, м
-  heightM       Float? // высота кузова, м
+  pallets       Int? // палеты (упаковка «палетты»)
+  lengthM       Float? // длина груза, м
+  widthM        Float? // ширина груза, м
+  heightM       Float? // высота груза, м
   prepayPct     Int? // предоплата, %
-  loadType      String? // ftl / ltl
+  prepayFuel    Boolean? // предоплата топливом
+  loadType      String? // ftl / dont-care
   trucksCount   Int? // машин под груз
   teamDriving   Boolean? // экипаж 2 водителя
+  boardIds      String? // площадки размещения груза (через запятую)
+  reservation   Boolean? // груз можно забронировать
+  rateNoVat     Float? // ставка безнал без НДС
+  cashRate      Float? // ставка наличными
+  onCard        Boolean? // наличные на карту
+  payMode       String? // отсрочка / на выгрузке
+  payDelayDays  Int? // отсрочка, банковских дней
+  auctionId     String? // id торгов
   cargo         String
   weightT       Float?
   volumeM3      Float?
@@ -451,22 +469,40 @@ model AtiBoardLoad {
   toLat        Float? // координаты города выгрузки — как fromLat/fromLng
   toLng        Float?
   km           Int?
-  bodies       String? // имена типов кузова (через запятую) — по справочнику carTypes из выдачи биржи
+  bodies       String? // имена типов кузова — официальный словарь /gw/dictionaries/v1/cartypes
   bodyIds      String? // числовые коды carTypes тех же кузовов (через запятую) — для точного сопоставления с фильтрами
-  loadingTypes String? // типы загрузки (верхняя, боковая, задняя…) — по справочнику loadingTypes
-  koniki       Boolean? // коники (перевозка металла/леса)
-  roundTrip    Boolean? // кругорейс
-  partialLoad  Boolean? // догруз (сборный груз, partial_load)
-  adr          Int? // класс опасности ADR (0/null — не опасный)
-  hydrolift    Boolean? // есть гидроборт
-  pallets      Int? // вместимость, палет
-  lengthM      Float? // требуемая длина кузова, м
-  widthM       Float? // требуемая ширина кузова, м
-  heightM      Float? // требуемая высота кузова, м
+  loadingTypes String? // способы погрузки/разгрузки — официальный словарь /gw/dictionaries/v1/load_type
+  loadingAll   Boolean? // нужны ВСЕ перечисленные способы (body_loading.is_all_required)
+  koniki       Boolean? // коники (truck.requirements.logging_truck)
+  roadTrain    Boolean? // сцепка (truck.requirements.road_train)
+  airSuspension Boolean? // пневмоход (truck.requirements.air_suspension)
+  roundTrip    Boolean? // кругорейс (route.is_round_trip)
+  partialLoad  Boolean? // догруз возможен (load_type ≠ «ftl»)
+  adr          Int? // класс опасности ADR (truck.adr; null — не опасный)
+  tempFrom     Int? // температурный режим от, °C (truck.temperature.from)
+  tempTo       Int? // температурный режим до, °C (truck.temperature.to)
+  tir          Boolean? // нужна книжка TIR (truck.documents.tir)
+  cmr          Boolean? // нужна накладная CMR
+  t1           Boolean? // нужна декларация T1
+  medicalCard  Boolean? // нужна медкнижка
+  hydrolift    Boolean? // гидроборт — код 256 в способах погрузки/разгрузки
+  pallets      Int? // палеты — упаковка «палетты» (pack_types 4) × количество
+  lengthM      Float? // длина груза, м (cargos[].sizes.length.value)
+  widthM       Float? // ширина груза, м
+  heightM      Float? // высота груза, м
   prepayPct    Int? // предоплата, %
-  loadType     String? // ftl — полная загрузка / ltl — сборная (не путать с кузовом!)
+  prepayFuel   Boolean? // предоплата топливом
+  loadType     String? // ftl — отдельной машиной / dont-care — не важно
   trucksCount  Int? // машин под груз
   teamDriving  Boolean? // экипаж: 2 водителя (requirements.team_driving)
+  boardIds     String? // все площадки размещения груза (через запятую)
+  reservation  Boolean? // груз можно забронировать (boards[].reservation_enabled)
+  rateNoVat    Float? // ставка безнал без НДС
+  cashRate     Float? // ставка наличными
+  onCard       Boolean? // наличные можно перевести на карту
+  payMode      String? // delayed-payment — с отсрочкой / on-unloading — на выгрузке
+  payDelayDays Int? // отсрочка, банковских дней
+  auctionId    String? // id торгов (payment.type=auction)
   cargo        String
   weightT      Float?
   volumeM3     Float?

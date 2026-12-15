@@ -19,30 +19,91 @@ export async function getDictionary(name: DictionaryName): Promise<AtiDictionary
   return items
 }
 
-// ---- Словарь кузовов грузов (marshak): dictionary_item_id → имя. Именно
-// эти коды приходят в truck.body_types выдачи грузов (проверено живым
-// запросом: 100=контейнер, 200=тентованный, 300=рефрижератор, 400=изотерм,
-// 500=фургон, 700=цельномет., 1100=бортовой…). Кэш 24 часа. ----
+// ---- ОФИЦИАЛЬНЫЕ словари модели cargoes.on_boards — ровно те, на которые
+// ссылается документация метода by-boards (dict: GET /gw/dictionaries/v1/…):
+//   cartypes  — типы кузова truck.body_types (64 позиции, включая группы
+//               20000 «все открытые», 30000 «все закр.+изотерм», 50000 «реф.+изотерм»);
+//   load_type — способы погрузки/разгрузки truck.body_loading.types
+//               (17 позиций, коды битовые: 1=верхняя, 2=боковая, 4=задняя, 8=с полной
+//               растентовкой, 256=гидроборт, 4096=боковая с 2-х сторон, 8192=налив…);
+//   cargo_typ — каноничные наименования грузов cargos[].name_id (122 позиции);
+//   pack_types — упаковка cargos[].packaging.type (4 = «палетты», с quantity).
+// Ответ всех словарей: [{dictionary_item_id, attributes: {…}}]. Кэш 24 часа. ----
 
-const marshakCache = { at: 0, map: new Map<number, string>() }
+export type AtiGwDictName = 'cartypes' | 'load_type' | 'cargo_typ' | 'pack_types'
+export type AtiGwDictItem = { id: number; name: string; short?: string }
+
+type GwDictRaw = { dictionary_item_id?: number; attributes?: Record<string, unknown> }
+
+const gwDictCache = new Map<AtiGwDictName, { at: number; items: AtiGwDictItem[] }>()
+
+function gwNameOf(name: AtiGwDictName, attrs: Record<string, unknown>): string | null {
+  const key = name === 'cartypes' ? 'car_type' : name === 'cargo_typ' ? 'cargo_name' : 'name'
+  const v = attrs[key]
+  return typeof v === 'string' && v.trim() ? v.trim() : null
+}
+
+/** Официальный словарь выдачи грузов: [{id, name, short}] — имена кузовов,
+ *  способов загрузки, наименований грузов и упаковки по инструкции метода. */
+export async function getGwDictionary(name: AtiGwDictName): Promise<AtiGwDictItem[]> {
+  const hit = gwDictCache.get(name)
+  if (hit && Date.now() - hit.at < DICT_TTL_MS) return hit.items
+  const raw = await atiGet<GwDictRaw[] | { items?: GwDictRaw[] }>(`/gw/dictionaries/v1/${name}`)
+  const list = Array.isArray(raw) ? raw : (raw?.items ?? [])
+  const items: AtiGwDictItem[] = []
+  for (const it of list) {
+    const id = typeof it?.dictionary_item_id === 'number' ? it.dictionary_item_id : null
+    const attrs = (it?.attributes ?? {}) as Record<string, unknown>
+    const nm = id != null ? gwNameOf(name, attrs) : null
+    if (id == null || !nm) continue
+    const short = typeof attrs.short === 'string' ? attrs.short.trim() : undefined
+    items.push({ id, name: nm, short: short || undefined })
+  }
+  gwDictCache.set(name, { at: Date.now(), items })
+  return items
+}
+
+/** Словарь кузовов грузов как карта dictionary_item_id → имя — по инструкции
+ *  метода by-boards: GET /gw/dictionaries/v1/cartypes (запасной источник —
+ *  marshak-шлюз с той же структурой, на случай недоступности основного).
+ *  Проверено живыми запросами: 100=контейнер, 200=тентованный, 300=рефрижератор,
+ *  400=изотермический, 500=фургон, 700=цельнометалл., 1100=бортовой… */
+
+const cartypesCache = { at: 0, map: new Map<number, string>() }
 
 export type MarshakCarType = { dictionary_item_id: number; attributes?: { car_type?: string; short?: string } }
 
-export async function getMarshakCarTypes(): Promise<Map<number, string>> {
-  if (marshakCache.map.size > 0 && Date.now() - marshakCache.at < DICT_TTL_MS) return marshakCache.map
-  const raw = await atiGet<MarshakCarType[] | { items?: MarshakCarType[] }>('/gw/marshak/v1/dictionaries/cartypes')
-  const list = Array.isArray(raw) ? raw : (raw?.items ?? [])
-  const map = new Map<number, string>()
-  for (const it of list) {
-    if (typeof it?.dictionary_item_id === 'number' && it.attributes?.car_type) {
-      map.set(it.dictionary_item_id, String(it.attributes.car_type).trim())
+export async function getCarTypesMap(): Promise<Map<number, string>> {
+  if (cartypesCache.map.size > 0 && Date.now() - cartypesCache.at < DICT_TTL_MS) return cartypesCache.map
+  try {
+    const items = await getGwDictionary('cartypes') // официальный источник
+    const map = new Map<number, string>()
+    for (const it of items) map.set(it.id, it.name)
+    if (map.size > 0) {
+      cartypesCache.map = map
+      cartypesCache.at = Date.now()
+      return map
     }
+  } catch {
+    // основной источник недоступен — пробуем marshak-шлюз (та же структура ответа)
   }
-  if (map.size > 0) {
-    marshakCache.map = map
-    marshakCache.at = Date.now()
+  try {
+    const raw = await atiGet<MarshakCarType[] | { items?: MarshakCarType[] }>('/gw/marshak/v1/dictionaries/cartypes')
+    const list = Array.isArray(raw) ? raw : (raw?.items ?? [])
+    const map = new Map<number, string>()
+    for (const it of list) {
+      if (typeof it?.dictionary_item_id === 'number' && it.attributes?.car_type) {
+        map.set(it.dictionary_item_id, String(it.attributes.car_type).trim())
+      }
+    }
+    if (map.size > 0) {
+      cartypesCache.map = map
+      cartypesCache.at = Date.now()
+    }
+  } catch {
+    // оба источника недоступны — останутся коды (фильтры работают по кодам bodyIds)
   }
-  return map
+  return cartypesCache.map
 }
 
 // ---- Гео-словарь городов (by-ids), кэш ----

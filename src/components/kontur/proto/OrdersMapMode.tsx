@@ -153,12 +153,18 @@ const plural = (n: number, f: [string, string, string]): string => {
 /** Заявка биржи «от людей»? (встречное/вебхук/вручную/демо; board — по API) */
 const isHumanSource = (source?: string | null): boolean => source !== 'board'
 
-/** форма оплаты заявки (коды ATI.SU → по-русски, для карточки заявки) */
+/** форма оплаты заявки (коды ATI.SU → по-русски, для карточки заявки).
+ *  Заявки канала заказов — cashless_vat и др.; грузы площадок — типы
+ *  модели cargoes.on_boards (payment.type): with-bargaining, rate-request, auction… */
 const PAYMENT_LABEL: Record<string, string> = {
   cashless_vat: 'безнал. с НДС',
   cashless: 'безнал.',
   cash: 'нал.',
   combi: 'комбинир.',
+  'with-bargaining': 'с торгом',
+  'without-bargaining': 'без торга',
+  'rate-request': 'ставка по запросу',
+  auction: 'торги',
 }
 
 /** источник заявки биржи — подпись для карточки (кто принёс заявку) */
@@ -742,23 +748,37 @@ function AtiCardOverlay(props: {
           )}
           {(x.lengthM != null || x.widthM != null || x.heightM != null) && (
             <>
-              <span className="text-slate-500" title="Требуемые габариты кузова (Д×Ш×В)">габариты</span>
+              <span className="text-slate-500" title="Габариты груза (cargos[].sizes биржи: Д×Ш×В)">габариты</span>
               <span className="font-mono text-slate-800">{x.lengthM ?? '—'} × {x.widthM ?? '—'} × {x.heightM ?? '—'} м</span>
             </>
           )}
-          {(x.koniki === true || x.partialLoad === true || x.roundTrip === true || (x.adr != null && x.adr > 0) || x.hydrolift === true || (x.pallets != null && x.pallets > 0)) && (
+          {(x.koniki === true || x.roadTrain === true || x.airSuspension === true || x.teamDriving === true || x.partialLoad === true || x.roundTrip === true || (x.adr != null && x.adr > 0) || x.hydrolift === true || (x.pallets != null && x.pallets > 0) || x.tir === true || x.cmr === true || x.t1 === true || x.medicalCard === true || (x.tempFrom != null && x.tempTo != null)) && (
             <>
-              <span className="text-slate-500" title="Особые условия груза из выдачи биржи">условия</span>
+              <span className="text-slate-500" title="Особые условия груза из выдачи биржи (требования к машине, температура, разрешения)">условия</span>
               <span className="text-slate-800">
                 {[
                   x.koniki === true ? 'коники' : null,
+                  x.roadTrain === true ? 'сцепка' : null,
+                  x.airSuspension === true ? 'пневмоход' : null,
+                  x.teamDriving === true ? 'экипаж 2 вод.' : null,
                   x.partialLoad === true ? 'догруз' : null,
                   x.roundTrip === true ? 'кругорейс' : null,
                   x.hydrolift === true ? 'гидроборт' : null,
                   x.adr != null && x.adr > 0 ? `ADR ${x.adr}` : null,
                   x.pallets != null && x.pallets > 0 ? `${x.pallets} палет` : null,
+                  x.tempFrom != null && x.tempTo != null ? `${x.tempFrom}…${x.tempTo} °C` : null,
+                  x.tir === true ? 'TIR' : null,
+                  x.cmr === true ? 'CMR' : null,
+                  x.t1 === true ? 'T1' : null,
+                  x.medicalCard === true ? 'медкнижка' : null,
                 ].filter(Boolean).join(' · ')}
               </span>
+            </>
+          )}
+          {x.payDelayDays != null && x.payDelayDays > 0 && (
+            <>
+              <span className="text-slate-500" title="Момент оплаты (payment_mode): отсрочка банковских дней / на выгрузке">оплата</span>
+              <span className="text-slate-800">{x.payMode === 'delayed-payment' ? `отсрочка ${x.payDelayDays} б/д` : 'на выгрузке'}</span>
             </>
           )}
           {x.prepayPct != null && x.prepayPct > 0 && (

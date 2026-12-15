@@ -176,18 +176,50 @@ export type AtiDealDto = {
   bodies: string | null
   /** числовые коды carTypes (через запятую) — точное сопоставление с фильтрами */
   bodyIds?: string | null
-  /** типы загрузки (верхняя, боковая…) — через запятую */
+  /** способы погрузки/разгрузки (справочник /gw/dictionaries/v1/load_type) */
   loadingTypes?: string | null
+  /** нужны все перечисленные способы (body_loading.is_all_required) */
+  loadingAll?: boolean | null
   koniki?: boolean | null
+  /** сцепка (requirements.road_train) */
+  roadTrain?: boolean | null
+  /** пневмоход (requirements.air_suspension) */
+  airSuspension?: boolean | null
   roundTrip?: boolean | null
   partialLoad?: boolean | null
   adr?: number | null
+  /** температурный режим, °C */
+  tempFrom?: number | null
+  tempTo?: number | null
+  /** разрешения: TIR / CMR / T1 / медкнижка */
+  tir?: boolean | null
+  cmr?: boolean | null
+  t1?: boolean | null
+  medicalCard?: boolean | null
   hydrolift?: boolean | null
   pallets?: number | null
   lengthM?: number | null
   widthM?: number | null
   heightM?: number | null
   prepayPct?: number | null
+  /** предоплата топливом */
+  prepayFuel?: boolean | null
+  /** все площадки размещения (через запятую) */
+  boardIds?: string | null
+  /** груз можно забронировать (boards[].reservation_enabled) */
+  reservation?: boolean | null
+  /** ставка безнал без НДС */
+  rateNoVat?: number | null
+  /** ставка наличными */
+  cashRate?: number | null
+  /** наличные можно перевести на карту */
+  onCard?: boolean | null
+  /** delayed-payment — с отсрочкой / on-unloading — на выгрузке */
+  payMode?: string | null
+  /** отсрочка, банковских дней */
+  payDelayDays?: number | null
+  /** id торгов (payment.type=auction) */
+  auctionId?: string | null
   loadType?: string | null
   trucksCount?: number | null
   /** экипаж: 2 водителя (requirements.team_driving) */
@@ -264,18 +296,50 @@ export type AtiBoardLoadDto = {
   bodies: string | null
   /** числовые коды carTypes (через запятую) */
   bodyIds?: string | null
-  /** типы загрузки через запятую */
+  /** способы погрузки/разгрузки (справочник /gw/dictionaries/v1/load_type) */
   loadingTypes?: string | null
+  /** нужны все перечисленные способы (body_loading.is_all_required) */
+  loadingAll?: boolean | null
   koniki?: boolean | null
+  /** сцепка (requirements.road_train) */
+  roadTrain?: boolean | null
+  /** пневмоход (requirements.air_suspension) */
+  airSuspension?: boolean | null
   roundTrip?: boolean | null
   partialLoad?: boolean | null
   adr?: number | null
+  /** температурный режим, °C */
+  tempFrom?: number | null
+  tempTo?: number | null
+  /** разрешения: TIR / CMR / T1 / медкнижка */
+  tir?: boolean | null
+  cmr?: boolean | null
+  t1?: boolean | null
+  medicalCard?: boolean | null
   hydrolift?: boolean | null
   pallets?: number | null
   lengthM?: number | null
   widthM?: number | null
   heightM?: number | null
   prepayPct?: number | null
+  /** предоплата топливом */
+  prepayFuel?: boolean | null
+  /** все площадки размещения (через запятую) */
+  boardIds?: string | null
+  /** груз можно забронировать (boards[].reservation_enabled) */
+  reservation?: boolean | null
+  /** ставка безнал без НДС */
+  rateNoVat?: number | null
+  /** ставка наличными */
+  cashRate?: number | null
+  /** наличные можно перевести на карту */
+  onCard?: boolean | null
+  /** delayed-payment — с отсрочкой / on-unloading — на выгрузке */
+  payMode?: string | null
+  /** отсрочка, банковских дней */
+  payDelayDays?: number | null
+  /** id торгов (payment.type=auction) */
+  auctionId?: string | null
   loadType?: string | null
   trucksCount?: number | null
   /** экипаж: 2 водителя */
