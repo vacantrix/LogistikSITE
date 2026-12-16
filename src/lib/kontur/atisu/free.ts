@@ -4,54 +4,51 @@
 // Словари читаются ТОЛЬКО методом v3 GET /gw/dictionaries/v1/{name} — методы
 // v1.0/dictionaries официально устарели («Методы версии v1.0 устарели…»,
 // документация «Словари для работы с грузами»), поэтому в коде их больше нет.
+//
+// Реестр ВСЕХ официальных словарей (32 словаря, 6 групп), синхронизация и
+// локальная копия — в dictionaries.ts. Здесь — чтение словарей фильтрами
+// биржи: живой запрос → сквозная запись в локальную копию (БД) → офлайн-
+// фолбэк на копию, если API недоступен.
 import { atiGet, atiPost } from './client'
+import { fetchGwDictionaryFull, persistDictionaryItems, readDictionaryFromDb } from './dictionaries'
 import type { AtiBalance, AtiBoardLoad, AtiBoardLoadsPage, AtiCity, AtiTruck, AtiTrucksCount } from './types'
 
 /** срок жизни кэшей словарей (24 часа): официальный словарь меняется редко */
 const DICT_TTL_MS = 24 * 3600 * 1000
 
-// ---- ОФИЦИАЛЬНЫЕ словари модели cargoes.on_boards — ровно те, на которые
-// ссылается документация метода by-boards (dict: GET /gw/dictionaries/v1/…):
-//   cartypes  — типы кузова truck.body_types (64 позиции, включая группы
-//               20000 «все открытые», 30000 «все закр.+изотерм», 50000 «реф.+изотерм»);
-//   load_type — способы погрузки/разгрузки truck.body_loading.types
-//               (17 позиций, коды битовые: 1=верхняя, 2=боковая, 4=задняя, 8=с полной
-//               растентовкой, 256=гидроборт, 4096=боковая с 2-х сторон, 8192=налив…);
-//   cargo_typ — каноничные наименования грузов cargos[].name_id (122 позиции);
-//   pack_types — упаковка cargos[].packaging.type (4 = «палетты», с quantity).
-// Ответ всех словарей: [{dictionary_item_id, attributes: {…}}]. Кэш 24 часа. ----
-
 export type AtiGwDictName = 'cartypes' | 'load_type' | 'cargo_typ' | 'pack_types'
 export type AtiGwDictItem = { id: number; name: string; short?: string }
 
-type GwDictRaw = { dictionary_item_id?: number; attributes?: Record<string, unknown> }
-
 const gwDictCache = new Map<AtiGwDictName, { at: number; items: AtiGwDictItem[] }>()
 
-function gwNameOf(name: AtiGwDictName, attrs: Record<string, unknown>): string | null {
-  const key = name === 'cartypes' ? 'car_type' : name === 'cargo_typ' ? 'cargo_name' : 'name'
-  const v = attrs[key]
-  return typeof v === 'string' && v.trim() ? v.trim() : null
-}
-
-/** Официальный словарь выдачи грузов: [{id, name, short}] — имена кузовов,
- *  способов загрузки, наименований грузов и упаковки по инструкции метода. */
+/** Официальный словарь для фильтров биржи: [{id, name, short}] — имена кузовов,
+ *  способов загрузки, наименований грузов и упаковки по инструкции метода.
+ *  Порядок: кэш процесса (24 ч) → живой запрос v3 (успех = запись в локальную
+ *  копию БД) → при недоступности API — локальная копия (офлайн-фолбэк). */
 export async function getGwDictionary(name: AtiGwDictName): Promise<AtiGwDictItem[]> {
   const hit = gwDictCache.get(name)
   if (hit && Date.now() - hit.at < DICT_TTL_MS) return hit.items
-  const raw = await atiGet<GwDictRaw[] | { items?: GwDictRaw[] }>(`/gw/dictionaries/v1/${name}`)
-  const list = Array.isArray(raw) ? raw : (raw?.items ?? [])
-  const items: AtiGwDictItem[] = []
-  for (const it of list) {
-    const id = typeof it?.dictionary_item_id === 'number' ? it.dictionary_item_id : null
-    const attrs = (it?.attributes ?? {}) as Record<string, unknown>
-    const nm = id != null ? gwNameOf(name, attrs) : null
-    if (id == null || !nm) continue
-    const short = typeof attrs.short === 'string' ? attrs.short.trim() : undefined
-    items.push({ id, name: nm, short: short || undefined })
+  try {
+    const full = await fetchGwDictionaryFull(name)
+    const items: AtiGwDictItem[] = full.map(({ id, name: nm, short }) => ({ id, name: nm, short }))
+    if (items.length > 0) {
+      gwDictCache.set(name, { at: Date.now(), items })
+      // сквозная запись: локальная копия обновляется вместе с кэшем процесса
+      await persistDictionaryItems(name, full).catch(() => {})
+      return items
+    }
+  } catch {
+    // API недоступен — ниже пробуем локальную копию
   }
-  gwDictCache.set(name, { at: Date.now(), items })
-  return items
+  // офлайн-фолбэк: локальная копия словаря из БД (синхронизация — «Словари»)
+  const fromDb = await readDictionaryFromDb(name)
+  if (fromDb.length > 0) {
+    gwDictCache.set(name, { at: Date.now(), items: fromDb })
+    return fromDb
+  }
+  // копии нет — кэш мог протухнуть вместе с сетью: отдаём последнее живое
+  if (hit) return hit.items
+  throw new Error(`Словарь ATI.SU «${name}» недоступен: API не отвечает, локальная копия не синхронизирована (раздел ATI.SU → «Словари» → «Синхронизировать»)` )
 }
 
 /** Словарь кузовов грузов как карта dictionary_item_id → имя — по инструкции

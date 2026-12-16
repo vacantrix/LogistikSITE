@@ -22,6 +22,7 @@
 import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
 import { atiGet, atisuConfiguredAsync } from './client'
+import { walletGuard } from './charge-guard'
 import { searchLoadsByBoards, getCarTypesMap, getGwDictionary } from './free'
 import { matchBodyToCatalog, staticLoadTypeMap } from './filter-taxonomy'
 import { resolveCityGeos } from './orders'
@@ -457,6 +458,15 @@ export async function runBoardsSync(trigger: 'manual' | 'auto'): Promise<BoardsS
   }
   if (!(await atisuConfiguredAsync())) {
     res.error = 'Токен ATI.SU не задан — канал площадок не работает (раздел «Функции» → «Токен ATI.SU»)'
+    await saveBoardsSync(res, trigger)
+    return res
+  }
+
+  // сторож кошелька (второй рубеж после белого списка): замер не чаще
+  // раза в минуту, уменьшился — канал отключается сам
+  const chargedMsg = await walletGuard()
+  if (chargedMsg) {
+    res.error = chargedMsg
     await saveBoardsSync(res, trigger)
     return res
   }

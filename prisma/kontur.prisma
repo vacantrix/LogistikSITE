@@ -570,6 +570,13 @@ model AtiOrderSync {
   boardsTotalImported Int       @default(0)
   boardsBalanceRub    Float? // баланс после последнего съёма (проверка бесплатности)
   boardsCharged       Boolean   @default(false) // обнаружено списание — канал отключён
+  // ——— сторож кошелька (общий для всех каналов, см. charge-guard.ts) ———
+  // Белый список бесплатных методов в client.ts — первый рубеж (платный
+  // вызов не уходит в сеть). Это второй: замер баланса не реже раза в минуту;
+  // уменьшился (изменение тарификации ATI, платный вызов извне) — оба канала
+  // отключаются автоматически с честной ошибкой.
+  walletBalanceRub Float? // последний замер баланса виртуального счёта ATI
+  walletCharged    Boolean @default(false) // списание обнаружено — каналы отключены
   updatedAt     DateTime  @updatedAt
   @@map("DispatchAtiOrderSync")
 }
@@ -583,6 +590,42 @@ model AtiCity {
   lat  Float? // широта города (geo_point официального словаря ATI.SU)
   lng  Float? // долгота города — по ним карта грузов ставит точки без локального справочника
   @@map("DispatchAtiCity")
+}
+
+// ЛОКАЛЬНАЯ КОПИЯ официальных словарей ATI.SU (бесплатный раздел «Словари
+// ATI.SU»: GET /gw/dictionaries/v1/{name}). Фильтры биржи, карты и справочники
+// работают по этой копии даже без сети; синхронизация — раздел ATI.SU →
+// «Словари». Один элемент = одна строка выдачи словаря ({dictionary_item_id,
+// attributes}); raw хранит attributes целиком (JSON-строка).
+model AtiDictionaryItem {
+  id        String   @id @default(uuid())
+  dict      String // имя словаря: cartypes, load_type, cargo_typ, pack_types, money_type, …
+  itemId    Int // dictionary_item_id
+  name      String // основное имя (car_type / cargo_name / name)
+  short     String? // короткое имя для узких колонок
+  raw       String? // исходные attributes — JSON-строка
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@unique([dict, itemId])
+  @@index([dict])
+  @@map("DispatchAtiDictionaryItem")
+}
+
+// Состояние синхронизации словарей ATI.SU — одна строка «main»: когда синхро-
+// низировались все словари, сколько элементов скопировано, ошибка последнего
+// прогона (как каналы orders/boards в AtiOrderSync).
+model AtiDictionarySync {
+  id             String    @id @default("main")
+  lastSyncAt     DateTime?
+  lastOk         Boolean   @default(false)
+  lastDurationMs Int       @default(0)
+  totalItems     Int       @default(0) // элементов во всех словарях после последней синхронизации
+  dictsOk        Int       @default(0) // словарей синхронизировано без ошибок
+  dictsFailed    Int       @default(0) // словарей с ошибками
+  lastError      String?
+  updatedAt      DateTime  @updatedAt
+  @@map("DispatchAtiDictionarySync")
 }
 
 // Ручной план логиста — запись календаря «Планирования» на любую дату.

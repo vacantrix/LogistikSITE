@@ -47,7 +47,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { authFetch } from '@/lib/kontur/session-token'
 import {
-  ArrowRight, CheckCircle2, FileSignature, HandCoins, KeyRound, Loader2, MapPin,
+  ArrowRight, CheckCircle2, FileSignature, HandCoins, KeyRound, Library, Loader2, MapPin,
   PhoneCall, PhoneOff, Power, RefreshCw, RotateCcw, Search, Send, Truck, UserRoundCheck, Users,
   Download, PenLine, X,
 } from 'lucide-react'
@@ -60,6 +60,22 @@ type AtiStatus = {
   token: { configured?: boolean; source?: string | null; masked?: string | null; expiresAt: string | null; daysLeft: number | null }
   balance: number | null
   live: { ok: boolean; error: string | null }
+}
+
+// Словари ATI.SU — локальная копия официальных словарей (бесплатный раздел
+// «Словари ATI.SU»: 32 словаря из 6 групп документации)
+type AtiDictMetaDto = { name: string; title: string; group: string; used: boolean; note?: string; count: number }
+type AtiDictsDto = {
+  registry: AtiDictMetaDto[]
+  sync: {
+    lastSyncAt: string | null
+    lastOk: boolean
+    lastDurationMs: number
+    totalItems: number
+    dictsOk: number
+    dictsFailed: number
+    lastError: string | null
+  } | null
 }
 
 // Откуда заявка: «с площадки» — взята из грузов закрытых площадок (по API);
@@ -211,6 +227,10 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
   const [boardsInfo, setBoardsInfo] = useState<BoardInfoDto[]>([])
   const [boardsLoading, setBoardsLoading] = useState(false)
   const [boardsError, setBoardsError] = useState<string | null>(null)
+  // ——— словари ATI.SU: локальная копия официальных словарей биржи (фильтры
+  // работают по ней и без сети); управление синхронизацией — здесь ———
+  const [dicts, setDicts] = useState<AtiDictsDto | null>(null)
+  const [dictsBusy, setDictsBusy] = useState(false)
   // «Назначить водителя»: диалог подбора состава для заявки в силе
   const [planDeal, setPlanDeal] = useState<AtiDealDto | null>(null)
   const [nowTick, setNowTick] = useState(() => Date.now())
@@ -293,12 +313,45 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
     }
   }, [])
 
+  // ——— словари ATI.SU: локальная копия + синхронизация ———
+  const loadDicts = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = !!opts?.silent
+    try {
+      const res = await authFetch('/api/atisu/dictionaries')
+      const json = await res.json()
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+      setDicts(json as AtiDictsDto)
+    } catch {
+      if (!silent) setDicts(null)
+    }
+  }, [])
+
+  const runDictsSync = useCallback(async () => {
+    setDictsBusy(true)
+    try {
+      const res = await authFetch('/api/atisu/dictionaries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'sync' }),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+      toast({ title: 'Словари ATI.SU', description: json?.message ?? 'Синхронизировано' })
+      await loadDicts({ silent: true })
+    } catch (e) {
+      toast({ title: 'Синхронизация не удалась', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setDictsBusy(false)
+    }
+  }, [loadDicts, toast])
+
   useEffect(() => {
     void load()
     void loadStatus()
     void loadBoards()
+    void loadDicts()
     // первичная загрузка выполняется один раз
-  }, [load, loadStatus, loadBoards])
+  }, [load, loadStatus, loadBoards, loadDicts])
 
   // живой реестр: мгновенные события шины WS (вебхук завёл заявку — она
   // появляется сама) + свой тихий такт каждые 5 с — без обновления страницы
@@ -564,7 +617,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
               <Button
                 size="icon" variant="outline"
                 className="h-8 w-8"
-                onClick={() => { void load(); void loadStatus(); void loadBoards() }}
+                onClick={() => { void load(); void loadStatus(); void loadBoards(); void loadDicts() }}
                 disabled={loading || boardsLoading}
                 aria-label="Обновить: заявки, грузы площадок и состояние биржи"
                 title="Перечитать заявки, грузы площадок и состояние биржи"
@@ -656,6 +709,79 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
           {boardsError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{boardsError}</div>
           )}
+          {/* ——— словари ATI.SU: локальная копия официальных словарей биржи ———
+              (бесплатный раздел «Словари»; фильтры работают по копии и без сети) */}
+          <div className="rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                <Library className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+                Словари ATI.SU:
+              </span>
+              {dicts?.sync?.lastSyncAt ? (
+                <span
+                  className="inline-flex items-center gap-1 font-medium text-emerald-700"
+                  title="Локальная копия официальных словарей: кузова, способы загрузки, наименования грузов, упаковка, формы оплаты, автопарк, фирмы, претензии…"
+                >
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />
+                  скопировано {dicts.sync.dictsOk} из {dicts.registry.length} · {dicts.sync.totalItems.toLocaleString('ru-RU')} эл.
+                </span>
+              ) : (
+                <span className="text-slate-500">копии ещё нет — синхронизируйте</span>
+              )}
+              {dicts?.sync?.lastSyncAt && <span>съём: {fmtDateTime(dicts.sync.lastSyncAt)}</span>}
+              <div className="ml-auto flex items-center gap-1.5">
+                <Button
+                  size="icon"
+                  variant="outline"
+                  className="h-7 w-7"
+                  disabled={dictsBusy}
+                  onClick={() => void runDictsSync()}
+                  aria-label="Синхронизировать словари ATI.SU"
+                  title="Скопировать все официальные словари ATI.SU в платформу (бесплатно): фильтры биржи будут работать и без сети"
+                >
+                  {dictsBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                </Button>
+              </div>
+            </div>
+            {dicts?.sync?.lastError && (
+              <div className="mt-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] leading-relaxed text-amber-800">
+                Ошибки словарей: {dicts.sync.lastError}
+              </div>
+            )}
+            {dicts && (
+              <details className="group mt-1.5">
+                <summary className="cursor-pointer select-none text-[11px] text-slate-500 hover:text-slate-700">
+                  32 официальных словаря · группы: Грузы, Машины, Автопарк, Фирмы, Документы, АТИ-Доки, Претензии
+                </summary>
+                <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
+                  {Object.entries(
+                    dicts.registry.reduce<Record<string, typeof dicts.registry>>((acc, d) => {
+                      ;(acc[d.group] ??= []).push(d)
+                      return acc
+                    }, {}),
+                  ).map(([group, list]) => (
+                    <div key={group} className="rounded border border-slate-200 bg-white px-2 py-1.5">
+                      <div className="mb-1 text-[11px] font-semibold text-slate-600">{group}</div>
+                      <ul className="space-y-0.5">
+                        {list.map((d) => (
+                          <li key={d.name} className="flex items-baseline justify-between gap-2 text-[11px] leading-snug">
+                            <span className="text-slate-600" title={`${d.name}${d.note ? ` — ${d.note}` : ''}`}>
+                              {d.used && <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald-500 align-middle" aria-hidden />}
+                              {d.title}
+                            </span>
+                            <b className={d.count > 0 ? 'text-slate-700' : 'text-slate-300'}>{d.count}</b>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-1 text-[10px] leading-relaxed text-slate-400">
+                  Зелёная точка — словарь используется фильтрами биржи прямо сейчас. Число — элементов в локальной копии.
+                </div>
+              </details>
+            )}
+          </div>
           <div className="text-[11px] leading-relaxed text-slate-400">
             Каналы приёма: встречное предложение (вебхук — мгновенно, съём заказов — каждые 5 с), грузы с закрытых площадок (бесплатный съём — на «Карте»), ручное согласование. Карточки и стадии обновляются сами — без обновления страницы.
           </div>

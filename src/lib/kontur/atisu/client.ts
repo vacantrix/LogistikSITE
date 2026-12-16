@@ -115,6 +115,70 @@ export class AtiError extends Error {
   }
 }
 
+// ---- БЕЛЫЙ СПИСОК БЕСПЛАТНЫХ МЕТОДОВ (жёсткий гвард кошелька) ----
+//
+// Директива платформы: работать ТОЛЬКО с бесплатными методами ATI.SU. Разделы
+// документации без пометки «Платные сервисы» бесплатны (Словари, Словари
+// адресов, Биллинг, Ваши машины, Вебхуки, Грузы/поиск на площадках, Заказы,
+// Фирмы, Площадки, встречные предложения). Платные сервисы ATI.SU — отдельный
+// раздел документации (API Поиска транспорта /v1.0/trucks/search/by-filter,
+// Расчёт расстояний, Поиск активных перевозчиков, Средние ставки, Ставки в
+// похожих грузах, Индекс по направлениям) — их платформа НЕ вызывает и не
+// вызывaла; этот гвард гарантирует, что и НЕ вызовет: запрос вне белого
+// списка отклоняется ЛОКАЛЬНО, до отправки в сеть, платные списания
+// невозможны в принципе.
+//
+// Каждый шаблон — [метод, regexp пути] (строка запроса отбрасывается до
+// проверки; id подставляются только в отмеченные шаблоны).
+
+const FREE_ENDPOINTS: ReadonlyArray<readonly [method: 'GET' | 'POST', pattern: RegExp]> = [
+  // Биллинг — чтение баланса (страховка бесплатности каналов)
+  ['GET', /^\/v1\.0\/balance$/],
+  // Фирмы — свой контакт и краткая карточка фирмы по коду АТИ
+  ['GET', /^\/v1\.0\/firms\/contact$/],
+  ['GET', /^\/v1\.0\/firms\/summary\/[0-9]+$/],
+  // Заказы — поиск своих заказов (роль «Перевозчик»)
+  ['POST', /^\/v1\.2\/orders\/search$/],
+  // Площадки — список закрытых площадок контакта
+  ['GET', /^\/v2\/boards\/public\/boards\/list$/],
+  // Словари ATI.SU — весь бесплатный раздел (все словари по имени)
+  ['GET', /^\/gw\/dictionaries\/v1\/[a-z0-9_]+$/],
+  // Запасное зеркало словарей (та же структура ответа)
+  ['GET', /^\/gw\/marshak\/v1\/dictionaries\/[a-z0-9_]+$/],
+  // Словари адресов (ГЕО): города/регионы/страны/районы по id, координатам,
+  // ФИАС/КЛАДР, автокомплит, геокодинг, направления, типы городов, фед. округа
+  ['POST', /^\/gw\/gis-dict\/v1\/(cities|regions|countries|districts)\/by-ids$/],
+  ['POST', /^\/gw\/gis-dict\/v1\/(cities|regions|countries)\/by-coordinate$/],
+  ['POST', /^\/gw\/gis-dict\/v1\/(cities|regions)\/by-fias-ids$/],
+  ['POST', /^\/gw\/gis-dict\/v1\/cities\/by-kladr-codes$/],
+  ['POST', /^\/gw\/gis-dict\/v1\/(autocomplete\/suggestions|direct-geocoding|reverse-geocoding)$/],
+  ['GET', /^\/gw\/gis-dict\/v1\/(city-types|federal-districts|directions)(\/.*)?$/],
+  // Поиск грузов на закрытых площадках (бесплатный канал, страховка баланса — в boards.ts)
+  ['GET', /^\/gw\/search_loads\/integration\/v1\/loads\/search\/by-boards$/],
+  // Ваши машины — только чтение (публикация — DRY-RUN, никогда не отправляется)
+  ['GET', /^\/gw\/trucks\/integrator\/v1\/trucks$/],
+  ['GET', /^\/gw\/trucks\/integrator\/v1\/trucks\/count$/],
+  // Вебхуки — регистрация и статусы подписок
+  ['POST', /^\/webhooks\/v1\/create$/],
+  ['GET', /^\/webhooks\/v1\/status(\/[a-f0-9-]+)?$/],
+  // Встречные предложения грузовладельцам (бесплатный сценарий биржи)
+  ['POST', /^\/gw\/cargo-counter-offers-api\/integrator\/v1\/cargos\/[^/]+\/counter-offers$/],
+]
+
+/** Гвард бесплатности: метод+путь входят в белый список — иначе ошибка ДО сети.
+ *  Платные и неизвестные методы ATI.SU не вызываются никогда (см. блок выше). */
+export function assertFreeEndpoint(method: 'GET' | 'POST', path: string): void {
+  const clean = path.split('?')[0]
+  const allowed = FREE_ENDPOINTS.some(([m, re]) => m === method && re.test(clean))
+  if (!allowed) {
+    throw new AtiError(
+      0,
+      `Метод ${method} ${clean} заблокирован: он вне белого списка бесплатных методов ATI.SU ` +
+        `(платные сервисы — поиск транспорта, расстояния, ставки, индексы, активные перевозчики — платформой не используются). Запрос не отправлен, списаний нет`,
+    )
+  }
+}
+
 function headers(token: string): Record<string, string> {
   return {
     Authorization: `Bearer ${token}`,
@@ -181,6 +245,8 @@ export async function atiGetWithHeaders<T>(path: string): Promise<{ json: T; loc
 }
 
 async function atiCallRaw(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ json: unknown; location: string | null }> {
+  // жёсткий гвард бесплатности: платный/неизвестный метод не уходит в сеть
+  assertFreeEndpoint(method, path)
   const { token } = await atiActiveToken()
   if (!token) throw new AtiError(0, 'Токен ATI.SU не задан: ATISU_TOKEN в .env или раздел «Функции» → «Токен ATI.SU»')
   let backoff = 100

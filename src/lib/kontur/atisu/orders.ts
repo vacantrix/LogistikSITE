@@ -34,6 +34,7 @@ import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
 import { notifyLive } from '@/lib/notify'
 import { atiGet, atiPost, atiPostWithHeaders, atisuConfiguredAsync, forgetDbToken } from './client'
+import { walletGuard } from './charge-guard'
 
 // ---------- нормализованное состояние канала ----------
 
@@ -556,6 +557,13 @@ export async function runOrdersSync(trigger: 'manual' | 'auto'): Promise<OrdersS
     const msg = 'Токен ATI.SU не задан (ATISU_TOKEN в .env или раздел «Функции» → «Токен ATI.SU») — автоприём ждёт подключения биржи; демо-канал показывает приём заявки целиком'
     await saveState({ lastSyncAt: new Date(), lastOk: false, lastTrigger: trigger, lastError: msg, lastCreated: 0, lastUpdated: 0 })
     return { ok: false, configured: false, trigger, created: 0, updated: 0, error: msg, deals: [] }
+  }
+  // сторож кошелька (второй рубеж после белого списка): баланс замеряется
+  // не чаще раза в минуту; уменьшился — канал отключается сам (только бесплатные методы)
+  const charged = await walletGuard()
+  if (charged) {
+    await saveState({ lastSyncAt: new Date(), lastOk: false, lastTrigger: trigger, lastError: charged, lastCreated: 0, lastUpdated: 0 })
+    return { ok: false, configured: true, trigger, created: 0, updated: 0, error: charged, deals: [] }
   }
   try {
     const orders = await fetchAtiOrders()
