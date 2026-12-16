@@ -359,7 +359,10 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
         </div>
       )}
 
-      {tab === 'own-requests' && (
+      {/* Строка поиска реестра — ТОЛЬКО вид «Список»: у карты свои фильтры
+          (календари слоёв и панель «Фильтры» в тулбаре карты), а биржа,
+          контакты и мониторинг реестр не показывают */}
+      {tab === 'own-requests' && ownSub === 'list' && (
         <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
           <div className="flex flex-wrap items-center gap-3">
             <label className="relative min-w-56 flex-1">
