@@ -73,7 +73,7 @@
  * «Назначить состав» в реестре (режим «Список» раздела).
  */
 import dynamic from 'next/dynamic'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react'
 import {
   Bookmark, CalendarDays, Circle, Gavel, GripHorizontal, HandCoins, Info, Lasso, ListFilter, Loader2, MapPin, MoveUpRight, Pin, PinOff, RotateCcw, Route, Sun, SunDim, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
@@ -2742,7 +2742,11 @@ export function OrdersMapMode({
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
               </span>
               {quickResults.length > 0 && (
-                <div className="absolute left-0 top-9 z-30 w-[320px] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+                /* z-[1200]: результаты поиска — НАД КАРТОЙ (Leaflet: слои 400–700,
+                   зум-контролы 1000 — в ТОМ ЖЕ стекинговом контексте, что и тулбар);
+                   обычный z-30 уходил ПОД карту — директива «карточки с поиском
+                   ушли под карту — исправить» */
+                <div className="absolute left-0 top-9 z-[1200] w-[320px] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
                   {quickResults.map((r) => (
                     <button
                       key={`${r.kind}-${r.id}`}
@@ -2787,7 +2791,8 @@ export function OrdersMapMode({
             <span className="h-5 w-px bg-slate-200" aria-hidden />
 
             {/* ——— КАЛЕНДАРИ ОТОБРАЖЕНИЯ ТОЧЕК: свой календарь на каждый слой,
-                все три — в одном месте тулбара. КАЛЕНДАРИ ПОДДЕРЖИВАЮТ
+                ВСЕ ТРИ — ПОДРЯД В РЯД слева (директива «календарики левее,
+                в ряд»; фильтры — правее, см. ниже). КАЛЕНДАРИ ПОДДЕРЖИВАЮТ
                 ДИАПАЗОН: первый клик — «от», второй — «до» (вспять — сброс и
                 новая «от»); выбранный промежуток фильтрует точки слоя:
                 АЭМЗ — дата погрузки заказа, ATI.SU — окно погрузки сделки,
@@ -2805,28 +2810,7 @@ export function OrdersMapMode({
                       ? `до ${r.to.toLocaleDateString('ru-RU')}`
                       : 'все'
                 return (
-                  <Fragment key={key}>
-                    {/* ФИЛЬТРЫ «ATI.su» — рядом с календарём своего слоя
-                        (директива: «у кнопки с календарём сделать рядом
-                        фильтры — раскрываются и закрепляются, пока не
-                        открепишь»); порядок слоёв: АЭМЗ → ATI → [фильтры] →
-                        парк (панель — модуль ati-filter-panel: разделы
-                        География/Груз/Транспорт/Оплата, комбобоксы,
-                        кузова-галочки, стрелочки) */}
-                    {key === 'fleet' && (
-                      <AtiFilterControl
-                        value={atiFilter}
-                        onChange={setAtiFilter}
-                        open={atiFilterOpen}
-                        onOpenChange={setAtiFilterOpen}
-                        pinned={atiFilterPinned}
-                        onPinToggle={() => setAtiFilterPinned((p) => !p)}
-                        options={atiFilterOptions}
-                        dealsCount={atiAgg.total}
-                        loadsCount={boardAgg.total}
-                      />
-                    )}
-                    <Popover>
+                  <Popover key={key}>
                     <PopoverTrigger asChild>
                       <Button
                         variant={hasRange ? 'default' : 'ghost'} size="sm"
@@ -2873,10 +2857,28 @@ export function OrdersMapMode({
                       </div>
                     </PopoverContent>
                   </Popover>
-                  </Fragment>
                 )
               })}
             </div>
+
+            {/* ФИЛЬТРЫ «ATI.su» — ПРАВЕЕ КАЛЕНДАРЕЙ (директива «фильтры правее
+                передвинь, а календарик левее, чтобы календарики шли в ряд»):
+                три календаря слоёв идут подряд слева, кнопка фильтров — сразу
+                за ними справа (панель — модуль ati-filter-panel: разделы
+                География/Груз/Транспорт/Оплата, комбобоксы, кузова-галочки,
+                стрелочки; «Закрепить» — панель под тулбаром, пока не
+                открепишь) */}
+            <AtiFilterControl
+              value={atiFilter}
+              onChange={setAtiFilter}
+              open={atiFilterOpen}
+              onOpenChange={setAtiFilterOpen}
+              pinned={atiFilterPinned}
+              onPinToggle={() => setAtiFilterPinned((p) => !p)}
+              options={atiFilterOptions}
+              dealsCount={atiAgg.total}
+              loadsCount={boardAgg.total}
+            />
 
             <span className="h-5 w-px bg-slate-200" aria-hidden />
 
