@@ -21,6 +21,21 @@
 /** Биржа грузов ATI.SU (поиск грузов для перевозки). */
 export const ATI_LOADS_URL = 'https://loads.ati.su/'
 
+/** Карточка КОНКРЕТНОГО груза на ATI.SU: номер груза биржи → его страница
+ *  (https://ati.su/loads/{atiId}). Снятые с биржи старые грузы отдают 404 —
+ *  это страница самой биржи, ссылка остаётся корректной. */
+export function atiLoadPageUrl(atiId: number): string {
+  return `https://ati.su/loads/${atiId}`
+}
+
+/** Открыть карточку груза на ATI.SU в новой вкладке. Возвращает URL
+ *  (для подсказки/тоста — логист видит, куда ушёл переход). */
+export function openAtiLoadPage(atiId: number): string {
+  const url = atiLoadPageUrl(atiId)
+  window.open(url, '_blank', 'noopener,noreferrer')
+  return url
+}
+
 /** «Абинск (АЭМЗ)» → «Абинск»: город без уточнений в скобках и адреса. */
 export function cityOfPoint(point: string): string {
   return point.split(',')[0].replace(/\s*\(.*\)\s*$/, '').trim()

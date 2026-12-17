@@ -100,7 +100,7 @@ import { BASE_CITY } from '@/lib/zone-map-data'
 import { pinSize } from '@/lib/pin-scale'
 import { pointInArea } from '@/lib/map-area'
 import { RF_WIDE_MIN_ZOOM, inRfWide } from '@/lib/rf-bounds'
-import { openAtiBackhaulSearch, cityOfPoint } from '@/lib/kontur/atisu/ati-link'
+import { openAtiBackhaulSearch, openAtiLoadPage, cityOfPoint } from '@/lib/kontur/atisu/ati-link'
 import { OrgContactHint, fetchOrgContacts, orgKey, type OrgContactDTO } from './org-contact-hint'
 import {
   AtiFilterState, atiFilterActiveCount, atiFilterActiveLabel, atiFilterPassDeal, atiFilterPassLoad,
@@ -1125,7 +1125,9 @@ function AtiCardOverlay(props: {
           «Взять себе» (закрепление за логистом), «Документы» (в силу),
           «Назначить водителя» (передать дальше в системе — плечо рейса) и
           «Карточка рейса» по назначенному плечу; ОБЕ категории — «Открыть
-          на ATI.SU» (биржа грузов в новой вкладке + город в буфере) */}
+          на ATI.SU»: есть ATI № → ПРЯМАЯ карточка груза на бирже
+          (ati.su/loads/№), нет — биржа грузов в новой вкладке + город
+          погрузки в буфере обмена */}
       <div className="mt-2.5 grid gap-1.5">
         {!isDeal && !claimedBy && (
           <Button
@@ -1293,18 +1295,27 @@ function AtiCardOverlay(props: {
         <Button
           size="sm" variant="outline" className="h-8 text-[11px]"
           onClick={() => {
-            // Биржа ATI.SU — SPA: параметры адресной строки (?from=…&to=…)
+            // ГЛАВНЫЙ ПУТЬ (директива «кнопка ATI.SU открывает саму карточку
+            // груза, а не главную страницу»): у заявки/груза есть ATI № —
+            // прямая ссылка на его страницу https://ati.su/loads/{atiId}.
+            if (x.atiId != null) {
+              openAtiLoadPage(x.atiId)
+              return
+            }
+            // Фолбэк (заявка создана вручную / груз площадки без ATI №):
+            // биржа грузов — SPA, параметры адресной строки (?from=…&to=…)
             // она не читает (исследовано в ati-link.ts). Рабочий путь —
-            // как у кнопок подбора состава: открыть биржу грузов в новой
-            // вкладке и скопировать город погрузки в буфер обмена —
-            // логист вставит его в поле «Загрузка» одним Ctrl+V.
+            // открыть биржу в новой вкладке и скопировать город погрузки
+            // в буфер обмена — логист вставит его в поле «Загрузка».
             const fromCity = cityOfPoint(x.from)
             void openAtiBackhaulSearch(fromCity).then(({ from, copied }) => {
               setAtiCopiedCity(copied ? from : null)
               if (copied) setTimeout(() => setAtiCopiedCity((st) => (st === from ? null : st)), 8000)
             })
           }}
-          title={`Открыть биржу грузов ATI.SU (loads.ati.su) в новой вкладке: город погрузки «${x.from}» скопируется в буфер обмена — вставьте его в поле «Загрузка» поиска на бирже (Ctrl+V)`}
+          title={x.atiId != null
+            ? `Карточка этого груза на ATI.SU (ati.su/loads/${x.atiId}) — откроется в новой вкладке`
+            : `Открыть биржу грузов ATI.SU (loads.ati.su) в новой вкладке: город погрузки «${x.from}» скопируется в буфер обмена — вставьте его в поле «Загрузка» поиска на бирже (Ctrl+V)`}
         >
           Открыть на ATI.SU
         </Button>
