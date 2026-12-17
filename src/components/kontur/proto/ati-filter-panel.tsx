@@ -22,20 +22,23 @@
 //     и ₽/км — как фильтры «Оплата» биржи;
 //   ДОП. ПАРАМЕТРЫ: показать только — с кониками / кругорейсы / опасные
 //     (ADR); скрыть из поиска — опасные (ADR);
-//   ГАБАРИТЫ И ДОГРУЗ: длина/ширина/высота от–до, догруз, палеты до,
-//     скрыть без габаритов;
+//   УПАКОВКА И ТЕМПЕРАТУРА: температура от–до (рефрузы, truck.temperature)
+//     и палеты до (упаковка «палеты», pack_types код 4). Живая проверка
+//     канала by-boards 17.12.2026 (все 430 грузов): габариты cargos[].sizes
+//     и «догруз» (load_type ≠ ftl) не заполнены НИ В ОДНОМ грузе — фильтры
+//     по ним всегда давали пустую выдачу и убраны (вес/объём — в «Грузе»);
 //   ПЛОЩАДКИ: галочки по фактическим площадкам среза.
 //
 // Данные для фильтров берутся из снимка биржи (mapBoardLoad): truck.body_types
 // → carTypes (имена+коды), truck.loading_types → loadingTypes, koniki,
-// partial_load, adr_types, палеты и габариты кузова, предоплата, кругорейс.
+// adr, палеты, температура, предоплата, кругорейс.
 // Значения фильтра и закрепление панели — localStorage (v3, миграция v2/v1).
 // ---------------------------------------------------------------------------
 import { useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/kontur/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Check, ChevronDown, ChevronUp, Calendar, ListFilter, MapPin, Package, Pin, PinOff, RotateCcw, Search, SlidersHorizontal, Store, Truck, Wallet, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Calendar, ListFilter, MapPin, Package, Pin, PinOff, RotateCcw, Search, SlidersHorizontal, Store, Thermometer, Truck, Wallet, X } from 'lucide-react'
 import { C_ATI } from '@/components/kontur/proto/OrdersMapMode'
 import {
   ATI_BODY_GROUPS, ATI_BODY_QUICK, ATI_CARGO_TYPES,
@@ -84,18 +87,12 @@ export interface AtiFilterState {
   cmrNeed: boolean      // нужна накладная CMR (documents.cmr)
   t1Need: boolean       // нужна декларация T1 (documents.t1)
   medCardNeed: boolean  // нужна медкнижка (documents.medical_card)
-  // Габариты и догруз
-  noDims: boolean    // скрыть без габаритов
-  lengthFrom: string // длина, м — от
-  lengthTo: string   // длина, м — до
-  widthFrom: string  // ширина, м — от
-  widthTo: string    // ширина, м — до
-  heightFrom: string // высота, м — от
-  heightTo: string   // высота, м — до
+  // Упаковка и температура (живая проверка канала by-boards 17.12.2026:
+  // габариты cargos[].sizes и «догруз» load_type ≠ ftl не заполнены ни в
+  // одном из 430 грузов — фильтры по ним убраны как всегда пустые)
   tempFrom: string   // температура от, °C (truck.temperature.from)
   tempTo: string     // температура до, °C (truck.temperature.to)
-  partialOnly: boolean // догруз (сборный груз)
-  palletsTo: string  // палеты — до, шт.
+  palletsTo: string  // палеты — до, шт. (упаковка «палеты», pack_types код 4)
   // Оплата — доп. условия
   auctionOnly: boolean // только торги (payment.type=auction)
   delayTo: string       // отсрочка не более, банковских дней
@@ -115,9 +112,7 @@ export const ATI_FILTER_EMPTY: AtiFilterState = {
   konikiOnly: false, roadTrainOnly: false, airSuspOnly: false, roundTripOnly: false,
   adrShow: false, adrHide: false, teamHide: false,
   tirNeed: false, cmrNeed: false, t1Need: false, medCardNeed: false,
-  noDims: false, lengthFrom: '', lengthTo: '', widthFrom: '', widthTo: '',
-  heightFrom: '', heightTo: '', tempFrom: '', tempTo: '',
-  partialOnly: false, palletsTo: '',
+  tempFrom: '', tempTo: '', palletsTo: '',
   auctionOnly: false, delayTo: '',
   boards: [],
   notTaken: false,
@@ -251,7 +246,6 @@ function commonPass(
     roadTrain?: boolean | null
     airSuspension?: boolean | null
     roundTrip?: boolean | null
-    partialLoad?: boolean | null
     adr?: number | null
     teamDriving?: boolean | null
     tir?: boolean | null
@@ -259,9 +253,6 @@ function commonPass(
     t1?: boolean | null
     medicalCard?: boolean | null
     pallets?: number | null
-    lengthM?: number | null
-    widthM?: number | null
-    heightM?: number | null
     tempFrom?: number | null
     tempTo?: number | null
     payMode?: string | null
@@ -301,11 +292,6 @@ function commonPass(
   if (f.cmrNeed && x.cmr !== true) return false
   if (f.t1Need && x.t1 !== true) return false
   if (f.medCardNeed && x.medicalCard !== true) return false
-  // габариты груза (cargos[].sizes) и догруз
-  if (f.noDims && x.lengthM == null && x.widthM == null && x.heightM == null) return false
-  if (!atiRangePass(f.lengthFrom, f.lengthTo, x.lengthM ?? null)) return false
-  if (!atiRangePass(f.widthFrom, f.widthTo, x.widthM ?? null)) return false
-  if (!atiRangePass(f.heightFrom, f.heightTo, x.heightM ?? null)) return false
   // температурный режим (truck.temperature): пересечение диапазонов
   const tf = atiNum(f.tempFrom)
   const tt = atiNum(f.tempTo)
@@ -316,7 +302,7 @@ function commonPass(
     if (tf != null && hi < tf) return false
     if (tt != null && lo > tt) return false
   }
-  if (f.partialOnly && x.partialLoad !== true) return false
+  // палеты — упаковка «палеты» (pack_types, код 4) с количеством
   if (atiNum(f.palletsTo) != null && !(x.pallets != null && x.pallets <= (atiNum(f.palletsTo) as number))) return false
   return true
 }
@@ -343,12 +329,8 @@ export function atiFilterActiveCount(f: AtiFilterState): number {
   if (atiNum(f.rateFrom) != null || atiNum(f.rateTo) != null || atiNum(f.perKmFrom) != null) n++
   if (f.konikiOnly || f.roadTrainOnly || f.airSuspOnly || f.roundTripOnly || f.adrShow || f.adrHide || f.teamHide) n++
   if (f.tirNeed || f.cmrNeed || f.t1Need || f.medCardNeed) n++
-  if (f.noDims) n++
-  if (atiNum(f.lengthFrom) != null || atiNum(f.lengthTo) != null
-    || atiNum(f.widthFrom) != null || atiNum(f.widthTo) != null
-    || atiNum(f.heightFrom) != null || atiNum(f.heightTo) != null) n++
   if (atiNum(f.tempFrom) != null || atiNum(f.tempTo) != null) n++
-  if (f.partialOnly || atiNum(f.palletsTo) != null) n++
+  if (atiNum(f.palletsTo) != null) n++
   if (f.auctionOnly || atiNum(f.delayTo) != null) n++
   if (f.boards.length > 0) n++
   if (f.notTaken) n++
@@ -726,14 +708,19 @@ function CheckCombo({ label, options, selected, onChange, ariaLabel, title, plac
   )
 }
 
-/** поле «от–до» СО СТРЕЛКАМИ вверх/вниз: клик ▲▼ — шаг значения (Shift — крупнее) */
-function NumStep({ unit, value, onChange, placeholder, step, ariaLabel }: {
+/** поле «от–до» СО СТРЕЛКАМИ вверх/вниз: клик ▲▼ — шаг значения (Shift — крупнее).
+ *  Корень получает className (например, flex-1 в ряду «от–до»), поле ввода
+ *  имеет минимальную ширину — цифры видны ВСЕГДА (17.12.2026: «у веса, длины
+ *  и ширины не видно цифр при повышении») */
+function NumStep({ unit, value, onChange, placeholder, step, ariaLabel, className = '' }: {
   unit: string
   value: string
   onChange: (v: string) => void
   placeholder: string
   step: number
   ariaLabel: string
+  /** класс корня: flex-1 в ряду «от–до», когда поле растягивается */
+  className?: string
 }) {
   const nudge = (dir: 1 | -1, shift: boolean) => {
     const mult = shift ? 10 : 1
@@ -742,7 +729,7 @@ function NumStep({ unit, value, onChange, placeholder, step, ariaLabel }: {
     onChange(next === 0 ? '' : String(next))
   }
   return (
-    <span className="flex min-w-0 items-stretch overflow-hidden rounded-lg border border-slate-300 bg-white focus-within:border-violet-300 focus-within:ring-2 focus-within:ring-violet-200">
+    <span className={`flex min-w-0 items-stretch overflow-hidden rounded-lg border border-slate-300 bg-white focus-within:border-violet-300 focus-within:ring-2 focus-within:ring-violet-200 ${className}`}>
       <input
         type="text"
         inputMode="decimal"
@@ -751,7 +738,7 @@ function NumStep({ unit, value, onChange, placeholder, step, ariaLabel }: {
         placeholder={placeholder}
         aria-label={ariaLabel}
         title={ariaLabel}
-        className="h-8 min-w-0 flex-1 border-0 bg-transparent px-2 text-[12px] tabular-nums text-slate-800 outline-none placeholder:text-slate-400"
+        className="h-8 min-w-[2.25rem] flex-1 border-0 bg-transparent px-2 text-[12px] tabular-nums text-slate-800 outline-none placeholder:text-slate-400"
       />
       <span className="flex shrink-0 flex-col border-l border-slate-200" role="group" aria-label={`Шаг значения (${step} ${unit}, с Shift — ×10)`}>
         <button
@@ -777,7 +764,9 @@ function NumStep({ unit, value, onChange, placeholder, step, ariaLabel }: {
   )
 }
 
-/** пара «от–до» со стрелками — подпись + два поля со спиннерами */
+/** пара «от–до» со стрелками — МЕТКА СЛЕВА, поля растягиваются на всё
+ *  свободное место: цифры при повышении всегда видны (раньше узкие
+ *  колонки секции прятали значение) */
 function RangeStep({ label, unit, from, to, onFrom, onTo, step, fromLabel, toLabel }: {
   label: string
   unit: string
@@ -790,13 +779,11 @@ function RangeStep({ label, unit, from, to, onFrom, onTo, step, fromLabel, toLab
   toLabel: string
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</span>
-      <span className="flex items-center gap-1.5">
-        <NumStep unit={unit} value={from} onChange={onFrom} placeholder="от" step={step} ariaLabel={fromLabel} />
-        <span className="shrink-0 text-slate-300" aria-hidden>–</span>
-        <NumStep unit={unit} value={to} onChange={onTo} placeholder="до" step={step} ariaLabel={toLabel} />
-      </span>
+    <div className="flex min-w-0 items-center gap-1.5">
+      <span className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-slate-400">{label}</span>
+      <NumStep className="min-w-0 flex-1" unit={unit} value={from} onChange={onFrom} placeholder="от" step={step} ariaLabel={fromLabel} />
+      <span className="shrink-0 self-center text-slate-300" aria-hidden>–</span>
+      <NumStep className="min-w-0 flex-1" unit={unit} value={to} onChange={onTo} placeholder="до" step={step} ariaLabel={toLabel} />
     </div>
   )
 }
@@ -865,12 +852,8 @@ export function AtiFilterBody(props: {
     + (atiNum(v.delayTo) != null ? 1 : 0)
   const extraN = (v.konikiOnly || v.roadTrainOnly || v.airSuspOnly || v.roundTripOnly || v.adrShow || v.adrHide || v.teamHide) ? 1 : 0
     + (v.tirNeed || v.cmrNeed || v.t1Need || v.medCardNeed ? 1 : 0)
-  const dimN = (v.noDims ? 1 : 0)
-    + (atiNum(v.lengthFrom) != null || atiNum(v.lengthTo) != null
-      || atiNum(v.widthFrom) != null || atiNum(v.widthTo) != null
-      || atiNum(v.heightFrom) != null || atiNum(v.heightTo) != null ? 1 : 0)
-    + (atiNum(v.tempFrom) != null || atiNum(v.tempTo) != null ? 1 : 0)
-    + (v.partialOnly || atiNum(v.palletsTo) != null ? 1 : 0)
+  const packN = (atiNum(v.tempFrom) != null || atiNum(v.tempTo) != null ? 1 : 0)
+    + (atiNum(v.palletsTo) != null ? 1 : 0)
   const boardN = v.boards.length > 0 ? 1 : 0
   const otherN = v.notTaken ? 1 : 0
 
@@ -942,7 +925,9 @@ export function AtiFilterBody(props: {
               ariaLabel="Фильтр: наименование груза"
               title="Грузы из полного справочника ATI.SU + фактический срез; можно ввести свой текст — станет подстрокой"
             />
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {/* вес и объём — рядами: метка слева, поля «от–до» растягиваются
+                (директива 17.12.2026: «у веса… нет цифр при повышении — не видно их») */}
+            <div className="grid grid-cols-1 gap-1.5">
               <RangeStep label="Вес, т" unit="т" step={1}
                 from={v.weightFrom} to={v.weightTo} onFrom={(x) => set('weightFrom', x)} onTo={(x) => set('weightTo', x)}
                 fromLabel="Фильтр: вес от, тонн" toLabel="Фильтр: вес до, тонн"
@@ -1059,34 +1044,25 @@ export function AtiFilterBody(props: {
           </div>
         </Section>
 
-        {/* —— РАЗДЕЛ: ГАБАРИТЫ И ДОГРУЗ —— */}
-        <Section icon={Package} title="Габариты и догруз" active={dimN} defaultOpen={dimN > 0} hint="Габариты груза — cargos[].sizes из модели cargoes.on_boards (длина/ширина/высота груза, не кузова); температура — truck.temperature (для рефгрузов); догруз — load_type ≠ «ftl»; палеты — упаковка «палетты» (справочник pack_types, код 4) с количеством">
+        {/* —— РАЗДЕЛ: УПАКОВКА И ТЕМПЕРАТУРА —— */}
+        {/* Прежние «Габариты и догруз» (директива 17.12.2026: «проверить, что
+            фильтры совпадают с параметрами ATI.SU; в случае неправды или
+            различия убрать»): живая проверка канала by-boards (все 430
+            грузов, скрипт verify-ati-filters-live.mts) показала — блок
+            габаритов cargos[].sizes не заполнен НИ В ОДНОМ грузе, «догруз»
+            (load_type ≠ ftl) не встречается (100% грузов — ftl), палеты 4%,
+            температура 1%. Поля существуют в официальной модели
+            cargoes.on_boards, но пустые фильтры — обман: убраны; реальные
+            и заполненные (температура, палеты) оставлены */}
+        <Section icon={Thermometer} title="Упаковка и температура" active={packN} defaultOpen={packN > 0} hint="Температура — truck.temperature (рефрузы, заполняют редко); палеты — упаковка «палеты» (справочник pack_types, код 4) с количеством. Габариты груза (cargos[].sizes) и догруз (load_type ≠ «ftl») в канале площадок не заполняются (живая проверка 17.12.2026: 0 из 430 грузов) — фильтры по ним убраны как всегда пустые; сами габариты видны в карточке груза на карте">
           <div className="grid grid-cols-1 gap-1.5">
-            <Flag checked={v.noDims} onChange={(x) => set('noDims', x)} label="скрыть без габаритов" title="Не показывать грузы, у которых не указаны габариты (cargos[].sizes)" />
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-              <RangeStep label="Длина, м" unit="м" step={1}
-                from={v.lengthFrom} to={v.lengthTo} onFrom={(x) => set('lengthFrom', x)} onTo={(x) => set('lengthTo', x)}
-                fromLabel="Фильтр: длина груза от, м" toLabel="Фильтр: длина груза до, м"
-              />
-              <RangeStep label="Ширина, м" unit="м" step={0.5}
-                from={v.widthFrom} to={v.widthTo} onFrom={(x) => set('widthFrom', x)} onTo={(x) => set('widthTo', x)}
-                fromLabel="Фильтр: ширина груза от, м" toLabel="Фильтр: ширина груза до, м"
-              />
-              <RangeStep label="Высота, м" unit="м" step={0.5}
-                from={v.heightFrom} to={v.heightTo} onFrom={(x) => set('heightFrom', x)} onTo={(x) => set('heightTo', x)}
-                fromLabel="Фильтр: высота груза от, м" toLabel="Фильтр: высота груза до, м"
-              />
-            </div>
             <RangeStep label="Температура, °C" unit="°C" step={1}
               from={v.tempFrom} to={v.tempTo} onFrom={(x) => set('tempFrom', x)} onTo={(x) => set('tempTo', x)}
               fromLabel="Фильтр: температура от, градусов" toLabel="Фильтр: температура до, градусов"
             />
-            <div className="flex flex-wrap items-end gap-3">
-              <Flag checked={v.partialOnly} onChange={(x) => set('partialOnly', x)} label="догруз" title="Только грузы, где возможен догруз (load_type ≠ «ftl»: грузовладелец не требует отдельную машину)" />
-              <div className="flex w-28 min-w-0 flex-col gap-0.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Палеты, до</span>
-                <NumStep unit="шт" value={v.palletsTo} onChange={(x) => set('palletsTo', x)} placeholder="шт." step={1} ariaLabel="Фильтр: палеты до, штук" />
-              </div>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-slate-400">Палеты, до</span>
+              <NumStep className="min-w-0 flex-1" unit="шт" value={v.palletsTo} onChange={(x) => set('palletsTo', x)} placeholder="шт." step={1} ariaLabel="Фильтр: палеты до, штук" />
             </div>
           </div>
         </Section>
@@ -1182,7 +1158,7 @@ export function AtiFilterControl(props: {
           variant={n > 0 ? 'default' : 'ghost'} size="sm"
           className="h-6 gap-1.5 px-1.5 font-mono text-[11px]"
           aria-label={`Фильтры ATI.su · ${atiFilterActiveLabel(n)}`}
-          title={`Фильтры ATI.su — полный набор, как в поиске грузов биржи: ${atiFilterActiveLabel(n)}. География (+точно), дата погрузки, груз (весь каталог), кузова (весь справочник, группами), тип загрузки, оплата и ставка (предоплата, без ставки, ₽/км), доп. параметры (коники, кругорейсы, ADR), габариты и догруз, площадки. «Закрепить» — панель остаётся открытой под тулбаром`}
+          title={`Фильтры ATI.su — полный набор, как в поиске грузов биржи: ${atiFilterActiveLabel(n)}. География (+точно), дата погрузки, груз (весь каталог), кузова (весь справочник, группами), тип загрузки, оплата и ставка (предоплата, без ставки, ₽/км), доп. параметры (коники, кругорейсы, ADR), упаковка и температура, площадки. «Закрепить» — панель остаётся открытой под тулбаром`}
         >
           <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />
           <ListFilter className={`h-3 w-3 shrink-0 ${n > 0 ? 'text-white' : 'text-slate-400'}`} aria-hidden />
@@ -1267,7 +1243,15 @@ export function loadAtiFilterState(): AtiFilterState {
     const raw3 = window.localStorage.getItem(ATI_FILTER_STORE_KEY)
     if (raw3) {
       const parsed = JSON.parse(raw3)?.filter
-      if (parsed && Array.isArray(parsed.bodies)) return { ...ATI_FILTER_EMPTY, ...parsed }
+      if (parsed && Array.isArray(parsed.bodies)) {
+        // копируем ТОЛЬКО известные ключи: убранные условия (габариты,
+        // догруз) не должны воскресать из старого сохранённого состояния
+        const clean: Record<string, unknown> = { ...ATI_FILTER_EMPTY }
+        for (const key of Object.keys(ATI_FILTER_EMPTY)) {
+          if (key in parsed) clean[key] = parsed[key]
+        }
+        return clean as unknown as AtiFilterState
+      }
     }
     // миграция v2 (панель разделов: комбобоксы, кузова-галочки, стрелочки)
     const raw2 = window.localStorage.getItem(ATI_FILTER_STORE_KEY_V2)
