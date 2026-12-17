@@ -211,7 +211,27 @@ export type AtiFirmSummary = {
   infoReference?: string
   passportReference?: string
   registrationDate?: string
+  /** участник реестра нац. платформы «ГосЛог» (значок в карточке): в краткой
+   *  карточке firms/summary поля нет — выставляется по признакам платформы
+   *  (груз с площадки «ГосЛог», демо-снимок); у живого ответа не задан */
+  goslog?: boolean
   fetchedAt: string
+}
+
+/** Менеджер фирмы — строка GET /v1.0/firms/{atiId}/contacts/summary
+ *  (официальный API, раздел «Фирмы»): контакты с номерами и почтой для
+ *  карточки груза/заявки. Поля приходят, когда тариф фирмы открывает её
+ *  контакты (свой контакт, оплаченный доступ или тариф самой фирмы) */
+export type AtiFirmContact = {
+  contactId: number
+  name: string
+  /** рабочий телефон (raw: 78312345678) */
+  phone?: string
+  /** мобильный (raw) */
+  mobile?: string
+  email?: string
+  city?: string
+  source: 'live' | 'stub'
 }
 
 /** Результат одного вызова ATI.SU для панели тестов */

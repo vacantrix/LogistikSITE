@@ -12,6 +12,8 @@
     "db:generate:kontur": "prisma generate --schema prisma/kontur.prisma",
     "db:ensure": "bash scripts/ensure-schema.sh",
     "db:seed": "bun prisma/seed.ts",
+    "ati:connect": "bun scripts/atisu-connect.ts",
+    "ati:status": "bun scripts/atisu-connect.ts --status",
     "demo:etrn": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/demo-etrn.mjs",
     "auth:seed": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/seed-users.ts",
     "diadoc:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/diadoc-check.mjs",

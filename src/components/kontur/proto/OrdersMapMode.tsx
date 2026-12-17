@@ -83,7 +83,7 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react'
 import {
-  Bookmark, CalendarDays, ChevronDown, ChevronUp, Circle, Gavel, GripHorizontal, HandCoins, Info, Lasso, ListFilter, Loader2, MapPin, MoveUpRight, Pin, PinOff, RotateCcw, Route, Sun, SunDim, X, ZoomIn, ZoomOut,
+  Bookmark, CalendarDays, ChevronDown, ChevronUp, Circle, Expand, Gavel, GripHorizontal, HandCoins, Info, Lasso, ListFilter, Loader2, Mail, MapPin, Maximize2, MoveUpRight, Phone, Pin, PinOff, RotateCcw, Route, Shrink, Sun, SunDim, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { ru } from 'react-day-picker/locale'
 import { Button } from '@/components/kontur/ui/button'
@@ -126,7 +126,7 @@ interface ContactPointDTO {
   dealsTotal: number
   dealsDone: number
 }
-import type { AtiFirmSummary } from '@/lib/kontur/atisu/types'
+import type { AtiFirmContact, AtiFirmSummary } from '@/lib/kontur/atisu/types'
 import type { MapArea, ZoneMarker, ZoneMarkerItem, ZoneFlow } from '@/components/platform/zone-map-view'
 
 /** Карта Leaflet работает только в браузере — без SSR (как «Карта заказов») */
@@ -216,6 +216,17 @@ function Stars({ score }: { score: number }) {
       <span className="absolute inset-0 overflow-hidden text-amber-500" style={{ width: `${pct}%` }} aria-hidden>★★★★★</span>
     </span>
   )
+}
+
+/** «+7(906)5404888» → «+7 906 540-48-88» — телефон менеджера в читаемом виде
+ *  (нормализация как на сервере; локально — карточка не тянет серверный модуль) */
+function prettyPhone(raw?: string | null): string | null {
+  if (!raw) return null
+  const d = raw.replace(/\D/g, '')
+  if (d.length === 11 && (d.startsWith('7') || d.startsWith('8'))) {
+    return `+7 ${d.slice(1, 4)} ${d.slice(4, 7)}-${d.slice(7, 9)}-${d.slice(9, 11)}`
+  }
+  return raw
 }
 
 /** память вида плавающих карточек по их типу (label): свернутость и ручной
@@ -614,9 +625,22 @@ function ContactCardOverlay({ contact, onClose, onFocus }: { contact: ContactPoi
  *  (официальный API ATI.SU) и история работы — у КАЖДОЙ карточки СВОИ:
  *  состояние живёт в компоненте, догрузка идёт при открытии карточки,
  *  поздние ответы чужих карточек не мешают (reqId-страж на компонент).
- *  Полезные функции: груз площадки — «Взять в заявки», обе категории —
- *  «Открыть на ATI.SU» и Яндекс.Карты. ПЛАВАЮЩАЯ: перетаскивание за
- *  ручку/шапку, размер «−/+», двойной клик — вернуть в угол. */
+ *
+ *  Директива 2026-12-17 («проработать детальнее: важная информация для
+ *  логиста, а не весь объём ненужного»):
+ *   — СВОДКА ФИРМЫ СВЕРХУ: имя, рейтинг-звёзды и ЗНАЧКИ (тип — Грузовладелец,
+ *     «ГосЛог», «Светофор», претензии, рекомендации) — до прокрутки;
+ *   — ПОТОК-СЕТКА: при увеличении ШИРИНЫ карточки нижние блоки переносятся
+ *     В БОК (@container: 1 → 2 → 3 колонки) — длинный скролл вниз исчезает;
+ *   — КАРТА РЕЙСА — КВАДРАТ (дуга-стрелка П→В): клик по квадрату — на
+ *     БОЛЬШУЮ карту раздела с подсветкой рейса (дуга-закладка + мигающие
+ *     точки + наведение вида), шеврон разворачивает квадрат целиком;
+ *   — КОНТАКТЫ МЕНЕДЖЕРОВ (официальный API firms/{id}/contacts/summary):
+ *     имена, телефоны, почта — с контактом заявки и тетрадью в одном блоке;
+ *   — ДЕЙСТВИЯ — все полезные кнопки РЯДОМ В ОДНОМ МЕСТЕ (тулбар с переносом).
+ *  Прежние возможности: «Взять в заявки», встречное предложение, переговоры
+ *  кликом по стадиям, «Открыть на ATI.SU». ПЛАВАЮЩАЯ: перетаскивание за
+ *  ручку/шапку, размер за края и «−/+», двойной клик — вернуть в угол. */
 function AtiCardOverlay(props: {
   /** заявка биржи (state.deals) — или null, если это груз площадки */
   deal: StateResponse['deals'][number] | null
@@ -640,6 +664,11 @@ function AtiCardOverlay(props: {
   claimedBy: string | null
   /** заявка биржи ВЗЯТА с площадки (source=board): изумрудная подсветка и бейдж */
   takenDeal: boolean
+  /** клик по КВАДРАТНОЙ карте рейса — показать этот рейс на БОЛЬШОЙ карте
+   *  раздела: дуга-закладка + мигающие точки + наведение вида (директива
+   *  «при клике по карте переносит на большую карту и делает подсветку
+   *  рейса») */
+  onShowOnMap: () => void
   /** город, скопированный «Открыть на ATI.SU» (подсказка в карточке) */
   atiCopiedCity: string | null
   setAtiCopiedCity: Dispatch<SetStateAction<string | null>>
@@ -657,7 +686,7 @@ function AtiCardOverlay(props: {
   /** карточка рейса по назначенному плечу — переход в реестр раздела */
   onOpenTrip?: (tripId: string) => void
 }) {
-  const { deal: d, load: l, deals, legByDealId, otherLoads, onClose, onFocus, onOpenBoardLoad, onClaimed, claimedBy, takenDeal, atiCopiedCity, setAtiCopiedCity, me, basePoint, runDealAction, onCountered, onPlan, onOpenTrip } = props
+  const { deal: d, load: l, deals, legByDealId, otherLoads, onClose, onFocus, onOpenBoardLoad, onClaimed, claimedBy, takenDeal, onShowOnMap, atiCopiedCity, setAtiCopiedCity, me, basePoint, runDealAction, onCountered, onPlan, onOpenTrip } = props
   // ——— МИНИ-КАРТА МАРШРУТА ЭТОЙ сущности (директива «при открытии карточки
   // высвечивается рейс с карты — только именно этот — в небольшом размере»):
   // точки «П»/«В» + дуга, как на большой карте; цвет — цвет сущности
@@ -753,9 +782,13 @@ function AtiCardOverlay(props: {
 
   // ——— ФИРМА-грузовладелец этой карточки (официальный API ATI.SU):
   // догрузка при открытии карточки (и при смене сущности); reqId-страж
-  // отбрасывает поздние ответы ПРЕДЫДУЩИЙ догрузки ЭТОЙ же карточки
+  // отбрасывает поздние ответы ПРЕДЫДУЩЕЙ догрузки ЭТОЙ же карточки.
+  // Вместе с карточкой фирмы приходят МЕНЕДЖЕРЫ (contacts/summary) —
+  // имена, телефоны и почта для блока «Контакты менеджеров» (директива
+  // «контакты менеджеров с их номерами, почта»)
   const [firm, setFirm] = useState<AtiFirmSummary | null>(null)
   const [firmPending, setFirmPending] = useState(false)
+  const [managers, setManagers] = useState<AtiFirmContact[]>([])
   const firmReqId = useRef<string | null>(null)
   const firmAtiId = d?.atiId ?? l?.atiId ?? null
   const firmNameQ = d?.carrierFirm ?? ''
@@ -771,19 +804,31 @@ function AtiCardOverlay(props: {
       .then(() => {
         if (firmReqId.current !== reqId) return
         setFirm(null)
+        setManagers([])
         setFirmPending(true)
         // authFetch — с токеном вкладки: в iframe-превью cookie-сессии нет,
         // карточка фирмы не должна зависеть от cookie
         return authFetch(`/kontur/api/atisu/firm?atiId=${firmAtiId}${firmNameQ ? `&firm=${encodeURIComponent(firmNameQ)}` : ''}${firmCityQ ? `&city=${encodeURIComponent(firmCityQ)}` : ''}`)
           .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-          .then((res: { firm: AtiFirmSummary | null; source: 'live' | 'stub' }) => {
+          .then((res: { firm: AtiFirmSummary | null; contacts?: AtiFirmContact[] }) => {
             if (firmReqId.current !== reqId) return // ответ предыдущей догрузки этой карточки
             if (res.firm) setFirm(res.firm)
+            setManagers(Array.isArray(res.contacts) ? res.contacts.filter((m) => !!m?.name) : [])
           })
       })
       .catch(() => { /* сеть недоступна — блок фирмы покажет «нет данных» */ })
       .finally(() => { if (firmReqId.current === reqId) setFirmPending(false) })
   }, [firmAtiId, firmNameQ, firmCityQ])
+
+  // ——— КВАДРАТНАЯ КАРТА РЕЙСА (директива «сделать в виде квадрата, который
+  // стрелочку с рейсом открывает»): по умолчанию — квадрат с дугой-стрелкой
+  // маршрута; шеврон разворачивает квадрат в широкий прямоугольник (маршрут
+  // целиком); клик по квадрату — переход на БОЛЬШУЮ карту раздела с подсветкой
+  const [mapWide, setMapWide] = useState(false)
+
+  // значок «ГосЛог» — участник реестра нац. платформы: карточка фирмы
+  // (демо-снимок) или груз с площадки «ГосЛог»
+  const goslog = firm?.goslog === true || (l?.boardName ? /гослог/i.test(l.boardName) : false)
 
   // ——— история работы с фирмой ЭТОЙ карточки: последние заявки ТОЙ ЖЕ
   // организации (активные и закрытые; назначенные в рейсы видны по leg.dealId)
@@ -860,16 +905,82 @@ function AtiCardOverlay(props: {
         </Button>
       </div>
 
-      {/* 1. маршрут и груз — общий блок ОБОИХ категорий карточки */}
-      <div className="mt-2 rounded-lg border border-slate-100 bg-slate-50/60 p-2.5">
+      {/* ——— СВОДКА ФИРМЫ-ГРУЗОВЛАДЕЛЬЦА для логиста (директива «отображалась
+          ВАЖНАЯ информация, а не весь объём ненужной»): имя, рейтинг-звёзды и
+          ЗНАЧКИ — тип (Грузовладелец), «ГосЛог», «Светофор», претензии,
+          рекомендации — в самом верху, до прокрутки ——— */}
+      <div className="mt-2 rounded-lg border border-violet-100 bg-violet-50/50 p-2.5">
+        {firmPending && (
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            фирма-грузовладелец: данные ATI.SU…
+          </div>
+        )}
+        {!firmPending && !firm && (
+          <div className="text-[11px] leading-snug text-slate-400">
+            {d?.carrierFirm ? (
+              <>
+                <span className="font-semibold text-slate-600">{d.carrierFirm}</span>
+                {d.carrierRating != null && <> · рейтинг из заявки <span className="font-mono font-semibold text-amber-700">{d.carrierRating.toFixed(1)} ★</span></>}
+                <span className="block text-[10px]">карточка фирмы по официальному API не загрузилась</span>
+              </>
+            ) : (
+              'карточка фирмы не загрузилась'
+            )}
+          </div>
+        )}
+        {firm && (
+          <div>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="min-w-0 truncate text-xs font-bold text-slate-900" title={firm.firmName}>{firm.firmName}</span>
+              <span className="flex shrink-0 items-center gap-1.5">
+                {firm.score != null ? <Stars score={firm.score} /> : <span className="text-slate-400">—</span>}
+                {firm.score != null && <span className="font-mono text-[11px] font-semibold text-slate-700">{firm.score.toFixed(1)}/5</span>}
+              </span>
+            </div>
+            {/* ЗНАЧКИ по типу (директива «значки по типу грузовладелец, гослог,
+                претензии, рекомендации»): профиль фирмы, реестр «ГосЛог»,
+                «Светофор», претензии, рекомендации — чипами, как на бирже */}
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {firm.firmType && (
+                <span className="rounded-full border border-violet-200 bg-white px-1.5 py-px text-[10px] font-bold text-violet-700" title="Профиль деятельности фирмы на бирже (справочник frm_types)">{firm.firmType}</span>
+              )}
+              {goslog && (
+                <span className="rounded-full border border-blue-200 bg-blue-50 px-1.5 py-px text-[10px] font-bold text-blue-700" title="Участник реестра национальной цифровой платформы «ГосЛог»">ГосЛог</span>
+              )}
+              <span className={`rounded-full border px-1.5 py-px text-[10px] font-bold ${tfTone(firm.tfFirmColor).cls}`} title="«Светофор» фирмы на бирже ATI.SU">
+                светофор: {tfTone(firm.tfFirmColor).label}{firm.tfHasSignals ? ' · сигналы' : ''}
+              </span>
+              <span className={`rounded-full border px-1.5 py-px text-[10px] font-bold ${(firm.claimsCount ?? 0) > 0 ? 'border-amber-200 bg-amber-50 text-amber-700' : 'border-slate-200 bg-white text-slate-500'}`} title="Претензии фирм на бирже ATI.SU">
+                претензии {firm.claimsCount ?? 0}
+              </span>
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-px text-[10px] font-bold text-emerald-700" title="Рекомендации фирм на бирже ATI.SU">
+                рекомендации {firm.recommendationsCount ?? 0}
+              </span>
+              {(firm.badPartnerMentions ?? 0) > 0 && (
+                <span className="rounded-full border border-red-200 bg-red-50 px-1.5 py-px text-[10px] font-bold text-red-600" title="Упоминания на форуме «Недобросовестные партнёры»">плохих {firm.badPartnerMentions}</span>
+              )}
+              {firm.city && (
+                <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] text-slate-600" title="Город фирмы">{firm.city}</span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ——— ПОТОК-СЕТКА (директива «если увеличиваю размер в ширину — элементы
+          снизу переносятся В БОК, чтобы не скроллить вниз»): на узкой карточке
+          блоки идут в 1 колонку (как раньше); на широком развороте — 2 колонки,
+          на широком+ — 3: маршрут встаёт рядом с квадратной картой, контакты —
+          рядом с реквизитами, высота прокрутки падает в разы ——— */}
+      <div className="mt-2.5 grid grid-cols-1 items-start gap-x-3 gap-y-2.5 @min-[560px]:grid-cols-2 @min-[840px]:grid-cols-3">
+
+        {/* БЛОК: маршрут и груз — общий блок ОБОИХ категорий карточки
+            (мини-карта переехала в отдельный КВАДРАТ рядом, кнопки — в тулбар) */}
+        <section className="min-w-0">
+        <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5">
         <div className="text-xs font-semibold text-slate-900">
           {x.from} → {x.to}
-        </div>
-        {/* МИНИ-КАРТА РЕЙСА (директива «при открытии карточки высвечивается рейс
-            с карты — только именно этот — в небольшом размере»): точки «П»/«В»
-            и дуга ЭТОГО маршрута; цвет — цвет сущности на карте (взятая — изумруд) */}
-        <div className="mt-1.5" title="Рейс этой карточки на маленькой карте: погрузка «П» → выгрузка «В», дуга со стрелкой — как на большой карте раздела">
-          <SuRouteMiniMap from={x.from} to={x.to} color={arcColor} height={110} toTitle={`выгрузка: ${x.to}`} />
         </div>
         <div className="text-[10px] text-slate-500">
           {x.fromRegion ?? ''}{x.fromRegion && x.toRegion ? ' → ' : ''}{x.toRegion ?? ''}
@@ -967,15 +1078,7 @@ function AtiCardOverlay(props: {
             </>
           )}
         </div>
-        {yandexRouteUrl([x.from, x.to]) && (
-          <Button
-            size="sm" variant="outline" className="mt-1.5 h-7 w-full text-[11px]"
-            onClick={() => window.open(yandexRouteUrl([x.from, x.to]), '_blank', 'noopener')}
-            title="Построить маршрут в Яндекс.Картах (новая вкладка): точка А (погрузка) и точка Б (выгрузка) подставятся автоматически — как кнопка реестра заявок"
-          >
-            <Route className="h-3 w-3" aria-hidden />Открыть в Яндекс.Картах
-          </Button>
-        )}
+        {/* комментарии/условия груза (директива «коментарии») */}
         {d?.comment && (
           <div className="mt-1.5 rounded-md bg-slate-50 px-2 py-1 text-[11px] leading-snug text-slate-600" title={d.comment}>
             <span className="font-semibold text-slate-500">условия: </span>{d.comment}
@@ -986,16 +1089,63 @@ function AtiCardOverlay(props: {
             <span className="font-semibold text-slate-500">примечание площадки: </span>{l!.note}
           </div>
         )}
-      </div>
+        </div>
+        </section>
 
-      {/* стадия пайплайна, контакт и «кто и когда вёл заявку» — только заявка.
-          КЛИК ПО ЧИПУ СТАДИИ = СМЕНА СТАТУСА (директива «на карточке кликом
-          можно поменять статус»): взята → не дозвонились → связались →
-          договорились → документы (в силе) → назначен состав; карточка
-          РАБОЧАЯ — все шаги переговоров и передача дальше в системе, не выходя
-          из карты */}
-      {d && (
-      <div className="mt-2 space-y-1.5 text-[11px] text-slate-600">
+        {/* БЛОК: КВАДРАТНАЯ КАРТА РЕЙСА (директива «карту переработать и сделать
+            в виде квадрата, который стрелочку с рейсом открывает, и при клике
+            по карте переносит на большую карту и делает подсветку рейса»):
+            квадрат с дугой-стрелкой маршрута «П»→«В»; шеврон разворачивает
+            квадрат в широкий прямоугольник; клик по квадрату — этот рейс на
+            БОЛЬШОЙ карте раздела: дуга-закладка со стрелкой + мигающие точки
+            + наведение вида (onShowOnMap) */}
+        <section className="min-w-0">
+          <div className={`relative overflow-hidden rounded-lg border border-slate-200 bg-white ${mapWide ? 'h-60' : 'aspect-square'}`}>
+            {/* z-0 — изолирует слои Leaflet (его панели z-200…700) от
+                кнопки-оверлея z-10: без этого канвас мини-карты ПЕРЕКРЫВАЕТ
+                кнопку клика (клик по квадрату не доходил) */}
+            <div className="absolute inset-0 z-0" title="Рейс этой карточки: погрузка «П» → выгрузка «В», дуга со стрелкой — как на большой карте раздела">
+              <SuRouteMiniMap from={x.from} to={x.to} color={arcColor} height="fill" toTitle={`выгрузка: ${x.to}`} />
+            </div>
+            {/* клик по ВСЕМУ квадрату — переход на большую карту с подсветкой
+                (мини-карта — превью: панорама и зум остаются большой карте) */}
+            <button
+              type="button"
+              className="absolute inset-0 z-10 cursor-pointer"
+              onClick={onShowOnMap}
+              title="Клик — этот рейс на БОЛЬШОЙ карте раздела: дуга-стрелка закладки, мигающие точки и наведение вида"
+              aria-label="Показать рейс на большой карте раздела с подсветкой"
+            />
+            <span className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-2 bg-gradient-to-t from-white/95 via-white/70 to-transparent px-2 pb-1.5 pt-7">
+              <span className="min-w-0 text-left text-[10px] font-semibold leading-tight text-slate-700">
+                {x.from} → {x.to}{x.km != null ? ` · ${x.km} км` : ''}
+                <span className="block text-[9px] font-normal text-slate-400">клик по квадрату — большая карта с подсветкой рейса</span>
+              </span>
+              <Maximize2 className="h-3.5 w-3.5 shrink-0 text-violet-600" aria-hidden />
+            </span>
+            {/* стрелочка-шеврон: разворачивает квадрат в широкий прямоугольник
+                (маршрут целиком) и обратно */}
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setMapWide((w) => !w) }}
+              className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-md border border-slate-200 bg-white/95 text-slate-500 shadow-sm hover:text-violet-700"
+              title={mapWide ? 'Свернуть карту в квадрат' : 'Развернуть карту — маршрут целиком'}
+              aria-label={mapWide ? 'Свернуть карту в квадрат' : 'Развернуть карту'}
+            >
+              {mapWide ? <Shrink className="h-3.5 w-3.5" aria-hidden /> : <Expand className="h-3.5 w-3.5" aria-hidden />}
+            </button>
+          </div>
+        </section>
+
+        {/* БЛОК: переговоры по заявке — стадия пайплайна и «кто и когда вёл
+            заявку». КЛИК ПО ЧИПУ СТАДИИ = СМЕНА СТАТУСА (директива «на карточке
+            кликом можно поменять статус»): взята → не дозвонились → связались →
+            договорились → документы (в силе) → назначен состав; карточка
+            РАБОЧАЯ — все шаги переговоров и передача дальше в системе, не
+            выходя из карты. Контакт по заявке переехал в блок «Контакты» */}
+        {d && (
+        <section className="min-w-0">
+        <div className="space-y-1.5 text-[11px] text-slate-600">
         <div className="flex flex-wrap items-center gap-x-1 gap-y-1" title="Линейный пайплайн заявки — клик по чипу меняет статус (шаг пишется в журнал)">
           {PIPELINE_ORDER.map((s, i) => {
             const meta = PIPELINE_META[s]
@@ -1056,21 +1206,6 @@ function AtiCardOverlay(props: {
         {d.status === 'cancelled' && d.cancelReason && (
           <div className="text-[10px] text-slate-500" title={d.cancelReason}>причина: {d.cancelReason}</div>
         )}
-        {d.contactName && (
-          <div className="flex flex-wrap items-baseline gap-x-1.5" title="Контакт по заявке (из данных биржи)">
-            <span className="text-slate-500">контакт:</span>
-            <span className="font-medium text-slate-800">{d.contactName}</span>
-            {d.contactPhone && (
-              <a
-                className="font-mono text-sky-700 hover:underline"
-                href={`tel:${d.contactPhone.replace(/[^\d+]/g, '')}`}
-                title="Позвонить — набор пойдёт с устройства логиста"
-              >
-                {d.contactPhone}
-              </a>
-            )}
-          </div>
-        )}
         {/* ЖУРНАЛ работы: «до кого дозвонился, с кем связался и на что
             договорился» — лента шагов в карточке на карте (те же события,
             что в «Бирже»; последние 4, свежие сверху) */}
@@ -1118,17 +1253,22 @@ function AtiCardOverlay(props: {
           </span>
         </div>
       </div>
+      </section>
       )}
 
-      {/* полезные функции: груз площадки (ЕЩЁ НЕ ВЗЯТ) — «Взять в заявки»
-          прямо с карты; заявка — РАБОЧИЕ ШАГИ без выхода из карты:
-          «Взять себе» (закрепление за логистом), «Документы» (в силу),
-          «Назначить водителя» (передать дальше в системе — плечо рейса) и
-          «Карточка рейса» по назначенному плечу; ОБЕ категории — «Открыть
-          на ATI.SU»: есть ATI № → ПРЯМАЯ карточка груза на бирже
-          (ati.su/loads/№), нет — биржа грузов в новой вкладке + город
-          погрузки в буфере обмена */}
-      <div className="mt-2.5 grid gap-1.5">
+        {/* БЛОК: ПОЛЕЗНЫЕ ДЕЙСТВИЯ — все кнопки РЯДОМ В ОДНОМ МЕСТЕ (директива
+            «кнопки полезных действий поставить рядом примерно в одном месте»):
+            компактный тулбар с переносом. Груз площадки (ЕЩЁ НЕ ВЗЯТ) —
+            «Взять в заявки» прямо с карты; заявка — РАБОЧИЕ ШАГИ: «Взять себе»
+            (закрепление), «Документы» (в силу), «Назначить водителя» (передать
+            дальше — плечо рейса), «Карточка рейса»; ОБЕ категории — «Открыть
+            на ATI.SU» (есть ATI № → ПРЯМАЯ карточка груза на бирже
+            ati.su/loads/№, нет — биржа грузов + город погрузки в буфере) и
+            «Яндекс.Карты» (маршрут по точкам) */}
+        <section className="col-span-1 @min-[560px]:col-span-2 @min-[840px]:col-span-3">
+        <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-2">
+        <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Полезные действия</div>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
         {!isDeal && !claimedBy && (
           <Button
             size="sm" className="h-8 text-[11px]"
@@ -1171,8 +1311,105 @@ function AtiCardOverlay(props: {
             {counterOpen ? 'Свернуть встречку' : 'Встречное предложение'}
           </Button>
         )}
+        {/* заявка без владельца + логист — закрепить за собой (изоляция) */}
+        {isDeal && me?.role === 'logist' && !d!.ownerId && d!.status === 'active' && (
+          <Button
+            size="sm" variant="outline" className="h-8 text-[11px]"
+            disabled={busy != null}
+            onClick={() => {
+              setBusy(`claim-${d!.id}`)
+              void runDealAction(`claim-${d!.id}`, { action: 'claim', dealId: d!.id }, 'Заявка закреплена за вами — чужим логистам она невидима')
+                .finally(() => setBusy(null))
+            }}
+            title="Закрепление за логистом: заявка станет вашей — чужие профили её не видят"
+          >
+            {busy === `claim-${d!.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden /> : null}
+            Взять себе
+          </Button>
+        )}
+        {/* документы обменяны — заявка в силе (передать дальше в системе) */}
+        {isDeal && docsEnabled && (
+          <Button
+            size="sm" variant="outline" className="h-8 text-[11px]"
+            disabled={busy != null}
+            onClick={() => {
+              setBusy(`docs-${d!.id}`)
+              void runDealAction(`docs-${d!.id}`, { action: 'docs', dealId: d!.id }, 'Заявка вступила в силу — документы обменяны')
+                .finally(() => setBusy(null))
+            }}
+            title="Документы с грузовладельцем обменяны — заявка вступает в силу (можно назначать водителя)"
+          >
+            {busy === `docs-${d!.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden /> : null}
+            Документы — в силу
+          </Button>
+        )}
+        {/* заявка в силе без состава — назначить водителя: груз станет плечом рейса */}
+        {isDeal && planEnabled && (
+          <Button
+            size="sm" className="h-8 text-[11px]"
+            onClick={() => onPlan(d!)}
+            title="Назначить водителя с составом — свободным составом (новый рейс) или плечом к рейсу в работе (обратка): груз передаётся дальше в систему"
+          >
+            Назначить водителя
+          </Button>
+        )}
+        {/* назначенное плечо — карточка рейса в реестре раздела */}
+        {isDeal && legByDealId.get(d!.id) && (
+          <Button
+            size="sm" variant="outline" className="h-8 text-[11px]"
+            onClick={() => onOpenTrip?.(legByDealId.get(d!.id)!.tripId)}
+            title="Карточка рейса в реестре раздела «Список» — поехали смотреть исполнение"
+          >
+            Карточка рейса — исполнение
+          </Button>
+        )}
+        {/* Яндекс.Карты — маршрут этого рейса (переехал из блока маршрута:
+            все полезные кнопки — в одном месте) */}
+        {yandexRouteUrl([x.from, x.to]) && (
+          <Button
+            size="sm" variant="outline" className="h-8 text-[11px]"
+            onClick={() => window.open(yandexRouteUrl([x.from, x.to]), '_blank', 'noopener')}
+            title="Построить маршрут в Яндекс.Картах (новая вкладка): точка А (погрузка) и точка Б (выгрузка) подставятся автоматически — как кнопка реестра заявок"
+          >
+            <Route className="mr-1 h-3 w-3" aria-hidden />Яндекс.Карты
+          </Button>
+        )}
+        <Button
+          size="sm" variant="outline" className="h-8 text-[11px]"
+          onClick={() => {
+            // ГЛАВНЫЙ ПУТЬ (директива «кнопка ATI.SU открывает саму карточку
+            // груза, а не главную страницу»): у заявки/груза есть ATI № —
+            // прямая ссылка на его страницу https://ati.su/loads/{atiId}.
+            if (x.atiId != null) {
+              openAtiLoadPage(x.atiId)
+              return
+            }
+            // Фолбэк (заявка создана вручную / груз площадки без ATI №):
+            // биржа грузов — SPA, параметры адресной строки (?from=…&to=…)
+            // она не читает (исследовано в ati-link.ts). Рабочий путь —
+            // открыть биржу в новой вкладке и скопировать город погрузки
+            // в буфер обмена — логист вставит его в поле «Загрузка».
+            const fromCity = cityOfPoint(x.from)
+            void openAtiBackhaulSearch(fromCity).then(({ from, copied }) => {
+              setAtiCopiedCity(copied ? from : null)
+              if (copied) setTimeout(() => setAtiCopiedCity((st) => (st === from ? null : st)), 8000)
+            })
+          }}
+          title={x.atiId != null
+            ? `Карточка этого груза на ATI.SU (ati.su/loads/${x.atiId}) — откроется в новой вкладке`
+            : `Открыть биржу грузов ATI.SU (loads.ati.su) в новой вкладке: город погрузки «${x.from}» скопируется в буфер обмена — вставьте его в поле «Загрузка» поиска на бирже (Ctrl+V)`}
+        >
+          Открыть на ATI.SU
+        </Button>
+        </div>
+        {atiCopiedCity && atiCopiedCity === cityOfPoint(x.from) && (
+          <div className="mt-1.5 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] leading-snug text-amber-700">
+            Город «{atiCopiedCity}» — в буфере обмена. Вставьте его в поле «Загрузка» на открытой бирже (Ctrl+V)
+          </div>
+        )}
+        {/* форма встречного предложения (кнопка — в тулбаре выше) */}
         {counterOpen && (
-          <div className="rounded-lg border border-violet-200 bg-violet-50/60 p-2.5">
+          <div className="mt-1.5 rounded-lg border border-violet-200 bg-violet-50/60 p-2.5">
             <div className="text-[11px] font-semibold text-slate-800">Встречное предложение на ATI.SU</div>
             <div className="mt-0.5 text-[10px] leading-snug text-slate-500" title="Встречка уходит от контакта фирмы-токена ATI.SU; если грузовладельца устроит ставка, он пришлёт приглашение на сделку">
               своя цена грузовладельцу по API биржи; устроит — придёт приглашение на сделку
@@ -1236,134 +1473,114 @@ function AtiCardOverlay(props: {
           </div>
         )}
         {counterDone && (
-          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] leading-snug text-emerald-800" title={counterDone}>
+          <div className="mt-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] leading-snug text-emerald-800" title={counterDone}>
             {counterDone}
           </div>
         )}
-        {/* заявка без владельца + логист — закрепить за собой (изоляция) */}
-        {isDeal && me?.role === 'logist' && !d!.ownerId && d!.status === 'active' && (
-          <Button
-            size="sm" variant="outline" className="h-8 text-[11px]"
-            disabled={busy != null}
-            onClick={() => {
-              setBusy(`claim-${d!.id}`)
-              void runDealAction(`claim-${d!.id}`, { action: 'claim', dealId: d!.id }, 'Заявка закреплена за вами — чужим логистам она невидима')
-                .finally(() => setBusy(null))
-            }}
-            title="Закрепление за логистом: заявка станет вашей — чужие профили её не видят"
-          >
-            {busy === `claim-${d!.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden /> : null}
-            Взять себе
-          </Button>
-        )}
-        {/* документы обменяны — заявка в силе (передать дальше в системе) */}
-        {isDeal && docsEnabled && (
-          <Button
-            size="sm" variant="outline" className="h-8 text-[11px]"
-            disabled={busy != null}
-            onClick={() => {
-              setBusy(`docs-${d!.id}`)
-              void runDealAction(`docs-${d!.id}`, { action: 'docs', dealId: d!.id }, 'Заявка вступила в силу — документы обменяны')
-                .finally(() => setBusy(null))
-            }}
-            title="Документы с грузовладельцем обменяны — заявка вступает в силу (можно назначать водителя)"
-          >
-            {busy === `docs-${d!.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden /> : null}
-            Документы — в силу
-          </Button>
-        )}
-        {/* заявка в силе без состава — назначить водителя: груз станет плечом рейса */}
-        {isDeal && planEnabled && (
-          <Button
-            size="sm" className="h-8 text-[11px]"
-            onClick={() => onPlan(d!)}
-            title="Назначить водителя с составом — свободным составом (новый рейс) или плечом к рейсу в работе (обратка): груз передаётся дальше в систему"
-          >
-            Назначить водителя
-          </Button>
-        )}
-        {/* назначенное плечо — карточка рейса в реестре раздела */}
-        {isDeal && legByDealId.get(d!.id) && (
-          <Button
-            size="sm" variant="outline" className="h-8 text-[11px]"
-            onClick={() => onOpenTrip?.(legByDealId.get(d!.id)!.tripId)}
-            title="Карточка рейса в реестре раздела «Список» — поехали смотреть исполнение"
-          >
-            Карточка рейса — исполнение
-          </Button>
-        )}
-        <Button
-          size="sm" variant="outline" className="h-8 text-[11px]"
-          onClick={() => {
-            // ГЛАВНЫЙ ПУТЬ (директива «кнопка ATI.SU открывает саму карточку
-            // груза, а не главную страницу»): у заявки/груза есть ATI № —
-            // прямая ссылка на его страницу https://ati.su/loads/{atiId}.
-            if (x.atiId != null) {
-              openAtiLoadPage(x.atiId)
-              return
-            }
-            // Фолбэк (заявка создана вручную / груз площадки без ATI №):
-            // биржа грузов — SPA, параметры адресной строки (?from=…&to=…)
-            // она не читает (исследовано в ati-link.ts). Рабочий путь —
-            // открыть биржу в новой вкладке и скопировать город погрузки
-            // в буфер обмена — логист вставит его в поле «Загрузка».
-            const fromCity = cityOfPoint(x.from)
-            void openAtiBackhaulSearch(fromCity).then(({ from, copied }) => {
-              setAtiCopiedCity(copied ? from : null)
-              if (copied) setTimeout(() => setAtiCopiedCity((st) => (st === from ? null : st)), 8000)
-            })
-          }}
-          title={x.atiId != null
-            ? `Карточка этого груза на ATI.SU (ati.su/loads/${x.atiId}) — откроется в новой вкладке`
-            : `Открыть биржу грузов ATI.SU (loads.ati.su) в новой вкладке: город погрузки «${x.from}» скопируется в буфер обмена — вставьте его в поле «Загрузка» поиска на бирже (Ctrl+V)`}
-        >
-          Открыть на ATI.SU
-        </Button>
-        {atiCopiedCity && atiCopiedCity === cityOfPoint(x.from) && (
-          <div className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] leading-snug text-amber-700">
-            Город «{atiCopiedCity}» — в буфере обмена. Вставьте его в поле «Загрузка» на открытой бирже (Ctrl+V)
-          </div>
-        )}
-      </div>
+        </div>
+        </section>
 
-      {/* 2. ФИРМА-грузовладелец — официальное API ATI.SU: реквизиты
-          (ИНН/КПП/ОГРН), рейтинг-звёзды, «Светофор», рекомендации
-          и претензии, адрес, ссылки на карточку и паспорт фирмы */}
-      <div className="mt-3 border-t border-slate-100 pt-2.5">
+        {/* БЛОК: КОНТАКТЫ МЕНЕДЖЕРОВ (директива «контакты менеджеров с их
+            номерами, почта») — официальный API firms/{atiId}/contacts/summary:
+            имена, рабочие/мобильные телефоны (клик — звонок) и почта (клик —
+            письмо); рядом контакт по заявке и тетрадь контактов организации */}
+        <section className="min-w-0">
+          <div className="rounded-lg border border-cyan-100 bg-cyan-50/30 p-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+              <Phone className="h-3.5 w-3.5 shrink-0 text-cyan-600" aria-hidden />
+              Контакты менеджеров
+              {managers.length > 0 && (
+                <span className="rounded-full bg-white px-1.5 py-px text-[10px] font-bold text-cyan-700" title="Менеджеры фирмы по официальному API ATI.SU (firms/contacts/summary)">
+                  {managers.length} {plural(managers.length, ['менеджер', 'менеджера', 'менеджеров'])}
+                </span>
+              )}
+            </div>
+            {/* контакт по заявке — из данных биржи (у заявки) */}
+            {d?.contactName && (
+              <div className="mt-1.5 rounded-md border border-slate-100 bg-white px-2 py-1.5 text-[11px]">
+                <div className="font-semibold text-slate-800">
+                  {d.contactName}
+                  <span className="ml-1 font-normal text-slate-400" title="Контакт по этой заявке — из данных биржи">контакт по заявке</span>
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                  {d.contactPhone && (
+                    <a className="inline-flex items-center gap-1 font-mono text-sky-700 hover:underline" href={`tel:${d.contactPhone.replace(/[^\d+]/g, '')}`} title="Позвонить — набор пойдёт с устройства логиста">
+                      <Phone className="h-3 w-3" aria-hidden />{d.contactPhone}
+                    </a>
+                  )}
+                  {d.contactName && !d.contactPhone && <span className="text-slate-400">телефон не указан в заявке</span>}
+                </div>
+              </div>
+            )}
+            {/* менеджеры фирмы — официальный API ATI.SU */}
+            {managers.slice(0, 3).map((m) => {
+              const work = prettyPhone(m.phone)
+              const mob = prettyPhone(m.mobile)
+              return (
+                <div key={`${m.contactId}-${m.name}`} className="mt-1.5 rounded-md border border-slate-100 bg-white px-2 py-1.5 text-[11px]">
+                  <div className="font-semibold text-slate-800" title={m.source === 'live' ? 'Менеджер фирмы — официальный API ATI.SU' : 'демо-снимок (нет live-токена)'}>{m.name}</div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                    {work && (
+                      <a className="inline-flex items-center gap-1 font-mono text-sky-700 hover:underline" href={`tel:${m.phone!.replace(/[^\d+]/g, '')}`} title="Позвонить — рабочий телефон менеджера">
+                        <Phone className="h-3 w-3" aria-hidden />{work}
+                      </a>
+                    )}
+                    {mob && (
+                      <a className="inline-flex items-center gap-1 font-mono text-sky-700 hover:underline" href={`tel:${m.mobile!.replace(/[^\d+]/g, '')}`} title="Позвонить — мобильный менеджера">
+                        <Phone className="h-3 w-3" aria-hidden />{mob}
+                      </a>
+                    )}
+                    {m.email && (
+                      <a className="inline-flex min-w-0 items-center gap-1 truncate text-sky-700 hover:underline" href={`mailto:${m.email}`} title={`Написать: ${m.email}`}>
+                        <Mail className="h-3 w-3 shrink-0" aria-hidden /><span className="truncate">{m.email}</span>
+                      </a>
+                    )}
+                    {!work && !mob && !m.email && <span className="text-slate-400">контакты менеджера скрыты тарифом ATI.SU</span>}
+                  </div>
+                </div>
+              )
+            })}
+            {managers.length > 3 && (
+              <div className="mt-1 text-[10px] text-slate-400">и ещё {managers.length - 3} — все менеджеры: карточка фирмы на ATI.SU (ссылка в «Реквизитах»)</div>
+            )}
+            {/* менеджеров нет (тариф ATI.SU скрывает чужие контакты) — честная
+                подпись: что делать логисту */}
+            {managers.length === 0 && !d?.contactName && (
+              <div className="mt-1.5 text-[11px] leading-snug text-slate-400">
+                контакты фирмы закрыты тарифом ATI.SU — смотрите тетрадь контактов организации ниже и карточку фирмы на бирже
+              </div>
+            )}
+          </div>
+          {/* тетрадь контактов организации — внутренние отзывы и заказы */}
+          <div className="mt-2">
+            <OrgContactHint
+              firmName={d?.carrierFirm ?? firm?.firmName ?? null}
+              inn={firm?.inn}
+              kpp={firm?.kpp}
+              contacts={orgContacts}
+            />
+          </div>
+        </section>
+
+        {/* БЛОК: РЕКВИЗИТЫ ФИРМЫ — официальное API ATI.SU (рейтинг, «Светофор»,
+            рекомендации и претензии — ЗНАЧКАМИ В СВОДКЕ вверху карточки);
+            здесь — ИНН/КПП/ОГРН, город и адрес, код АТИ, ссылки */}
+        <section className="min-w-0">
+        <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
           <Gavel className="h-3.5 w-3.5 shrink-0 text-violet-600" aria-hidden />
-          Фирма-грузовладелец
+          Реквизиты фирмы
         </div>
-        {firmPending && (
-          <div className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-400">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-            данные ATI.SU…
-          </div>
-        )}
-        {!firmPending && !firm && (
+        {!firm && (
           <div className="mt-2 text-[11px] text-slate-400">карточка фирмы не загрузилась</div>
         )}
         {firm && (
           <div className="mt-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="truncate text-xs font-bold text-slate-900" title={firm.firmName}>{firm.firmName}</span>
-              <span className="shrink-0 text-[10px] text-slate-400" title="Тип и форма фирмы">{[firm.firmType, firm.ownership].filter(Boolean).join(' · ') || undefined}</span>
-            </div>
-            <div className="mt-0.5 text-[10px] text-slate-500">
-              ATI.SU · код {firm.atiId}
+            <div className="text-[10px] text-slate-500">
+              ATI.SU · код {firm.atiId} · {[firm.firmType, firm.ownership].filter(Boolean).join(' · ') || 'фирма'}
               {firm.source === 'stub' && ' · демо-снимок (нет live-токена)'}
             </div>
-            <div className="mt-2 grid grid-cols-[max-content_1fr] gap-x-2.5 gap-y-1 text-[11px]">
-              <span className="text-slate-500">рейтинг</span>
-              <span className="flex items-center gap-1.5">
-                {firm.score != null ? <Stars score={firm.score} /> : <span className="text-slate-400">—</span>}
-                {firm.score != null && <span className="font-mono font-semibold text-slate-700">{firm.score.toFixed(1)}/5</span>}
-              </span>
-              <span className="text-slate-500">«Светофор»</span>
-              <span className={`inline-flex w-fit rounded border px-1.5 font-medium ${tfTone(firm.tfFirmColor).cls}`} title="Светофор грузовладельца на бирже ATI.SU">
-                {tfTone(firm.tfFirmColor).label}
-                {firm.tfHasSignals ? ' · есть сигналы' : ''}
-              </span>
+            <div className="mt-1.5 grid grid-cols-[max-content_1fr] gap-x-2.5 gap-y-1 text-[11px]">
               <span className="text-slate-500">ИНН</span>
               <span className="font-mono text-slate-800">{firm.inn ?? '—'}</span>
               {firm.kpp && (
@@ -1377,13 +1594,6 @@ function AtiCardOverlay(props: {
               <span className="text-slate-500">город</span>
               <span className="truncate text-slate-800" title={[firm.city, firm.region].filter(Boolean).join(', ')}>
                 {firm.city ?? '—'}{firm.region ? `, ${firm.region}` : ''}
-              </span>
-              <span className="text-slate-500">рекомендации</span>
-              <span className="font-mono text-emerald-700">{firm.recommendationsCount ?? 0}</span>
-              <span className="text-slate-500">претензии</span>
-              <span className={`font-mono ${(firm.claimsCount ?? 0) > 0 ? 'text-amber-700' : 'text-slate-600'}`}>
-                {firm.claimsCount ?? 0}
-                {(firm.badPartnerMentions ?? 0) > 0 && <span className="text-red-600" title="Упоминаний плохого партнёра"> · плохих {firm.badPartnerMentions}</span>}
               </span>
               {firm.verifiedTrucks != null && (
                 <>
@@ -1408,7 +1618,7 @@ function AtiCardOverlay(props: {
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-[11px] font-medium text-violet-700 hover:text-violet-900"
-                  title="Карточка фирмы на ATI.SU (открывается на сайте биржи)"
+                  title="Карточка фирмы на ATI.SU (открывается на сайте биржи) — все менеджеры и отзывы"
                 >
                   карточка на ATI.SU ↗
                 </a>
@@ -1438,20 +1648,22 @@ function AtiCardOverlay(props: {
             </div>
             <div className="mt-1 text-[10px] leading-snug text-slate-400">
               {firm.source === 'live'
-                ? 'живые данные официального API биржи (GET /v1.0/firms/summary)'
+                ? 'живые данные официального API биржи (GET /v1.0/firms/summary + contacts/summary)'
                 : 'демо-стенд: подключите токен ATI.SU — карточка станет живой'}
             </div>
           </div>
         )}
-      </div>
-      {/* 3. ПОСЛЕДНИЕ 3 ЗАЯВКИ этой фирмы — работали ли ранее: свежие
-          сверху (история — те же заявки, что в «АЭМЗ потоке» и разделе
-          «История заказов»); статус — по связи leg.dealId с рейсами */}
-      <div className="mt-3 border-t border-slate-100 pt-2.5">
+        </div>
+        </section>
+        {/* БЛОК: ПОСЛЕДНИЕ 3 ЗАЯВКИ этой фирмы — работали ли ранее: свежие
+            сверху (история — те же заявки, что в «АЭМЗ потоке» и разделе
+            «История заказов»); статус — по связи leg.dealId с рейсами */}
+        <section className="min-w-0">
+        <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2.5">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
           Работали ли ранее
           {firmHistory.length > 0 && (
-            <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-500">
+            <span className="rounded-full bg-white px-1.5 py-px text-[10px] font-bold text-slate-500">
               {firmHistory.length} {plural(firmHistory.length, ['заявка', 'заявки', 'заявок'])} · последние 3
             </span>
           )}
@@ -1489,31 +1701,21 @@ function AtiCardOverlay(props: {
             )}
           </div>
         )}
-      </div>
+        </div>
+        </section>
 
-      {/* «КОНТАКТ ОРГАНИЗАЦИИ» — служебная подсказка (категория за
-          организациями по ИНН/КПП, не статус): с кем работали, внутренние
-          отзывы, 3 последние заказа — завершённые и нет */}
-      <div className="mt-2">
-        <OrgContactHint
-          firmName={d?.carrierFirm ?? firm?.firmName ?? null}
-          inn={firm?.inn}
-          kpp={firm?.kpp}
-          contacts={orgContacts}
-        />
-      </div>
-
-      {/* другие грузы этого же города — только груз площадки
-          (слой читается сразу); клик — ОТКРЫТЬ/ПОДНЯТЬ карточку груза
-          (не заменять содержимое этой карточки — открыто несколько) */}
-      {l != null && otherLoads.length > 0 && (
-        <div className="mt-2.5 border-t border-slate-100 pt-2.5">
+        {/* другие грузы этого же города — только груз площадки
+            (слой читается сразу); клик — ОТКРЫТЬ/ПОДНЯТЬ карточку груза
+            (не заменять содержимое этой карточки — открыто несколько) */}
+        {l != null && otherLoads.length > 0 && (
+        <section className="min-w-0">
+        <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2.5">
           <div className="text-[11px] font-semibold text-slate-700">
             Ещё грузы из {l.from} · {otherLoads.length}
           </div>
           {/* АДАПТИВ: на широком развороте карточки список грузов —
               в 2 колонки (@container-запрос), на узкой — в 1 */}
-          <div className="mt-1.5 grid grid-cols-1 gap-1 @min-[520px]:grid-cols-2">
+          <div className="mt-1.5 grid grid-cols-1 gap-1 @min-[300px]:grid-cols-2">
             {otherLoads.slice(0, 5).map((o) => (
               <button
                 key={o.loadId}
@@ -1528,7 +1730,9 @@ function AtiCardOverlay(props: {
             ))}
           </div>
         </div>
-      )}
+        </section>
+        )}
+      </div>{/* конец ПОТОК-СЕТКИ — при ширине карточки блоки переносятся В БОК */}
     </FloatingCard>
   )
 }
@@ -2716,6 +2920,49 @@ export function OrdersMapMode({
   // ещё нет): цель НЕ потребляем — эффект придёт снова с приходом данных ———
   const [focusView, setFocusView] = useState<{ lat: number; lng: number; ts: number } | null>(null)
 
+  // ——— КВАДРАТНАЯ КАРТА В КАРТОЧКЕ → БОЛЬШАЯ КАРТА (директива «при клике
+  // по карте переносит на большую карту в "Распределение и поиск обратных
+  // рейсов" и делает подсветку рейса»): обновляет ЗАКЛАДКУ-ДУГУ маршрута
+  // (яркая стрелка к выгрузке — подсветка рейса), поднимает карточку в
+  // стопке (её точки уже мигают) и наводит вид большой карты на город
+  // погрузки. Контакты тетради — без маршрута, сюда не приходят
+  const showCardRouteOnMap = useCallback((c: { kind: 'deal' | 'board' | 'contact'; id: string; key: string }) => {
+    focusCard(c.key)
+    if (c.kind === 'deal') {
+      const dd = state.deals.find((x) => x.id === c.id)
+      if (!dd) return
+      const gf = suGeo(String(dd.from))
+      const gt = suGeo(String(dd.to))
+      addPin({
+        key: `deal-${dd.id}`, kind: 'deal', refId: dd.id, category: isHumanSource(dd.source) ? 'human' : 'api',
+        label: dd.atiId != null ? `ATI ${dd.atiId}` : dd.loadId.slice(0, 8),
+        sub: `${dd.from} → ${dd.to}`,
+        from: gf,
+        to: gt,
+      })
+      if (gf) setFocusView({ lat: gf.lat, lng: gf.lng, ts: Date.now() })
+      return
+    }
+    if (c.kind === 'board') {
+      const ld = boardLoads.find((x) => x.loadId === c.id)
+      if (!ld) return
+      const gf = typeof ld.fromLat === 'number' && typeof ld.fromLng === 'number'
+        ? { lat: ld.fromLat, lng: ld.fromLng, label: ld.from }
+        : suGeo(ld.from)
+      const gt = typeof ld.toLat === 'number' && typeof ld.toLng === 'number'
+        ? { lat: ld.toLat, lng: ld.toLng, label: ld.to }
+        : suGeo(ld.to)
+      addPin({
+        key: `board-${ld.loadId}`, kind: 'board', refId: ld.loadId, category: 'api',
+        label: ld.atiId != null ? `ATI ${ld.atiId}` : (ld.cargoNumber ?? ld.loadId.slice(0, 8)),
+        sub: `${ld.from} → ${ld.to}`,
+        from: gf,
+        to: gt,
+      })
+      if (gf) setFocusView({ lat: gf.lat, lng: gf.lng, ts: Date.now() })
+    }
+  }, [focusCard, state.deals, boardLoads, suGeo, addPin])
+
   // ——— БЫСТРЫЙ ПОИСК по сущностям ATI.su на карте (директива «быстро
   // найти»): ATI № / город / фирма / груз — заявки, грузы площадок, тетрадь;
   // клик по строке — карточка + закладка-дуга + наведение вида ———
@@ -3438,6 +3685,7 @@ export function OrdersMapMode({
                   }}
                   claimedBy={load != null ? claimedByLoad.get(load.loadId) ?? null : null}
                   takenDeal={deal != null && deal.source === 'board' && deal.status === 'active'}
+                  onShowOnMap={() => showCardRouteOnMap(c)}
                   atiCopiedCity={atiCopiedCity}
                   setAtiCopiedCity={setAtiCopiedCity}
                   me={state.me ?? null}

@@ -1,16 +1,18 @@
 import { NextResponse } from 'next/server'
 import { getSessionUser } from '@/lib/kontur/auth'
 import { konturAllowedAny } from '@/lib/kontur/access'
-import { firmSummary } from '@/lib/kontur/atisu/firm'
+import { firmContacts, firmSummary } from '@/lib/kontur/atisu/firm'
 
 export const dynamic = 'force-dynamic'
 
 // Карточка фирмы ATI.SU по коду АТИ — GET /v1.0/firms/summary/{atiId} биржи
 // (официальный читающий метод: ИНН, город, рейтинг-звёзды, «Светофор»,
-// рекомендации, претензии). Вызывается кликом по точке ATI.SU на карте
-// «Распределения и поиска обратных рейсов» — краткая справка о грузовладельце в попапе.
+// рекомендации, претензии) + менеджеры фирмы GET /v1.0/firms/{atiId}/contacts/summary
+// (имена, телефоны, почта — когда тариф открывает контакты). Вызывается
+// кликом по точке ATI.SU на карте «Распределения и поиска обратных рейсов» —
+// сводка о грузовладельце и его контактах в карточке груза/заявки.
 //
-//   GET /api/atisu/firm?atiId=3518206          → карточка live-токеном
+//   GET /api/atisu/firm?atiId=3518206          → карточка + менеджеры live-токеном
 //   GET /api/atisu/firm?atiId=3518206&firm=...  → hint: имя из сделки
 //                                                 (демо-снимок без токена
 //                                                 носит имя грузовладельца)
@@ -46,5 +48,8 @@ export async function GET(req: Request) {
   const city = url.searchParams.get('city')?.slice(0, 80) || undefined
 
   const { firm: card, source, error } = await firmSummary(atiId, { firm, city })
-  return NextResponse.json({ firm: card, source, error: error ?? null })
+  // менеджеры фирмы — контакты с номерами и почтой для карточки (тот же
+  // код АТИ, что и у карточки фирмы; без токена — детерминированный снимок)
+  const contacts = await firmContacts(atiId, card?.firmName ?? firm)
+  return NextResponse.json({ firm: card, contacts, source, error: error ?? null })
 }

@@ -33,7 +33,9 @@ export function SuRouteMiniMap({
   to: string | null | undefined
   /** цвет дуги и точек — цвет сущности на большой карте (violet / изумруд) */
   color: string
-  height?: number
+  /** высота карты: px | 'fill' — занять высоту контейнера (квадратная карта
+   *  в карточке: обёртка aspect-square + height='fill') */
+  height?: number | 'fill'
   toTitle?: string
 }) {
   const atiCities = useAtiCities()

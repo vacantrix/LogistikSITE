@@ -10,7 +10,7 @@
 // же фирмы стабильна между запросами. Состав полей — как у живого ответа,
 // чтобы UI карты был одинаковым в демо и проде.
 import { atiGet } from './client'
-import type { AtiFirmSummary } from './types'
+import type { AtiFirmContact, AtiFirmSummary } from './types'
 
 /** сырой ответ /v1.0/firms/summary/{atiId} (поля — по официальной документации) */
 type AtiFirmSummaryRaw = {
@@ -92,6 +92,8 @@ function stubFirmSummary(atiId: number, hint?: { firm?: string; city?: string })
     verifiedTrucks: Math.floor(rnd() * 12),
     address: `${hint?.city ?? 'г. ' + cities[0]}, ул. Заводская, д. ${1 + Math.floor(rnd() * 40)}`,
     infoReference: `https://ati.su/firms/${atiId}/info`,
+    // «ГосЛог» — часть демо-фирм в реестре нац. платформы (значок в карточке)
+    goslog: rnd() > 0.7,
     fetchedAt: new Date().toISOString(),
   }
 }
@@ -173,4 +175,101 @@ export async function firmSummary(
     return { firm: null, source: 'live', error: `Фирма с кодом АТИ ${atiId} не найдена на ATI.SU (удалена или не существует)` }
   }
   return { firm, source: firm.source === 'live' ? 'live' : 'stub' }
+}
+
+// ——— МЕНЕДЖЕРЫ ФИРМЫ (директива «контакты менеджеров с их номерами, почта»)
+//
+// GET /v1.0/firms/{atiId}/contacts/summary — официальный читающий метод
+// раздела «Фирмы»: список контактов с именами, телефонами и почтой. Поля
+// phone/mobile/email приходят, когда тариф открывает контакты фирмы (свой
+// контакт, оплаченный доступ или тариф самой фирмы) — иначе честный пустой
+// список: карточка покажет контакт из заявки и тетрадь контактов платформы.
+//
+// Демо-снимок без токена — 1–2 детерминированных менеджера, как у карточки
+// фирмы: карточка той же фирмы стабильна между запросами.
+
+type AtiFirmContactRaw = {
+  contact_id?: number
+  name?: string | null
+  phone?: string | null
+  mobile_phone?: string | null
+  email?: string | null
+  contact_city?: string | null
+}
+
+const contactsCache = new Map<string, { at: number; list: AtiFirmContact[] }>()
+const contactsInflight = new Map<string, Promise<AtiFirmContact[]>>()
+
+/** демо-снимок менеджеров: стабилен по atiId (без токена биржи) */
+function stubFirmContacts(atiId: number, firmName?: string): AtiFirmContact[] {
+  const rnd = seeded(`firm-contacts:${atiId}`)
+  const firstNames = ['Иван Петров', 'Мария Соколова', 'Алексей Смирнов', 'Ольга Кузнецова']
+  const n = 1 + Math.floor(rnd() * 2)
+  const out: AtiFirmContact[] = []
+  for (let i = 0; i < n; i++) {
+    out.push({
+      contactId: 10 + i,
+      name: firstNames[Math.floor(rnd() * firstNames.length)],
+      phone: `7861${String(3000000 + Math.floor(rnd() * 900000))}`,
+      mobile: `79${String(1000000000 + Math.floor(rnd() * 900000000))}`,
+      email: `manager${i + 1}@${(firmName ?? `firm${atiId}`).toLowerCase().replace(/[^a-z0-9]+/g, '') || 'firm'}.ru`,
+      city: undefined,
+      source: 'stub',
+    })
+  }
+  return out
+}
+
+/** «79991234567» → «+7 999 123-45-67» — человекочитаемый номер в карточке */
+export function prettyPhone(raw?: string): string | null {
+  if (!raw) return null
+  const d = raw.replace(/\D/g, '')
+  if (d.length === 11 && (d.startsWith('7') || d.startsWith('8'))) {
+    return `+7 ${d.slice(1, 4)} ${d.slice(4, 7)}-${d.slice(7, 9)}-${d.slice(9, 11)}`
+  }
+  return raw
+}
+
+/**
+ * Менеджеры фирмы по коду АТИ — с кэшем на 24 часа и дедупликацией
+ * одновременных вызовов. Без токена/при недоступности биржи — детерминированный
+ * демо-снимок (source: 'stub'), чтобы карточка была живой и на стенде.
+ */
+export async function firmContacts(atiId: number, firmName?: string): Promise<AtiFirmContact[]> {
+  const key = String(atiId)
+  const hit = contactsCache.get(key)
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.list
+  const running = contactsInflight.get(key)
+  if (running) return running
+
+  const run = (async (): Promise<AtiFirmContact[]> => {
+    try {
+      const raw = await atiGet<AtiFirmContactRaw[]>(`/v1.0/firms/${atiId}/contacts/summary`)
+      const list: AtiFirmContact[] = []
+      for (const c of Array.isArray(raw) ? raw : []) {
+        if (!c || typeof c !== 'object' || !c.name) continue
+        list.push({
+          contactId: typeof c.contact_id === 'number' ? c.contact_id : 0,
+          name: String(c.name),
+          phone: c.phone ?? undefined,
+          mobile: c.mobile_phone ?? undefined,
+          email: c.email ?? undefined,
+          city: c.contact_city ?? undefined,
+          source: 'live',
+        })
+      }
+      // пустой ответ (контакты закрыты тарифом) — честный список: контакт
+      // из заявки и тетрадь контактов платформы покажет карточка
+      contactsCache.set(key, { at: Date.now(), list })
+      return list
+    } catch {
+      // нет токена / биржа недоступна — демо-снимок по atiId (стабилен)
+      const list = stubFirmContacts(atiId, firmName)
+      contactsCache.set(key, { at: Date.now(), list })
+      return list
+    }
+  })()
+
+  contactsInflight.set(key, run)
+  return run.finally(() => contactsInflight.delete(key))
 }
