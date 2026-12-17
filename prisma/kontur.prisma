@@ -544,6 +544,12 @@ model AtiOrderSync {
   apiTokenExpiresAt DateTime?
   apiTokenSetAt    DateTime?
   apiTokenSetBy    String?
+  // Приложение ATI.SU, из кабинета которого взят токен (ати.су → «Мои токены»):
+  // имя приложения (api-panda-portal), его app_id и фирма по живой проверке
+  // токена GET /v1.0/firms/contact. Идентификация подключения, не секреты.
+  apiAppName  String?
+  apiAppId    String?
+  apiFirmName String?
   // Зарегистрированный в ATI.SU вебхук темы «orders» (мгновенный канал):
   // id подписки из POST /webhooks/v1/create, ключ подписи запросов (hook.key
   // из GET /webhooks/v1/status/{id}) и состояние проверки. Ключ — секрет:

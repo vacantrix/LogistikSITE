@@ -82,31 +82,41 @@ export async function setSyncSettings(patch: { enabled?: boolean; intervalSec?: 
   return getSyncState()
 }
 
+/** Данные приложения ATI.SU из кабинета («Мои токены»): имя (api-panda-portal),
+ *  app_id и фирма по живой проверке токена — не секреты, для отображения. */
+export type AtiAppInfo = { appName?: string; appId?: string; firmName?: string }
+
 /**
  * Токен API ATI.SU из раздела «Функции» → «Токен ATI.SU»: сохранение/очистка.
+ * Вместе с токеном запоминаются данные приложения из кабинета ATI.SU (имя,
+ * app_id, фирма) — пользователь вставляет их сам при подключении/смене ключа.
  * Переменная окружения ATISU_TOKEN имеет приоритет — сохранённый токен
  * действует только когда переменная не задана. Кэш клиента сбрасывается.
  */
-export async function setApiToken(token: string | null, expiresAt: Date | null, setBy: string): Promise<void> {
+export async function setApiToken(
+  token: string | null,
+  expiresAt: Date | null,
+  setBy: string,
+  app: AtiAppInfo = {},
+): Promise<void> {
   const trimmed = token?.trim() ?? ''
   if (trimmed && trimmed.length < 16) {
     throw new Error('Токен ATI.SU выглядит слишком коротким — проверьте значение')
   }
+  const data = {
+    apiToken: trimmed || null,
+    apiTokenExpiresAt: expiresAt,
+    apiTokenSetAt: trimmed ? new Date() : null,
+    apiTokenSetBy: trimmed ? setBy : null,
+    // приложение из кабинета: при очистке токена — очищаем и его
+    apiAppName: trimmed ? app.appName?.trim() || null : null,
+    apiAppId: trimmed ? app.appId?.trim() || null : null,
+    apiFirmName: trimmed ? app.firmName?.trim() || null : null,
+  }
   await db.atiOrderSync.upsert({
     where: { id: 'main' },
-    create: {
-      id: 'main',
-      apiToken: trimmed || null,
-      apiTokenExpiresAt: expiresAt,
-      apiTokenSetAt: trimmed ? new Date() : null,
-      apiTokenSetBy: trimmed ? setBy : null,
-    },
-    update: {
-      apiToken: trimmed || null,
-      apiTokenExpiresAt: expiresAt,
-      apiTokenSetAt: trimmed ? new Date() : null,
-      apiTokenSetBy: trimmed ? setBy : null,
-    },
+    create: { id: 'main', ...data },
+    update: data,
   })
   forgetDbToken()
 }

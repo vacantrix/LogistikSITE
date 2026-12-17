@@ -637,7 +637,10 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
           {/* канал площадок: компактная строка — сами грузы остались внешними
               (Карта/Список), здесь только состояние канала и управление съёмом */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1.5 text-xs text-slate-600">
-            <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+            <span
+              className="inline-flex items-center gap-1 font-medium text-slate-700"
+              title="Бесплатный API ATI.SU отдаёт грузы ТОЛЬКО закрытых площадок, где состоит фирма (9 персональных групп грузовладельцев). Общая биржа на сайте ati.su в этот канал не входит — поэтому часть грузов с сайта здесь не видна. Данные — снимок: выдача биржи кэшируется ATI до 15 минут, платформа снимает её по расписанию"
+            >
               <Users className="h-3.5 w-3.5 text-slate-400" aria-hidden />
               Канал площадок:
             </span>
@@ -657,7 +660,13 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
             <span title={boardsInfo.length > 0 ? boardsInfo.map((b) => `${b.name.trim()} (${b.contentCount})`).join(', ') : 'Закрытые площадки, где состоит фирма'}>
               площадок: <b className="text-slate-900">{boardsInfo.length}</b>
             </span>
-            {boardsSync?.lastSyncAt && <span>съём: {fmtDateTime(boardsSync.lastSyncAt)}</span>}
+            {boardsSync?.lastSyncAt && (
+              <span
+                title="Время последнего съёма. Расхождение с сайтом ATI.SU: (1) здесь только закрытые площадки — общая биржа в бесплатный API не входит; (2) это снимок на момент съёма — выдача биржи кэшируется ATI до 15 минут; свежее с сайта — кнопка съёма сейчас"
+              >
+                съём: {fmtDateTime(boardsSync.lastSyncAt)} · грузов {boardsSync.seen}
+              </span>
+            )}
             {(boardsSync?.balanceRub ?? status?.balance) != null && (
               <span className="font-medium text-emerald-700" title="Баланс ATI.SU на момент последнего съёма — списаний за канал нет">
                 баланс: {(boardsSync?.balanceRub ?? status?.balance ?? 0).toLocaleString('ru-RU')} ₽ · списаний нет

@@ -464,25 +464,40 @@ export function buildAtiFilterOptions(deals: AtiDealDto[], loads: AtiBoardLoadDt
 // UI-атомы: красивый комбобокс с поиском, чекбокс-список, поле со стрелками
 // ---------------------------------------------------------------------------
 
-/** маленькая подпись раздела фильтров */
-function Section({ icon: Icon, title, hint, active, children }: {
+/** Раздел фильтров — СВОРАЧИВАЕМЫЙ (директива 2026-12-17: «в высоту слишком
+ *  много открывается, в стандартном зуме фильтры не открыть»). Свернутая
+ *  секция — одна строка с бейджем активных условий; клик по заголовку —
+ *  развернуть. defaultOpen — секции с активными условиями разворачиваются. */
+function Section({ icon: Icon, title, hint, active, defaultOpen = false, children }: {
   icon: typeof MapPin
   title: string
   hint?: string
   active?: number
+  defaultOpen?: boolean
   children: ReactNode
 }) {
+  const [open, setOpen] = useState(defaultOpen)
   return (
-    <section className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-2">
-      <header className="mb-1.5 flex items-center gap-1.5">
-        <Icon className="h-3.5 w-3.5 text-violet-500" aria-hidden />
+    <section className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full select-none items-center gap-1.5 py-0.5 text-left"
+        title={hint ? `${title} — ${hint}` : `${open ? 'Свернуть' : 'Развернуть'} раздел «${title}»`}
+      >
+        <Icon className="h-3.5 w-3.5 shrink-0 text-violet-500" aria-hidden />
         <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{title}</span>
         {!!active && active > 0 && (
           <span className="rounded-full bg-violet-100 px-1.5 py-px text-[9px] font-bold text-violet-700">{active}</span>
         )}
-        {hint && <span className="ml-auto text-[9px] text-slate-400" title={hint}>?</span>}
-      </header>
-      {children}
+        {hint && <span className="ml-1 text-[9px] text-slate-300 hover:text-slate-500" title={hint}>?</span>}
+        <ChevronDown
+          className={`ml-auto h-3 w-3 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`}
+          aria-hidden
+        />
+      </button>
+      {open && <div className="mt-1.5">{children}</div>}
     </section>
   )
 }
@@ -822,16 +837,18 @@ function DateRange({ from, to, onFrom, onTo }: { from: string; to: string; onFro
 }
 
 // ---------------------------------------------------------------------------
-// ПАНЕЛЬ ФИЛЬТРОВ — разделы как у биржи ATI.SU
+// ПАНЕЛЬ ФИЛЬТРОВ — разделы как у биржи ATI.SU (компактно: секции свернуты)
 // ---------------------------------------------------------------------------
 
-export function AtiFilterFields(props: {
+/** ТЕЛО панели фильтров — свернутые секции + «Прочее». Без футера: в popover
+ *  тело прокручивается, кнопки живут в закреплённом низу; в закреплённой
+ *  панели — тот же компонент (высота панели падает до одной строки на раздел) */
+export function AtiFilterBody(props: {
   value: AtiFilterState
   onChange: Dispatch<SetStateAction<AtiFilterState>>
   options: AtiFilterOptions
   dealsCount: number
   loadsCount: number
-  footerExtra?: ReactNode
 }) {
   const { value: v, onChange } = props
   const set = <K extends keyof AtiFilterState>(k: K, val: AtiFilterState[K]) => onChange((s) => ({ ...s, [k]: val }))
@@ -881,7 +898,7 @@ export function AtiFilterFields(props: {
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         {/* —— РАЗДЕЛ: ГЕОГРАФИЯ —— */}
-        <Section icon={MapPin} title="География" active={geoN} hint="Города, регионы, деревни и пгт — вся география грузов ATI.SU в данных. «Точно» — совпадение без подстрок (как «точно по Загрузке/Разгрузке» биржи)">
+        <Section icon={MapPin} title="География" active={geoN} defaultOpen={geoN > 0} hint="Города, регионы, деревни и пгт — вся география грузов ATI.SU в данных. «Точно» — совпадение без подстрок (как «точно по Загрузке/Разгрузке» биржи)">
           <div className="grid grid-cols-1 gap-1.5">
             {/* города — автокомплит официального справочника ATI.SU (метод
                 бесплатного раздела «Словари адресов»): при печатании сразу
@@ -904,7 +921,7 @@ export function AtiFilterFields(props: {
         </Section>
 
         {/* —— РАЗДЕЛ: ДАТА ПОГРУЗКИ —— */}
-        <Section icon={Calendar} title="Дата погрузки" active={dateN} hint="«Только сегодня» и точные даты — дополнительное условие к календарю слоя на тулбаре карты (пересечение диапазонов)">
+        <Section icon={Calendar} title="Дата погрузки" active={dateN} defaultOpen={dateN > 0} hint="«Только сегодня» и точные даты — дополнительное условие к календарю слоя на тулбаре карты (пересечение диапазонов)">
           <div className="grid grid-cols-1 gap-1.5">
             <div className="flex flex-wrap gap-3">
               <Flag checked={v.todayOnly} onChange={(x) => { set('todayOnly', x); if (x) { set('dateFrom', ''); set('dateTo', '') } }} label="только сегодня" title="Грузы с окном погрузки, пересекающим сегодняшний день" />
@@ -917,7 +934,7 @@ export function AtiFilterFields(props: {
         </Section>
 
         {/* —— РАЗДЕЛ: ГРУЗ —— */}
-        <Section icon={Package} title="Груз" active={cargoN} hint="Полный справочник наименований грузов ATI.SU (все ~120 позиций + контейнеры) и грузы из фактического среза; вес и объём — от/до со стрелками">
+        <Section icon={Package} title="Груз" active={cargoN} defaultOpen={cargoN > 0} hint="Полный справочник наименований грузов ATI.SU (все ~120 позиций + контейнеры) и грузы из фактического среза; вес и объём — от/до со стрелками">
           <div className="grid grid-cols-1 gap-1.5">
             <Combo
               label="Наименование груза" value={v.cargo} options={props.options.cargos}
@@ -939,7 +956,7 @@ export function AtiFilterFields(props: {
         </Section>
 
         {/* —— РАЗДЕЛ: ТРАНСПОРТНОЕ СРЕДСТВО —— */}
-        <Section icon={Truck} title="Транспортное средство" active={bodyN} hint="ВСЕ типы кузовов справочника биржи (~75) группами: закрытые и изотермические, открытые, специализированные, контейнерные; выбирается галочками, работает «ИЛИ». Быстрые группы — как «все закр.+изотерм» на ATI.SU">
+        <Section icon={Truck} title="Транспортное средство" active={bodyN} defaultOpen={bodyN > 0} hint="ВСЕ типы кузовов справочника биржи (~75) группами: закрытые и изотермические, открытые, специализированные, контейнерные; выбирается галочками, работает «ИЛИ». Быстрые группы — как «все закр.+изотерм» на ATI.SU">
           <div className="flex flex-col gap-1.5">
             <div className="flex flex-wrap gap-1.5">
               {ATI_BODY_QUICK.map((q) => {
@@ -971,7 +988,7 @@ export function AtiFilterFields(props: {
         </Section>
 
         {/* —— РАЗДЕЛ: ТИП ЗАГРУЗКИ —— */}
-        <Section icon={Truck} title="Тип загрузки" active={loadN} hint="Как грузят: верхняя, боковая, задняя, с полной растентовкой, со снятием перекладин/стоек, без ворот, гидроборт, аппарели, с обрешеткой, с бортами, боковая с 2-х сторон, налив — справочник loadingTypes биржи; приходит в срезе с грузов площадок">
+        <Section icon={Truck} title="Тип загрузки" active={loadN} defaultOpen={loadN > 0} hint="Как грузят: верхняя, боковая, задняя, с полной растентовкой, со снятием перекладин/стоек, без ворот, гидроборт, аппарели, с обрешеткой, с бортами, боковая с 2-х сторон, налив — справочник loadingTypes биржи; приходит в срезе с грузов площадок">
           <CheckCombo
             label="Способ загрузки" options={props.options.loadings} selected={v.loadings}
             onChange={(x) => set('loadings', x)}
@@ -983,7 +1000,7 @@ export function AtiFilterFields(props: {
         </Section>
 
         {/* —— РАЗДЕЛ: ОПЛАТА И СТАВКА —— */}
-        <Section icon={Wallet} title="Оплата и ставка" active={payN} hint="Условия оплаты — модель payment cargoes.on_boards: тип (с торгом / без торга / запрос ставки / торги), предоплата (prepayment.percent), ставки с НДС и без (rate_with_vat / rate_without_vat), отсрочка (payment_mode.payment_delay_days)">
+        <Section icon={Wallet} title="Оплата и ставка" active={payN} defaultOpen={payN > 0} hint="Условия оплаты — модель payment cargoes.on_boards: тип (с торгом / без торга / запрос ставки / торги), предоплата (prepayment.percent), ставки с НДС и без (rate_with_vat / rate_without_vat), отсрочка (payment_mode.payment_delay_days)">
           <div className="grid grid-cols-1 gap-1.5">
             <Combo
               label="Форма оплаты" value={v.payment}
@@ -1017,7 +1034,7 @@ export function AtiFilterFields(props: {
         </Section>
 
         {/* —— РАЗДЕЛ: ДОП. ПАРАМЕТРЫ —— */}
-        <Section icon={SlidersHorizontal} title="Доп. параметры" active={extraN} hint="Требования к машине (truck.requirements): коники (logging_truck), сцепка (road_train), пневмоход (air_suspension), экипаж (team_driving); кругорейс (route.is_round_trip); опасный класс (truck.adr); разрешения (truck.documents: TIR, CMR, T1, медкнижка) — всё из модели cargoes.on_boards">
+        <Section icon={SlidersHorizontal} title="Доп. параметры" active={extraN} defaultOpen={extraN > 0} hint="Требования к машине (truck.requirements): коники (logging_truck), сцепка (road_train), пневмоход (air_suspension), экипаж (team_driving); кругорейс (route.is_round_trip); опасный класс (truck.adr); разрешения (truck.documents: TIR, CMR, T1, медкнижка) — всё из модели cargoes.on_boards">
           <div className="grid grid-cols-1 gap-1">
             <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Показать только:</span>
             <div className="flex flex-wrap gap-3">
@@ -1043,7 +1060,7 @@ export function AtiFilterFields(props: {
         </Section>
 
         {/* —— РАЗДЕЛ: ГАБАРИТЫ И ДОГРУЗ —— */}
-        <Section icon={Package} title="Габариты и догруз" active={dimN} hint="Габариты груза — cargos[].sizes из модели cargoes.on_boards (длина/ширина/высота груза, не кузова); температура — truck.temperature (для рефгрузов); догруз — load_type ≠ «ftl»; палеты — упаковка «палетты» (справочник pack_types, код 4) с количеством">
+        <Section icon={Package} title="Габариты и догруз" active={dimN} defaultOpen={dimN > 0} hint="Габариты груза — cargos[].sizes из модели cargoes.on_boards (длина/ширина/высота груза, не кузова); температура — truck.temperature (для рефгрузов); догруз — load_type ≠ «ftl»; палеты — упаковка «палетты» (справочник pack_types, код 4) с количеством">
           <div className="grid grid-cols-1 gap-1.5">
             <Flag checked={v.noDims} onChange={(x) => set('noDims', x)} label="скрыть без габаритов" title="Не показывать грузы, у которых не указаны габариты (cargos[].sizes)" />
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
@@ -1075,7 +1092,7 @@ export function AtiFilterFields(props: {
         </Section>
 
         {/* —— РАЗДЕЛ: ПЛОЩАДКИ —— */}
-        <Section icon={Store} title="Площадки" active={boardN} hint="Закрытые площадки ATI.SU, где висят грузы среза (по ним фирма имеет доступ). Галочки — показывать грузы только выбранных площадок">
+        <Section icon={Store} title="Площадки" active={boardN} defaultOpen={boardN > 0} hint="Закрытые площадки ATI.SU, где висят грузы среза (по ним фирма имеет доступ). Галочки — показывать грузы только выбранных площадок">
           <CheckCombo
             label="Площадки среза" options={props.options.boards} selected={v.boards}
             onChange={(x) => set('boards', x)}
@@ -1088,7 +1105,7 @@ export function AtiFilterFields(props: {
       </div>
 
       {/* —— РАЗДЕЛ: ПРОЧЕЕ —— */}
-      <Section icon={SlidersHorizontal} title="Прочее" active={otherN}>
+      <Section icon={SlidersHorizontal} title="Прочее" active={otherN} defaultOpen={otherN > 0}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="flex select-none items-center gap-1.5 text-[11px] text-slate-700" title="Скрыть грузы и заявки, уже взятые с площадок в работу (изумрудная подсветка)">
             <Checkbox
@@ -1103,13 +1120,36 @@ export function AtiFilterFields(props: {
           </span>
         </div>
       </Section>
+    </div>
+  )
+}
 
+/** ПАНЕЛЬ ЦЕЛИКОМ (тело + футер «Сбросить» + footerExtra) — закреплённая
+ *  панель под тулбаром карты; в popover кнопки рендерит сам AtiFilterControl */
+export function AtiFilterFields(props: {
+  value: AtiFilterState
+  onChange: Dispatch<SetStateAction<AtiFilterState>>
+  options: AtiFilterOptions
+  dealsCount: number
+  loadsCount: number
+  footerExtra?: ReactNode
+}) {
+  const n = atiFilterActiveCount(props.value)
+  return (
+    <div className="flex flex-col gap-2">
+      <AtiFilterBody
+        value={props.value}
+        onChange={props.onChange}
+        options={props.options}
+        dealsCount={props.dealsCount}
+        loadsCount={props.loadsCount}
+      />
       <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200/70 pt-1.5">
-        {atiFilterActiveCount(v) > 0 && (
+        {n > 0 && (
           <Button
             variant="ghost" size="sm"
             className="h-7 gap-1 px-2 text-[11px] text-slate-500 hover:text-slate-800"
-            onClick={() => onChange({ ...ATI_FILTER_EMPTY })}
+            onClick={() => props.onChange({ ...ATI_FILTER_EMPTY })}
             title="Снять все условия фильтра"
           >
             <RotateCcw className="h-3 w-3" aria-hidden /> Сбросить
@@ -1149,34 +1189,53 @@ export function AtiFilterControl(props: {
           <span className={n > 0 ? 'text-white' : 'text-slate-400'}>фильтры{n > 0 ? ` · ${n}` : ''}</span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[560px] p-3" align="start">
-        <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+      <PopoverContent
+        className="flex max-h-[min(80vh,680px)] w-[560px] flex-col gap-0 overflow-hidden p-0"
+        align="start"
+      >
+        {/* шапка — всегда видна */}
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-100 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700">
           <span className="h-2 w-2 rounded-full" style={{ background: C_ATI }} aria-hidden />
           ФИЛЬТРЫ ATI.SU — полный набор биржи
+          <span className="ml-auto font-normal text-slate-400" title="Разделы свернуты: клик по заголовку разворачивает">
+            {atiFilterActiveLabel(n)}
+          </span>
         </div>
-        <AtiFilterFields
-          value={props.value}
-          onChange={props.onChange}
-          options={props.options}
-          dealsCount={props.dealsCount}
-          loadsCount={props.loadsCount}
-          footerExtra={
-            <>
-              <Button
-                variant={props.pinned ? 'outline' : 'default'} size="sm"
-                className="h-7 gap-1 px-2 text-[11px]"
-                onClick={() => { props.onPinToggle(); props.onOpenChange(false) }}
-                title={props.pinned ? 'Открепить панель фильтров (значения останутся)' : 'Закрепить панель под тулбаром: не закрывается при клике вне, пока не открепишь; значения сохраняются'}
-              >
-                {props.pinned ? <PinOff className="h-3 w-3" aria-hidden /> : <Pin className="h-3 w-3" aria-hidden />}
-                {props.pinned ? 'Открепить' : 'Закрепить'}
-              </Button>
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => props.onOpenChange(false)} title="Свернуть панель (значения фильтров продолжают действовать)">
-                Готово
-              </Button>
-            </>
-          }
-        />
+        {/* тело: прокручивается, секции свернуты — в стандартном зуме открывается целиком */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300">
+          <AtiFilterBody
+            value={props.value}
+            onChange={props.onChange}
+            options={props.options}
+            dealsCount={props.dealsCount}
+            loadsCount={props.loadsCount}
+          />
+        </div>
+        {/* футер — закреплён внизу: кнопки доступны без прокрутки */}
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 border-t border-slate-200/70 bg-white px-3 py-1.5">
+          {n > 0 && (
+            <Button
+              variant="ghost" size="sm"
+              className="h-7 gap-1 px-2 text-[11px] text-slate-500 hover:text-slate-800"
+              onClick={() => props.onChange({ ...ATI_FILTER_EMPTY })}
+              title="Снять все условия фильтра"
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden /> Сбросить
+            </Button>
+          )}
+          <Button
+            variant={props.pinned ? 'outline' : 'default'} size="sm"
+            className="h-7 gap-1 px-2 text-[11px]"
+            onClick={() => { props.onPinToggle(); props.onOpenChange(false) }}
+            title={props.pinned ? 'Открепить панель фильтров (значения останутся)' : 'Закрепить панель под тулбаром: не закрывается при клике вне, пока не открепишь; значения сохраняются'}
+          >
+            {props.pinned ? <PinOff className="h-3 w-3" aria-hidden /> : <Pin className="h-3 w-3" aria-hidden />}
+            {props.pinned ? 'Открепить' : 'Закрепить'}
+          </Button>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => props.onOpenChange(false)} title="Свернуть панель (значения фильтров продолжают действовать)">
+            Готово
+          </Button>
+        </div>
       </PopoverContent>
     </Popover>
   )

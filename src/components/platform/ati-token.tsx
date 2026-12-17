@@ -11,7 +11,7 @@ import { useToast } from '@/hooks/use-toast'
 import { fmtDateTime } from '@/lib/kontur/client-types'
 import { authFetch } from '@/lib/kontur/session-token'
 import {
-  BadgeCheck, CircleCheck, Eye, EyeOff, Inbox, KeyRound, Loader2, RefreshCw, Save, Trash2, Webhook, Zap,
+  BadgeCheck, CircleCheck, Download, Eye, EyeOff, Inbox, KeyRound, Loader2, RefreshCw, Trash2, Webhook, Zap,
 } from 'lucide-react'
 
 // ---------------------------------------------------------------------------
@@ -35,6 +35,20 @@ type TokenInfo = {
   expiresAt: string | null
   daysLeft: number | null
   clientId: string | null
+  /** приложение из кабинета ATI.SU («Мои токены») — вставляется с токеном */
+  appName: string | null
+  appId: string | null
+  firmName: string | null
+}
+
+/** состояние канала площадок (грузы) — приходит вместе с токеном */
+type BoardsState = {
+  enabled: boolean
+  intervalSec: number
+  lastSyncAt: string | null
+  lastOk: boolean
+  seen: number
+  lastError: string | null
 }
 
 type SyncState = {
@@ -89,10 +103,13 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
   const { toast } = useToast()
   const [token, setToken] = useState<TokenInfo | null>(null)
   const [state, setState] = useState<SyncState | null>(null)
+  const [boards, setBoards] = useState<BoardsState | null>(null)
   const [auto, setAuto] = useState<AutoState | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
-  // форма токена
+  // форма подключения: ВСЕ данные приложения из кабинета ATI.SU
+  const [appName, setAppName] = useState('')
+  const [appId, setAppId] = useState('')
   const [secret, setSecret] = useState('')
   const [expiresAt, setExpiresAt] = useState('')
   const [showSecret, setShowSecret] = useState(false)
@@ -109,6 +126,7 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
       if (tokenRes.ok && tokenJson) {
         setToken(tokenJson.token as TokenInfo)
         setState(tokenJson.state as SyncState)
+        if (tokenJson.boards) setBoards(tokenJson.boards as BoardsState)
       }
       if (autoRes.ok && autoJson) setAuto(autoJson as AutoState)
     } catch {
@@ -122,26 +140,39 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
   // живое состояние: изменения канала (демо-приём, вебхук) приходят мгновенно
   useLiveTab(load, liveTick)
 
-  const saveToken = useCallback(async () => {
+  // ——— ПОДКЛЮЧИТЬ И ЗАПУСТИТЬ (директива 2026-12-17: при сбросе полномочий
+  // токена пользователь сам запускает ATI.SU API с платформы): вставляем все
+  // данные приложения из кабинета — платформа проверяет токен живым запросом,
+  // сохраняет, включает оба канала автоприёма и сразу снимает заказы и грузы ———
+  const connect = useCallback(async () => {
     setBusy('save')
     try {
       const res = await authFetch('/api/atisu/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'save', token: secret, expiresAt: expiresAt || undefined }),
+        body: JSON.stringify({
+          action: 'save',
+          token: secret,
+          appName: appName || undefined,
+          appId: appId || undefined,
+          expiresAt: expiresAt || undefined,
+        }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
       setToken(json.token as TokenInfo)
       setState(json.state as SyncState)
+      if (json.boards) setBoards(json.boards as BoardsState)
       setSecret('')
-      toast({ title: 'Токен ATI.SU сохранён', description: json.message })
+      setAppName('')
+      setAppId('')
+      toast({ title: 'ATI.SU API запущен с платформы', description: json.message })
     } catch (e) {
-      toast({ title: 'Не удалось сохранить токен', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+      toast({ title: 'Не удалось подключить ATI.SU API', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
     } finally {
       setBusy('')
     }
-  }, [secret, expiresAt, toast])
+  }, [secret, appName, appId, expiresAt, toast])
 
   const clearToken = useCallback(async () => {
     setBusy('clear')
@@ -231,8 +262,10 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
           </div>
 
           <p className="text-xs leading-relaxed text-slate-600">
-            Токен выдаётся в кабинете ATI.SU (интеграции API). С ним платформа сама забирает заказы,
-            где АЭМЗ — перевозчик, проверяет баланс и регистрирует вебхук.
+            Данные приложения выдаются в кабинете ATI.SU: <b>ati.su → «Мои токены»</b> → «Создать временный токен»
+            (приложение api-panda-portal) — скопируйте имя, app_id, токен (app_secret) и срок действия
+            и вставьте сюда. При сбросе полномочий просто вставьте свежие данные и нажмите кнопку —
+            платформа сама проверит ключ, включит каналы и начнёт забирать заказы и грузы.
           </p>
 
           {token?.configured && (
@@ -243,7 +276,14 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
                   до {(token.expiresAt ?? '').slice(0, 10)} · осталось {token.daysLeft} дн.
                 </span>
               )}
-              {token.clientId && <span className="text-slate-500">контакт {token.clientId}</span>}
+              {token.firmName && <span className="font-medium text-slate-800">{token.firmName}</span>}
+              {token.appName && <span className="text-slate-500">приложение {token.appName}</span>}
+              {token.appId && (
+                <span className="font-mono text-slate-500" title="app_id приложения ATI.SU">
+                  {token.appId.slice(0, 8)}…{token.appId.slice(-4)}
+                </span>
+              )}
+              {!token.firmName && token.clientId && <span className="text-slate-500">контакт {token.clientId}</span>}
             </div>
           )}
 
@@ -254,12 +294,42 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
             </div>
           )}
 
-          {/* Форма: ввод/замена токена */}
+          {/* Форма: подключение приложения ATI.SU — все данные из кабинета */}
           <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+            <div className="grid gap-2.5 lg:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="ati-token-app" className="text-xs text-slate-600">Приложение</Label>
+                <Input
+                  id="ati-token-app"
+                  type="text"
+                  value={appName}
+                  onChange={(e) => setAppName(e.target.value)}
+                  placeholder="api-panda-portal"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="h-9 font-mono text-xs"
+                  title="Имя приложения из кабинета ATI.SU («Мои токены») — для отображения"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ati-token-appid" className="text-xs text-slate-600">app_id</Label>
+                <Input
+                  id="ati-token-appid"
+                  type="text"
+                  value={appId}
+                  onChange={(e) => setAppId(e.target.value)}
+                  placeholder="8cba5266…"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="h-9 font-mono text-xs"
+                  title="app_id приложения из кабинета ATI.SU — идентификатор, не секрет"
+                />
+              </div>
+            </div>
             <div className="grid gap-2.5 sm:grid-cols-[1fr_11rem]">
               <div className="space-y-1.5">
                 <Label htmlFor="ati-token-secret" className="text-xs text-slate-600">
-                  {tokenSaved ? 'Новый токен (замена сохранённого)' : 'Токен ATI.SU'}
+                  {tokenSaved ? 'Новый токен (замена подключённого)' : 'Токен (app_secret)'}
                 </Label>
                 <div className="relative">
                   <Input
@@ -267,7 +337,7 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
                     type={showSecret ? 'text' : 'password'}
                     value={secret}
                     onChange={(e) => setSecret(e.target.value)}
-                    placeholder="eyJhbGciOi…"
+                    placeholder="секрет приложения из «Мои токены»"
                     autoComplete="off"
                     spellCheck={false}
                     className="h-9 pr-9 font-mono text-xs"
@@ -294,9 +364,14 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" className="h-9" onClick={() => void saveToken()} disabled={busy === 'save' || secret.trim().length < 16}>
-                {busy === 'save' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1 h-3.5 w-3.5" />}
-                Сохранить токен
+              <Button
+                size="sm" className="h-9"
+                onClick={() => void connect()}
+                disabled={busy === 'save' || secret.trim().length < 16}
+                title="Проверить токен по ATI.SU API, сохранить, включить каналы автоприёма и сразу снять заказы и грузы площадок"
+              >
+                {busy === 'save' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Zap className="mr-1 h-3.5 w-3.5" />}
+                Подключить и запустить
               </Button>
               {tokenSaved && (
                 <Button size="sm" variant="outline" className="h-9" onClick={() => void clearToken()} disabled={busy === 'clear'}>
@@ -306,7 +381,34 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
               )}
               <span className="text-[11px] text-slate-400">Токен хранится в базе платформы и не показывается целиком</span>
             </div>
+            {tokenSaved && (
+              <p className="text-[11px] leading-relaxed text-slate-500">
+                Подключено. При сбросе полномочий токена (истёк срок или ключ перевыпущен в кабинете ATI.SU)
+                вставьте новые данные в форму и снова нажмите «Подключить и запустить» — каналы подхватят ключ сами,
+                без перезапуска платформы.
+              </p>
+            )}
           </div>
+
+          {/* статус каналов после подключения: заказы + грузы площадок */}
+          {(st || boards) && token?.configured && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-600">
+              <span className="inline-flex items-center gap-1" title="Съём заказов биржи, где АЭМЗ — перевозчик">
+                <Inbox className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+                заказы: {st?.enabled ? <b className="text-emerald-700">канал включён</b> : <span>выключен</span>}
+              </span>
+              <span className="inline-flex items-center gap-1" title="Съём грузов с закрытых площадок — наполняет «Карту» и «Список»">
+                <Download className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+                грузы площадок: {boards?.enabled ? <b className="text-emerald-700">канал включён</b> : <span>выключен</span>}
+              </span>
+              {boards?.lastSyncAt && (
+                <span title="Время и объём последнего съёма грузов с площадок">
+                  съём: {fmtDateTime(boards.lastSyncAt)} · {boards.seen} грузов
+                </span>
+              )}
+              {boards?.lastError && <span className="text-amber-700">{boards.lastError}</span>}
+            </div>
+          )}
         </CardContent>
       </Card>
 

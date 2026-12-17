@@ -16,7 +16,15 @@ const MAX_NET_RETRIES = 3 // retry на ECONNRESET/ENOTCONN (правила ATI.
 
 // ---- токен: ENV → БД (кэш процесса, перечитывается раз в 5 с и при сохранении) ----
 
-type DbToken = { token: string; expiresAt: Date | null }
+type DbToken = {
+  token: string
+  expiresAt: Date | null
+  // приложение ATI.SU из кабинета («Мои токены»): имя, app_id и фирма —
+  // идентификация подключения, не секреты
+  appName: string | null
+  appId: string | null
+  firmName: string | null
+}
 
 let dbTokenCache: DbToken | null = null
 let dbTokenAt = 0
@@ -26,9 +34,23 @@ async function loadDbToken(force = false): Promise<DbToken | null> {
   try {
     const row = await db.atiOrderSync.findUnique({
       where: { id: 'main' },
-      select: { apiToken: true, apiTokenExpiresAt: true },
+      select: {
+        apiToken: true,
+        apiTokenExpiresAt: true,
+        apiAppName: true,
+        apiAppId: true,
+        apiFirmName: true,
+      },
     })
-    dbTokenCache = row?.apiToken ? { token: row.apiToken, expiresAt: row.apiTokenExpiresAt } : null
+    dbTokenCache = row?.apiToken
+      ? {
+          token: row.apiToken,
+          expiresAt: row.apiTokenExpiresAt,
+          appName: row.apiAppName,
+          appId: row.apiAppId,
+          firmName: row.apiFirmName,
+        }
+      : null
   } catch {
     dbTokenCache = null
   }
@@ -42,13 +64,23 @@ export function forgetDbToken(): void {
   dbTokenAt = 0
 }
 
-export type ActiveToken = { token: string; source: 'env' | 'db' | null; expiresAt: Date | null }
+export type ActiveToken = {
+  token: string
+  source: 'env' | 'db' | null
+  expiresAt: Date | null
+  /** приложение из кабинета (только для сохранённого токена) */
+  appName?: string | null
+  appId?: string | null
+  firmName?: string | null
+}
 
 /** Действующий токен: ENV-ATISU_TOKEN, иначе сохранённый в «Функциях» → «Токен ATI.SU» */
 export async function atiActiveToken(): Promise<ActiveToken> {
   if (ENV_TOKEN) return { token: ENV_TOKEN, source: 'env', expiresAt: null }
   const t = await loadDbToken()
-  if (t) return { token: t.token, source: 'db', expiresAt: t.expiresAt }
+  if (t) {
+    return { token: t.token, source: 'db', expiresAt: t.expiresAt, appName: t.appName, appId: t.appId, firmName: t.firmName }
+  }
   return { token: '', source: null, expiresAt: null }
 }
 
@@ -71,6 +103,10 @@ export type AtiTokenInfo = {
   expiresAt: string | null
   daysLeft: number | null
   clientId: string | null
+  /** приложение из кабинета ATI.SU (сохранённое вместе с токеном) */
+  appName: string | null
+  appId: string | null
+  firmName: string | null
 }
 
 /** Метаданные токена для UI (маска + срок), без самого токена */
@@ -88,6 +124,9 @@ export async function atisuTokenInfo(): Promise<AtiTokenInfo> {
     expiresAt,
     daysLeft: days,
     clientId: clientId ? clientId.slice(0, 8) + '…' : null,
+    appName: active.source === 'db' ? active.appName ?? null : null,
+    appId: active.source === 'db' ? active.appId ?? null : null,
+    firmName: active.source === 'db' ? active.firmName ?? null : null,
   }
 }
 
