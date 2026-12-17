@@ -60,14 +60,22 @@
  *    контакта.
  *
  *  — КАРТОЧКИ-ОВЕРЛЕИ: НЕСКОЛЬКО ОТКРЫТЫХ КАРТОЧЕК ОДНОВРЕМЕННО + РАЗМЕР
- *    (директивы «можно открывать несколько карточек» и «уменьшать или
- *    увеличивать размер карточки»): клик по сущностям открывает СТОЛЬКО
- *    карточек, сколько нужно — каждая плавает независимо, перетаскивается
- *    за ручку «⋮⋮⋮» (мышь/палец) или шапку (мышь) В ПРЕДЕЛАХ рамки карты;
- *    кнопки «−/+» у ручки уменьшают/увеличивают карточку (масштаб 75–150%),
- *    двойной клик по ручке возвращает её в правый верхний угол; клик по
- *    карточке поднимает её наверх стопки; фирма и история работы — у каждой
- *    карточки свои (компонент карточки тянет фирму из API самостоятельно).
+ *    (директивы «можно открывать несколько карточек», «уменьшать или
+ *    увеличивать размер карточки», «сворачивать мышкой и разворачивать
+ *    в ширину и высоту»): клик по сущностям открывает СТОЛЬКО карточек,
+ *    сколько нужно — каждая плавает независимо, перетаскивается за
+ *    ручку «⋮⋮⋮» (мышь/палец) или шапку (мышь) В ПРЕДЕЛАХ рамки карты;
+ *    КРАЯ И НИЖНИЕ УГЛЫ ТЯНУТСЯ МЫШЬЮ — карточка меняет ШИРИНУ и ВЫСОТУ
+ *    (за левый край — правая граница на месте), содержимое АДАПТИРУЕТСЯ
+ *    под размер (@container: списки и сделки встают в 2 колонки на широком
+ *    развороте, при сжатии — внутренняя прокрутка); кнопка «⌃» СВОРАЧИВАЕТ
+ *    карточку в строку управления (имя остаётся), повторный клик —
+ *    разворачивает прежний размер; кнопки «−/+» у ручки уменьшают/увеличивают
+ *    масштаб (75–150%), двойной клик по ручке возвращает её в правый
+ *    верхний угол; клик по карточке поднимает её наверх стопки; фирма и
+ *    история работы — у каждой карточки свои (компонент карточки тянет
+ *    фирму из API самостоятельно); свернутость и ручной размер ПОМНЯТСЯ
+ *    по типу карточки (в рамках вкладки — закрыли/открыли: настройки на месте).
  *
  * Назначение водителя с тягачом и прицепом на точку заказа — кнопкой
  * «Назначить состав» в реестре (режим «Список» раздела).
@@ -75,7 +83,7 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react'
 import {
-  Bookmark, CalendarDays, Circle, Gavel, GripHorizontal, HandCoins, Info, Lasso, ListFilter, Loader2, MapPin, MoveUpRight, Pin, PinOff, RotateCcw, Route, Sun, SunDim, X, ZoomIn, ZoomOut,
+  Bookmark, CalendarDays, ChevronDown, ChevronUp, Circle, Gavel, GripHorizontal, HandCoins, Info, Lasso, ListFilter, Loader2, MapPin, MoveUpRight, Pin, PinOff, RotateCcw, Route, Sun, SunDim, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { ru } from 'react-day-picker/locale'
 import { Button } from '@/components/kontur/ui/button'
@@ -210,27 +218,70 @@ function Stars({ score }: { score: number }) {
   )
 }
 
-/** ПЛАВАЮЩАЯ КАРТОЧКА НАД КАРТОЙ (Task 173 + развитие: НЕСКОЛЬКО карточек
- *  и РАЗМЕР): карточку можно ПЕРЕТАСКИВАТЬ — за ручку «⋮⋮⋮» над шапкой
- *  (мышь и палец) или прямо за шапку с кодом и бейджами (мышью; кнопки и
- *  ссылки внутри шапки перетаскивание не начинают). Двигается ТОЛЬКО В
- *  ПРЕДЕЛАХ рамки карты — за её границы не выезжает (кламп по родителю-
- *  контейнеру карты); двойной клик по ручке возвращает карточку в правый
- *  верхний угол. КНОПКИ «−/+» у ручки УМЕНЬШАЮТ/УВЕЛИЧИВАЮТ карточку
- *  (масштаб 75–150% шагом 12.5% — растёт всё: текст, поля, кнопки; при
- *  смене масштаба карточка не выезжает за рамку — позиция переклампится).
+/** память вида плавающих карточек по их типу (label): свернутость и ручной
+ *  размер переживают закрытие/открытие той же карточки — в рамках вкладки,
+ *  без localStorage (каждый заход на платформу начинается с аккуратного
+ *  угла и авто-размера) */
+const CARD_UI = new Map<string, { collapsed: boolean; w: number; h: number }>()
+
+/** пределы ручного размера карточки (px раскладки): уже — нечитаемо,
+ *  шире/выше — карточка заняла бы всю карту */
+const CARD_MIN_W = 240
+const CARD_MIN_H = 140
+
+/** ПЛАВАЮЩАЯ КАРТОЧКА НАД КАРТОЙ (Task 173 + развитие: НЕСКОЛЬКО карточек,
+ *  РАЗМЕР МЫШЬЮ и СВЁРТКА): карточку можно ПЕРЕТАСКИВАТЬ — за ручку «⋮⋮⋮»
+ *  над шапкой (мышь и палец) или прямо за шапку с кодом и бейджами (мышью;
+ *  кнопки и ссылки внутри шапки перетаскивание не начинают). Двигается
+ *  ТОЛЬКО В ПРЕДЕЛАХ рамки карты (кламп по родителю-контейнеру); двойной
+ *  клик по ручке возвращает карточку в правый верхний угол.
+ *  ТЯНУТЬ МЫШЬЮ ЗА КРАЯ И УГЛЫ — карточка меняет ШИРИНУ и ВЫСОТУ (левый
+ *  край и нижние углы; за левый край ПРАВЫЯ граница остаётся на месте),
+ *  размер клампится в читаемые пределы и в рамку карты; содержимое
+ *  АДАПТИРУЕТСЯ под размер — карточка стала @container, дети перестраиваются
+ *  (@min-[...] — списки в 2 колонки на широком развороте), при сжатии
+ *  лишнее уходит во внутреннюю прокрутку. КНОПКА «⌃» СВОРАЧИВАЕТ карточку
+ *  в строку управления (рядом остаётся имя карточки), повторный клик —
+ *  разворачивает ПРЕЖНИЙ размер; свернутость и размер ПОМНЯТСЯ по типу
+ *  карточки (в рамках вкладки). КНОПКИ «−/+» у ручки УМЕНЬШАЮТ/УВЕЛИЧИВАЮТ
+ *  масштаб карточки (75–150% шагом 12.5% — растёт всё: текст, поля, кнопки;
+ *  при смене масштаба карточка не выезжает за рамку — позиция переклампится).
  *  Клик по карточке (любой) поднимает её НАВЕРХ СТОПКИ — onFocus.
  *  Содержимое при перетаскивании не перерисовывается: дети — стабильные
- *  элементы, state позиции/масштаба живёт внутри обёртки.
+ *  элементы, state позиции/масштаба/размера живёт внутри обёртки.
  */
-function FloatingCard({ cardClass, label, children, onFocus }: { cardClass: string; label: string; children: ReactNode; onFocus?: () => void }) {
+function FloatingCard({ cardClass, label, name, children, onFocus }: {
+  cardClass: string
+  label: string
+  /** короткое имя карточки в свёрнутой строке управления («ATI.su», «Контакт») */
+  name?: string
+  children: ReactNode
+  onFocus?: () => void
+}) {
   /** позиция карточки ВНУТРИ рамки карты: null — правый верхний угол */
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
   /** масштаб карточки (размер «−/+»): 1 — обычный, шаг 0.125, коридор 0.75–1.5 */
   const [scale, setScale] = useState(1)
+  /** РУЧНОЙ РАЗМЕР (px раскладки, БЕЗ масштаба): null — авто (класс cardClass);
+   *  появляется после первой тяги за край/угол, переживает свёртку */
+  const [size, setSize] = useState<{ w: number; h: number } | null>(() => {
+    const m = CARD_UI.get(label)
+    return m && m.w >= CARD_MIN_W && m.h >= CARD_MIN_H ? { w: m.w, h: m.h } : null
+  })
+  /** карточка СВЁРНУТА в строку управления: содержимое скрыто, размер помнится */
+  const [collapsed, setCollapsed] = useState(() => CARD_UI.get(label)?.collapsed ?? false)
+  // свернутость и ручной размер помнятся по ТИПУ карточки — переживают
+  // закрытие и новое открытие той же карточки в рамках вкладки
+  useEffect(() => {
+    CARD_UI.set(label, { collapsed, w: size?.w ?? 0, h: size?.h ?? 0 })
+  }, [label, collapsed, size])
   const ref = useRef<HTMLElement | null>(null)
   /** параметры активного перетаскивания (в ref — без лишних рендеров) */
   const drag = useRef<{ dx: number; dy: number; w: number; h: number; grip: boolean } | null>(null)
+  /** параметры активного изменения РАЗМЕРА мышью (в ref — без лишних рендеров):
+   *  mode — за какой край/угол тянут; w0/h0/l0 — раскладочные (без масштаба)
+   *  ширина/высота/левый край на старте тяги */
+  const rz = useRef<{ mode: 'w' | 'e' | 's' | 'sw' | 'se'; sx: number; sy: number; w0: number; h0: number; l0: number } | null>(null)
   /** предыдущий тап по ручке: двойной тап/клик — вернуть карточку в угол
    *  (нативный dblclick не ловим: preventDefault на pointerdown гасит
    *  генерируемые браузером mouse-события — считаем два тапа сами, мышь и палец) */
@@ -301,12 +352,71 @@ function FloatingCard({ cardClass, label, children, onFocus }: { cardClass: stri
     }
   }
 
+  // ——— ИЗМЕНЕНИЕ РАЗМЕРА МЫШЬЮ (директива «сворачивать мышкой и
+  //  разворачивать в ширину и высоту»): тяга за левый/правый край, низ и
+  //  оба нижних угла; за ЛЕВЫЙ край ПРАВАЯ граница остаётся на месте —
+  //  двигается левая. Координаты пересчитываются в раскладочные (масштаб —
+  //  только визуальный), размер клампится в читаемые пределы и в рамку
+  //  карты. Ручки не начинают перетаскивание — stopPropagation на старте ———
+  const rzDown = (e: ReactPointerEvent<HTMLElement>) => {
+    const mode = (e.currentTarget.dataset.rz ?? '') as 'w' | 'e' | 's' | 'sw' | 'se'
+    if (!mode) return
+    const card = ref.current
+    const wrap = card?.parentElement
+    if (!card || !wrap) return
+    e.stopPropagation()
+    e.preventDefault()
+    const r = card.getBoundingClientRect()
+    const wr = wrap.getBoundingClientRect()
+    // карточка «снимается» с угла на текущие координаты (как при
+    // перетаскивании) — без визуального скачка, тянем от того, что видно
+    const l0 = pos != null ? pos.x : (r.left - wr.left) / scale
+    const t0 = pos != null ? pos.y : (r.top - wr.top) / scale
+    setPos({ x: l0, y: t0 })
+    rz.current = { mode, sx: e.clientX, sy: e.clientY, w0: r.width / scale, h0: r.height / scale, l0 }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+
+  const rzMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const d = rz.current
+    const card = ref.current
+    const wrap = card?.parentElement
+    if (!d || !card || !wrap) return
+    // кнопка уже отпущена «мимо» (захват потерян) — изменение размера закончено
+    if (e.buttons === 0) { rz.current = null; return }
+    const wr = wrap.getBoundingClientRect()
+    // сдвиг курсора в раскладочных пикселях (масштаб — визуальный)
+    const dx = (e.clientX - d.sx) / scale
+    const dy = (e.clientY - d.sy) / scale
+    const maxW = Math.max(CARD_MIN_W, wr.width - 10)
+    const maxH = Math.max(CARD_MIN_H, wr.height - 10)
+    let w = d.w0
+    let h = d.h0
+    // правый край (e / se): меняется только ширина
+    if (d.mode === 'e' || d.mode === 'se') w = Math.min(Math.max(d.w0 + dx, CARD_MIN_W), maxW)
+    // низ (s / se / sw): меняется только высота
+    if (d.mode === 's' || d.mode === 'se' || d.mode === 'sw') h = Math.min(Math.max(d.h0 + dy, CARD_MIN_H), maxH)
+    // левый край (w / sw): ПРАВЫЙ край на месте — двигается левая граница
+    if (d.mode === 'w' || d.mode === 'sw') {
+      let left = Math.min(Math.max(d.l0 + dx, 0), d.l0 + d.w0 - CARD_MIN_W)
+      left = Math.max(left, d.l0 + d.w0 - maxW)
+      w = d.l0 + d.w0 - left
+      setPos((p) => (p ? { ...p, x: left } : p))
+    }
+    setSize({ w, h })
+  }
+
+  const rzUp = () => { rz.current = null }
+
   return (
     <aside
       ref={ref}
-      className={`absolute z-[900] flex max-h-[calc(100%-1.25rem)] max-w-[calc(100%-1.25rem)] flex-col overflow-y-auto rounded-xl shadow-lg backdrop-blur [scrollbar-width:thin] ${pos == null ? 'right-2.5 top-2.5' : ''} ${cardClass}`}
+      className={`@container absolute z-[900] flex max-h-[calc(100%-1.25rem)] max-w-[calc(100%-1.25rem)] flex-col rounded-xl shadow-lg backdrop-blur ${pos == null ? 'right-2.5 top-2.5' : ''} ${cardClass}`}
       style={{
         ...(pos != null ? { left: pos.x, top: pos.y } : undefined),
+        // РУЧНОЙ РАЗМЕР (px раскладки): в свёрнутом виде — только ширина
+        // (высота карточки = строка управления), в развёрнутом — ширина+высота
+        ...(size != null ? (collapsed ? { width: size.w } : { width: size.w, height: size.h }) : undefined),
         // масштаб карточки: растёт от ВЕРХНЕГО ЛЕВОГО угла — позиция (left/top)
         // и кламп согласованы: getBoundingClientRect уже возвращает размеры
         // с учётом масштаба, границы карты соблюдаются автоматически.
@@ -324,34 +434,65 @@ function FloatingCard({ cardClass, label, children, onFocus }: { cardClass: stri
       onPointerCancel={endDrag}
       aria-label={label}
     >
-      {/* строка управления: «−» (уменьшить) + ручка «⋮⋮⋮» (перетащить) +
-          «+» (увеличить) — кнопки размера не начинают перетаскивание */}
+      {/* строка управления: СВЁРТКА «⌃» + имя карточки (в свёрнутом виде)
+          слева, ручка «⋮⋮⋮» (перетащить) в центре, «−»/«+» (масштаб) справа —
+          кнопки не начинают перетаскивание; строка ЗАКРЕПЛЕНА над
+          содержимым и не прокручивается вместе с ним */}
       <div
         data-fc-grip
         className="mb-1 flex h-5 shrink-0 cursor-grab touch-none select-none items-center justify-between gap-1 text-slate-300 hover:text-slate-500 active:cursor-grabbing"
         title="Перетащить карточку — она двигается в пределах карты; двойной клик — вернуть в правый верхний угол"
       >
-        <button
-          type="button"
-          className="flex h-4 w-4 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-800"
-          onClick={() => setScale((s) => Math.max(0.75, +(s - 0.125).toFixed(3)))}
-          aria-label="Уменьшить карточку"
-          title="Уменьшить карточку (минимум 75%)"
-        >
-          <ZoomOut className="h-3.5 w-3.5" aria-hidden />
-        </button>
-        <GripHorizontal className="h-4 w-4" aria-hidden />
-        <button
-          type="button"
-          className="flex h-4 w-4 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-800"
-          onClick={() => setScale((s) => Math.min(1.5, +(s + 0.125).toFixed(3)))}
-          aria-label="Увеличить карточку"
-          title="Увеличить карточку (максимум 150%)"
-        >
-          <ZoomIn className="h-3.5 w-3.5" aria-hidden />
-        </button>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-800"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Развернуть карточку' : 'Свернуть карточку в строку управления'}
+            title={collapsed ? 'Развернуть карточку — размер вернётся прежний' : 'Свернуть карточку — останется строка управления'}
+          >
+            {collapsed ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronUp className="h-3.5 w-3.5" aria-hidden />}
+          </button>
+          {collapsed && name && <span className="max-w-52 truncate text-[10px] font-semibold text-slate-400">{name}</span>}
+        </span>
+        <GripHorizontal className="h-4 w-4 shrink-0" aria-hidden />
+        <span className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            className="flex h-4 w-4 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-800"
+            onClick={() => setScale((s) => Math.max(0.75, +(s - 0.125).toFixed(3)))}
+            aria-label="Уменьшить карточку"
+            title="Уменьшить карточку (минимум 75%)"
+          >
+            <ZoomOut className="h-3.5 w-3.5" aria-hidden />
+          </button>
+          <button
+            type="button"
+            className="flex h-4 w-4 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-800"
+            onClick={() => setScale((s) => Math.min(1.5, +(s + 0.125).toFixed(3)))}
+            aria-label="Увеличить карточку"
+            title="Увеличить карточку (максимум 150%)"
+          >
+            <ZoomIn className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        </span>
       </div>
-      {children}
+      {/* содержимое: прокрутка — ВНУТРИ карточки, строка управления над ней;
+          в свёрнутом виде скрыто. Карточка — @container: дети адаптируют
+          раскладку под ширину (@min-[...] — списки в 2 колонки и т. д.) */}
+      <div className={`min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin] ${collapsed ? 'hidden' : ''}`}>
+        {children}
+      </div>
+      {/* РУЧКИ ИЗМЕНЕНИЯ РАЗМЕРА мышью — карточка разворачивается и
+          сворачивается по ширине и высоте: левый край (правая граница на
+          месте), правый край, низ и оба нижних угла; тяга не начинает
+          перетаскивание (stopPropagation), при наведении край подсвечивается */}
+      <span data-rz="w" onPointerDown={rzDown} onPointerMove={rzMove} onPointerUp={rzUp} onPointerCancel={rzUp} className="absolute inset-y-2 -left-1 z-20 w-2 cursor-ew-resize touch-none rounded-full transition-colors hover:bg-slate-400/30" title="Потянуть — ширина карточки (правый край на месте)" aria-hidden />
+      <span data-rz="e" onPointerDown={rzDown} onPointerMove={rzMove} onPointerUp={rzUp} onPointerCancel={rzUp} className="absolute inset-y-2 -right-1 z-20 w-2 cursor-ew-resize touch-none rounded-full transition-colors hover:bg-slate-400/30" title="Потянуть — ширина карточки" aria-hidden />
+      <span data-rz="s" onPointerDown={rzDown} onPointerMove={rzMove} onPointerUp={rzUp} onPointerCancel={rzUp} className="absolute inset-x-2 -bottom-1 z-20 h-2 cursor-ns-resize touch-none rounded-full transition-colors hover:bg-slate-400/30" title="Потянуть — высота карточки" aria-hidden />
+      <span data-rz="sw" onPointerDown={rzDown} onPointerMove={rzMove} onPointerUp={rzUp} onPointerCancel={rzUp} className="absolute -bottom-1.5 -left-1.5 z-20 h-3.5 w-3.5 cursor-nesw-resize touch-none rounded-sm transition-colors hover:bg-slate-400/30" title="Потянуть — ширина и высота карточки" aria-hidden />
+      <span data-rz="se" onPointerDown={rzDown} onPointerMove={rzMove} onPointerUp={rzUp} onPointerCancel={rzUp} className="absolute -bottom-1.5 -right-1.5 z-20 h-3.5 w-3.5 cursor-nwse-resize touch-none rounded-sm transition-colors hover:bg-slate-400/30" title="Потянуть — ширина и высота карточки" aria-hidden />
     </aside>
   )
 }
@@ -380,7 +521,7 @@ function tfTone(tf?: string): { label: string; cls: string } {
  *  Одна из НЕСКОЛЬКИХ возможных одновременно открытых карточек. */
 function ContactCardOverlay({ contact, onClose, onFocus }: { contact: ContactPointDTO; onClose: () => void; onFocus: () => void }) {
   return (
-    <FloatingCard cardClass="w-[300px] border border-cyan-200 bg-white/97 p-3" label="Карточка контакта — перетащите за ручку-полоску сверху" onFocus={onFocus}>
+    <FloatingCard cardClass="w-[300px] border border-cyan-200 bg-white/97 p-3" label="Карточка контакта — перетащить за ручку сверху, потянуть за край — размер, стрелка — свернуть" name="Контакт" onFocus={onFocus}>
       <div data-fc-drag className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -426,7 +567,9 @@ function ContactCardOverlay({ contact, onClose, onFocus }: { contact: ContactPoi
       {contact.deals.length > 0 && (
         <div className="mt-2.5 border-t border-slate-100 pt-2.5">
           <div className="text-[11px] font-semibold text-slate-700">Сделки</div>
-          <div className="mt-1.5 space-y-1">
+          {/* АДАПТИВ: на широком развороте карточки сделки встают в 2 колонки
+              (@container-запрос по ширине карточки), на узкой — в 1 */}
+          <div className="mt-1.5 grid grid-cols-1 gap-1 @min-[520px]:grid-cols-2">
             {contact.deals.slice(0, 6).map((d) => (
               <div key={d.id} className="rounded-lg border border-slate-100 bg-white px-2 py-1.5 text-[11px]">
                 <div className="flex items-center gap-1.5">
@@ -665,7 +808,7 @@ function AtiCardOverlay(props: {
   }, [d, l, firm, deals])
 
   return (
-    <FloatingCard cardClass="w-[340px] border border-violet-200 bg-white/97 p-3" label="Карточка ATI.su — перетащите за ручку-полоску сверху" onFocus={onFocus}>
+    <FloatingCard cardClass="w-[340px] border border-violet-200 bg-white/97 p-3" label="Карточка ATI.su — перетащить за ручку сверху, потянуть за край — размер, стрелка — свернуть" name="ATI.su" onFocus={onFocus}>
       {/* шапка: код + КАТЕГОРИЯ ДОБАВЛЕНИЯ (бейдж) + вид сущности */}
       <div data-fc-drag className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -1357,7 +1500,9 @@ function AtiCardOverlay(props: {
           <div className="text-[11px] font-semibold text-slate-700">
             Ещё грузы из {l.from} · {otherLoads.length}
           </div>
-          <div className="mt-1.5 space-y-1">
+          {/* АДАПТИВ: на широком развороте карточки список грузов —
+              в 2 колонки (@container-запрос), на узкой — в 1 */}
+          <div className="mt-1.5 grid grid-cols-1 gap-1 @min-[520px]:grid-cols-2">
             {otherLoads.slice(0, 5).map((o) => (
               <button
                 key={o.loadId}
