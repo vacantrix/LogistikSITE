@@ -21,17 +21,31 @@
 /** Биржа грузов ATI.SU (поиск грузов для перевозки). */
 export const ATI_LOADS_URL = 'https://loads.ati.su/'
 
-/** Карточка КОНКРЕТНОГО груза на ATI.SU: номер груза биржи → его страница
- *  (https://ati.su/loads/{atiId}). Снятые с биржи старые грузы отдают 404 —
- *  это страница самой биржи, ссылка остаётся корректной. */
-export function atiLoadPageUrl(atiId: number): string {
-  return `https://ati.su/loads/${atiId}`
+/** Код сущности в интерфейсе: ПОЛНЫЙ № груза биржи («OSX10240722» /
+ *  «VYE113850») — главный идентификатор, по которому логист находит груз
+ *  на ATI.SU (и по нему же строится прямая ссылка atiLoadPageUrl).
+ *  Нет номера (заявка вручную/демо) — код АТИ контрагента «ATI 238443»;
+ *  нет и его — короткий id. ЕДИНЫЙ код для карточки, реестра, поиска,
+ *  попапов и закладок карты — везде один и тот же. */
+export function atiEntityCode(x: { atiId?: number | null; cargoNumber?: string | null; loadId: string }): string {
+  return x.cargoNumber ?? (x.atiId != null ? `ATI ${x.atiId}` : x.loadId.slice(0, 8))
+}
+
+/** Карточка КОНКРЕТНОГО груза на ATI.SU: страница груза живёт по его ПОЛНОМУ
+ *  номеру биржи (load_number/cargo_number вида «OSX10240722», «VYE113850» —
+ *  буквы+цифры из выдачи API). НЕ путать с кодом АТИ фирмы (у грузов
+ *  площадок cargo.ati_id — это код ГРУЗОВЛАДЕЛЬЦА, а не номер груза):
+ *  ati.su/loads/238443, где 238443 — код фирмы, даёт 404.
+ *  Грузы закрытых площадок видны на этой странице только участникам
+ *  площадки (нужно быть залогиненным на ATI.SU); снятые с биржи грузы — 404. */
+export function atiLoadPageUrl(loadNumber: string): string {
+  return `https://ati.su/loads/${encodeURIComponent(loadNumber)}`
 }
 
 /** Открыть карточку груза на ATI.SU в новой вкладке. Возвращает URL
  *  (для подсказки/тоста — логист видит, куда ушёл переход). */
-export function openAtiLoadPage(atiId: number): string {
-  const url = atiLoadPageUrl(atiId)
+export function openAtiLoadPage(loadNumber: string): string {
+  const url = atiLoadPageUrl(loadNumber)
   window.open(url, '_blank', 'noopener,noreferrer')
   return url
 }

@@ -601,6 +601,8 @@ export async function claimBoardLoad(loadId: string, actor: { id: string; fullNa
   const data = {
     loadId,
     atiId: load.atiId,
+    // № груза площадки («OSX…») — прямая ссылка ati.su/loads/{cargoNumber}
+    cargoNumber: load.cargoNumber,
     from: load.from,
     fromRegion: load.fromRegion,
     to: load.to,

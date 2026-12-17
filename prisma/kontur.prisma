@@ -339,7 +339,8 @@ model VehicleBinding {
 model AtiDeal {
   id            String    @id @default(uuid())
   loadId        String    @unique // id груза из выдачи биржи (снимок привязки)
-  atiId         Int? // номер груза на ATI.SU
+  atiId         Int? // код АТИ контрагента сделки (digits load_number) — НЕ страница груза
+  cargoNumber   String? // № груза биржи (VYE…/OSX…) — прямая ссылка ati.su/loads/{cargoNumber}
   from          String
   fromRegion    String?
   to            String

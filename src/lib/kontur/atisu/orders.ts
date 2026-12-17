@@ -249,6 +249,9 @@ export async function resolveCityNames(ids: number[]): Promise<Map<number, strin
 export type AtiOrderSnapshot = {
   loadId: string
   atiId: number | null
+  /** № груза биржи (load_number «VYE…») — ПОЛНЫЙ номер: прямая ссылка
+   *  ati.su/loads/{cargoNumber}. atiId — код контрагента/digits, НЕ страница груза */
+  cargoNumber: string | null
   from: string
   fromRegion: string | null
   to: string
@@ -395,6 +398,9 @@ export async function mapOrderToSnapshot(order: unknown): Promise<AtiOrderSnapsh
       }
       return asNum(firstOf(o, [['ati_id'], ['cargo_number']]))
     })(),
+    // полный № груза («VYE113850») — по нему строится прямая ссылка на
+    // карточку груза ati.su/loads/VYE113850 (atiId для ссылки НЕ годится)
+    cargoNumber: asText(firstOf(load, [['load_number'], ['cargo_number'], ['order_number']])),
     from,
     fromRegion: asText(firstOf(o, [['from_region'], ['route', 'loading', 'region']])),
     to,
@@ -448,6 +454,9 @@ export async function upsertAutoDeal(snap: AtiOrderSnapshot, trigger: 'auto' | '
         km: snap.km,
         cargo: snap.cargo,
         weightT: snap.weightT,
+        // № груза биржи мог не сохраниться старым кодом — дописываем при
+        // каждом съёме (прямая ссылка ati.su/loads/{cargoNumber})
+        ...(snap.cargoNumber && existing.cargoNumber !== snap.cargoNumber ? { cargoNumber: snap.cargoNumber } : {}),
         loadDateFrom: snap.loadDateFrom,
         loadDateTo: snap.loadDateTo,
         rate: snap.rate,
@@ -474,6 +483,7 @@ export async function upsertAutoDeal(snap: AtiOrderSnapshot, trigger: 'auto' | '
     data: {
       loadId: snap.loadId,
       atiId: snap.atiId,
+      cargoNumber: snap.cargoNumber,
       from: snap.from,
       fromRegion: snap.fromRegion,
       to: snap.to,
@@ -883,6 +893,8 @@ export async function demoIncomingOrder(): Promise<UpsertResult> {
   const snap: AtiOrderSnapshot = {
     loadId: `demo-${Date.now()}`,
     atiId: 500000 + Math.floor(Math.random() * 100000),
+    // демо-заказ без биржи — № груза не существует, прямой ссылки нет
+    cargoNumber: null,
     from: d[0],
     fromRegion: d[1],
     to: d[2],

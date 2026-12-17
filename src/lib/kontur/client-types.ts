@@ -168,6 +168,9 @@ export type AtiDealDto = {
   id: string
   loadId: string
   atiId: number | null
+  /** № груза биржи (load_number «VYE…»/«OSX…») — прямая ссылка
+   *  ati.su/loads/{cargoNumber}; atiId — код контрагента, НЕ страница груза */
+  cargoNumber?: string | null
   from: string
   fromRegion: string | null
   to: string

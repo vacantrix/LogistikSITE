@@ -83,7 +83,7 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react'
 import {
-  Bookmark, CalendarDays, ChevronDown, ChevronUp, Circle, Expand, Gavel, GripHorizontal, HandCoins, Info, Lasso, ListFilter, Loader2, Mail, MapPin, Maximize2, MoveUpRight, Phone, Pin, PinOff, RotateCcw, Route, Shrink, Sun, SunDim, X, ZoomIn, ZoomOut,
+  Bookmark, CalendarDays, ChevronDown, ChevronUp, Circle, Expand, ExternalLink, Gavel, GripHorizontal, HandCoins, Info, Lasso, ListFilter, Loader2, Mail, MapPin, Maximize2, MoveUpRight, Phone, Pin, PinOff, RotateCcw, Route, Shrink, Sun, SunDim, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { ru } from 'react-day-picker/locale'
 import { Button } from '@/components/kontur/ui/button'
@@ -100,7 +100,7 @@ import { BASE_CITY } from '@/lib/zone-map-data'
 import { pinSize } from '@/lib/pin-scale'
 import { pointInArea } from '@/lib/map-area'
 import { RF_WIDE_MIN_ZOOM, inRfWide } from '@/lib/rf-bounds'
-import { openAtiBackhaulSearch, openAtiLoadPage, cityOfPoint } from '@/lib/kontur/atisu/ati-link'
+import { openAtiBackhaulSearch, openAtiLoadPage, atiEntityCode, cityOfPoint } from '@/lib/kontur/atisu/ati-link'
 import { OrgContactHint, fetchOrgContacts, orgKey, type OrgContactDTO } from './org-contact-hint'
 import {
   AtiFilterState, atiFilterActiveCount, atiFilterActiveLabel, atiFilterPassDeal, atiFilterPassLoad,
@@ -516,12 +516,12 @@ type OpenCard =
 
 /** цвет «Светофора» фирмы — для чипа карточки (модульный уровень: нужен
  *  компоненту карточки, не только карте) */
-function tfTone(tf?: string): { label: string; cls: string } {
+function tfTone(tf?: string): { label: string; cls: string; dot: string } {
   switch (tf) {
-    case 'Green': return { label: 'зелёный', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' }
-    case 'Yellow': return { label: 'жёлтый', cls: 'bg-amber-100 text-amber-700 border-amber-200' }
-    case 'Red': return { label: 'красный', cls: 'bg-red-100 text-red-700 border-red-200' }
-    default: return { label: 'нет данных', cls: 'bg-slate-100 text-slate-500 border-slate-200' }
+    case 'Green': return { label: 'зелёный', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500' }
+    case 'Yellow': return { label: 'жёлтый', cls: 'bg-amber-100 text-amber-700 border-amber-200', dot: 'bg-amber-500' }
+    case 'Red': return { label: 'красный', cls: 'bg-red-100 text-red-700 border-red-200', dot: 'bg-red-500' }
+    default: return { label: 'нет данных', cls: 'bg-slate-100 text-slate-500 border-slate-200', dot: 'bg-slate-400' }
   }
 }
 
@@ -697,9 +697,7 @@ function AtiCardOverlay(props: {
   const x = d ?? l!
   const isDeal = d != null
   const human = d ? isHumanSource(d.source) : false
-  const code = isDeal
-    ? (d!.atiId != null ? `ATI ${d!.atiId}` : d!.loadId.slice(0, 8))
-    : (l!.atiId != null ? `ATI ${l!.atiId}` : (l!.cargoNumber ?? l!.loadId.slice(0, 8)))
+  const code = atiEntityCode(x)
 
   // «Взять в заявки» с этой карточки — локальный флаг занятости (у каждой
   // карточки свой: несколько карточек могут брать грузы независимо)
@@ -853,19 +851,29 @@ function AtiCardOverlay(props: {
   }, [d, l, firm, deals])
 
   return (
-    <FloatingCard cardClass="w-[340px] border border-violet-200 bg-white/97 p-3" label="Карточка ATI.su — перетащить за ручку сверху, потянуть за край — размер, стрелка — свернуть" name="ATI.su" onFocus={onFocus}>
-      {/* шапка: код + КАТЕГОРИЯ ДОБАВЛЕНИЯ (бейдж) + вид сущности */}
-      <div data-fc-drag className="flex items-start justify-between gap-2">
+    <FloatingCard cardClass="w-[340px] border border-slate-200 bg-white p-3" label="Карточка ATI.su — перетащить за ручку сверху, потянуть за край — размер, стрелка — свернуть" name="ATI.su" onFocus={onFocus}>
+      {/* шапка: код (№ груза биржи) + КАТЕГОРИЯ добавления (статус-точка
+          + слово, как статусы реестра — без пёстрой плашки) + статус
+          сущности одним чипом; внизу — разделитель, как у панелей платформы */}
+      <div data-fc-drag className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* точка на карте у всех сущностей ATI.su — ФИОЛЕТОВАЯ (единый
-                цвет категории); категория читается бейджем, не цветом точки */}
             <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />
             <span className="font-mono text-xs font-bold text-slate-900">{code}</span>
             {human ? (
-              <span className="rounded-full bg-sky-50 px-1.5 py-px text-[10px] font-bold text-sky-700" title="Категория 2 — сущность добавлена на платформу руками пользователя (встречное предложение или вручную)">категория: добавлена пользователем</span>
+              <span
+                className="inline-flex items-center gap-1 text-[10px] text-slate-500"
+                title={`Способ добавления: ${DEAL_SOURCE_LABEL[d?.source ?? 'manual'] ?? 'вручную'} — руками пользователя (встречное предложение или вручную)`}
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" aria-hidden />добавлена пользователем
+              </span>
             ) : (
-              <span className="rounded-full bg-violet-50 px-1.5 py-px text-[10px] font-bold text-violet-700" title="Категория 1 — сущность добавлена на платформу по API автоматически (срез с закрытой площадки биржи)">категория: добавлена по API</span>
+              <span
+                className="inline-flex items-center gap-1 text-[10px] text-slate-500"
+                title={`Способ добавления: ${d ? (DEAL_SOURCE_LABEL[d.source ?? 'manual'] ?? d.source) : 'автоматически · срез грузов с закрытой площадки по API'} — без участия пользователя`}
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-violet-500" aria-hidden />добавлена по API
+              </span>
             )}
             {isDeal ? (
               <span className="rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-bold text-emerald-700" title="Заявка биржи — груз уже взят в работу платформы">заявка биржи</span>
@@ -890,9 +898,6 @@ function AtiCardOverlay(props: {
               </span>
             )}
           </div>
-          <div className="mt-0.5 text-[10px] text-slate-500" title="Способ добавления на платформу: через API — автоматически (площадка/вебхук/расписание), руками — встречное предложение или вручную">
-            способ добавления: {d ? (DEAL_SOURCE_LABEL[d.source ?? 'manual'] ?? d.source) : 'автоматически · срез грузов с закрытой площадки по API'}
-          </div>
         </div>
         <Button
           variant="ghost" size="sm"
@@ -909,7 +914,7 @@ function AtiCardOverlay(props: {
           ВАЖНАЯ информация, а не весь объём ненужной»): имя, рейтинг-звёзды и
           ЗНАЧКИ — тип (Грузовладелец), «ГосЛог», «Светофор», претензии,
           рекомендации — в самом верху, до прокрутки ——— */}
-      <div className="mt-2 rounded-lg border border-violet-100 bg-violet-50/50 p-2.5">
+      <div className="mt-2 rounded-lg border border-slate-200 bg-white p-2.5">
         {firmPending && (
           <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -943,25 +948,28 @@ function AtiCardOverlay(props: {
                 «Светофор», претензии, рекомендации — чипами, как на бирже */}
             <div className="mt-1.5 flex flex-wrap gap-1">
               {firm.firmType && (
-                <span className="rounded-full border border-violet-200 bg-white px-1.5 py-px text-[10px] font-bold text-violet-700" title="Профиль деятельности фирмы на бирже (справочник frm_types)">{firm.firmType}</span>
+                <span className="rounded-full border border-slate-200 bg-slate-50 px-1.5 py-px text-[10px] font-bold text-slate-600" title="Профиль деятельности фирмы на бирже (справочник frm_types)">{firm.firmType}</span>
               )}
               {goslog && (
                 <span className="rounded-full border border-blue-200 bg-blue-50 px-1.5 py-px text-[10px] font-bold text-blue-700" title="Участник реестра национальной цифровой платформы «ГосЛог»">ГосЛог</span>
               )}
-              <span className={`rounded-full border px-1.5 py-px text-[10px] font-bold ${tfTone(firm.tfFirmColor).cls}`} title="«Светофор» фирмы на бирже ATI.SU">
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-1.5 py-px text-[10px] font-bold text-slate-600" title="«Светофор» фирмы на бирже ATI.SU">
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tfTone(firm.tfFirmColor).dot}`} aria-hidden />
                 светофор: {tfTone(firm.tfFirmColor).label}{firm.tfHasSignals ? ' · сигналы' : ''}
               </span>
-              <span className={`rounded-full border px-1.5 py-px text-[10px] font-bold ${(firm.claimsCount ?? 0) > 0 ? 'border-amber-200 bg-amber-50 text-amber-700' : 'border-slate-200 bg-white text-slate-500'}`} title="Претензии фирм на бирже ATI.SU">
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-1.5 py-px text-[10px] font-bold text-slate-600" title="Претензии фирм на бирже ATI.SU">
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${(firm.claimsCount ?? 0) > 0 ? 'bg-amber-500' : 'bg-slate-300'}`} aria-hidden />
                 претензии {firm.claimsCount ?? 0}
               </span>
-              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-px text-[10px] font-bold text-emerald-700" title="Рекомендации фирм на бирже ATI.SU">
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-1.5 py-px text-[10px] font-bold text-slate-600" title="Рекомендации фирм на бирже ATI.SU">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />
                 рекомендации {firm.recommendationsCount ?? 0}
               </span>
               {(firm.badPartnerMentions ?? 0) > 0 && (
                 <span className="rounded-full border border-red-200 bg-red-50 px-1.5 py-px text-[10px] font-bold text-red-600" title="Упоминания на форуме «Недобросовестные партнёры»">плохих {firm.badPartnerMentions}</span>
               )}
               {firm.city && (
-                <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] text-slate-600" title="Город фирмы">{firm.city}</span>
+                <span className="rounded-full border border-slate-200 bg-slate-50 px-1.5 py-px text-[10px] font-bold text-slate-600" title="Город фирмы">{firm.city}</span>
               )}
             </div>
           </div>
@@ -978,8 +986,12 @@ function AtiCardOverlay(props: {
         {/* БЛОК: маршрут и груз — общий блок ОБОИХ категорий карточки
             (мини-карта переехала в отдельный КВАДРАТ рядом, кнопки — в тулбар) */}
         <section className="min-w-0">
-        <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5">
-        <div className="text-xs font-semibold text-slate-900">
+        <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+          <Route className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+          Маршрут и груз
+        </div>
+        <div className="mt-1 text-xs font-bold text-slate-900">
           {x.from} → {x.to}
         </div>
         <div className="text-[10px] text-slate-500">
@@ -1045,7 +1057,10 @@ function AtiCardOverlay(props: {
           <span className="font-mono text-slate-800">{fmtDay(x.loadDateFrom)}{x.loadDateTo ? `–${fmtDay(x.loadDateTo)}` : ''}</span>
           <span className="text-slate-500">ставка</span>
           <span className="font-mono font-semibold text-slate-900">
-            {x.rate != null ? `${x.rate.toLocaleString('ru-RU')} ₽` : '—'}
+            {/* нет цены — «по запросу» (payment.type=rate-request), не пустое тире */}
+            {x.rate != null
+              ? `${x.rate.toLocaleString('ru-RU')} ₽`
+              : x.payment === 'rate-request' ? <span className="font-normal text-slate-600">по запросу</span> : '—'}
             {x.perKm != null && <span className="font-normal text-slate-500"> · {x.perKm} ₽/км</span>}
           </span>
           <span className="text-slate-500">оплата</span>
@@ -1121,7 +1136,7 @@ function AtiCardOverlay(props: {
                 {x.from} → {x.to}{x.km != null ? ` · ${x.km} км` : ''}
                 <span className="block text-[9px] font-normal text-slate-400">клик по квадрату — большая карта с подсветкой рейса</span>
               </span>
-              <Maximize2 className="h-3.5 w-3.5 shrink-0 text-violet-600" aria-hidden />
+              <Maximize2 className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden />
             </span>
             {/* стрелочка-шеврон: разворачивает квадрат в широкий прямоугольник
                 (маршрут целиком) и обратно */}
@@ -1145,7 +1160,12 @@ function AtiCardOverlay(props: {
             выходя из карты. Контакт по заявке переехал в блок «Контакты» */}
         {d && (
         <section className="min-w-0">
-        <div className="space-y-1.5 text-[11px] text-slate-600">
+        <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+          <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+          Переговоры по заявке
+        </div>
+        <div className="mt-1.5 space-y-1.5 text-[11px] text-slate-600">
         <div className="flex flex-wrap items-center gap-x-1 gap-y-1" title="Линейный пайплайн заявки — клик по чипу меняет статус (шаг пишется в журнал)">
           {PIPELINE_ORDER.map((s, i) => {
             const meta = PIPELINE_META[s]
@@ -1253,6 +1273,7 @@ function AtiCardOverlay(props: {
           </span>
         </div>
       </div>
+      </div>
       </section>
       )}
 
@@ -1262,12 +1283,15 @@ function AtiCardOverlay(props: {
             «Взять в заявки» прямо с карты; заявка — РАБОЧИЕ ШАГИ: «Взять себе»
             (закрепление), «Документы» (в силу), «Назначить водителя» (передать
             дальше — плечо рейса), «Карточка рейса»; ОБЕ категории — «Открыть
-            на ATI.SU» (есть ATI № → ПРЯМАЯ карточка груза на бирже
-            ati.su/loads/№, нет — биржа грузов + город погрузки в буфере) и
+            на ATI.SU» (есть № груза → ПРЯМАЯ карточка груза на бирже
+            ati.su/loads/{№ груза}, нет — биржа грузов + город погрузки в буфере) и
             «Яндекс.Карты» (маршрут по точкам) */}
         <section className="col-span-1 @min-[560px]:col-span-2 @min-[840px]:col-span-3">
-        <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-2">
-        <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Полезные действия</div>
+        <div className="rounded-lg border border-slate-200 bg-white p-2">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+          <HandCoins className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+          Полезные действия
+        </div>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
         {!isDeal && !claimedBy && (
           <Button
@@ -1377,28 +1401,31 @@ function AtiCardOverlay(props: {
         <Button
           size="sm" variant="outline" className="h-8 text-[11px]"
           onClick={() => {
-            // ГЛАВНЫЙ ПУТЬ (директива «кнопка ATI.SU открывает саму карточку
-            // груза, а не главную страницу»): у заявки/груза есть ATI № —
-            // прямая ссылка на его страницу https://ati.su/loads/{atiId}.
-            if (x.atiId != null) {
-              openAtiLoadPage(x.atiId)
+            // ГЛАВНЫЙ ПУТЬ — прямая карточка ГРУЗА по его ПОЛНОМУ №
+            // («OSX10240722»/«VYE113850» из выдачи API; atiId — код ФИРМЫ
+            // грузовладельца: ati.su/loads/{код фирмы} = 404 — починено).
+            // Грузы закрытых площадок видны на странице только участникам
+            // площадки (логист залогинен на ATI.SU); снятые грузы — 404
+            if (x.cargoNumber) {
+              openAtiLoadPage(x.cargoNumber)
               return
             }
             // Фолбэк (заявка создана вручную / груз площадки без ATI №):
             // биржа грузов — SPA, параметры адресной строки (?from=…&to=…)
             // она не читает (исследовано в ati-link.ts). Рабочий путь —
             // открыть биржу в новой вкладке и скопировать город погрузки
-            // в буфер обмена — логист вставит его в поле «Загрузка».
+            // в буфер обмена — логист вставляет его в поле «Загрузка».
             const fromCity = cityOfPoint(x.from)
             void openAtiBackhaulSearch(fromCity).then(({ from, copied }) => {
               setAtiCopiedCity(copied ? from : null)
               if (copied) setTimeout(() => setAtiCopiedCity((st) => (st === from ? null : st)), 8000)
             })
           }}
-          title={x.atiId != null
-            ? `Карточка этого груза на ATI.SU (ati.su/loads/${x.atiId}) — откроется в новой вкладке`
+          title={x.cargoNumber
+            ? `Карточка груза № ${x.cargoNumber} на ATI.SU (ati.su/loads/${x.cargoNumber}) — откроется в новой вкладке. Грузы закрытых площадок видны участникам площадки (нужен вход на ATI.SU)`
             : `Открыть биржу грузов ATI.SU (loads.ati.su) в новой вкладке: город погрузки «${x.from}» скопируется в буфер обмена — вставьте его в поле «Загрузка» поиска на бирже (Ctrl+V)`}
         >
+          <ExternalLink className="mr-1 h-3 w-3" aria-hidden />
           Открыть на ATI.SU
         </Button>
         </div>
@@ -1409,7 +1436,7 @@ function AtiCardOverlay(props: {
         )}
         {/* форма встречного предложения (кнопка — в тулбаре выше) */}
         {counterOpen && (
-          <div className="mt-1.5 rounded-lg border border-violet-200 bg-violet-50/60 p-2.5">
+          <div className="mt-1.5 rounded-lg border border-violet-200 bg-white p-2.5">
             <div className="text-[11px] font-semibold text-slate-800">Встречное предложение на ATI.SU</div>
             <div className="mt-0.5 text-[10px] leading-snug text-slate-500" title="Встречка уходит от контакта фирмы-токена ATI.SU; если грузовладельца устроит ставка, он пришлёт приглашение на сделку">
               своя цена грузовладельцу по API биржи; устроит — придёт приглашение на сделку
@@ -1421,14 +1448,14 @@ function AtiCardOverlay(props: {
                 onChange={(e) => setCounterPrice(e.target.value)}
                 inputMode="decimal"
                 placeholder={x.rate != null ? String(Math.round(x.rate)) : 'например 95000'}
-                className="h-7 w-full rounded-md border border-slate-300 bg-white px-2 font-mono text-[11px] outline-none focus:border-violet-400"
+                className="h-7 w-full rounded-md border border-slate-300 bg-white px-2 font-mono text-[11px] outline-none transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               />
               <span className="text-slate-500">оплата</span>
               <div className="flex gap-1">
                 <button
                   type="button"
                   onClick={() => setCounterNds(true)}
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors ${counterNds ? 'bg-violet-600 text-white' : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-100'}`}
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors ${counterNds ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-100'}`}
                   title="Безналичная ставка с НДС (22%)"
                 >
                   б/нал · с НДС 22%
@@ -1436,7 +1463,7 @@ function AtiCardOverlay(props: {
                 <button
                   type="button"
                   onClick={() => setCounterNds(false)}
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors ${!counterNds ? 'bg-violet-600 text-white' : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-100'}`}
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors ${!counterNds ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-100'}`}
                   title="Безналичная ставка без НДС"
                 >
                   б/нал · без НДС
@@ -1448,7 +1475,7 @@ function AtiCardOverlay(props: {
                 onChange={(e) => setCounterPrepay(e.target.value)}
                 inputMode="numeric"
                 placeholder="0"
-                className="h-7 w-full rounded-md border border-slate-300 bg-white px-2 font-mono text-[11px] outline-none focus:border-violet-400"
+                className="h-7 w-full rounded-md border border-slate-300 bg-white px-2 font-mono text-[11px] outline-none transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               />
               <span className="text-slate-500" title="Дата загрузки — окно погрузки груза">загрузка</span>
               <span className="font-mono text-slate-800">{x.loadDateFrom ? String(x.loadDateFrom).slice(0, 10) : '—'}{x.loadDateTo ? ` – ${String(x.loadDateTo).slice(0, 10)}` : ''}</span>
@@ -1458,7 +1485,7 @@ function AtiCardOverlay(props: {
                 onChange={(e) => setCounterNote(e.target.value)}
                 maxLength={512}
                 placeholder="необязательно · до 512 символов"
-                className="h-7 w-full rounded-md border border-slate-300 bg-white px-2 text-[11px] outline-none focus:border-violet-400"
+                className="h-7 w-full rounded-md border border-slate-300 bg-white px-2 text-[11px] outline-none transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               />
             </div>
             <div className="mt-2 flex items-center gap-1.5">
@@ -1485,26 +1512,26 @@ function AtiCardOverlay(props: {
             имена, рабочие/мобильные телефоны (клик — звонок) и почта (клик —
             письмо); рядом контакт по заявке и тетрадь контактов организации */}
         <section className="min-w-0">
-          <div className="rounded-lg border border-cyan-100 bg-cyan-50/30 p-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
-              <Phone className="h-3.5 w-3.5 shrink-0 text-cyan-600" aria-hidden />
+          <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
               Контакты менеджеров
               {managers.length > 0 && (
-                <span className="rounded-full bg-white px-1.5 py-px text-[10px] font-bold text-cyan-700" title="Менеджеры фирмы по официальному API ATI.SU (firms/contacts/summary)">
+                <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-600" title="Менеджеры фирмы по официальному API ATI.SU (firms/contacts/summary)">
                   {managers.length} {plural(managers.length, ['менеджер', 'менеджера', 'менеджеров'])}
                 </span>
               )}
             </div>
             {/* контакт по заявке — из данных биржи (у заявки) */}
             {d?.contactName && (
-              <div className="mt-1.5 rounded-md border border-slate-100 bg-white px-2 py-1.5 text-[11px]">
+              <div className="mt-1.5 rounded-md border border-slate-100 bg-slate-50/60 px-2 py-1.5 text-[11px]">
                 <div className="font-semibold text-slate-800">
                   {d.contactName}
                   <span className="ml-1 font-normal text-slate-400" title="Контакт по этой заявке — из данных биржи">контакт по заявке</span>
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                   {d.contactPhone && (
-                    <a className="inline-flex items-center gap-1 font-mono text-sky-700 hover:underline" href={`tel:${d.contactPhone.replace(/[^\d+]/g, '')}`} title="Позвонить — набор пойдёт с устройства логиста">
+                    <a className="inline-flex items-center gap-1 font-mono text-violet-700 hover:underline" href={`tel:${d.contactPhone.replace(/[^\d+]/g, '')}`} title="Позвонить — набор пойдёт с устройства логиста">
                       <Phone className="h-3 w-3" aria-hidden />{d.contactPhone}
                     </a>
                   )}
@@ -1517,21 +1544,21 @@ function AtiCardOverlay(props: {
               const work = prettyPhone(m.phone)
               const mob = prettyPhone(m.mobile)
               return (
-                <div key={`${m.contactId}-${m.name}`} className="mt-1.5 rounded-md border border-slate-100 bg-white px-2 py-1.5 text-[11px]">
+                <div key={`${m.contactId}-${m.name}`} className="mt-1.5 rounded-md border border-slate-100 bg-slate-50/60 px-2 py-1.5 text-[11px]">
                   <div className="font-semibold text-slate-800" title={m.source === 'live' ? 'Менеджер фирмы — официальный API ATI.SU' : 'демо-снимок (нет live-токена)'}>{m.name}</div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                     {work && (
-                      <a className="inline-flex items-center gap-1 font-mono text-sky-700 hover:underline" href={`tel:${m.phone!.replace(/[^\d+]/g, '')}`} title="Позвонить — рабочий телефон менеджера">
+                      <a className="inline-flex items-center gap-1 font-mono text-violet-700 hover:underline" href={`tel:${m.phone!.replace(/[^\d+]/g, '')}`} title="Позвонить — рабочий телефон менеджера">
                         <Phone className="h-3 w-3" aria-hidden />{work}
                       </a>
                     )}
                     {mob && (
-                      <a className="inline-flex items-center gap-1 font-mono text-sky-700 hover:underline" href={`tel:${m.mobile!.replace(/[^\d+]/g, '')}`} title="Позвонить — мобильный менеджера">
+                      <a className="inline-flex items-center gap-1 font-mono text-violet-700 hover:underline" href={`tel:${m.mobile!.replace(/[^\d+]/g, '')}`} title="Позвонить — мобильный менеджера">
                         <Phone className="h-3 w-3" aria-hidden />{mob}
                       </a>
                     )}
                     {m.email && (
-                      <a className="inline-flex min-w-0 items-center gap-1 truncate text-sky-700 hover:underline" href={`mailto:${m.email}`} title={`Написать: ${m.email}`}>
+                      <a className="inline-flex min-w-0 items-center gap-1 truncate text-violet-700 hover:underline" href={`mailto:${m.email}`} title={`Написать: ${m.email}`}>
                         <Mail className="h-3 w-3 shrink-0" aria-hidden /><span className="truncate">{m.email}</span>
                       </a>
                     )}
@@ -1566,9 +1593,9 @@ function AtiCardOverlay(props: {
             рекомендации и претензии — ЗНАЧКАМИ В СВОДКЕ вверху карточки);
             здесь — ИНН/КПП/ОГРН, город и адрес, код АТИ, ссылки */}
         <section className="min-w-0">
-        <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-2.5">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
-          <Gavel className="h-3.5 w-3.5 shrink-0 text-violet-600" aria-hidden />
+        <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+          <Gavel className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
           Реквизиты фирмы
         </div>
         {!firm && (
@@ -1659,11 +1686,11 @@ function AtiCardOverlay(props: {
             сверху (история — те же заявки, что в «АЭМЗ потоке» и разделе
             «История заказов»); статус — по связи leg.dealId с рейсами */}
         <section className="min-w-0">
-        <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2.5">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+        <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
           Работали ли ранее
           {firmHistory.length > 0 && (
-            <span className="rounded-full bg-white px-1.5 py-px text-[10px] font-bold text-slate-500">
+            <span className="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-bold text-slate-600">
               {firmHistory.length} {plural(firmHistory.length, ['заявка', 'заявки', 'заявок'])} · последние 3
             </span>
           )}
@@ -1683,9 +1710,9 @@ function AtiCardOverlay(props: {
                       ? { cls: 'bg-blue-50 text-blue-700', label: 'в рейсе' }
                       : { cls: 'bg-sky-50 text-sky-700', label: 'активна' }
               return (
-                <div key={dd.id} className="rounded-lg border border-slate-100 bg-white px-2 py-1.5 text-[11px]">
+                <div key={dd.id} className="rounded-lg border border-slate-100 bg-slate-50/60 px-2 py-1.5 text-[11px]">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-mono font-semibold text-slate-800">{dd.atiId != null ? `ATI ${dd.atiId}` : dd.loadId.slice(0, 8)}</span>
+                    <span className="font-mono font-semibold text-slate-800">{atiEntityCode(dd)}</span>
                     <span className={`rounded-full px-1.5 py-px text-[10px] font-bold ${chip.cls}`}>{chip.label}</span>
                     <span className="ml-auto font-mono text-[10px] text-slate-400">{fmtDay(dd.loadDateFrom ?? dd.agreedAt.slice(0, 10))}</span>
                   </div>
@@ -1709,8 +1736,8 @@ function AtiCardOverlay(props: {
             (не заменять содержимое этой карточки — открыто несколько) */}
         {l != null && otherLoads.length > 0 && (
         <section className="min-w-0">
-        <div className="rounded-lg border border-slate-100 bg-slate-50/40 p-2.5">
-          <div className="text-[11px] font-semibold text-slate-700">
+        <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             Ещё грузы из {l.from} · {otherLoads.length}
           </div>
           {/* АДАПТИВ: на широком развороте карточки список грузов —
@@ -1720,11 +1747,11 @@ function AtiCardOverlay(props: {
               <button
                 key={o.loadId}
                 type="button"
-                className="w-full rounded-lg border border-slate-100 bg-white px-2 py-1.5 text-left text-[11px] hover:border-violet-300"
+                className="w-full rounded-lg border border-slate-100 bg-slate-50/60 px-2 py-1.5 text-left text-[11px] transition-colors hover:border-violet-300 hover:bg-violet-50/40"
                 onClick={() => onOpenBoardLoad(o.loadId)}
                 title="Открыть карточку этого груза (отдельной плавающей карточкой)"
               >
-                <span className="font-mono font-semibold text-slate-800">{o.atiId != null ? `ATI ${o.atiId}` : (o.cargoNumber ?? o.loadId.slice(0, 8))}</span>
+                <span className="font-mono font-semibold text-slate-800">{atiEntityCode(o)}</span>
                 <span className="text-slate-600"> · {o.to}{o.rate != null ? ` · ${o.rate.toLocaleString('ru-RU')} ₽` : ''}</span>
               </button>
             ))}
@@ -2292,7 +2319,7 @@ export function OrdersMapMode({
     }
     for (const d of atiDeals) {
       const kind: 'human' | 'api' = isHumanSource(d.source) ? 'human' : 'api'
-      const shortId = d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)
+      const shortId = atiEntityCode(d)
       const sample = `${shortId} · ${kind === 'human' ? 'от людей' : 'по API'} · ${d.cargo}`
       // заявка ВЗЯТА с площадки — изумрудная подсветка (не пропадает)
       const taken = d.source === 'board'
@@ -2526,7 +2553,7 @@ export function OrdersMapMode({
             const who = claimedByLoad.get(x.loadId)
             return {
               id: x.loadId,
-              label: x.atiId != null ? `ATI ${x.atiId}` : (x.cargoNumber ?? x.loadId.slice(0, 8)),
+              label: atiEntityCode(x),
               sub: `${x.from} → ${x.to}${x.rate != null ? ` · ${x.rate.toLocaleString('ru-RU')} ₽` : ''} · через API (площадка)${who ? ` · ВЗЯТА в заявки (ведёт ${who})` : ''}`,
               color: who ? C_TAKEN : C_ATI,
               payload: JSON.stringify({ loadId: x.loadId, kind: 'board', lat: agg.lat, lng: agg.lng }),
@@ -2536,7 +2563,7 @@ export function OrdersMapMode({
           subtitle: `площадка · ${plural(agg.loads.length, ['груз', 'груза', 'грузов'])} на карте${waiting > 0 ? ` · ждут заявки: ${waiting}` : ''}${taken.length > 0 ? ` · взяты (изумрудные): ${taken.length}` : ''} · срез по API`,
           rows: agg.loads.slice(0, 8).map((x) => {
             const who = claimedByLoad.get(x.loadId)
-            return `${x.atiId != null ? `ATI ${x.atiId}` : (x.cargoNumber ?? x.loadId.slice(0, 8))} · ${x.from} → ${x.to}${x.rate != null ? ` · ${x.rate.toLocaleString('ru-RU')} ₽` : ''}${who ? ` · ВЗЯТА (ведёт ${who})` : ''}`
+            return `${atiEntityCode(x)} · ${x.from} → ${x.to}${x.rate != null ? ` · ${x.rate.toLocaleString('ru-RU')} ₽` : ''}${who ? ` · ВЗЯТА (ведёт ${who})` : ''}`
           }),
           note: 'фиолетовая точка — грузы закрытых площадок (категория ATI.su): взятые в заявки НЕ пропадают — их кружки ИЗУМРУДНЫЕ с пометкой «взята»; клик — кружки-выборы грузов, затем карточка груза и «Взять в заявки»',
         })
@@ -2618,7 +2645,7 @@ export function OrdersMapMode({
         if (!d) continue
         const human = isHumanSource(d.source)
         const taken = d.source === 'board' && d.status === 'active'
-        const rows = [`заявка ${d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)}`, d.cargo]
+        const rows = [`заявка ${atiEntityCode(d)}`, d.cargo]
         // гео заявки — локальный справочник + словарь городов ATI (вся страна):
         // города вне локального справочника тоже мигают (suGeo), а не теряются
         const gf = suGeo(String(d.from))
@@ -2659,7 +2686,7 @@ export function OrdersMapMode({
             color: who ? C_TAKEN : C_ATI, count: 1, blink: true,
             title: l.from,
             subtitle: 'город груза площадки из открытой карточки',
-            rows: [`${l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))}`, l.to],
+            rows: [`${atiEntityCode(l)}`, l.to],
             note: who
               ? `мигающая изумрудная точка — груз ВЗЯТ в заявки (ведёт ${who}): не пропадает, подсвечен цветом`
               : 'мигающая фиолетовая точка — груз площадки из открытой карточки ждёт решения «Взять в заявки»',
@@ -2863,7 +2890,7 @@ export function OrdersMapMode({
           : resolveGeoPoint(ld.to)
         addPin({
           key: `board-${ld.loadId}`, kind: 'board', refId: ld.loadId, category: 'api',
-          label: ld.atiId != null ? `ATI ${ld.atiId}` : (ld.cargoNumber ?? ld.loadId.slice(0, 8)),
+          label: atiEntityCode(ld),
           sub: `${ld.from} → ${ld.to}`,
           from: gf && inRfWide(gf.lat, gf.lng) ? { lat: gf.lat, lng: gf.lng, label: gf.label } : null,
           to: gt && inRfWide(gt.lat, gt.lng) ? { lat: gt.lat, lng: gt.lng, label: gt.label } : null,
@@ -2891,7 +2918,7 @@ export function OrdersMapMode({
       const human = isHumanSource(d.source)
       addPin({
         key: `deal-${d.id}`, kind: 'deal', refId: d.id, category: human ? 'human' : 'api',
-        label: d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8),
+        label: atiEntityCode(d),
         sub: `${d.from} → ${d.to}`,
         from: gf && inRfWide(gf.lat, gf.lng) ? { lat: gf.lat, lng: gf.lng, label: gf.label } : null,
         to: gt && inRfWide(gt.lat, gt.lng) ? { lat: gt.lat, lng: gt.lng, label: gt.label } : null,
@@ -2935,7 +2962,7 @@ export function OrdersMapMode({
       const gt = suGeo(String(dd.to))
       addPin({
         key: `deal-${dd.id}`, kind: 'deal', refId: dd.id, category: isHumanSource(dd.source) ? 'human' : 'api',
-        label: dd.atiId != null ? `ATI ${dd.atiId}` : dd.loadId.slice(0, 8),
+        label: atiEntityCode(dd),
         sub: `${dd.from} → ${dd.to}`,
         from: gf,
         to: gt,
@@ -2954,7 +2981,7 @@ export function OrdersMapMode({
         : suGeo(ld.to)
       addPin({
         key: `board-${ld.loadId}`, kind: 'board', refId: ld.loadId, category: 'api',
-        label: ld.atiId != null ? `ATI ${ld.atiId}` : (ld.cargoNumber ?? ld.loadId.slice(0, 8)),
+        label: atiEntityCode(ld),
         sub: `${ld.from} → ${ld.to}`,
         from: gf,
         to: gt,
@@ -2973,20 +3000,20 @@ export function OrdersMapMode({
     const out: { kind: 'deal' | 'board' | 'contact'; id: string; title: string; subtitle: string; from: string }[] = []
     const match = (hay: (string | number | null | undefined)[]) => hay.filter((v): v is string => !!v).join(' ').toLowerCase().includes(q)
     for (const d of state.deals) {
-      if (match([d.atiId != null ? `ATI ${d.atiId}` : null, d.loadId, d.from, d.to, d.fromRegion, d.toRegion, d.cargo, d.carrierFirm, d.contactName, d.ownerName])) {
+      if (match([atiEntityCode(d), d.atiId != null ? `ATI ${d.atiId}` : null, d.cargoNumber, d.loadId, d.from, d.to, d.fromRegion, d.toRegion, d.cargo, d.carrierFirm, d.contactName, d.ownerName])) {
         out.push({
           kind: 'deal', id: d.id,
-          title: d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8),
+          title: atiEntityCode(d),
           subtitle: `${d.from} → ${d.to} · ${d.cargo}`,
           from: d.from,
         })
       }
     }
     for (const l of boardLoads) {
-      if (match([l.atiId != null ? `ATI ${l.atiId}` : null, l.cargoNumber, l.loadId, l.from, l.to, l.cargo, l.boardName])) {
+      if (match([atiEntityCode(l), l.atiId != null ? `ATI ${l.atiId}` : null, l.cargoNumber, l.loadId, l.from, l.to, l.cargo, l.boardName])) {
         out.push({
           kind: 'board', id: l.loadId,
-          title: l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8)),
+          title: atiEntityCode(l),
           subtitle: `${l.from} → ${l.to} · ${l.cargo}`,
           from: l.from,
         })
@@ -3019,7 +3046,7 @@ export function OrdersMapMode({
         openCard({ kind: 'deal', id: d.id, markerId: `pin-deal-${d.id}`, lat: gf?.lat ?? null, lng: gf?.lng ?? null })
         addPin({
           key: `deal-${d.id}`, kind: 'deal', refId: d.id, category: isHumanSource(d.source) ? 'human' : 'api',
-          label: d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8),
+          label: atiEntityCode(d),
           sub: `${d.from} → ${d.to}`,
           from: gf,
           to: gt,
@@ -3038,7 +3065,7 @@ export function OrdersMapMode({
         openCard({ kind: 'board', id: l.loadId, markerId: `pin-board-${l.loadId}`, lat: gf?.lat ?? null, lng: gf?.lng ?? null })
         addPin({
           key: `board-${l.loadId}`, kind: 'board', refId: l.loadId, category: 'api',
-          label: l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8)),
+          label: atiEntityCode(l),
           sub: `${l.from} → ${l.to}`,
           from: gf && inRfWide(gf.lat, gf.lng) ? gf : null,
           to: gt && inRfWide(gt.lat, gt.lng) ? gt : null,
@@ -3084,7 +3111,7 @@ export function OrdersMapMode({
           openCard({ kind: 'deal', id: d.id, markerId: `pin-deal-${d.id}`, lat: null, lng: null })
           addPin({
             key: `deal-${d.id}`, kind: 'deal', refId: d.id, category: isHumanSource(d.source) ? 'human' : 'api',
-            label: d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8),
+            label: atiEntityCode(d),
             sub: `${d.from} → ${d.to}`,
             from: gf,
             to: gt,
@@ -3105,7 +3132,7 @@ export function OrdersMapMode({
           : suGeo(l.to)
         addPin({
           key: `board-${l.loadId}`, kind: 'board', refId: l.loadId, category: 'api',
-          label: l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8)),
+          label: atiEntityCode(l),
           sub: `${l.from} → ${l.to}`,
           from: gf && inRfWide(gf.lat, gf.lng) ? { lat: gf.lat, lng: gf.lng, label: gf.label } : null,
           to: gt && inRfWide(gt.lat, gt.lng) ? { lat: gt.lat, lng: gt.lng, label: gt.label } : null,

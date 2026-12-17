@@ -33,6 +33,7 @@ import { InfoTip, Pill, StatusChip, OrderStatusIcon, TripStatusIcon, AckStatusIc
 import { TripView } from './TripView'
 import { OrdersMapMode, C_ATI, C_TAKEN } from './OrdersMapMode'
 import { PIPELINE_META, dealPipelineStep, type AtiPipelineStep } from '@/lib/kontur/atisu/pipeline'
+import { atiEntityCode } from '@/lib/kontur/atisu/ati-link'
 import { EditOrderDialog } from './EditOrderDialog'
 import { CallButton } from './CallButton'
 import { DriverPhoto } from '@/components/platform/driver-photo'
@@ -356,7 +357,7 @@ function SuListMirror({ deals, boardLoads, legByDealId, onOpenOnMap, sel }: {
           <div className="mt-1.5 grid gap-1.5">
             {suDeals.map((d) => {
               const taken = d.source === 'board' && d.status === 'active'
-              const code = d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)
+              const code = atiEntityCode(d)
               // линейная стадия работы по заявке — как в «Бирже» (взята →
               // не дозвонились → … → назначен состав): бейдж в строке зеркала
               const leg = legByDealId.get(d.id)
@@ -418,7 +419,7 @@ function SuListMirror({ deals, boardLoads, legByDealId, onOpenOnMap, sel }: {
           <div className="mt-1.5 grid gap-1.5">
             {suLoads.map((l) => {
               const who = claimedByLoad.get(l.loadId) ?? null
-              const code = l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))
+              const code = atiEntityCode(l)
               return (
                 <div
                   key={l.loadId}
