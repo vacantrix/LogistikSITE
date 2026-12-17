@@ -64,14 +64,6 @@ const STATUS_HINTS: Record<DisplayStatus, string> = {
 }
 
 type StatusFilter = 'all' | DisplayStatus
-type DateFilter = 'all' | 'today' | 'tomorrow' | 'week'
-
-const DATE_FILTERS: { value: DateFilter; label: string }[] = [
-  { value: 'all', label: 'Все даты погрузки' },
-  { value: 'today', label: 'Сегодня' },
-  { value: 'tomorrow', label: 'Завтра' },
-  { value: 'week', label: 'Неделя' },
-]
 
 const fmtDate = (iso?: string | null): string => {
   if (!iso) return '—'
@@ -551,7 +543,6 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
 
   // ——— фильтры реестра ———
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
-  const [dateFilter, setDateFilter] = useState<DateFilter>('all')
 
   // ——— открытая карточка заявки и диалог планирования: оверлеи над реестром ———
   const [openCardId, setOpenCardId] = useState<string | null>(null)
@@ -570,7 +561,6 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
     setFocusSnap(focusOrders ?? null)
     if (focusOrders) {
       setStatusFilter('all')
-      setDateFilter('all')
       setHlOrderIds(focusOrders.ids)
       setTripViewId(null)
       setOpenCardId(null)
@@ -678,25 +668,12 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
     return by
   }, [state.orders, tripByOrder])
 
-  // ——— реестр: фильтрация и сортировка ———
+  // ——— реестр: фильтрация и сортировка (статусы-табы + поиск) ———
   const orders = useMemo(() => {
     const q = query.trim().toLowerCase()
-    const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-    const today = dayStart(new Date())
-    const dayMs = 86400000
-    const inRange = (iso?: string | null): boolean => {
-      if (dateFilter === 'all') return true
-      if (!iso) return false
-      const ts = dayStart(new Date(iso))
-      if (Number.isNaN(ts)) return false
-      if (dateFilter === 'today') return ts === today
-      if (dateFilter === 'tomorrow') return ts === today + dayMs
-      return ts >= today && ts <= today + 7 * dayMs
-    }
     return state.orders
       .filter((o) => {
         if (statusFilter !== 'all' && orderDisplayStatus(o, tripByOrder.get(o.id)) !== statusFilter) return false
-        if (!inRange(o.loadDatePlan)) return false
         if (!q) return true
         const hay = [
           o.number, o.externalId, o.customer, o.product, o.loadPoint, o.unloadPoint, o.kp,
@@ -713,7 +690,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
         if (r !== 0) return r
         return (a.loadDatePlan ?? '').localeCompare(b.loadDatePlan ?? '') || a.number.localeCompare(b.number)
       })
-  }, [state.orders, query, statusFilter, dateFilter, tripByOrder])
+  }, [state.orders, query, statusFilter, tripByOrder])
 
   function openPlan(o: Order, pre?: { vehicleId?: string; trailerId?: string; driverId?: string }) {
     setPlanOrder(o)
@@ -850,15 +827,22 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
 
   return (
     <div className="space-y-4">
-      {/* Статусы заказа — табы-чипы с точками и счётчиками (как в реестре заявок привлечённого транспорта) */}
+      {/* Статусы заказа — табы-чипы с точками и счётчиками (как в реестре заявок
+          привлечённого транспорта). КЛИК подсвечивает выбранный статус,
+          остальные «тухнут» до 40% (директива: статусы при клике подсвечиваются,
+          другие блекнут); вернуть все — «Все заказы» */}
       <Tabs value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
         <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
-          <TabsTrigger value="all" className="gap-1.5 data-[state=active]:bg-white">
+          <TabsTrigger value="all" className={`gap-1.5 data-[state=active]:bg-white data-[state=active]:shadow-sm transition-opacity ${statusFilter !== 'all' ? 'opacity-40 hover:opacity-100' : ''}`} title="Все заказы без фильтра статуса">
             Все заказы
             <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{state.orders.length}</Badge>
           </TabsTrigger>
           {(Object.keys(ORDER_STATUS) as DisplayStatus[]).map((s) => (
-            <TabsTrigger key={s} value={s} className="gap-1.5 data-[state=active]:bg-white" title={STATUS_HINTS[s]}>
+            <TabsTrigger
+              key={s} value={s}
+              className={`gap-1.5 data-[state=active]:bg-white data-[state=active]:shadow-sm transition-opacity ${statusFilter !== 'all' && statusFilter !== s ? 'opacity-40 hover:opacity-100' : ''}`}
+              title={STATUS_HINTS[s]}
+            >
               <span className="flex items-center gap-1.5">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${ORDER_STATUS[s].dot}`} aria-hidden />
                 {ORDER_STATUS[s].label}
@@ -869,34 +853,9 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
         </TabsList>
       </Tabs>
 
-      {/* Фильтры реестра/карты: табы-статусы, поиск и дата действуют в обоих
-          видах — переключатель «Карта/Список» живёт в «Распределении и поиске обратных рейсов» */}
-      <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value={dateFilter} onValueChange={(v) => setDateFilter(v as DateFilter)}>
-            <SelectTrigger className="h-9 w-[190px]" aria-label="Фильтр по дате погрузки">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {DATE_FILTERS.map((o) => (
-                <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {(statusFilter !== 'all' || dateFilter !== 'all' || query.trim()) && (
-            <Button size="sm" variant="ghost" className="h-9" onClick={() => { setStatusFilter('all'); setDateFilter('all') }}>
-              Сбросить
-            </Button>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="text-xs text-slate-500" title="Фильтр действует в обоих видах — в реестре и на карте">
-              Заказов: <b className="text-slate-700">{orders.length}</b> из {state.orders.length}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Таблица (вид «Список») или карта (вид «Карта») — один набор заказов */}
+      {/* Таблица (вид «Список») или карта (вид «Карта») — один набор заказов;
+          фильтры раздела — статусы-табы выше и поиск шапки (строка с датами
+          и счётчиком убрана по директиве) */}
       {mode === 'map' ? (
         <OrdersMapMode
           state={state}

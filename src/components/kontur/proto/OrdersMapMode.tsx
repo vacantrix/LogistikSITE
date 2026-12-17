@@ -2415,9 +2415,11 @@ export function OrdersMapMode({
         const human = isHumanSource(d.source)
         const taken = d.source === 'board' && d.status === 'active'
         const rows = [`заявка ${d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8)}`, d.cargo]
-        const gf = resolveGeoPoint(String(d.from))
-        const gt = resolveGeoPoint(String(d.to))
-        if (gf && inRfWide(gf.lat, gf.lng)) {
+        // гео заявки — локальный справочник + словарь городов ATI (вся страна):
+        // города вне локального справочника тоже мигают (suGeo), а не теряются
+        const gf = suGeo(String(d.from))
+        const gt = suGeo(String(d.to))
+        if (gf) {
           out.push({
             id: `sel-deal-${d.id}-from`, lat: gf.lat, lng: gf.lng, label: gf.label,
             color: taken ? C_TAKEN : C_ATI, count: 1, blink: true,
@@ -2427,7 +2429,7 @@ export function OrdersMapMode({
             note: `мигающая ${taken ? 'изумрудная (ВЗЯТА с площадки)' : 'фиолетовая'} точка — погрузка заявки из открытой карточки (${human ? 'добавил пользователь' : 'через API'})`,
           })
         }
-        if (gt && inRfWide(gt.lat, gt.lng)) {
+        if (gt) {
           out.push({
             id: `sel-deal-${d.id}-to`, lat: gt.lat, lng: gt.lng, label: gt.label,
             color: taken ? C_TAKEN : C_ATI, count: 1, blink: true,
@@ -2439,18 +2441,26 @@ export function OrdersMapMode({
         }
       } else if (c.kind === 'board') {
         const l = boardLoads.find((x) => x.loadId === c.id)
-        if (!l || c.lat == null || c.lng == null) continue
+        if (!l) continue
+        // координаты груза — из самого груза (от биржи или словарь ATI),
+        // а не из карточки: груз, открытый поиском/«на карте» (без клика по
+        // точке), тоже получает свою мигающую точку
+        const gf = typeof l.fromLat === 'number' && typeof l.fromLng === 'number'
+          ? { lat: l.fromLat, lng: l.fromLng, label: l.from }
+          : suGeo(l.from)
         const who = claimedByLoad.get(l.loadId) ?? null
-        out.push({
-          id: `sel-board-${l.loadId}`, lat: c.lat, lng: c.lng, label: l.from,
-          color: who ? C_TAKEN : C_ATI, count: 1, blink: true,
-          title: l.from,
-          subtitle: 'город груза площадки из открытой карточки',
-          rows: [`${l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))}`, l.to],
-          note: who
-            ? `мигающая изумрудная точка — груз ВЗЯТ в заявки (ведёт ${who}): не пропадает, подсвечен цветом`
-            : 'мигающая фиолетовая точка — груз площадки из открытой карточки ждёт решения «Взять в заявки»',
-        })
+        if (gf) {
+          out.push({
+            id: `sel-board-${l.loadId}`, lat: gf.lat, lng: gf.lng, label: gf.label,
+            color: who ? C_TAKEN : C_ATI, count: 1, blink: true,
+            title: l.from,
+            subtitle: 'город груза площадки из открытой карточки',
+            rows: [`${l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8))}`, l.to],
+            note: who
+              ? `мигающая изумрудная точка — груз ВЗЯТ в заявки (ведёт ${who}): не пропадает, подсвечен цветом`
+              : 'мигающая фиолетовая точка — груз площадки из открытой карточки ждёт решения «Взять в заявки»',
+          })
+        }
       } else {
         const ct = contacts.find((x) => x.id === c.id)
         if (!ct || c.lat == null || c.lng == null) continue
@@ -2465,7 +2475,7 @@ export function OrdersMapMode({
       }
     }
     return out
-  }, [show.aemz, show.atisu, show.fleet, selected, cities, atiAgg, fleet, boardAgg, area, geoOf, visibleCards, state.deals, boardLoads, contacts, claimedByLoad])
+  }, [show.aemz, show.atisu, show.fleet, selected, cities, atiAgg, fleet, boardAgg, area, geoOf, visibleCards, state.deals, boardLoads, contacts, claimedByLoad, suGeo])
 
   // ——— ТОЧКИ ВЫГРУЗКИ ЗАКЛАДОК (директива «точка выгрузки тоже должна
   //     быть видна, когда кликаешь на точку»): у каждой дуги закладки КОНЕЦ
@@ -2748,24 +2758,52 @@ export function OrdersMapMode({
     return out.slice(0, 8)
   }, [quickQ, state.deals, boardLoads, contacts]) // contacts всегда пуст — слой тетради с карты убран, ветка остаётся безопасной
   /** выбор из быстрого поиска: открыть карточку сущности, поставить
-   *  закладку-дугу и навести вид карты на её город */
+   *  закладку-дугу и навести вид карты на её город. Директива «выбранная
+   *  точка подсвечивается»: заявка/груз получают ПОЛНЫЙ набор выбора, как
+   *  клик по точке карты — мигающие точки маршрута открытой карточки,
+   *  дуга-закладка с концом «В» и наведение вида (раньше открывалась
+   *  только карточка — про какую точку речь, было не понятно) */
   const openQuick = useCallback((r: { kind: 'deal' | 'board' | 'contact'; id: string; title: string; from: string }) => {
-    const c = r.kind === 'contact'
-      ? { kind: 'contact' as const, id: r.id, markerId: `pin-contact-${r.id}`, lat: null, lng: null }
-      : { kind: r.kind as 'deal' | 'board', id: r.id, markerId: `pin-${r.kind}-${r.id}`, lat: null, lng: null }
-    openCard(c)
-    const geo = suGeo(r.from)
-    if (geo) {
-      setFocusView({ lat: geo.lat, lng: geo.lng, ts: Date.now() })
-      addPin({
-        key: `${r.kind}-${r.id}`, kind: r.kind, refId: r.id, label: r.title,
-        sub: r.from,
-        from: { lat: geo.lat, lng: geo.lng, label: geo.label },
-        to: null,
-      })
+    if (r.kind === 'deal') {
+      const d = state.deals.find((x) => x.id === r.id)
+      if (d) {
+        const gf = suGeo(String(d.from))
+        const gt = suGeo(String(d.to))
+        openCard({ kind: 'deal', id: d.id, markerId: `pin-deal-${d.id}`, lat: gf?.lat ?? null, lng: gf?.lng ?? null })
+        addPin({
+          key: `deal-${d.id}`, kind: 'deal', refId: d.id, category: isHumanSource(d.source) ? 'human' : 'api',
+          label: d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8),
+          sub: `${d.from} → ${d.to}`,
+          from: gf,
+          to: gt,
+        })
+        if (gf) setFocusView({ lat: gf.lat, lng: gf.lng, ts: Date.now() })
+      }
+    } else if (r.kind === 'board') {
+      const l = boardLoads.find((x) => x.loadId === r.id)
+      if (l) {
+        const gf = typeof l.fromLat === 'number' && typeof l.fromLng === 'number'
+          ? { lat: l.fromLat, lng: l.fromLng, label: l.from }
+          : suGeo(l.from)
+        const gt = typeof l.toLat === 'number' && typeof l.toLng === 'number'
+          ? { lat: l.toLat, lng: l.toLng, label: l.to }
+          : suGeo(l.to)
+        openCard({ kind: 'board', id: l.loadId, markerId: `pin-board-${l.loadId}`, lat: gf?.lat ?? null, lng: gf?.lng ?? null })
+        addPin({
+          key: `board-${l.loadId}`, kind: 'board', refId: l.loadId, category: 'api',
+          label: l.atiId != null ? `ATI ${l.atiId}` : (l.cargoNumber ?? l.loadId.slice(0, 8)),
+          sub: `${l.from} → ${l.to}`,
+          from: gf && inRfWide(gf.lat, gf.lng) ? gf : null,
+          to: gt && inRfWide(gt.lat, gt.lng) ? gt : null,
+        })
+        if (gf) setFocusView({ lat: gf.lat, lng: gf.lng, ts: Date.now() })
+      }
+    } else {
+      openCard({ kind: 'contact', id: r.id, markerId: `pin-contact-${r.id}`, lat: null, lng: null })
+      addPin({ key: `contact-${r.id}`, kind: 'contact', refId: r.id, label: r.title, sub: r.from })
     }
     setQuickQ('')
-  }, [openCard, suGeo, addPin])
+  }, [openCard, suGeo, addPin, state.deals, boardLoads])
   const focusSuTsRef = useRef(0)
   useEffect(() => {
     if (!focusSu || focusSu.ts === focusSuTsRef.current) return
