@@ -34,7 +34,10 @@
 // adr, палеты, температура, предоплата, кругорейс.
 // Значения фильтра и закрепление панели — localStorage (v3, миграция v2/v1).
 // ---------------------------------------------------------------------------
-import { useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import {
+  useCallback, useEffect, useRef, useState,
+  type Dispatch, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction,
+} from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/kontur/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -708,7 +711,46 @@ function CheckCombo({ label, options, selected, onChange, ariaLabel, title, plac
   )
 }
 
-/** поле «от–до» СО СТРЕЛКАМИ вверх/вниз: клик ▲▼ — шаг значения (Shift — крупнее).
+/** ЗАЖАТИЕ СТРЕЛКИ — автоповтор шага с разгоном (директива 18.12.2026:
+ *  «зажатие стрелки быстро увеличивало и уменьшало»): pointerdown — первый
+ *  шаг сразу, пауза 300 мс → серия шагов каждые 120 мс, ещё через 1.2 с —
+ *  разгон до 50 мс. Отпустили кнопку / снялся pointer capture / компонент
+ *  размонтировался — стоп. Тики всегда дёргают СВЕЖИЙ колбэк (ref), поэтому
+ *  серия корректно НАКАПЛИВАЕТ значение, а не топчется на старом. Клавиатура
+ *  не задета: Enter/Space на кнопке — прежний одиночный шаг (клик detail=0). */
+function useHoldNudge(onNudge: (shift: boolean) => void) {
+  const cb = useRef(onNudge)
+  // свежий колбэк для тиков автоповтора — обновляется ПОСЛЕ каждого рендера
+  useEffect(() => { cb.current = onNudge })
+  const delay = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const boost = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const tick = useRef<ReturnType<typeof setInterval> | null>(null)
+  const stop = useCallback(() => {
+    if (delay.current) { clearTimeout(delay.current); delay.current = null }
+    if (boost.current) { clearTimeout(boost.current); boost.current = null }
+    if (tick.current) { clearInterval(tick.current); tick.current = null }
+  }, [])
+  useEffect(() => stop, [stop])
+  const start = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
+    stop()
+    const shift = e.shiftKey
+    cb.current(shift) // первый шаг — мгновенно, без паузы
+    // pointer capture: pointerup придёт на кнопку даже с уведённым курсором —
+    // без него серия не остановилась бы при отпускании вне кнопки
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+    delay.current = setTimeout(() => {
+      tick.current = setInterval(() => cb.current(shift), 120)
+      boost.current = setTimeout(() => {
+        if (tick.current) clearInterval(tick.current)
+        tick.current = setInterval(() => cb.current(shift), 50)
+      }, 1200)
+    }, 300)
+  }, [stop])
+  return { start, stop }
+}
+
+/** поле «от–до» СО СТРЕЛКАМИ вверх/вниз: клик ▲▼ — шаг значения (Shift — крупнее),
+ *  ЗАЖАТИЕ стрелки — быстрый автоповтор с разгоном (useHoldNudge выше).
  *  Корень получает className (например, flex-1 в ряду «от–до»), поле ввода
  *  имеет минимальную ширину — цифры видны ВСЕГДА (17.12.2026: «у веса, длины
  *  и ширины не видно цифр при повышении») */
@@ -728,6 +770,8 @@ function NumStep({ unit, value, onChange, placeholder, step, ariaLabel, classNam
     const next = Math.max(0, Math.round(((cur ?? 0) + dir * step * mult) * 100) / 100)
     onChange(next === 0 ? '' : String(next))
   }
+  const up = useHoldNudge((shift) => nudge(1, shift))
+  const down = useHoldNudge((shift) => nudge(-1, shift))
   return (
     <span className={`flex min-w-0 items-stretch overflow-hidden rounded-lg border border-slate-300 bg-white focus-within:border-violet-300 focus-within:ring-2 focus-within:ring-violet-200 ${className}`}>
       <input
@@ -740,22 +784,30 @@ function NumStep({ unit, value, onChange, placeholder, step, ariaLabel, classNam
         title={ariaLabel}
         className="h-8 min-w-[2.25rem] flex-1 border-0 bg-transparent px-2 text-[12px] tabular-nums text-slate-800 outline-none placeholder:text-slate-400"
       />
-      <span className="flex shrink-0 flex-col border-l border-slate-200" role="group" aria-label={`Шаг значения (${step} ${unit}, с Shift — ×10)`}>
+      <span className="flex shrink-0 flex-col border-l border-slate-200" role="group" aria-label={`Шаг значения (${step} ${unit}, Shift — ×10, зажатие — автоповтор)`}>
         <button
           type="button"
-          onClick={(e) => nudge(1, e.shiftKey)}
+          onPointerDown={(e) => { if (e.button === 0) up.start(e) }}
+          onPointerUp={up.stop}
+          onPointerCancel={up.stop}
+          onLostPointerCapture={up.stop}
+          onClick={(e) => { if (e.detail === 0) nudge(1, e.shiftKey) }}
           className="flex h-4 w-6 items-center justify-center text-slate-400 hover:bg-violet-50 hover:text-violet-700"
           aria-label={`Увеличить на ${step} ${unit}`}
-          title={`Увеличить на ${step} ${unit} (Shift — ×10)`}
+          title={`Увеличить на ${step} ${unit} (Shift — ×10, зажать — автоповтор)`}
         >
           <ChevronUp className="h-3 w-3" aria-hidden />
         </button>
         <button
           type="button"
-          onClick={(e) => nudge(-1, e.shiftKey)}
+          onPointerDown={(e) => { if (e.button === 0) down.start(e) }}
+          onPointerUp={down.stop}
+          onPointerCancel={down.stop}
+          onLostPointerCapture={down.stop}
+          onClick={(e) => { if (e.detail === 0) nudge(-1, e.shiftKey) }}
           className="flex h-4 w-6 items-center justify-center border-t border-slate-200 text-slate-400 hover:bg-violet-50 hover:text-violet-700"
           aria-label={`Уменьшить на ${step} ${unit}`}
-          title={`Уменьшить на ${step} ${unit} (Shift — ×10)`}
+          title={`Уменьшить на ${step} ${unit} (Shift — ×10, зажать — автоповтор)`}
         >
           <ChevronDown className="h-3 w-3" aria-hidden />
         </button>
