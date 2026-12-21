@@ -31,6 +31,8 @@ import {
 } from '@/lib/kontur/constants'
 import type { Leg, Order, StateResponse, Trip } from '@/lib/kontur/client-types'
 import { orderDisplayStatus, tripLinksByOrder } from '@/lib/kontur/order-display'
+import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
+import { unifiedCodeOfOwnOrder } from '@/lib/unified-codes'
 import { DotWord, Pill } from './bits'
 import { TripView } from './TripView'
 
@@ -264,7 +266,11 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
                       {o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽` : '—'}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
-                      <DotWord dot={ORDER_STATUS_META.new.dot}>{ORDER_STATUS_META.new.label}</DotWord>
+                      <span className="flex items-center gap-1">
+                        {/* код единой системы статусов: 30 — подбор экипажа */}
+                        <UnifiedCodeBadge code={30} />
+                        <DotWord dot={ORDER_STATUS_META.new.dot}>{ORDER_STATUS_META.new.label}</DotWord>
+                      </span>
                     </TableCell>
                     <TableCell onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1">
@@ -369,9 +375,20 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         <div className="flex flex-col items-start gap-0.5">
-                          <DotWord dot={TRIP_STATUS_META[t.status] ?? 'bg-slate-400'} tone={t.status === 'cancelled' ? 'danger' : undefined}>
-                            {TRIP_STATUS_LABELS[t.status] ?? t.status}
-                          </DotWord>
+                          <span className="flex items-center gap-1">
+                            {/* код единой системы статусов: 3x-я серия собственного парка
+                                (30 подбор → 32 задание отправлено → 33 принято → 50+ исполнение) */}
+                            <UnifiedCodeBadge
+                              code={unifiedCodeOfOwnOrder(
+                                'planned', t.status, t.ackStatus,
+                                t.legs.find((l) => l.type === 'main')?.status ?? 'assigned',
+                                t.status === 'completed',
+                              )}
+                            />
+                            <DotWord dot={TRIP_STATUS_META[t.status] ?? 'bg-slate-400'} tone={t.status === 'cancelled' ? 'danger' : undefined}>
+                              {TRIP_STATUS_LABELS[t.status] ?? t.status}
+                            </DotWord>
+                          </span>
                           {t.status === 'active' && t.ackStatus === 'pending' && (
                             <span className="inline-flex items-center gap-1 text-xs leading-tight text-slate-500">
                               <UserX className="h-3 w-3" aria-hidden />{ACK_LABELS[t.ackStatus]}

@@ -46,6 +46,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 import { useCan } from '@/components/platform/perms'
+import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
+import { unifiedCodeOfRequest } from '@/lib/unified-codes'
 import { api, secureFileUrl } from '@/lib/api'
 import { formatKm, straightLineKm } from '@/lib/geo'
 import { useRoadDistance } from '@/lib/use-road-distance'
@@ -452,7 +454,11 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
                               {/* группа статуса + точный статус (Task 67): «Завершена» — только закрытый рейс.
                                   Task 73: яркий насыщенный пузырь группы + читаемая подпись под ним */}
                               <div className="flex flex-col items-start gap-0.5">
-                                <StatusDot dot={g.dot} tone={g === REQUEST_GROUP_META.deleted ? 'danger' : undefined}>{g.label}</StatusDot>
+                                <span className="flex items-center gap-1">
+                                  {/* код единой системы статусов (10–97): 40-я серия — привлечённый */}
+                                  <UnifiedCodeBadge code={unifiedCodeOfRequest(r.status)} />
+                                  <StatusDot dot={g.dot} tone={g === REQUEST_GROUP_META.deleted ? 'danger' : undefined}>{g.label}</StatusDot>
+                                </span>
                                 {sub !== g.label && (
                                   <span className="text-xs leading-tight text-slate-500">{sub}</span>
                                 )}

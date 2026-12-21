@@ -11,6 +11,7 @@ import { plog } from '@/lib/platform-log'
 import { normalizePoint } from '@/lib/points'
 import { parseRuDate, TRUCK_TYPES } from '@/lib/requests'
 import { scopeAllows } from '@/lib/transport-scope'
+import { bindOrderToIntake } from '@/lib/unified-state'
 
 export const dynamic = 'force-dynamic'
 
@@ -116,6 +117,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
             },
           },
         })
+        // ЕДИНАЯ СИСТЕМА СТАТУСОВ: заявка распределена → заказ-поколение в слое
+        // (если заявку уже возили — это поколение N+1 со ссылкой на предыдущее)
+        await bindOrderToIntake('request', request.id, intake.id)
         const updated = await db.intakeRequest.update({
           where: { id: intake.id },
           data: { status: 'attracted', routedBy: auth.name || auth.login, routedAt: new Date(), targetId: request.id },
@@ -335,6 +339,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       })
     }
 
+    // ЕДИНАЯ СИСТЕМА СТАТУСОВ: заявка распределена → заказ-поколение в слое
+    // (если заявку уже возили — это поколение N+1 со ссылкой на предыдущее)
+    await bindOrderToIntake('dispatch_order', order.id, intake.id)
     const updated = await db.intakeRequest.update({
       where: { id: intake.id },
       data: { status: 'own', routedBy: auth.name || auth.login, routedAt: new Date(), targetId: order.id },

@@ -53,6 +53,13 @@ import {
   EmptyState, ErrorBlock, LoadingBlock, SectionHeader, useLiveTab, type TabProps,
 } from '@/components/platform/common'
 import { UnifiedTrack } from '@/components/platform/unified-track'
+import { UnifiedSpine } from '@/components/platform/unified-spine'
+import {
+  UNIFIED_STATUSES, CLAIM_META, CLAIM_NEXT, CANCEL_REASONS, TEAR_REASONS, TENDER_ALERT_AT,
+  unifiedCodeOfIntake, unifiedCodeOfRequest, unifiedCodeOfOwnOrder, UNIFIED_AFTER_50, UNIFIED_TERMINAL,
+  type ClaimState,
+} from '@/lib/unified-codes'
+import type { UnifiedRow, TerminalDisplay } from '@/lib/unified-state'
 import {
   UNIFIED_ATTRACTED, UNIFIED_OWN,
   unifiedPositionOfIntake,
@@ -73,6 +80,11 @@ interface Row {
   contour: 'queue' | 'own' | 'attracted' | 'atisu'
   /** позиция на схеме-развилке (у сделок ATI.SU ромба нет — стадия чипом) */
   position?: UnifiedPosition
+  /** слой единой системы статусов: код 10–97 + бейджи (поколение, итерации тендера, претензия) */
+  u?: UnifiedRow
+  /** тип/ид сущности для действий единой системы статусов */
+  entityType?: 'request' | 'dispatch_order'
+  entityId?: string
   /** сделка ATI.SU: стадия согласования на бирже (слой atisu) */
   ati?: { stage: 'preliminary' | 'full' | 'planned'; driverName: string | null }
   /** ставка по сделке ATI.SU (₽) */
@@ -105,6 +117,7 @@ type FilterKey =
   | 'queue' | 'draft' | 'market' | 'selected' | 'docs' | 'quarantine'
   | 'own_new' | 'own_crew' | 'in_trip' | 'own_trip_done' | 'own_backhaul_search' | 'own_backhaul_done' | 'done'
   | 'ati_pre' | 'ati_live' | 'ati_plan'
+  | 'torn' | 'cancelled'
 
 const FILTER_META: Record<FilterKey, { label: string; dot: string }> = {
   queue: { label: 'Очередь', dot: 'bg-violet-500' },
@@ -123,6 +136,8 @@ const FILTER_META: Record<FilterKey, { label: string; dot: string }> = {
   ati_pre: { label: 'Предварительное', dot: 'bg-amber-500' },
   ati_live: { label: 'В силе', dot: 'bg-emerald-500' },
   ati_plan: { label: 'Назначен', dot: 'bg-blue-600' },
+  torn: { label: 'Сорван (96)', dot: 'bg-red-600' },
+  cancelled: { label: 'Отменён (97)', dot: 'bg-red-400' },
 }
 
 /** пузырь направления заказа: сплошная цветная пилюля с иконкой */
@@ -303,6 +318,163 @@ function CompactStatus({ r }: { r: Row }) {
   )
 }
 
+/** БЕЙДЖИ ЕДИНОЙ СИСТЕМЫ СТАТУСОВ на карточке: поколение, итерации тендера
+ *  (с алертом с 3-го круга), метка черновика, претензионный слой */
+function UnifiedBadges({ u }: { u: UnifiedRow }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {u.generation > 1 && (
+        <span
+          className="inline-flex h-5 items-center gap-1 rounded-full bg-indigo-50 px-2 text-[11px] font-semibold text-indigo-700"
+          title={`Поколение ${u.generation}: заявку уже возили (срыв/отмена с возвратом в очередь), это новая попытка; история — по ссылке на родительское поколение`}
+        >
+          поколение {u.generation}
+        </span>
+      )}
+      {u.tenderAttempts > 0 && (
+        <span
+          className={`inline-flex h-5 items-center gap-1 rounded-full px-2 text-[11px] font-semibold ${u.tenderAlert ? 'bg-red-100 text-red-700' : 'bg-amber-50 text-amber-700'}`}
+          title={`Итерации тендера: ${u.tenderAttempts}${u.tenderAlert ? ` — достигнут порог алерта (${TENDER_ALERT_AT}+)` : ''}`}
+        >
+          тендер: {u.tenderAttempts}-й круг
+        </span>
+      )}
+      {u.draftReasonLabel && u.code === 15 && (
+        <span
+          className="inline-flex h-5 items-center rounded-full bg-slate-100 px-2 text-[11px] font-medium text-slate-600"
+          title="Метка причины черновика: почему заказ стоит"
+        >
+          {u.draftReasonLabel}
+        </span>
+      )}
+      {u.claimState && (
+        <span
+          className={`inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[11px] font-semibold ${CLAIM_META[u.claimState].badge}`}
+          title="Претензионный слой (не двигает основной статус): R1 выставлена → R2 в работе → R3 удовлетворена | R4 отклонена"
+        >
+          {u.claimState} · {CLAIM_META[u.claimState].label.replace(/^Претензия /, '')}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** чип текущего кода: «96 · Сорван» — мгновенная ориентация в справочнике */
+function UnifiedCodeChip({ code }: { code: number }) {
+  const meta = UNIFIED_STATUSES[code]
+  if (!meta) return null
+  return (
+    <span
+      className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full border px-1.5 font-mono text-[11px] font-bold ${meta.badge}`}
+      title={`${code} · ${meta.label} — ${meta.tip}`}
+    >
+      {code} · {meta.short}
+    </span>
+  )
+}
+
+/** ДЕЙСТВИЯ ЕДИНОЙ СИСТЕМЫ СТАТУСОВ на карточке: срыв (96), отмена (97),
+ *  петли до старта (на подбор / в черновик), шаги претензионного слоя.
+ *  Машина переходов на сервере — здесь только разрешённые кнопки. */
+interface ActionPanelProps {
+  r: Row
+  busy: boolean
+  onAction: (r: Row, action: string, payload?: Record<string, unknown>) => void
+}
+
+function UnifiedActions({ r, busy, onAction }: ActionPanelProps) {
+  const u = r.u
+  if (!u || !r.entityType || !r.entityId) return null
+  const code = u.code
+  const terminal = UNIFIED_TERMINAL.has(code)
+
+  // терминальный заказ: претензионный слой (R1→R2→R3|R4)
+  if (terminal) {
+    const current = (u.claimState ?? 'none') as ClaimState | 'none'
+    const next = CLAIM_NEXT[current]
+    if (!next.length) return null
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-medium text-slate-500">Претензия:</span>
+        {next.map((t) => (
+          <Button
+            key={t}
+            size="sm" disabled={busy}
+            className="h-7 border-slate-200 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50"
+            variant="outline"
+            onClick={() => onAction(r, 'claim', { claimTarget: t })}
+          >
+            {t === 'R1' ? 'выставить' : t === 'R2' ? 'в работу' : t === 'R3' ? 'удовлетворена' : 'отклонена'}
+          </Button>
+        ))}
+      </div>
+    )
+  }
+
+  // живой заказ: срыв (только после 50), отмена, петли до старта
+  const canTear = UNIFIED_AFTER_50.has(code)
+  const canLoopCrew = r.entityType === 'dispatch_order' && [31, 32, 33].includes(code)
+  const canLoopDraft = r.entityType === 'request' && [41, 42].includes(code)
+  if (!canTear && !canLoopCrew && !canLoopDraft) {
+    // отмена доступна из любой живой точки — но до 50 её делает сам раздел
+    // (delete заявки / снятие рейса); кнопка нужна после 50, когда разделами
+    // заказ уже не закрыть
+    return null
+  }
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {canTear && (
+        <Button
+          size="sm" disabled={busy}
+          className="h-7 border-red-200 bg-red-50 px-2 text-xs text-red-700 hover:bg-red-100"
+          variant="outline"
+          title="Срыв (код 96): исполнитель не выполнил обязательства — откат действий, заявка 1С вернётся в очередь, будет создано новое поколение заказа"
+          onClick={() => {
+            const reason = window.prompt(
+              `СРЫВ заказа (код 96).\nПричина:\n${Object.entries(TEAR_REASONS).map(([k, v]) => `${k} — ${v}`).join('\n')}\n\nВведите ключ причины:`,
+              'no_show',
+            )
+            if (reason && TEAR_REASONS[reason.trim()]) onAction(r, 'tear_off', { reason: reason.trim() })
+            else if (reason != null) window.alert('Причина должна быть одним из ключей: ' + Object.keys(TEAR_REASONS).join(', '))
+          }}
+        >
+          Сорвать (96)
+        </Button>
+      )}
+      {canLoopCrew && (
+        <Button
+          size="sm" disabled={busy}
+          className="h-7 border-sky-200 bg-sky-50 px-2 text-xs text-sky-700 hover:bg-sky-100"
+          variant="outline"
+          title="Петля на подбор экипажа (→30): рейс снимается, задание водителю аннулируется — можно назначить другой состав"
+          onClick={() => {
+            if (window.confirm('Вернуть заказ на подбор экипажа? Рейс будет снят, задание водителю аннулируется.')) {
+              onAction(r, 'loop_crew', { reason: 'Экипаж недоступен — возврат на подбор' })
+            }
+          }}
+        >
+          На подбор (→30)
+        </Button>
+      )}
+      {canLoopDraft && (
+        <Button
+          size="sm" disabled={busy}
+          className="h-7 border-slate-300 bg-slate-50 px-2 text-xs text-slate-700 hover:bg-slate-100"
+          variant="outline"
+          title="Вернуть в черновик (→15): перевозчик не подписывает договор — исполнение не началось, можно перераспределить"
+          onClick={() => {
+            if (window.confirm('Вернуть заявку в черновики? Победитель торгов будет снят, заявку можно будет перераспределить.')) {
+              onAction(r, 'carrier_back_draft')
+            }
+          }}
+        >
+          В черновик (→15)
+        </Button>
+      )}
+    </div>
+  )
+}
+
 /** стадия сделки ATI.SU вместо ромба: точка стадии + подпись («предварительное /
  *  в силе — ждёт водителя / назначен состав»); рабочие действия — в «ATI.SU» */
 function AtiStageChip({ r }: { r: Row }) {
@@ -356,6 +528,9 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   const [intake, setIntake] = useState<IntakeDTO[] | null>(null)
   const [requests, setRequests] = useState<RequestDTO[] | null>(null)
   const [ownState, setOwnState] = useState<StateResponse | null>(null)
+  /** слой единой системы статусов: карта «request:id / dispatch_order:id» → строка слоя */
+  const [unifiedMap, setUnifiedMap] = useState<Map<string, UnifiedRow> | null>(null)
+  const [terminalDisplay, setTerminalDisplay] = useState<Record<string, TerminalDisplay>>({})
   /** сделки биржи ATI.SU (null — права/канал недоступны, слоя нет) */
   const [atiDeals, setAtiDeals] = useState<AtiDealDto[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -372,6 +547,8 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   const [notes, setNotes] = useState<NotesMap>({})
   const [noteEditKey, setNoteEditKey] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState('')
+  /** действие единой системы статусов в полёте (блокирует кнопки карточки) */
+  const [actionBusy, setActionBusy] = useState<string | null>(null)
 
   useEffect(() => { setNotes(loadNotes()) }, [])
 
@@ -396,6 +573,17 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
           setAtiDeals([])
         }
       }
+      // слой ЕДИНОЙ СИСТЕМЫ СТАТУСОВ: коды 10–97, поколения, претензии
+      try {
+        const res = await authFetch('/api/unified')
+        if (res.ok) {
+          const json = await res.json() as { rows: UnifiedRow[]; terminalDisplay: Record<string, TerminalDisplay> }
+          setUnifiedMap(new Map(json.rows.map((row) => [`${row.entityType}:${row.entityId}`, row])))
+          setTerminalDisplay(json.terminalDisplay ?? {})
+        }
+      } catch {
+        // слой не критичен для ленты: карточки живут и без него
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
@@ -403,6 +591,40 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
 
   useEffect(() => { void load() }, [load])
   useLiveTab(() => { void load({ silent: true }) }, liveTick, 15_000)
+
+  /** действие единой системы статусов: POST /api/unified/action + перезагрузка ленты */
+  const runUnifiedAction = useCallback(async (r: Row, action: string, payload?: Record<string, unknown>) => {
+    if (!r.entityType || !r.entityId) return
+    setActionBusy(r.key)
+    try {
+      const res = await authFetch('/api/unified/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entityType: r.entityType, entityId: r.entityId, action, ...(payload ?? {}) }),
+      })
+      const json = await res.json() as { ok?: boolean; error?: string; reasonLabel?: string; claimState?: string; requeued?: boolean }
+      if (!res.ok || !json.ok) {
+        toast({ title: 'Действие отклонено', description: json.error ?? `HTTP ${res.status}`, variant: 'destructive' })
+      } else {
+        const what = action === 'tear_off' ? `Срыв: ${json.reasonLabel ?? ''}`
+          : action === 'cancel' ? `Отмена: ${json.reasonLabel ?? ''}`
+          : action === 'claim' ? `Претензия: ${json.claimState ?? ''}`
+          : action === 'loop_crew' ? 'Возврат на подбор (код 30)'
+          : 'Возврат в черновик (код 15)'
+        toast({
+          title: what,
+          description: json.requeued
+            ? 'Заявка 1С вернулась в очередь — при следующем распределении будет создано новое поколение заказа'
+            : undefined,
+        })
+        await load({ silent: true })
+      }
+    } catch (e) {
+      toast({ title: 'Сеть недоступна', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setActionBusy(null)
+    }
+  }, [load, toast])
 
   // ——— строки ленты: все направления одним списком ———
   const rows = useMemo<Row[]>(() => {
@@ -437,6 +659,12 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
     for (const r of requests ?? []) {
       if (r.status === 'DELETED') continue
       const pos = unifiedPositionOfRequest(r.status)
+      const u = unifiedMap?.get(`request:${r.id}`)
+        // фолбэк: код вычисляется из статуса платформы, пока слой не создан
+        ?? { entityType: 'request' as const, entityId: r.id, code: unifiedCodeOfRequest(r.status),
+             label: '', zone: 1, generation: 1, parent: null, intakeNumber: null,
+             tenderAttempts: 0, draftReason: null, draftReasonLabel: null, cancelReason: null,
+             cancelReasonLabel: null, claimState: null, claimLabel: null, tenderAlert: false, terminalCode: null }
       const filter: FilterKey =
         r.status === 'DRAFT' ? 'draft'
         : r.status === 'PUBLISHED' ? 'market'
@@ -452,6 +680,9 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         key: `r-${r.id}`,
         contour: 'attracted',
         position: pos,
+        u,
+        entityType: 'request',
+        entityId: r.id,
         filter,
         dateMs,
         window: norm(r.loadWindow),
@@ -475,6 +706,14 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         const link: OrderTrip | undefined = links.get(o.id)
         const display = orderDisplayStatus(o, link)
         const pos = unifiedPositionOfOwnOrder(display, link?.trip.ackStatus)
+        const u = unifiedMap?.get(`dispatch_order:${o.id}`)
+          // фолбэк: код вычисляется из фаз диспетчерской, пока слой не создан
+          ?? { entityType: 'dispatch_order' as const, entityId: o.id,
+               code: unifiedCodeOfOwnOrder(o.status, link?.trip?.status, link?.trip?.ackStatus,
+                 link?.leg?.status ?? 'assigned', display === 'done'),
+               label: '', zone: 1, generation: 1, parent: null, intakeNumber: null,
+               tenderAttempts: 0, draftReason: null, draftReasonLabel: null, cancelReason: null,
+               cancelReasonLabel: null, claimState: null, claimLabel: null, tenderAlert: false, terminalCode: null }
         const filter: FilterKey =
           display === 'new' ? 'own_new'
           : display === 'planned' ? 'own_crew'
@@ -489,6 +728,9 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
           key: `o-${o.id}`,
           contour: 'own',
           position: pos,
+          u,
+          entityType: 'dispatch_order',
+          entityId: o.id,
           filter,
           dateMs,
           window: '',
@@ -503,6 +745,40 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
           srcComment: (o.extra ?? '').trim(),
           haystack: norm([o.number, o.customer, o.product, o.loadPoint, o.unloadPoint, o.source, o.extra].join(' ')),
         })
+      }
+
+      // ТЕРМИНАЛЬНЫЕ заказы (96 СОРВАН / 97 ОТМЕНЁН): их нет в лентах разделов
+      // (DELETED скрыт, рейс снят) — карточки строим из слоя единой системы
+      // статусов: история поколений видна целиком
+      if (unifiedMap) {
+        const inFeeds = new Set(out.map((row) => (row.entityType && row.entityId ? `${row.entityType}:${row.entityId}` : null)).filter(Boolean))
+        for (const u of unifiedMap.values()) {
+          if (!u.terminalCode) continue
+          if (inFeeds.has(`${u.entityType}:${u.entityId}`)) continue
+          const disp = terminalDisplay[u.entityId]
+          if (!disp) continue
+          const cargo = parseCargo(disp.cargo)
+          out.push({
+            key: `t-${u.entityType}-${u.entityId}`,
+            contour: u.entityType === 'request' ? 'attracted' : 'own',
+            u,
+            entityType: u.entityType,
+            entityId: u.entityId,
+            filter: u.terminalCode === 96 ? 'torn' : 'cancelled',
+            dateMs: disp.dateMs,
+            window: '',
+            number: disp.number,
+            head: disp.head,
+            headTitle: disp.head,
+            route: disp.route,
+            cargo: cargo.name,
+            specs: cargo.specs,
+            tonnage: '',
+            bids: null,
+            srcComment: '',
+            haystack: norm([disp.number, disp.head, disp.cargo, disp.route].join(' ')),
+          })
+        }
       }
     }
 
@@ -840,6 +1116,15 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                             <CM.icon className="h-3 w-3" aria-hidden />
                             {CM.label}
                           </span>
+                          {(() => {
+                            // чип кода единой системы статусов (10–97)
+                            const code = r.u?.code
+                              ?? (r.contour === 'queue'
+                                ? unifiedCodeOfIntake(r.filter === 'queue' ? 'pending' : 'own')
+                                : undefined)
+                            return code != null ? <UnifiedCodeChip code={code} /> : null
+                          })()}
+                          {r.u && <UnifiedBadges u={r.u} />}
                           {r.head && (
                             <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-700" title={r.headTitle || r.head}>{r.head}</span>
                           )}
@@ -903,21 +1188,30 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                           </p>
                         )}
 
-                        {/* сделка ATI.SU — стадия чипом (ромб статусов её не описывает);
-                            остальным — ромбовая схема или компактный статус свёрнутой карточки */}
+                        {/* сделка ATI.SU — стадия чипом (позвоночник её не
+                            описывает); остальным — ПОЗВОНОЧНИК единой системы
+                            статусов с кодами 10–97 (или компактный чип свёрнутой
+                            карточки) */}
                         {r.contour === 'atisu' ? (
                           <div className="mt-2">
                             <AtiStageChip r={r} />
                           </div>
                         ) : isCollapsed ? (
-                          <div className="mt-2">
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
                             <CompactStatus r={r} />
+                            {r.u && <UnifiedCodeChip code={r.u.code} />}
                           </div>
                         ) : (
                           <div className="mt-2">
-                            {r.position && <UnifiedTrack position={r.position} />}
+                            <UnifiedSpine
+                              code={r.u?.code ?? (r.contour === 'queue' ? 10 : r.contour === 'own' ? 30 : 40)}
+                              track={r.contour === 'queue' ? 'queue' : r.contour === 'own' ? 'own' : 'attracted'}
+                            />
                           </div>
                         )}
+
+                        {/* действия единой системы статусов: срыв/отмена/петли/претензия */}
+                        <UnifiedActions r={r} busy={actionBusy === r.key} onAction={(row, action, payload) => void runUnifiedAction(row, action, payload)} />
 
                         {/* рабочий комментарий: редактор или пузырь */}
                         {editing ? (

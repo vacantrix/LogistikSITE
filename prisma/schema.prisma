@@ -985,3 +985,63 @@ model IntakeRequest {
 
   @@index([status])
 }
+
+/**
+ * ЕДИНАЯ СИСТЕМА СТАТУСОВ — слой числовых кодов (10–97) поверх заказов
+ * двух миров (привлечённый Request / собственный DispatchOrder).
+ *
+ * Заказ — исполнение заявки «АЭМЗ потока» (IntakeRequest). При срыве (96)
+ * и отмене в пути (97, класс «проблема исполнения») заявка ВОЗВРАЩАЕТСЯ в
+ * очередь, а следующее распределение создаёт НОВОЕ ПОКОЛЕНИЕ заказа:
+ * generation = предыдущее + 1, parentEntityId — ссылка на сорванное
+ * поколение. История сохраняется целиком: видно, что заявку везли дважды.
+ *
+ * Пока исполнение не началось (до 50) — заказ реанимируется через черновик;
+ * после 50 — только терминальный статус и новое поколение.
+ *
+ * Одна строка слоя описывает всё (SQL-интеграция с 1С без переделок):
+ * terminalCode (96/97 поверх платформенного статуса), generation,
+ * parentEntityId, tenderAttempts (итерации тендера), draftReason,
+ * cancelReason, claimState (претензионный слой R1–R4).
+ */
+model UnifiedOrderState {
+  id        String   @id @default(cuid())
+  /** 'request' — привлечённый транспорт, 'dispatch_order' — собственный */
+  entityType String
+  /** id заказа (Request.id / DispatchOrder.id) */
+  entityId  String
+
+  /** терминальный код слоя (96 СОРВАН / 97 ОТМЕНЁН); null — код вычисляется из статуса платформы */
+  terminalCode Int?
+  /** терминальный код выставлен — платформенный статус заказа (DELETED / рейс снят) */
+  terminalAt   DateTime?
+
+  /** поколение заказа: 1 — первое исполнение заявки, 2+ — после срыва/отмены с возвратом */
+  generation Int      @default(1)
+  /** предыдущее поколение (parent_id): entityType/entityId сорванного заказа */
+  parentEntityType String?
+  parentEntityId    String?
+
+  /** заявка «АЭМЗ потока», из которой создан заказ (IntakeRequest.id) */
+  intakeId  String?
+
+  /** итерации тендера (растёт на каждый провал 40→15; сброс на новом поколении) */
+  tenderAttempts Int     @default(0)
+  /** метка причины черновика: not_filled | tender_no_carrier | tender_overdue | carrier_no_docs | requeued */
+  draftReason    String?
+  /** причина отмены/срыва (ключ из справочника CANCEL_REASONS / TEAR_REASONS) */
+  cancelReason   String?
+  /** класс причины отмены: need_gone — заявка не возвращается; execution_problem — вернулась в очередь */
+  cancelClass    String?
+
+  /** претензионный слой: R1 выставлена | R2 в работе | R3 удовлетворена | R4 отклонена; null = норма */
+  claimState     String?
+  claimUpdatedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([entityType, entityId])
+  @@index([intakeId])
+  @@index([generation])
+}

@@ -14,6 +14,7 @@ import { BUSY_STATUSES, busyReason } from '@/lib/busy'
 import { REQUEST_INCLUDE, type RequestFull } from '@/lib/serialize'
 import { requestScopeWhere } from '@/lib/transport-scope'
 import type { RequestDTO } from '@/lib/types'
+import { bumpTenderAttempt } from '@/lib/unified-state'
 
 /** Типы ТС площадки (Task 109: только борт и тент) */
 export const TRUCK_TYPES = ['Тент', 'Борт']
@@ -217,6 +218,9 @@ async function moveOverdueToDrafts(now: Date): Promise<void> {
         return active.map((b) => b.carrierId)
       })
       if (!bidders) continue
+      // ЕДИНАЯ СИСТЕМА СТАТУСОВ: провал тендера 40→15 — итерация тендера +1,
+      // метка «дата погрузки прошла»; с 3-го круга — алерт диспетчеру
+      await bumpTenderAttempt(r.id, 'tender_overdue').catch((e) => console.error('bumpTenderAttempt error', e))
       notifyLive({ type: 'MOVED_TO_DRAFT', requestId: r.id })
       await notifyLogists({
         type: 'MOVED_TO_DRAFT',
@@ -268,6 +272,9 @@ async function moveUnansweredToDrafts(now: Date): Promise<void> {
         return true
       })
       if (!moved) continue
+      // ЕДИНАЯ СИСТЕМА СТАТУСОВ: провал тендера 40→15 — итерация тендера +1,
+      // метка «никто не взял»; с 3-го круга — алерт диспетчеру
+      await bumpTenderAttempt(r.id, 'tender_no_carrier').catch((e) => console.error('bumpTenderAttempt error', e))
       notifyLive({ type: 'MOVED_TO_DRAFT', requestId: r.id })
       await notifyLogists({
         type: 'MOVED_TO_DRAFT',

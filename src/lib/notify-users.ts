@@ -42,6 +42,7 @@ export type NotifyType =
   | 'DOCS_EXCHANGED'
   | 'TICKET_NEW' | 'TICKET_REPLY' | 'TICKET_CLOSED'
   | 'REQUEST_QUARANTINED' | 'REQUEST_RELEASED'
+  | 'TENDER_ITERATION_ALERT'
 
 export interface NotifyPayload {
   type: NotifyType
@@ -61,6 +62,7 @@ export const NOTIFY_PERM: Partial<Record<NotifyType, PermKey>> = {
   CREW_ASSIGNED: 'verify:decide',
   DOCS_READY: 'verify:decide',
   MOVED_TO_DRAFT: 'draft:edit',
+  TENDER_ITERATION_ALERT: 'draft:edit',
   EDO_SIGNED: 'edo:sign',
   TRIP_CLOSED: 'trip:close',
 }
