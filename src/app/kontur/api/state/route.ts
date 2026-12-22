@@ -57,7 +57,11 @@ export async function GET() {
   const reviewLegMap = new Map(reviewLegs.map((l) => [l.id, l]))
 
   const devices = await db.device.findMany({ orderBy: { id: 'asc' } })
-  const orders = await db.order.findMany({ orderBy: { createdAt: 'asc' } })
+  // ЕДИНАЯ СИСТЕМА СТАТУСОВ: заказы со статусом cancelled — терминальные
+  // (срыв 96/отмена 97): путь их поколения закончен, рабочие реестры больше
+  // их не показывают — как DELETED у привлечённых; карточки истории живут
+  // в ленте единой системы статусов (слой UnifiedOrderState)
+  const orders = await db.order.findMany({ where: { status: { not: 'cancelled' } }, orderBy: { createdAt: 'asc' } })
 
   // Согласованные грузы ATI.SU — единая картина для «Планирования» и «Занятости»:
   // по dealId плеча видно, какая сделка уже назначена составом

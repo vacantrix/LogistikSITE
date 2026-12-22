@@ -113,31 +113,35 @@ interface Row {
   haystack: string
 }
 
-type FilterKey =
-  | 'queue' | 'draft' | 'market' | 'selected' | 'docs' | 'quarantine'
-  | 'own_new' | 'own_crew' | 'in_trip' | 'own_trip_done' | 'own_backhaul_search' | 'own_backhaul_done' | 'done'
-  | 'ati_pre' | 'ati_live' | 'ati_plan'
-  | 'torn' | 'cancelled'
+/** Ключ фильтра-статуса: чипы шапки — это ЕДИНЫЕ КОДЫ 10–97 (`c${code}`),
+ * то есть просто фильтры главных статусов; исключение — стадии сделки биржи
+ * ATI.SU (это не статусы заказа, а ход согласования на бирже) */
+type FilterKey = `c${number}` | 'ati_pre' | 'ati_live' | 'ati_plan'
 
-const FILTER_META: Record<FilterKey, { label: string; dot: string }> = {
-  queue: { label: 'Очередь', dot: 'bg-violet-500' },
-  draft: { label: 'Черновик', dot: 'bg-slate-400' },
-  market: { label: 'Торги', dot: 'bg-sky-500' },
-  selected: { label: 'Выбран', dot: 'bg-violet-500' },
-  docs: { label: 'Документы', dot: 'bg-amber-500' },
-  quarantine: { label: 'Карантин', dot: 'bg-orange-500' },
-  own_new: { label: 'Новый заказ', dot: 'bg-sky-500' },
-  own_crew: { label: 'Состав', dot: 'bg-blue-600' },
-  in_trip: { label: 'В рейсе', dot: 'bg-emerald-500' },
-  own_trip_done: { label: 'Рейс выполнен', dot: 'bg-teal-500' },
-  own_backhaul_search: { label: 'Поиск заявки обратного маршрута', dot: 'bg-violet-500' },
-  own_backhaul_done: { label: 'Обратная заявка выполнена', dot: 'bg-violet-600' },
-  done: { label: 'Выполнено', dot: 'bg-teal-600' },
-  ati_pre: { label: 'Предварительное', dot: 'bg-amber-500' },
-  ati_live: { label: 'В силе', dot: 'bg-emerald-500' },
-  ati_plan: { label: 'Назначен', dot: 'bg-blue-600' },
-  torn: { label: 'Сорван (96)', dot: 'bg-red-600' },
-  cancelled: { label: 'Отменён (97)', dot: 'bg-red-400' },
+/** Стадии сделки на бирже ATI.SU (слой ленты, не единые статусы) */
+const ATI_FILTER_META: Record<'ati_pre' | 'ati_live' | 'ati_plan', { label: string; dot: string }> = {
+  ati_pre: { label: 'Биржа: предварительное', dot: 'bg-amber-500' },
+  ati_live: { label: 'Биржа: в силе', dot: 'bg-emerald-500' },
+  ati_plan: { label: 'Биржа: назначен', dot: 'bg-blue-600' },
+}
+
+/** Чипы шапки — единые статусы: подпись из справочника + код */
+function filterLabel(key: FilterKey): string {
+  if (key.startsWith('c')) {
+    const code = Number(key.slice(1))
+    return UNIFIED_STATUSES[code]?.label ?? key
+  }
+  return ATI_FILTER_META[key].label
+}
+function filterDot(key: FilterKey): string {
+  if (key.startsWith('c')) {
+    const code = Number(key.slice(1))
+    return UNIFIED_STATUSES[code]?.dot ?? 'bg-slate-400'
+  }
+  return ATI_FILTER_META[key].dot
+}
+function filterCode(key: FilterKey): number | null {
+  return key.startsWith('c') ? Number(key.slice(1)) : null
 }
 
 /** пузырь направления заказа: сплошная цветная пилюля с иконкой */
@@ -639,7 +643,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         key: `i-${r.id}`,
         contour: 'queue',
         position: unifiedPositionOfIntake(r.status),
-        filter: 'queue',
+        filter: 'c10',
         dateMs,
         window: norm(r.loadWindow),
         number: r.number,
@@ -665,15 +669,8 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
              label: '', zone: 1, generation: 1, parent: null, intakeNumber: null,
              tenderAttempts: 0, draftReason: null, draftReasonLabel: null, cancelReason: null,
              cancelReasonLabel: null, claimState: null, claimLabel: null, tenderAlert: false, terminalCode: null }
-      const filter: FilterKey =
-        r.status === 'DRAFT' ? 'draft'
-        : r.status === 'PUBLISHED' ? 'market'
-        : r.status === 'AWARDED' ? 'selected'
-        : r.status === 'QUARANTINE' ? 'quarantine'
-        : r.status === 'DOCS_REVIEW' || r.status === 'AT_LOGIST' ? 'docs'
-        : r.status === 'CONFIRMED' ? 'in_trip'
-        : r.status === 'CLOSED' ? 'done'
-        : 'market'
+      // фильтр — ЕДИНЫЙ КОД статуса: чипы шапки и есть главные статусы
+      const filter: FilterKey = `c${u.code}`
       const dateMs = dateMsOf(r.loadDate) ?? new Date(r.createdAt).getTime()
       const cargo = parseCargo(r.cargo)
       out.push({
@@ -714,14 +711,8 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                label: '', zone: 1, generation: 1, parent: null, intakeNumber: null,
                tenderAttempts: 0, draftReason: null, draftReasonLabel: null, cancelReason: null,
                cancelReasonLabel: null, claimState: null, claimLabel: null, tenderAlert: false, terminalCode: null }
-        const filter: FilterKey =
-          display === 'new' ? 'own_new'
-          : display === 'planned' ? 'own_crew'
-          : display === 'in_trip' ? 'in_trip'
-          : display === 'trip_done' ? 'own_trip_done'
-          : display === 'backhaul_search' ? 'own_backhaul_search'
-          : display === 'backhaul_done' ? 'own_backhaul_done'
-          : 'done'
+        // фильтр — ЕДИНЫЙ КОД статуса (слой или вычисленный из фаз диспетчерской)
+        const filter: FilterKey = `c${u.code}`
         const dateMs = dateMsOf(o.loadDatePlan) ?? dateMsOf(o.createdAt) ?? Date.now()
         const cargo = parseCargo(o.product)
         out.push({
@@ -764,7 +755,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
             u,
             entityType: u.entityType,
             entityId: u.entityId,
-            filter: u.terminalCode === 96 ? 'torn' : 'cancelled',
+            filter: `c${u.terminalCode}`,
             dateMs: disp.dateMs,
             window: '',
             number: disp.number,
@@ -1039,25 +1030,36 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                {(Object.keys(FILTER_META) as FilterKey[])
-                  .filter((k) => (counts.get(k) ?? 0) > 0)
+                {/* чипы шапки — ЕДИНЫЕ СТАТУСЫ 10–97: просто фильтры главных
+                    статусов (порядок — по коду, как в справочнике); в конце —
+                    стадии сделок биржи ATI.SU (ход согласования, не статус заказа) */}
+                {([...counts.entries()].filter(([, n]) => n > 0).map(([k]) => k) as FilterKey[])
+                  .sort((a, b) => {
+                    const ca = filterCode(a) ?? 1000
+                    const cb = filterCode(b) ?? 1001
+                    return ca - cb
+                  })
                   .map((k) => {
                     const on = active.has(k)
+                    const code = filterCode(k)
                     return (
                       <button
                         key={k}
                         type="button"
                         onClick={() => toggleFilter(k)}
                         aria-pressed={on}
-                        title={`Фильтр по статусу «${FILTER_META[k].label}» — ${counts.get(k)}`}
+                        title={`Фильтр по статусу «${filterLabel(k)}»${code != null ? ` (код ${code})` : ''} — ${counts.get(k)}`}
                         className={`flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
                           on
                             ? 'border-slate-900 bg-slate-900 text-white'
                             : 'border-slate-200 bg-white text-slate-600 hover:border-slate-400'
                         }`}
                       >
-                        <span className={`h-2 w-2 rounded-full ${FILTER_META[k].dot} ${on ? 'ring-2 ring-white/30' : ''}`} aria-hidden />
-                        {FILTER_META[k].label}
+                        <span className={`h-2 w-2 rounded-full ${filterDot(k)} ${on ? 'ring-2 ring-white/30' : ''}`} aria-hidden />
+                        {filterLabel(k)}
+                        {code != null && (
+                          <span className={`text-[10px] font-semibold ${on ? 'text-white/50' : 'text-slate-300'}`}>{code}</span>
+                        )}
                         <span className={`text-[10px] ${on ? 'text-white/70' : 'text-slate-400'}`}>{counts.get(k)}</span>
                       </button>
                     )
@@ -1120,7 +1122,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                             // чип кода единой системы статусов (10–97)
                             const code = r.u?.code
                               ?? (r.contour === 'queue'
-                                ? unifiedCodeOfIntake(r.filter === 'queue' ? 'pending' : 'own')
+                                ? unifiedCodeOfIntake('pending') // в ленте очередь = заявка ждёт распределения (код 10)
                                 : undefined)
                             return code != null ? <UnifiedCodeChip code={code} /> : null
                           })()}

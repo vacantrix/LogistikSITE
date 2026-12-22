@@ -218,10 +218,20 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       }
     }
 
+    // ЕДИНАЯ СИСТЕМА СТАТУСОВ: заявку уже могли возить (срыв/отмена с возвратом
+    // в очередь) — новый заказ станет поколением N+1. Номер остаётся номером
+    // заявки, а технический externalId обязан быть уникальным между поколениями
+    const prevStates = await db.unifiedOrderState.findMany({
+      where: { intakeId: intake.id },
+      orderBy: { generation: 'desc' },
+    })
+    const generation = (prevStates[0]?.generation ?? 0) + 1
+    const externalId = generation > 1 ? `INTAKE-${intake.number}-G${generation}` : `INTAKE-${intake.number}`
+
     const konturUser = await getSessionUser() // роль и имя для журнала платформы
     const order = await kdb.order.create({
       data: {
-        externalId: `INTAKE-${intake.number}`,
+        externalId,
         number: intake.number,
         customer: str(body.customer ?? intake.customer, 200) || intake.customer,
         product: str(body.cargo ?? intake.cargo, 120) || intake.cargo,

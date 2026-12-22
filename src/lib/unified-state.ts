@@ -24,7 +24,7 @@ import { notifyLive } from '@/lib/notify'
 import { notifyLogists } from '@/lib/notify-users'
 import {
   CANCEL_REASONS, DRAFT_REASONS, TEAR_REASONS, CLAIM_META, CLAIM_NEXT, TENDER_ALERT_AT,
-  UNIFIED_STATUSES, UNIFIED_AFTER_50, UNIFIED_TERMINAL,
+  UNIFIED_STATUSES, UNIFIED_TERMINAL,
   unifiedCodeOfRequest, unifiedCodeOfOwnOrder,
   unifiedCanTransition,
   type ClaimState,
@@ -227,9 +227,10 @@ export interface TerminalResult {
 export async function tearOffOrder(entityType: EntityType, entityId: string, reasonKey: string, actor: { login: string; name: string }): Promise<TerminalResult> {
   const from = await resolveUnified(entityType, entityId)
   if (!from) throw new Error('Заказ не найден')
-  if (!UNIFIED_AFTER_50.has(from.code)) {
-    throw new Error(`Срыв невозможен: код ${from.code} «${from.label}» — исполнитель ещё не назначен. До старта исполнения заказ реанимируется через черновик или отмену`)
-  }
+  // единая машина состояний даёт причину запрета и для терминальных кодов
+  // («выходов нет»), и для ранних («до 50 исполнитель ещё не назначен»)
+  const guard = unifiedCanTransition(from.code, 96)
+  if (!guard.ok) throw new Error(guard.why)
   const reasonLabel = TEAR_REASONS[reasonKey] ?? reasonKey
   await applyTerminal(entityType, entityId, 96, reasonKey, 'execution_problem')
   await rollbackEntity(entityType, entityId, 'tear_off', reasonLabel, actor)
@@ -300,6 +301,9 @@ async function rollbackEntity(entityType: EntityType, entityId: string, kind: 't
   } else {
     // собственный: рейс снимается, задание водителю аннулируется
     const legs = await kdb.leg.findMany({ where: { orderId: entityId }, select: { tripId: true, id: true } })
+    // плечи гасятся вместе с рейсом: иначе «открытое» плечо мёртвого рейса
+    // цепляет канал водителя (resolveOpenLeg) и резолвер слоя (ownTripLink)
+    await kdb.leg.updateMany({ where: { id: { in: legs.map((l) => l.id) } }, data: { status: 'cancelled' } })
     for (const leg of legs) {
       await kdb.statusEvent.create({ data: { legId: leg.id, status: 'cancelled', actorRole: 'logist', result: 'applied' } })
     }
@@ -308,7 +312,10 @@ async function rollbackEntity(entityType: EntityType, entityId: string, kind: 't
       await kdb.trip.update({ where: { id: tripId }, data: { status: 'cancelled', ackStatus: 'pending', ackProblemReason: reasonLabel } })
       await kdb.tripEvent.create({ data: { tripId, type: 'cancelled', actorId: actor.name, payload: JSON.stringify({ reason: reasonLabel, unified: kind === 'tear_off' ? 96 : 97 }) } })
     }
-    await kdb.order.update({ where: { id: entityId }, data: { status: 'new' } })
+    // собственный: терминальный статус заказа (аналог DELETED у привлечённого) —
+    // путь поколения закончен, рабочие реестры его больше не предлагают; история
+    // и карточка 96/97 живут в слое единой системы статусов
+    await kdb.order.update({ where: { id: entityId }, data: { status: 'cancelled' } })
   }
 }
 
@@ -355,6 +362,9 @@ export async function loopOwnToCrew(orderId: string, reasonLabel: string, actor:
     throw new Error(`Возврат на подбор невозможен: код ${from.code} «${from.label}». Петля действует до кода 33 включительно; с 50 — только срыв/отмена с новым поколением`)
   }
   const legs = await kdb.leg.findMany({ where: { orderId }, select: { tripId: true, id: true } })
+  // плечи гасим вместе с рейсом: мёртвое плечо не должно ни попадаться
+  // водителю (resolveOpenLeg), ни решать статус заказа в слое (ownTripLink)
+  await kdb.leg.updateMany({ where: { id: { in: legs.map((l) => l.id) } }, data: { status: 'cancelled' } })
   for (const leg of legs) {
     await kdb.statusEvent.create({ data: { legId: leg.id, status: 'cancelled', actorRole: 'logist', result: 'applied' } })
   }

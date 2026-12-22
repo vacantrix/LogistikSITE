@@ -188,8 +188,12 @@ async function resolveOpenLeg(orderId: string): Promise<{ legId: string; tripId:
     }
     return null
   }
-  const order = await db.order.findFirst({ where: { OR: [{ number: orderId }, { externalId: orderId }] } })
-  if (order) {
+  // поколения заказа (единая система статусов): номер заявки может носить
+  // несколько заказов (срыв/отмена → новое поколение) — открытое плечо ищем
+  // среди всех поколений с этим номером, чтобы подтверждение водителя не
+  // цеплялось к мёртвому рейсу прошлого поколения
+  const orders = await db.order.findMany({ where: { OR: [{ number: orderId }, { externalId: orderId }] } })
+  for (const order of orders) {
     const leg = await db.leg.findFirst({ where: { orderId: order.id, ...open }, orderBy: { seq: 'desc' } })
     if (leg) return { legId: leg.id, tripId: leg.tripId }
   }
