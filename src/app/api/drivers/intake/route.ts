@@ -19,6 +19,7 @@ const DOC_LABELS: Record<DocType, string> = {
   STS: 'СТС',
   REQUEST_DOC: 'документ заявки',
   POA: 'доверенность',
+  ATTACHMENT: 'вложение',
 }
 
 /**

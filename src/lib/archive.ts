@@ -183,7 +183,13 @@ export async function snapshotRequest(id: string, actor: ArchiveActor, reason?: 
         isWinner: b.isWinner,
         createdAt: b.createdAt,
       })),
-      documents,
+      // документы — с человекочитаемыми подписями: ZIP-пакет записи называет
+      // файлы по подписи («Паспорт (стр. с фото) — …»), не обезличенным «Скан»
+      documents: documents.map((doc) => ({
+        label: DOC_TYPE_LABEL[doc.type] ?? doc.type,
+        fileName: doc.fileName,
+        dataUri: doc.dataUri,
+      })),
       files,
       events: events.map((e) => ({ type: e.type, message: e.message, createdAt: e.createdAt })),
     },

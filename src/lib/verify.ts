@@ -22,7 +22,7 @@ import { ocrServiceOcr } from '@/lib/ocr-service'
 import { demoSamplesEnabled } from '@/lib/settings'
 
 /** Виды документов рейса. Водительское удостоверение платформа не запрашивает и не проверяет */
-export type DocType = 'PASSPORT_PHOTO' | 'PASSPORT_REG' | 'STS' | 'REQUEST_DOC' | 'POA'
+export type DocType = 'PASSPORT_PHOTO' | 'PASSPORT_REG' | 'STS' | 'REQUEST_DOC' | 'POA' | 'ATTACHMENT'
 
 export const DOC_TYPE_LABEL: Record<DocType, string> = {
   PASSPORT_PHOTO: 'Паспорт: страница с фото',
@@ -30,6 +30,7 @@ export const DOC_TYPE_LABEL: Record<DocType, string> = {
   STS: 'СТС (лицевая сторона)',
   REQUEST_DOC: 'Заявка на перевозку (скан)',
   POA: 'Доверенность',
+  ATTACHMENT: 'Вложение (ТТН, файлы перевозчика)',
 }
 
 export interface FieldSpec {
@@ -82,6 +83,9 @@ export const DOC_FIELDS: Record<DocType, FieldSpec[]> = {
     { label: 'Представитель (ФИО)', kind: 'fio' },
     { label: 'Паспорт представителя', kind: 'passport', optional: true },
   ],
+  // вложение — произвольный файл перевозчика (ТТН и т.п.): полей не ищем,
+  // нейропроверка его не сверяет
+  ATTACHMENT: [],
 }
 
 /** Оборот СТС: собственник и особые отметки (лизинг, временный учёт) */
@@ -544,6 +548,7 @@ const TITLE_HINTS: Record<DocType, RegExp> = {
   STS: /СТС/i,
   REQUEST_DOC: /ЗАЯВКА/i,
   POA: /ДОВЕРЕННОСТЬ/i,
+  ATTACHMENT: /./, // произвольный файл — без ограничений
 }
 
 /**

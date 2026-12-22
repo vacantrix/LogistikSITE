@@ -48,8 +48,10 @@ async function resJson<T>(res: Response): Promise<T> {
   return data
 }
 
-/** скачать файл из ответа: имя — из Content-Disposition (кириллица), blob — в загрузки */
-async function saveBlob(res: Response, fallback: string): Promise<string> {
+/** скачать файл из ответа: имя — из Content-Disposition (кириллица), blob — в загрузки.
+ *  Вынесено наружу: крупные стилевые выгрузки (например, «Рейсы по дням») живут
+ *  своими кнопками в разделах — им нужно то же сохранение, что у IoButtons. */
+export async function saveBlob(res: Response, fallback: string): Promise<string> {
   const cd = res.headers.get('content-disposition') ?? ''
   const star = cd.match(/filename\*=UTF-8''([^;]+)/)
   const plain = cd.match(/filename="?([^";]+)"?/)

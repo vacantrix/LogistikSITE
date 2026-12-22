@@ -4,9 +4,15 @@
  * Шаблон загрузки: лист с заголовками и строкой-примером + лист «Инструкция».
  * Выгрузка: те же заголовки + живые строки. Формат — Excel (xlsx), для чтения
  * принимаются и xlsx, и csv (Excel сохраняет «лист как CSV»).
+ *
+ * Книги собираются стилевым писателем (xlsx-style.ts): тёмно-синяя шапка с
+ * белым жирным текстом, полосатые строки, тонкие рамки, закреплённая строка
+ * заголовков и автофильтр — выгрузки и шаблоны платформы выглядят аккуратно
+ * сразу после открытия, без ручного форматирования.
  */
 import * as XLSX from 'xlsx'
 import type { IoColumn, IoDataset, IoRow, IoValue } from './registry'
+import { buildStyledXlsx, type StyledSheet } from './xlsx-style'
 
 const TODAY = (): string => {
   const d = new Date()
@@ -17,36 +23,41 @@ const TODAY = (): string => {
 const mime = (name: string): string =>
   name.endsWith('.csv') ? 'text/csv; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
-function dataSheet(columns: IoColumn[], rows: IoValue[][]): XLSX.WorkSheet {
-  const ws = XLSX.utils.aoa_to_sheet([columns.map((c) => c.header), ...rows])
-  ws['!cols'] = columns.map((c) => ({ wch: c.width }))
-  ws['!freeze'] = { xSplit: 0, ySplit: 1 } // закреплённая строка заголовков
-  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: Math.max(columns.length - 1, 0) } }) }
-  return ws
+/** Лист данных набора: колонки набора → колонки стилевого писателя */
+function dataSheet(name: string, columns: IoColumn[], rows: IoValue[][]): StyledSheet {
+  return {
+    name,
+    columns: columns.map((c) => ({ header: c.header, width: c.width })),
+    rows: rows.map((row) => row.map((v) => v ?? '')),
+  }
 }
 
 /** Шаблон загрузки: заголовки + строка-пример + лист «Инструкция» */
 export function buildTemplateBook(dataset: IoDataset): Buffer {
-  const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, dataSheet(dataset.columns, [dataset.columns.map((c) => c.example)]), dataset.sheet)
-  const instr = XLSX.utils.aoa_to_sheet([
-    [`Как заполнять «${dataset.sheet}»`],
-    [],
-    ...dataset.instruction.map((line, i) => [`${i + 1}. ${line}`]),
-    [],
-    ['Заполненный файл загружается кнопкой «Загрузить» в разделе платформы.'],
+  const instruction: StyledSheet = {
+    name: 'Инструкция',
+    columns: [{ header: `Как заполнять «${dataset.sheet}»`, width: 110 }],
+    rows: [
+      [`Как заполнять «${dataset.sheet}»`],
+      [null],
+      ...dataset.instruction.map((line, i) => [`${i + 1}. ${line}`] as (string | null)[]),
+      [null],
+      ['Заполненный файл загружается кнопкой «Загрузить» в разделе платформы.'],
+    ],
+    zebra: false,
+    freeze: false,
+    autoFilter: false,
+  }
+  return buildStyledXlsx([
+    dataSheet(dataset.sheet, dataset.columns, [dataset.columns.map((c) => c.example)]),
+    instruction,
   ])
-  instr['!cols'] = [{ wch: 110 }]
-  XLSX.utils.book_append_sheet(wb, instr, 'Инструкция')
-  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer
 }
 
 /** Выгрузка: заголовки + живые строки раздела */
 export function buildExportBook(dataset: IoDataset, rows: IoRow[]): Buffer {
-  const wb = XLSX.utils.book_new()
   const table = rows.map((row) => dataset.columns.map((c) => row[c.key] ?? ''))
-  XLSX.utils.book_append_sheet(wb, dataSheet(dataset.columns, table), dataset.sheet)
-  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+  return buildStyledXlsx([dataSheet(dataset.sheet, dataset.columns, table)])
 }
 
 export function templateFileName(dataset: IoDataset): string {

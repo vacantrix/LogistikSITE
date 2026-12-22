@@ -41,7 +41,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle, Archive, ArrowUpRight, Calendar, CalendarClock, CalendarDays, ChevronDown, ChevronRight,
-  Clock, Copy, Gavel, Inbox, Layers, Megaphone, MessageSquareQuote, NotebookPen, Package, Search, Truck, X,
+  Clock, Copy, FileSpreadsheet, Gavel, Inbox, Layers, Loader2, Megaphone, MessageSquareQuote, NotebookPen, Package, Search, Truck, X,
   type LucideIcon,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
@@ -70,6 +70,7 @@ import {
 } from '@/lib/unified-status'
 import { api } from '@/lib/api'
 import { authFetch } from '@/lib/kontur/session-token'
+import { saveBlob } from '@/components/platform/io-buttons'
 import { orderDisplayStatus, tripLinksByOrder, type OrderTrip } from '@/lib/kontur/order-display'
 import type { IntakeDTO, RequestDTO } from '@/lib/types'
 import type { AtiDealDto, StateResponse } from '@/lib/kontur/client-types'
@@ -959,6 +960,30 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
     setNoteDraft(notes[key]?.text ?? '')
   }
 
+  // ——— Excel «Рейсы по дням»: привлечённый + собственный, состояния подсвечены ———
+  const [tripsExporting, setTripsExporting] = useState(false)
+  const exportTripsDays = useCallback(async () => {
+    if (tripsExporting) return
+    setTripsExporting(true)
+    try {
+      const res = await authFetch('/api/io/trips-days', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(data?.error || `HTTP ${res.status}`)
+      }
+      const name = await saveBlob(res, 'Рейсы_по_дням.xlsx')
+      toast({ title: 'Excel готов', description: name })
+    } catch (e) {
+      toast({ title: 'Не удалось выгрузить', description: e instanceof Error ? e.message : 'Повторите', variant: 'destructive' })
+    } finally {
+      setTripsExporting(false)
+    }
+  }, [tripsExporting, toast])
+
   return (
     <div className="space-y-4">
       <SectionHeader
@@ -974,7 +999,21 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
             Лента обновляется сама.
           </>
         }
-      />
+      >
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void exportTripsDays()}
+          disabled={tripsExporting}
+          className="h-9 shrink-0 gap-1.5 border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 hover:text-emerald-900"
+          title="Excel по дням: рейсы привлечённого и собственного транспорта с состояниями (в пути, ремонт, завершён, стоит) — листы «Рейсы по дням», «Сводка по дням», «Парк сегодня»"
+        >
+          {tripsExporting
+            ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            : <FileSpreadsheet className="h-4 w-4" aria-hidden />}
+          Excel по дням
+        </Button>
+      </SectionHeader>
 
       {error && <ErrorBlock message={error} onRetry={() => void load()} />}
 
