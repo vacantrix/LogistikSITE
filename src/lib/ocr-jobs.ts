@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 /**
  * Реестр долгих нейроопераций (распознавание документов) в памяти процесса.
  *
@@ -23,6 +25,9 @@ export interface OcrJobOwner {
 export interface OcrJob<T = unknown> {
   id: string
   status: OcrJobStatus
+  /** талон документа в общей очереди распознавания (lib/ocr-service): по нему
+   *  GET /api/ocr-jobs показывает пользователю позицию его фото в очереди */
+  ticket?: string
   /** результат операции (JSON ответа, каким он был бы в синхронном маршруте) */
   result?: T
   /** человекочитаемая ошибка, если статус error */
@@ -47,6 +52,14 @@ const MAX_JOBS = 40
 const G = globalThis as unknown as { __aemzOcrJobs?: Map<string, OcrJob> }
 const JOBS: Map<string, OcrJob> = G.__aemzOcrJobs ?? (G.__aemzOcrJobs = new Map())
 
+/** Контекст задачи для очереди (ALS): ocr-service читает талон внутри run(),
+ *  не меняя сигнатуры recognize/verifyDocument — так позиция в очереди доходит
+ *  до GET /api/ocr-jobs без «протаскивания» параметра через всю цепочку.
+ *  Тот же приём globalThis — по той же причине (dev-бандлы маршрутов). */
+const GA = globalThis as unknown as { __aemzOcrQueueAls?: AsyncLocalStorage<{ ticket: string }> }
+export const ocrQueueAls: AsyncLocalStorage<{ ticket: string }> =
+  GA.__aemzOcrQueueAls ?? (GA.__aemzOcrQueueAls = new AsyncLocalStorage<{ ticket: string }>())
+
 function sweep(): void {
   const now = Date.now()
   for (const [id, job] of JOBS) {
@@ -63,11 +76,12 @@ export function startOcrJob<T>(run: () => Promise<T>, owner?: OcrJobOwner): { id
   sweep()
   if (JOBS.size >= MAX_JOBS) return null
   const id = crypto.randomUUID()
-  const job: OcrJob<T> = { id, status: 'running', createdAt: Date.now(), ...(owner ? { owner } : {}) }
+  const ticket = crypto.randomUUID()
+  const job: OcrJob<T> = { id, status: 'running', createdAt: Date.now(), ticket, ...(owner ? { owner } : {}) }
   JOBS.set(id, job as OcrJob)
   void (async () => {
     try {
-      job.result = await run()
+      job.result = await ocrQueueAls.run({ ticket }, run)
       job.status = 'done'
     } catch (e) {
       job.status = 'error'

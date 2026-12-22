@@ -16,6 +16,7 @@ import {
   Download,
   FileText,
   Files,
+  FolderDown,
   Image as ImageIcon,
   ListChecks,
   Loader2,
@@ -724,6 +725,23 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
                       <ListChecks className="h-4 w-4 text-slate-400" aria-hidden />
                       Данные рейса из системы
                       <InfoTip label="Данные рейса">Сверяются со сканами документов.</InfoTip>
+                      {(driver || truck || trailer) && (
+                        <>
+                          <span className="flex-1" />
+                          {/* папка для пропуска одним архивом: водитель + тягач + прицеп
+                              (раньше под пропуск папку собирали из отдельных скачиваний) */}
+                          <a
+                            href={secureFileUrl(`/api/requests/${selected.id}/pass-package`)}
+                            download
+                            title="Один архив: паспорт водителя, СТС тягача и прицепа, документы заявки и краткие сведения — папка для пропуска"
+                            className="inline-flex w-fit items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-50"
+                            aria-label={`Скачать папку для пропуска по заявке №${selected.number}: водитель, тягач и прицеп одним архивом`}
+                          >
+                            <FolderDown className="h-3.5 w-3.5" aria-hidden />
+                            Папка для пропуска
+                          </a>
+                        </>
+                      )}
                     </div>
                     <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 xl:grid-cols-4">
                       {[

@@ -8,9 +8,10 @@
  * данными водителя, без техники) — поля карточки + 2 фото (паспорт и регистрация;
  * водительское удостоверение платформа не запрашивает).
  * TruckLine / TrailerLine — одиночные карточки «Добавить ТС» / «Добавить прицеп»
- * (Task 48): когда нужно пополнить базу только техникой — 5 полей + 2 фото
- * (сама техника и СТС; Task 53 — фото добавляются файлом или вставкой Ctrl+V);
- * принимают данные из Excel-строки (Task 51).
+ * (Task 48): когда нужно пополнить базу только техникой — поля карточки + 2 фото СТС
+ * (лицевая и оборот; Task 53 — фото добавляются файлом или вставкой Ctrl+V);
+ * принимают данные из Excel-строки (Task 51). Снимки самой техники («фото тягача»,
+ * «фото прицепа») платформа не запрашивает (решение 22.12.2026) — только сканы документов.
  *
  * При старте ничего не горит красным, кнопка «Проверить» чёрная и всегда активна;
  * если что-то не заполнено — после нажатия подсвечиваются все пропущенные поля
@@ -34,7 +35,7 @@ import {
 import ScanOverlay from '@/components/platform/scan-overlay'
 import { useToast } from '@/hooks/use-toast'
 import { demoDriver, demoTrailer, demoTruck } from '@/lib/demo-fill'
-import { api } from '@/lib/api'
+import { api, type OcrQueueInfo } from '@/lib/api'
 import { isPositiveIssue } from '@/lib/doc-issues'
 import { DOC_TYPE_LABEL } from '@/lib/status'
 import { PhotoSteps, useStepUploads, type StepFile, type StepLoading } from '@/components/platform/photo-steps'
@@ -83,6 +84,19 @@ export type TrailerDraft = { type: string; plate: string; sts: string; color: st
 
 /** Чем карточка занята: нейросеть проверяет, или тихо — из «Проверить все» (Task 83) */
 type CardBusy = 'check' | 'check-quiet' | null
+
+/** Строка о положении фото в общей очереди — для оверлея проверки: видно, что фото
+ *  ждёт нейросеть (и на какой позиции), а не «зависло». Общая очередь — на всех
+ *  пользователей: несколько перевозчиков могут проверять одновременно. */
+function queueNoteOf(q: OcrQueueInfo | null): string | null {
+  if (!q) return null
+  if (q.state === 'waiting') {
+    return q.waiting <= 1
+      ? 'Фото следующее в общую очередь на проверку'
+      : `Фото в общей очереди на проверку — позиция ${q.position} из ${q.waiting}`
+  }
+  return 'Нейросеть читает фото…'
+}
 
 type Upload = StepFile
 /** Фото документов водителя: паспорт и регистрация (водительское удостоверение не запрашивается) */
@@ -299,6 +313,8 @@ export default function DriverLine({
   const [conf, setConf] = useState<Record<string, number>>({})
   /** чем занята карточка: check — нейросеть проверяет (Task 86, одна кнопка) */
   const [busy, setBusy] = useState<CardBusy>(null)
+  /** положение фото в общей очереди распознавания — строка для оверлея проверки */
+  const [queueNote, setQueueNote] = useState<string | null>(null)
   /** подсветка незаполненного включается только после первого нажатия «Проверить» (Task 44) */
   const [showErrors, setShowErrors] = useState(false)
   const [admitted, setAdmitted] = useState<string | null>(null)
@@ -342,6 +358,7 @@ export default function DriverLine({
   const runOcr = useCallback(async () => {
     const res = await api.intakeDriver(
       Object.fromEntries(Object.entries(uploads).filter(([, v]) => v)) as Partial<Record<string, Upload>>,
+      (q) => setQueueNote(queueNoteOf(q)),
     )
     setVerdicts(Object.fromEntries(res.documents.map((doc) => [doc.type, doc])))
     setCrossChecks(res.crossChecks)
@@ -392,6 +409,7 @@ export default function DriverLine({
     }
 
     setBusy(quiet ? 'check-quiet' : 'check')
+    setQueueNote(null)
     try {
       // ——— реальная нейропроверка: одна сильная модель читает фото, заполняет пустые поля
       // и уточняет заполненные нейросетью перед попаданием карточки в базу (Task 86) ———
@@ -609,10 +627,12 @@ export default function DriverLine({
         </div>
       )}
 
-      {/* ——— «замыливание» экрана с лупой, пока нейросеть работает над карточкой (Task 83) ——— */}
+      {/* ——— «замыливание» экрана с лупой, пока нейросеть работает над карточкой (Task 83) ———
+          sub — положение фото в общей очереди: «в очереди, позиция N» или «нейросеть читает» ——— */}
       <ScanOverlay
         open={busy === 'check'}
         title="Проверка карточки"
+        sub={queueNote ?? undefined}
       />
     </section>
   )
@@ -713,13 +733,13 @@ function SoloAdmitted({ title, label, kind, onRemove }: { title: string; label: 
 // читает марку, госномер, VIN, номер и цвет, с оборота — собственника; номер СТС
 // сверяется между сторонами. ———
 
-const SOLO_PHOTO_KEYS = ['vehicle', 'sts', 'stsBack'] as const
+const SOLO_PHOTO_KEYS = ['sts', 'stsBack'] as const
 type SoloPhotoKey = (typeof SOLO_PHOTO_KEYS)[number]
 type SoloPhoto = StepFile
 type SoloPhotoState = Partial<Record<SoloPhotoKey, SoloPhoto>>
 
-const TRUCK_PHOTO_LABELS: Record<SoloPhotoKey, string> = { vehicle: 'Фото тягача', sts: 'СТС тягача — лицевая', stsBack: 'СТС тягача — оборот' }
-const TRAILER_PHOTO_LABELS: Record<SoloPhotoKey, string> = { vehicle: 'Фото прицепа', sts: 'СТС прицепа — лицевая', stsBack: 'СТС прицепа — оборот' }
+const TRUCK_PHOTO_LABELS: Record<SoloPhotoKey, string> = { sts: 'СТС тягача — лицевая', stsBack: 'СТС тягача — оборот' }
+const TRAILER_PHOTO_LABELS: Record<SoloPhotoKey, string> = { sts: 'СТС прицепа — лицевая', stsBack: 'СТС прицепа — оборот' }
 
 /** С какой стороны СТС нейросеть читает поле карточки: собственник — с оборота */
 const VEHICLE_FIELD_SOURCE = (f: string): SoloPhotoKey => (f === 'owner' ? 'stsBack' : 'sts')
@@ -787,7 +807,7 @@ function useSoloPhotos(
 /** Пояснение к тосту: стороны СТС переложены нейросетью */
 const STS_SWAP_NOTE = 'Стороны СТС были перепутаны — фото переложены в свои слоты.'
 
-/** Фото одиночной карточки по шагам: 1 — машина, 2 — СТС лицевая, 3 — СТС оборот */
+/** Фото одиночной карточки по шагам: 1 — СТС лицевая, 2 — СТС оборот */
 function SoloPhotos({
   photos, loading, labels, showMiss, lock, onPick, onRemove,
 }: {
@@ -821,7 +841,7 @@ function SoloPhotos({
 
 /**
  * Одиночная карточка «Добавить ТС» — пополняет базу одним тягачом, без водителя
- * и прицепа. Все 6 полей и 3 фото (Task 53 — загрузка файлом или вставка Ctrl+V)
+ * и прицепа. Все 6 полей и 2 фото СТС (Task 53 — загрузка файлом или вставка Ctrl+V)
  * обязательны: подсветка незаполненного появляется только после «Проверить»
  * и гаснет при заполнении. Допуск после валидации (идемпотентно по госномеру).
  * Может принимать данные из Excel-строки (initial, Task 51).
@@ -841,11 +861,13 @@ export function TruckLine({ id, index, carrierId, initial, registerCheck, onRemo
   const [admitted, setAdmitted] = useState<string | null>(null)
   /** чем занята карточка: check — нейросеть проверяет (Task 86, одна кнопка) */
   const [busy, setBusy] = useState<CardBusy>(null)
+  /** положение фото в общей очереди распознавания — строка для оверлея проверки */
+  const [queueNote, setQueueNote] = useState<string | null>(null)
   /** уверенность нейросети по полям (Task 83) */
   const [conf, setConf] = useState<Record<string, number>>({})
   /** поля, не прошедшие форматные правила «Авто в порт» (Task 80/83): ключ → сообщение */
   const [formatBad, setFormatBad] = useState<Record<string, string>>({})
-  // фото ТС (Task 53): файл или Ctrl+V — все три слота обязательны
+  // фото ТС (Task 53): файл или Ctrl+V — оба слота СТС обязательны
   const { photos, loading: photoLoading, pick: pickPhoto, remove: removePhoto, swapSts } = useSoloPhotos(TRUCK_PHOTO_LABELS, admitted !== null, toast)
 
   const tRef = useRef(t)
@@ -915,10 +937,11 @@ export function TruckLine({ id, index, carrierId, initial, registerCheck, onRemo
     }
 
     setBusy(quiet ? 'check-quiet' : 'check')
+    setQueueNote(null)
     try {
       // ——— реальная нейропроверка: одна сильная модель читает СТС, заполняет пустые поля
       // и уточняет заполненные нейросетью перед попаданием карточки в базу (Task 86) ———
-      const res = await api.intakeVehicle({ kind: 'truck', sts: photos.sts, stsBack: photos.stsBack })
+      const res = await api.intakeVehicle({ kind: 'truck', sts: photos.sts, stsBack: photos.stsBack }, (q) => setQueueNote(queueNoteOf(q)))
       const { merged, bad, refined } = mergeVehicle(res, true)
       const refinedNote = refined.length > 0 ? `Нейросеть уточнила: ${refined.map((k) => (k === 'vin' ? 'VIN' : TRUCK_LABELS[k])).join(', ')}` : ''
 
@@ -1047,10 +1070,12 @@ export function TruckLine({ id, index, carrierId, initial, registerCheck, onRemo
           />
         </div>
       )}
-      {/* ——— «замыливание» экрана с лупой, пока нейросеть работает над карточкой (Task 83) ——— */}
+      {/* ——— «замыливание» экрана с лупой, пока нейросеть работает над карточкой (Task 83) ———
+          sub — положение фото в общей очереди: «в очереди, позиция N» или «нейросеть читает» ——— */}
       <ScanOverlay
         open={busy === 'check'}
         title="Проверка карточки"
+        sub={queueNote ?? undefined}
       />
     </section>
   )
@@ -1058,7 +1083,7 @@ export function TruckLine({ id, index, carrierId, initial, registerCheck, onRemo
 
 /**
  * Одиночная карточка «Добавить прицеп» — пополняет базу одним прицепом, без
- * водителя и тягача. Все 5 полей (тип — Select) и 3 фото (Task 53 — загрузка
+ * водителя и тягача. Все 5 полей (тип — Select) и 2 фото СТС (Task 53 — загрузка
  * файлом или вставка Ctrl+V) обязательны: подсветка только после «Проверить».
  * Допуск после валидации. Может принимать данные из Excel-строки (initial, Task 51).
  */
@@ -1076,6 +1101,8 @@ export function TrailerLine({ id, index, carrierId, initial, registerCheck, onRe
   const [admitted, setAdmitted] = useState<string | null>(null)
   /** чем занята карточка: check — нейросеть проверяет (Task 86, одна кнопка) */
   const [busy, setBusy] = useState<CardBusy>(null)
+  /** положение фото в общей очереди распознавания — строка для оверлея проверки */
+  const [queueNote, setQueueNote] = useState<string | null>(null)
   /** уверенность нейросети по полям (Task 83) */
   const [conf, setConf] = useState<Record<string, number>>({})
   /** поля, не прошедшие форматные правила «Авто в порт» (Task 80/83): ключ → сообщение */
@@ -1151,10 +1178,11 @@ export function TrailerLine({ id, index, carrierId, initial, registerCheck, onRe
     }
 
     setBusy(quiet ? 'check-quiet' : 'check')
+    setQueueNote(null)
     try {
       // ——— реальная нейропроверка: одна сильная модель читает СТС, заполняет пустые поля
       // и уточняет заполненные нейросетью перед попаданием карточки в базу (Task 86) ———
-      const res = await api.intakeVehicle({ kind: 'trailer', sts: photos.sts, stsBack: photos.stsBack })
+      const res = await api.intakeVehicle({ kind: 'trailer', sts: photos.sts, stsBack: photos.stsBack }, (q) => setQueueNote(queueNoteOf(q)))
       const { merged, bad, refined } = mergeVehicle(res, true)
       const refinedNote = refined.length > 0 ? `Нейросеть уточнила: ${refined.map((k) => TRAILER_LABELS[k]).join(', ')}` : ''
 
@@ -1283,10 +1311,12 @@ export function TrailerLine({ id, index, carrierId, initial, registerCheck, onRe
           />
         </div>
       )}
-      {/* ——— «замыливание» экрана с лупой, пока нейросеть работает над карточкой (Task 83) ——— */}
+      {/* ——— «замыливание» экрана с лупой, пока нейросеть работает над карточкой (Task 83) ———
+          sub — положение фото в общей очереди: «в очереди, позиция N» или «нейросеть читает» ——— */}
       <ScanOverlay
         open={busy === 'check'}
         title="Проверка карточки"
+        sub={queueNote ?? undefined}
       />
     </section>
   )

@@ -27,6 +27,7 @@ import type { DocType, OcrOutput } from '@/lib/verify'
 import { nnSettings, scanKey, shrinkImage } from '@/lib/nn'
 import { templateFor } from '@/lib/ocr-templates'
 import { tracedFetch } from '@/lib/tech-outgoing'
+import { ocrQueueAls } from '@/lib/ocr-jobs'
 
 /** Виды документов, которые проверяет платформа */
 const KNOWN_TYPES = new Set<DocType>(['PASSPORT_PHOTO', 'PASSPORT_REG', 'STS', 'REQUEST_DOC', 'POA'])
@@ -93,33 +94,72 @@ export type OcrServiceResult = { kind: 'ok'; ocr: OcrOutput } | { kind: 'unsuppo
 
 // ---------------- общая очередь фото (максимум в обработке — настройка parallel) ----------------
 
-let active = 0
-const waiters: Array<() => void> = []
+/** Ожидание в очереди: резолв при освобождении слота + талон (для позиции пользователя) */
+interface QueueWaiter {
+  resolve: () => void
+  /** талон задачи ocr-jobs — undefined вне фоновой задачи (админская проверка) */
+  ticket?: string
+}
+
+interface QueueState {
+  active: number
+  waiters: QueueWaiter[]
+  /** талоны, чьи фото сейчас обрабатываются нейросетью */
+  activeTickets: Set<string>
+}
+
+// Состояние — на globalThis: как и реестр задач ocr-jobs, очередь должна быть одна
+// на процесс независимо от того, как Next.js собрал маршруты (dev-бандлы).
+const GQ = globalThis as unknown as { __aemzNnQueue?: QueueState }
+const QUEUE: QueueState = GQ.__aemzNnQueue ?? (GQ.__aemzNnQueue = { active: 0, waiters: [], activeTickets: new Set() })
+
+/** Талон текущей фоновой задачи (ALS): ocr-jobs обёртывает run() контекстом с талоном */
+function currentTicket(): string | undefined {
+  return ocrQueueAls.getStore()?.ticket
+}
 
 /**
  * Взять слот машины с учётом текущего parallel (перечитывается на каждый документ).
  * Очередь общая для всех: если перевозчики загрузили одновременно больше фото,
  * чем берёт узел нейросети, остальные ждут освобождения слота — FIFO, без приоритетов.
+ * Возвращает талон, по которому GET /api/ocr-jobs узнаёт позицию фото в очереди.
  */
-async function acquireSlot(): Promise<void> {
+async function acquireSlot(): Promise<string | undefined> {
   const { parallel } = await nnSettings()
-  if (active < parallel) {
-    active += 1
-    return
+  const ticket = currentTicket()
+  if (QUEUE.active < parallel) {
+    QUEUE.active += 1
+    if (ticket) QUEUE.activeTickets.add(ticket)
+    return ticket
   }
-  await new Promise<void>((resolve) => waiters.push(resolve))
-  active += 1
+  await new Promise<void>((resolve) => QUEUE.waiters.push({ resolve, ticket }))
+  QUEUE.active += 1
+  if (ticket) QUEUE.activeTickets.add(ticket)
+  return ticket
 }
 
-function releaseSlot(): void {
-  active = Math.max(0, active - 1)
-  const next = waiters.shift()
-  if (next) next()
+function releaseSlot(ticket?: string): void {
+  if (ticket) QUEUE.activeTickets.delete(ticket)
+  QUEUE.active = Math.max(0, QUEUE.active - 1)
+  const next = QUEUE.waiters.shift()
+  if (next) {
+    if (next.ticket) QUEUE.activeTickets.add(next.ticket)
+    next.resolve()
+  }
 }
 
 /** Статистика очереди для админ-раздела: в обработке / ждут */
 export function nnQueueStats(): { active: number; waiting: number } {
-  return { active, waiting: waiters.length }
+  return { active: QUEUE.active, waiting: QUEUE.waiters.length }
+}
+
+/** Состояние фото пользователя в очереди: ждёт (позиция с 1) или уже обрабатывается.
+ *  null — талон вне очереди (слот был свободен и уже отработал / не задача ocr-jobs). */
+export function nnTicketState(ticket: string): { state: 'waiting' | 'active'; position: number } | null {
+  const idx = QUEUE.waiters.findIndex((w) => w.ticket === ticket)
+  if (idx >= 0) return { state: 'waiting', position: idx + 1 }
+  if (QUEUE.activeTickets.has(ticket)) return { state: 'active', position: 0 }
+  return null
 }
 
 // ---------------- кэш повторных сканов (настройка cacheMin) ----------------
@@ -188,7 +228,7 @@ export async function ocrServiceOcr(
     if (cached) return cached
   }
 
-  await acquireSlot()
+  const slotTicket = await acquireSlot()
   const startedAt = Date.now()
   try {
     // сжатие перед отправкой в нейросеть (настройка maxSide): меньше пикселей и мегабайт — быстрее движок
@@ -256,6 +296,6 @@ export async function ocrServiceOcr(
   } catch {
     return { kind: 'unavailable' }
   } finally {
-    releaseSlot()
+    releaseSlot(slotTicket)
   }
 }

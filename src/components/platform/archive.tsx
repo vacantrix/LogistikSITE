@@ -43,7 +43,8 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 import { useToast } from '@/hooks/use-toast'
-import { api } from '@/lib/api'
+import { api, secureFileUrl } from '@/lib/api'
+import { ARCHIVE_FIELD_LABELS, ARCHIVE_SKIP_FIELDS } from '@/lib/archive-labels'
 import { fmtDate, fmtDateTime } from '@/lib/status'
 import type { ArchiveAccessDTO, ArchiveEntryDetailDTO, ArchiveEntryDTO, ArchiveKind, ArchiveVerificationDTO } from '@/lib/types'
 
@@ -88,68 +89,11 @@ const FILTERS: { key: TypeFilter; label: string }[] = [
   { key: 'file', label: 'Файлы' },
 ]
 
-/** подписи полей карточек записей (снимки) — ключи из БД */
-const FIELD_LABELS: Record<string, string> = {
-  number: 'Номер',
-  fromPoint: 'Погрузка',
-  toPoint: 'Выгрузка',
-  cargo: 'Груз',
-  tonnage: 'Тоннаж',
-  truckType: 'Тип ТС',
-  mode: 'Вид',
-  startRate: 'Стартовая ставка',
-  bestRate: 'Лучшая ставка',
-  status: 'Статус',
-  loadDate: 'Дата погрузки',
-  loadWindow: 'Окно погрузки',
-  comment: 'Комментарий',
-  verifyComment: 'Комментарий сверки',
-  createdBy: 'Создатель',
-  fullName: 'ФИО',
-  birthDate: 'Дата рождения',
-  passport: 'Паспорт',
-  phone: 'Телефон',
-  birthPlace: 'Место рождения',
-  address: 'Адрес',
-  citizenship: 'Гражданство',
-  passportIssuedBy: 'Кем выдан паспорт',
-  passportIssuedDate: 'Дата выдачи',
-  position: 'Должность',
-  verifyStatus: 'Нейропроверка',
-  brand: 'Марка',
-  plate: 'Госномер',
-  vin: 'VIN',
-  sts: 'СТС',
-  techTill: 'Техосмотр до',
-  owner: 'Собственник',
-  color: 'Цвет',
-  type: 'Тип',
-  name: 'Название',
-  inn: 'ИНН',
-  kpp: 'КПП',
-  contractNo: 'Договор',
-  contractDate: 'Дата договора',
-  access: 'Доступ к площадке',
-  category: 'Категория',
-  dangerous: 'Опасный груз',
-  role: 'Роль',
-  fileName: 'Файл',
-  quality: 'Качество фото',
-  engine: 'Движок',
-  uploadedByName: 'Загрузил',
-  label: 'Слот',
-  requestNumber: 'Заявка',
-}
+/** подписи полей карточек записей (снимки) — общий модуль с ZIP-пакетом архива */
+const FIELD_LABELS = ARCHIVE_FIELD_LABELS
 
 /** поля, которые не показываем в карточке (служебные/технические) */
-const SKIP_FIELDS = new Set([
-  'id', 'carrierId', 'cargoTypeId', 'winnerId', 'driverId', 'truckId', 'trailerId', 'executorRole',
-  'transportOwnership', 'passPackage', 'etrnStatus', 'createdAt', 'updatedAt', 'quarantineReason',
-  'quarantinedAt', 'quarantinedBy', 'statusBeforeQuarantine', 'deadline', 'ownershipType',
-  'ownerName', 'leaseContract', 'dataUri', 'fields', 'confidence', 'rows', 'issues', 'message',
-  'checkedAt', 'checkedBy', 'source', 'verifiedAt', 'sizeBytes', 'uploadedBy', 'refId', 'kind',
-  'diadocBoxId', 'requestId', 'statusComment', 'licenseUntil',
-])
+const SKIP_FIELDS = ARCHIVE_SKIP_FIELDS
 
 function fmtMoney(v: unknown): string {
   const n = Number(v)
@@ -452,7 +396,25 @@ function SnapshotView({ data }: { data: ArchiveEntryDetailDTO }) {
       {/* Карточка записи */}
       <Card>
         <CardContent className="p-4">
-          <h4 className="mb-3 text-sm font-semibold text-slate-800">Карточка{snap.carrierName ? ` · ${String(snap.carrierName)}` : ''}</h4>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <h4 className="text-sm font-semibold text-slate-800">Карточка{snap.carrierName ? ` · ${String(snap.carrierName)}` : ''}</h4>
+            {(Array.isArray(snap.photos) && snap.photos.length > 0) || (Array.isArray(snap.documents) && snap.documents.length > 0) ? (
+              <>
+                <span className="flex-1" />
+                {/* вся запись одной папкой: фото и документы из снимка + сведения (ZIP) */}
+                <a
+                  href={secureFileUrl(`/api/archive/${data.entry.id}/package`)}
+                  download
+                  title="Один архив: все фото и документы записи и карточка-сведения — папка собирается одним кликом"
+                  className="inline-flex w-fit items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-50"
+                  aria-label={`Скачать запись архива «${data.entry.title}» одной папкой (ZIP)`}
+                >
+                  <Archive className="h-3.5 w-3.5" aria-hidden />
+                  Скачать папкой (ZIP)
+                </a>
+              </>
+            ) : null}
+          </div>
           <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
             {fields.map(([k, v]) => (
               <div key={k} className="flex items-baseline justify-between gap-3 border-b border-dashed border-slate-100 pb-1">

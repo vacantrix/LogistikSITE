@@ -116,7 +116,16 @@ async function json<T>(res: Response): Promise<T> {
  * (раньше через ~30 с браузер получал «Ошибка запроса (502)», хотя сервер успешно
  * дорабатывал), а нейросеть может считать сколько угодно — прогресс не теряется.
  */
-async function runOcrJob<T>(start: Promise<{ jobId?: string }>): Promise<T> {
+/** Положение фото в общей очереди: ждёт (позиция с 1) или уже обрабатывается */
+export interface OcrQueueInfo {
+  state: 'waiting' | 'active'
+  position: number
+  /** фото в работе у нейросети / всего ждут в очереди */
+  active: number
+  waiting: number
+}
+
+async function runOcrJob<T>(start: Promise<{ jobId?: string }>, onQueue?: (q: OcrQueueInfo | null) => void): Promise<T> {
   const { jobId } = await start
   if (!jobId) throw new Error('Не удалось запустить распознавание')
   const t0 = Date.now()
@@ -131,7 +140,9 @@ async function runOcrJob<T>(start: Promise<{ jobId?: string }>): Promise<T> {
       continue // единичный сбой сети не отменяет задачу — сервер продолжает считать
     }
     if (res.ok) {
-      const data = (await res.json().catch(() => null)) as { status?: string; result?: T; error?: string } | null
+      const data = (await res.json().catch(() => null)) as { status?: string; result?: T; error?: string; queue?: OcrQueueInfo } | null
+      // позиция в очереди — на каждый опрос: видно, как фото двигается к нейросети
+      if (onQueue) onQueue(data?.queue ?? null)
       if (data?.status === 'done') return data.result as T
       if (data?.status === 'error') throw new Error(data.error || 'Распознавание не удалось')
     } else if (res.status === 404) {
@@ -192,17 +203,20 @@ export const api = {
     fetch(`/api/requests/${id}/verify`, withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).then(json<{ request: RequestDTO }>),
 
   /** Нейросеть распознаёт документы нового водителя и возвращает черновик карточки (фоновая задача).
-   * Одна сильная модель (Task 86) — бывшие кнопки «Автозаполнение»/«Проверить» объединены. */
-  intakeDriver: (docs: Partial<Record<string, { fileName: string; dataUri: string }>>) =>
+   * Одна сильная модель (Task 86) — бывшие кнопки «Автозаполнение»/«Проверить» объединены.
+   * onQueue — живое положение фото в общей очереди (для оверлея проверки). */
+  intakeDriver: (docs: Partial<Record<string, { fileName: string; dataUri: string }>>, onQueue?: (q: OcrQueueInfo | null) => void) =>
     runOcrJob<IntakeResult>(
       fetch('/api/drivers/intake', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ docs }) })).then(json<{ jobId: string }>),
+      onQueue,
     ),
 
   /** Распознавание СТС для карточек «Добавить ТС»/«Добавить прицеп» (Task 83);
    * выполняется фоновой задачей — клиент опрашивает статус, шлюз не обрывает ответ */
-  intakeVehicle: (body: { kind: 'truck' | 'trailer'; sts?: { fileName: string; dataUri: string }; stsBack?: { fileName: string; dataUri: string } }) =>
+  intakeVehicle: (body: { kind: 'truck' | 'trailer'; sts?: { fileName: string; dataUri: string }; stsBack?: { fileName: string; dataUri: string } }, onQueue?: (q: OcrQueueInfo | null) => void) =>
     runOcrJob<VehicleIntakeResult>(
       fetch('/api/vehicles/intake', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ jobId: string }>),
+      onQueue,
     ),
 
   /** Подсказки проформы водителя: адрес и место рождения — из карты, «Кем выдан» — по региону и базе */
@@ -214,9 +228,10 @@ export const api = {
     fetch('/api/suggest', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'address' as const, q }) })).then(json<{ items: Suggestion[]; unavailable?: boolean }>).then((d) => ({ items: d.items ?? [] })),
 
   /** Мгновенная нейропроверка одного документа при загрузке (соответствие вида + качество + поля), фоновая задача */
-  checkDocument: (body: { type: string; fileName: string; dataUri: string }) =>
+  checkDocument: (body: { type: string; fileName: string; dataUri: string }, onQueue?: (q: OcrQueueInfo | null) => void) =>
     runOcrJob<{ verdict: IntakeDocVerdict }>(
       fetch('/api/documents/check', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ jobId: string }>),
+      onQueue,
     ),
 
   /** Массовая подача заявок из Excel: назначение водителя/ТС на список выигранных рейсов */

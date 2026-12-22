@@ -160,12 +160,10 @@ const PHOTO_SLOTS: Record<Kind, PhotoSlot[]> = {
   ],
   truck: [
     { label: 'СТС тягача' },
-    { label: 'Фото тягача' },
     { label: 'Техосмотр (диагностическая карта)', expiryKey: 'techTill' },
   ],
   trailer: [
     { label: 'СТС прицепа' },
-    { label: 'Фото прицепа' },
     { label: 'Техосмотр (диагностическая карта)', expiryKey: 'techTill' },
   ],
 }
@@ -1336,51 +1334,73 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {PHOTO_SLOTS[photoView.kind].map((slot) => {
-                    const photo = photoList?.find((p) => p.label === slot.label)
+                  {PHOTO_SLOTS[photoView.kind].flatMap((slot) => {
+                    // слот может закрываться несколькими сканами одного документа:
+                    // «СТС тягача» — лицевая и оборот; совпадение — точная подпись
+                    // или префикс «<слот> — …»
+                    const slotPhotos = (photoList ?? []).filter(
+                      (p) => p.label === slot.label || p.label.startsWith(`${slot.label} —`),
+                    )
                     const expiryDate = slot.expiryKey ? photoView.expiry?.[slot.expiryKey] : undefined
-                    const status = slotStatus(photo, expiryDate)
                     const info = expiryDate === undefined ? null : expiryInfo(expiryDate)
-                    return (
-                      <figure key={slot.label} className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
-                        {/* статус документа — точкой и словом сверху карточки */}
-                        <div className="px-2.5 pt-2">
-                          <StatusDot dot={status.dot} tone={status.tone} className="text-xs">{status.label}</StatusDot>
-                        </div>
-                        {photo ? (
+
+                    // сканов нет — плашка «не загружен» со статусом по сроку карточки
+                    if (slotPhotos.length === 0) {
+                      const status = slotStatus(undefined, expiryDate)
+                      return [
+                        <figure key={slot.label} className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
+                          <div className="px-2.5 pt-2">
+                            <StatusDot dot={status.dot} tone={status.tone} className="text-xs">{status.label}</StatusDot>
+                          </div>
+                          <div className={`mx-2.5 mt-2 flex flex-1 flex-col items-center justify-center gap-1 rounded-lg border px-3 py-8 text-center ${slot.expiryKey ? 'border-slate-200 bg-slate-50' : 'border-dashed border-slate-300 bg-slate-50'}`}>
+                            <ImageIcon className="h-5 w-5 text-slate-300" aria-hidden />
+                            <span className="text-xs text-slate-400">Скан не загружен</span>
+                          </div>
+                          <figcaption className="mt-auto space-y-1.5 p-2.5">
+                            <div className="truncate text-xs font-semibold text-slate-800" title={slot.label}>{slot.label}</div>
+                            {info && info.state !== 'none' && (
+                              <div className="text-[11px] text-slate-400">Срок действия: {info.date}</div>
+                            )}
+                          </figcaption>
+                        </figure>,
+                      ]
+                    }
+
+                    // каждый скан слота — своя карточка (лицевая и оборот СТС — рядом)
+                    return slotPhotos.map((photo) => {
+                      const status = slotStatus(photo, expiryDate)
+                      return (
+                        <figure key={photo.id} className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
+                          {/* статус документа — точкой и словом сверху карточки */}
+                          <div className="px-2.5 pt-2">
+                            <StatusDot dot={status.dot} tone={status.tone} className="text-xs">{status.label}</StatusDot>
+                          </div>
                           <div className="px-2.5 pt-2">
                             <ZoomableThumb
                               src={secureFileUrl(photo.url)}
-                              alt={`Скан: ${slot.label} — ${photoView.title}`}
+                              alt={`Скан: ${photo.label} — ${photoView.title}`}
                               className="h-40 w-full bg-slate-50"
                               onClick={() => setPreview({
                                 src: secureFileUrl(photo.url),
-                                title: `${slot.label} — ${photoView.title}`,
+                                title: `${photo.label} — ${photoView.title}`,
                                 fileName: photo.fileName,
                                 downloadUrl: secureFileUrl(`${photo.url}?download=1`),
                               })}
                             />
                           </div>
-                        ) : (
-                          <div className={`mx-2.5 mt-2 flex flex-1 flex-col items-center justify-center gap-1 rounded-lg border px-3 py-8 text-center ${slot.expiryKey ? 'border-slate-200 bg-slate-50' : 'border-dashed border-slate-300 bg-slate-50'}`}>
-                            <ImageIcon className="h-5 w-5 text-slate-300" aria-hidden />
-                            <span className="text-xs text-slate-400">Скан не загружен</span>
-                          </div>
-                        )}
-                        <figcaption className="mt-auto space-y-1.5 p-2.5">
-                          <div className="truncate text-xs font-semibold text-slate-800" title={slot.label}>{slot.label}</div>
-                          {photo && <div className="truncate text-[11px] text-slate-400" title={photo.fileName}>{photo.fileName}</div>}
-                          {info && info.state !== 'none' && (
-                            <div className="text-[11px] text-slate-400">Срок действия: {info.date}</div>
-                          )}
-                          {photo && (
+                          <figcaption className="mt-auto space-y-1.5 p-2.5">
+                            <div className="truncate text-xs font-semibold text-slate-800" title={photo.label}>{photo.label}</div>
+                            <div className="truncate text-[11px] text-slate-400" title={photo.fileName}>{photo.fileName}</div>
+                            {info && info.state !== 'none' && (
+                              <div className="text-[11px] text-slate-400">Срок действия: {info.date}</div>
+                            )}
                             <div className="flex flex-wrap gap-1.5">
                               {/* скачивание — внутри окна документов (Task 54) */}
                               <a
                                 href={secureFileUrl(`${photo.url}?download=1`)}
                                 download={photo.fileName}
                                 className="inline-flex w-fit items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-50"
-                                aria-label={`Скачать: ${slot.label}`}
+                                aria-label={`Скачать: ${photo.label}`}
                               >
                                 <Download className="h-3.5 w-3.5" aria-hidden />
                                 Скачать
@@ -1391,8 +1411,8 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                                   type="button"
                                   className="inline-flex w-fit items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-500 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
                                   disabled={photoDeleting === photo.id}
-                                  onClick={() => void removePhoto(photo.id, slot.label)}
-                                  aria-label={`Удалить скан: ${slot.label}`}
+                                  onClick={() => void removePhoto(photo.id, photo.label)}
+                                  aria-label={`Удалить скан: ${photo.label}`}
                                   title="Удалить скан — слот освобождается, документ можно загрузить заново"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" aria-hidden />
@@ -1400,10 +1420,10 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                                 </button>
                               )}
                             </div>
-                          )}
-                        </figcaption>
-                      </figure>
-                    )
+                          </figcaption>
+                        </figure>
+                      )
+                    })
                   })}
                 </div>
               )}
