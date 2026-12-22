@@ -4,16 +4,19 @@
  * «РОМБОВАЯ СХЕМА» единой системы статусов (Task: ромб, как на эскизе).
  *
  *              СОБСТВЕННЫЙ ↑
- *   Заявка ─╦─ Новый заказ → Состав назначен → Водитель подтвердил → В рейсе ─╫─
- *           ║   → Рейс выполнен → Поиск заявки обратного маршрута → Обратная ─╫─ Выполнено ─ Архив
- *           ║     заявка выполнена                                                 ┃
- *           ╚─ Торги → Перевозчик выбран → Документы → Подтверждено → Рейс ───────┘
+ *   Заявка ─╦─ Подбор экипажа → Экипаж назначен → Задание принято → В пути ─╫─
+ *           ║   → Выгружен → Поиск обратной загрузки → Обратная загрузка ─╫─ Закрыт ─ Архив
+ *           ║     выполнена                                                    ┃
+ *           ╚─ На тендере → Перевозчик выбран → Договор оформляется ─────────┘
+ *           ║   → Исполнитель назначен → В пути
  *              ПРИВЛЁЧЁННЫЙ ↓
  *
  * Хребет от «Заявки» расходится ДВУМЯ ДИАГОНАЛЯМИ (верхняя стрелка ↑ —
  * собственный транспорт парка АЭМЗ, изумруд; нижняя ↓ — привлечённый,
  * sky), ветки идут двумя параллельными рядами узлов и сходятся ромбом
- * в общий финал «Выполнено → Архив» — как развилка на эскизе. Светится
+ * в общий финал «Закрыт → Архив» — как развилка на эскизе. Каждый узел ромба
+ * несёт код единого справочника 10–97 (уголком круга) — ромб и числовой
+ * справочник читаются как один словарь (unified-codes.ts). Светится
  * грань, в которую ушла заявка; вторая стоит серой линией (неактивная
  * ветка). У заявки из очереди «АЭМЗ потока» обе диагонали пульсируют
  * фиолетовым — развилка впереди, маршрут ещё не выбран.
@@ -126,7 +129,9 @@ const C = {
 type NodeState = 'passed' | 'current' | 'future' | 'muted'
 type Stuck = 'QUARANTINE' | 'DRAFT' | null
 
-/** Один узел схемы: круг с иконкой + подпись снизу */
+/** Один узел схемы: круг с иконкой и КОДОМ справочника + подпись снизу.
+ *  Код (10–97) — в уголке круга: ромб и числовой справочник читаются
+ *  как один словарь, без расшифровки. */
 function TrackNode({ node, state, stuck = null }: { node: UnifiedNode; state: NodeState; stuck?: Stuck }) {
   const Icon = NODE_ICON[node.key] ?? Inbox
   const colored = state === 'passed' || state === 'current'
@@ -136,12 +141,12 @@ function TrackNode({ node, state, stuck = null }: { node: UnifiedNode; state: No
       <TooltipTrigger asChild>
         <span
           role="status"
-          aria-label={node.label + (isCurrent ? ' — текущий этап' : state === 'passed' ? ' — пройден' : '')}
+          aria-label={`${node.code != null ? `${node.code} · ` : ''}${node.label}${isCurrent ? ' — текущий этап' : state === 'passed' ? ' — пройден' : ''}`}
           className={`flex shrink-0 flex-col items-center gap-0.5 rounded-lg text-center`}
           style={{ width: SLOT }}
         >
           <span
-            className={`flex items-center justify-center rounded-full text-white shadow-sm ${
+            className={`relative flex items-center justify-center rounded-full text-white shadow-sm ${
               colored ? node.dot : 'bg-slate-200'
             } ${isCurrent ? 'animate-pulse ring-4 ring-slate-200' : ''} ${
               isCurrent && stuck === 'QUARANTINE' ? '!bg-orange-500' : ''
@@ -150,6 +155,14 @@ function TrackNode({ node, state, stuck = null }: { node: UnifiedNode; state: No
             aria-hidden
           >
             <Icon className="h-4 w-4" aria-hidden />
+            {node.code != null && (
+              <span
+                className="absolute -right-1.5 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white font-mono text-[8px] font-bold text-slate-600 ring-1 ring-slate-200"
+                aria-hidden
+              >
+                {node.code}
+              </span>
+            )}
           </span>
           <span
             className={`text-center text-[9px] leading-tight font-medium ${
@@ -162,6 +175,7 @@ function TrackNode({ node, state, stuck = null }: { node: UnifiedNode; state: No
       </TooltipTrigger>
       <TooltipContent className="max-w-56">
         <p className="font-semibold">
+          {node.code != null && <span className="font-mono">{node.code} · </span>}
           {node.label}
           {isCurrent ? ' — текущий этап' : state === 'passed' ? ' — пройден' : ''}
         </p>

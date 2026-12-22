@@ -10,16 +10,17 @@
  *    завтра — изумрудная, будущие — нейтральные, прошедшие — красные с ⚠),
  *    под полосой — карточки рейсов парка;
  *  — у каждой карточки ромбовая схема статусов (верхняя грань — свой
- *    транспорт): Состав назначен → Водитель подтвердил → В рейсе → Рейс
- *    выполнен → Поиск заявки обратного маршрута → Обратная заявка
- *    выполнена → Выполнено; схему можно свернуть в компактный чип;
+ *    транспорт): Подбор экипажа → Экипаж назначен → Задание принято →
+ *    В пути → Выгружен → Поиск обратной загрузки → Обратная загрузка
+ *    выполнена → Закрыт; схему можно свернуть в компактный чип с кодом;
  *  — состав исполнения: водитель (кнопка звонка), тягач и прицеп,
  *    плечи с лестницей статусов (Назначен → … → Завершён), документы
  *    (фото ТТН ожидается / утрачено), груз и связанный заказ;
- *  — плитки-счётчики (клик — фильтр): в работе, ждут подтверждения,
- *    в движении, ждут обратку, документы, завершены;
- *  — фильтры-чипы по стадии исполнения + быстрый поиск по водителю,
- *    госномеру, городам, грузу и номеру заказа;
+ *  — плитки-счётчики (клик — фильтр): в исполнении (50–82), задание
+ *    отправлено (32), в пути (70), поиск обратной загрузки (81),
+ *    документы и сверка (90), закрыт (95) — ЕДИНЫЙ СПРАВОЧНИК 10–97;
+ *  — фильтры-чипы по статусу исполнения (коды 30–95 + 97) + быстрый
+ *    поиск по водителю, госномеру, городам, грузу и номеру заказа;
  *  — быстрые действия: «Карточка рейса» (рабочий реестр «Распределения
  *    и поиска обратных рейсов») и «На мониторинг» (карта машин сейчас).
  *
@@ -38,23 +39,27 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { EmptyState, KpiTile } from '@/components/platform/common'
 import { UnifiedTrack } from '@/components/platform/unified-track'
+import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
+import { UNIFIED_STATUSES } from '@/lib/unified-codes'
 import { UNIFIED_OWN, unifiedPositionOfTrip, type UnifiedPosition } from '@/lib/unified-status'
 import { ACK_LABELS, STATUS_LABELS, TRIP_STATUS_LABELS } from '@/lib/kontur/constants'
 import type { StateResponse, Trip, Leg } from '@/lib/kontur/client-types'
 import { CallButton } from './CallButton'
 
-// ——— фильтры по стадии исполнения (верхняя грань ромба) ———
+// ——— фильтры по стадии исполнения (верхняя грань ромба): названия/цвета —
+//     из ЕДИНОГО СПРАВОЧНИКА 10–97 (unified-codes.ts); чип = фильтр главного
+//     статуса, code — для подсказки ———
 type StageKey = 'crew' | 'ack' | 'in_trip' | 'trip_done' | 'backhaul' | 'backhaul_done' | 'done' | 'cancelled'
 
-const STAGE_META: Record<StageKey, { label: string; dot: string }> = {
-  crew: { label: 'Состав назначен', dot: 'bg-blue-600' },
-  ack: { label: 'Подтверждён', dot: 'bg-teal-500' },
-  in_trip: { label: 'В рейсе', dot: 'bg-emerald-500' },
-  trip_done: { label: 'Рейс выполнен', dot: 'bg-teal-500' },
-  backhaul: { label: 'Поиск обратки', dot: 'bg-violet-500' },
-  backhaul_done: { label: 'Обратка выполнена', dot: 'bg-violet-600' },
-  done: { label: 'Выполнено', dot: 'bg-emerald-600' },
-  cancelled: { label: 'Отменён', dot: 'bg-slate-400' },
+const STAGE_META: Record<StageKey, { label: string; dot: string; code: number }> = {
+  crew: { label: 'Подбор экипажа', dot: 'bg-sky-500', code: 30 },      // 30–31: заказ без рейса + состав назначен
+  ack: { label: 'Задание принято', dot: 'bg-teal-500', code: 33 },
+  in_trip: { label: 'В пути', dot: 'bg-emerald-500', code: 70 },      // исполнение 55–75 по фактам плеч
+  trip_done: { label: 'Выгружен', dot: 'bg-teal-600', code: 80 },
+  backhaul: { label: 'Поиск обратной загрузки', dot: 'bg-violet-500', code: 81 },
+  backhaul_done: { label: 'Обратная загрузка выполнена', dot: 'bg-violet-600', code: 82 },
+  done: { label: 'Закрыт', dot: 'bg-slate-600', code: 95 },
+  cancelled: { label: 'Отменён', dot: 'bg-red-400', code: 97 },
 }
 
 /** Стадия исполнения рейса на грани ромба — ключ фильтра */
@@ -69,20 +74,23 @@ function stageOf(pos: UnifiedPosition): StageKey {
   return 'backhaul_done'
 }
 
-/** KPI-плитки: значение считаем по всему парку, клик — фильтр ленты */
+// ——— KPI-плитки: значение считаем по всему парку, клик — фильтр ленты.
+//     Названия и цвета — из ЕДИНОГО СПРАВОЧНИКА 10–97: плитка = фильтр
+//     главного статуса, код — в чипе справа от числа ———
 type KpiKey = 'active' | 'ack' | 'moving' | 'backhaul' | 'docs' | 'done'
 
-// ——— цвета статусов плеч (лестница B5.1; доктрина палитры платформы) ———
+// ——— цвета статусов плеч (лестница B5.1): ЕДИНЫЕ, из справочника кодов
+//     (50–75 — исполнение emerald, 80 выгрузка teal, отмена red) ———
 const LEG_DOT: Record<string, string> = {
-  assigned: 'bg-blue-600',
-  en_route_to_loading: 'bg-sky-500',
-  at_loading: 'bg-blue-500',
-  loaded: 'bg-blue-600',
-  en_route: 'bg-violet-500',
-  at_unloading: 'bg-cyan-600',
-  unloaded: 'bg-emerald-500',
-  completed: 'bg-emerald-600',
-  cancelled: 'bg-slate-400',
+  assigned: 'bg-emerald-600',        // 50 — плечо назначено (исполнитель назначен)
+  en_route_to_loading: 'bg-emerald-500', // 55 — подача ТС
+  at_loading: 'bg-emerald-500',     // 60 — погрузка
+  loaded: 'bg-emerald-500',          // 65 — погружен
+  en_route: 'bg-emerald-500',        // 70 — в пути
+  at_unloading: 'bg-emerald-500',    // 75 — выгрузка
+  unloaded: 'bg-teal-600',            // 80 — выгружен
+  completed: 'bg-teal-600',          // 80+ — плечо закрыто
+  cancelled: 'bg-red-400',           // — плечо снято
 }
 
 /** тип плеча: основное / возврат с грузом / порожний возврат */
@@ -93,10 +101,10 @@ const LEG_TYPE_META: Record<string, { label: string; icon: LucideIcon; chip: str
 }
 
 const TRIP_DOT: Record<string, string> = {
-  draft: 'bg-slate-400',
-  active: 'bg-emerald-500',
-  completed: 'bg-emerald-600',
-  cancelled: 'bg-slate-400',
+  draft: 'bg-slate-400',        // рейс-черновик (не поехал)
+  active: 'bg-emerald-500',     // исполнение 50–82
+  completed: 'bg-slate-600',    // 95 — закрыт
+  cancelled: 'bg-red-400',      // отмена
 }
 
 /** дата из «dd.mm.yyyy» или ISO; null — не разобрана */
@@ -224,13 +232,15 @@ export function TripExecutionPanel({ state, onOpenTrip, onOpenMonitor, onFindOrd
     } as Record<KpiKey, number>
   }, [rows])
 
-  const kpiMeta: { id: KpiKey; label: string; dot: string }[] = [
-    { id: 'active', label: 'в работе', dot: 'bg-emerald-500' },
-    { id: 'ack', label: 'ждут подтверждения', dot: 'bg-amber-500' },
-    { id: 'moving', label: 'в движении', dot: 'bg-violet-500' },
-    { id: 'backhaul', label: 'ждут обратку', dot: 'bg-violet-600' },
-    { id: 'docs', label: 'документы', dot: 'bg-orange-500' },
-    { id: 'done', label: 'завершены', dot: 'bg-teal-600' },
+  const kpiMeta: { id: KpiKey; label: string; dot: string; code: number | [number, number] | null }[] = [
+    // плитка = фильтр главного статуса: подпись и цвет из справочника 10–97,
+    // диапазон [50,82] — все живые стадии исполнения собственного парка
+    { id: 'active', label: 'в исполнении', dot: 'bg-emerald-600', code: [50, 82] },
+    { id: 'ack', label: 'задание отправлено', dot: 'bg-blue-600', code: 32 },
+    { id: 'moving', label: 'в пути', dot: 'bg-emerald-500', code: 70 },
+    { id: 'backhaul', label: 'поиск обратной загрузки', dot: 'bg-violet-500', code: 81 },
+    { id: 'docs', label: 'документы и сверка', dot: 'bg-teal-600', code: 90 },
+    { id: 'done', label: 'закрыт', dot: 'bg-slate-600', code: 95 },
   ]
 
   const kpiMatch = (r: Row, kpi: KpiKey): boolean => {
@@ -304,19 +314,35 @@ export function TripExecutionPanel({ state, onOpenTrip, onOpenMonitor, onFindOrd
 
   return (
     <div className="space-y-3">
-      {/* ——— KPI-плитки парка: клик — фильтр ленты ——— */}
+      {/* ——— KPI-плитки парка: клик — фильтр ленты; коды — чипами ——— */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-        {kpiMeta.map((k) => (
-          <KpiTile
-            key={k.id}
-            value={kpiCounts[k.id] ?? 0}
-            label={k.label}
-            dot={k.dot}
-            active={activeKpi === k.id}
-            onClick={() => setActiveKpi(activeKpi === k.id ? null : k.id)}
-            hint={activeKpi === k.id ? 'Сбросить фильтр' : `Показать только: ${k.label}`}
-          />
-        ))}
+        {kpiMeta.map((k) => {
+          const codeChip =
+            k.code == null ? null
+            : Array.isArray(k.code) ? (
+              <span
+                className="inline-flex h-5 items-center rounded-full bg-emerald-600 px-1.5 font-mono text-[10px] font-bold text-white"
+                title="Коды исполнения 50–82: от назначения исполнителя до доставки обратной загрузки"
+                aria-label="Коды исполнения 50–82"
+              >
+                {k.code[0]}–{k.code[1]}
+              </span>
+            ) : (
+              <UnifiedCodeBadge code={k.code} title={`${k.code} · ${UNIFIED_STATUSES[k.code]?.label ?? ''} — единый статус`} />
+            )
+          return (
+            <KpiTile
+              key={k.id}
+              value={kpiCounts[k.id] ?? 0}
+              label={k.label}
+              dot={k.dot}
+              icon={codeChip}
+              active={activeKpi === k.id}
+              onClick={() => setActiveKpi(activeKpi === k.id ? null : k.id)}
+              hint={activeKpi === k.id ? 'Сбросить фильтр' : `Показать только: ${k.label}`}
+            />
+          )
+        })}
       </div>
 
       {/* ——— быстрый поиск + фильтры по стадиям исполнения ——— */}
@@ -360,7 +386,7 @@ export function TripExecutionPanel({ state, onOpenTrip, onOpenMonitor, onFindOrd
                     type="button"
                     onClick={() => toggleStage(k)}
                     aria-pressed={on}
-                    title={`Фильтр по стадии «${STAGE_META[k].label}» — ${stageCounts.get(k)}`}
+                    title={`Фильтр по статусу «${STAGE_META[k].label}» (код ${STAGE_META[k].code}) — ${stageCounts.get(k)}`}
                     className={`flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
                       on
                         ? 'border-slate-900 bg-slate-900 text-white'
@@ -369,6 +395,7 @@ export function TripExecutionPanel({ state, onOpenTrip, onOpenMonitor, onFindOrd
                   >
                     <span className={`h-2 w-2 rounded-full ${STAGE_META[k].dot} ${on ? 'ring-2 ring-white/30' : ''}`} aria-hidden />
                     {STAGE_META[k].label}
+                    <span className={`font-mono text-[10px] ${on ? 'text-white/50' : 'text-slate-300'}`}>{STAGE_META[k].code}</span>
                     <span className={`text-[10px] ${on ? 'text-white/70' : 'text-slate-400'}`}>{stageCounts.get(k)}</span>
                   </button>
                 )
@@ -445,7 +472,7 @@ export function TripExecutionPanel({ state, onOpenTrip, onOpenMonitor, onFindOrd
           <span className="h-2.5 w-2.5 rounded-full bg-slate-200" aria-hidden />впереди
         </span>
         <span className="inline-flex items-center gap-1 text-emerald-700">
-          <Truck className="h-3 w-3" aria-hidden />грань — собственный транспорт: от «Состав назначен» до «Выполнено»
+          <Truck className="h-3 w-3" aria-hidden />грань — собственный транспорт: от «Подбор экипажа» до «Закрыт» (коды 30–82 → 95)
         </span>
         <span className="inline-flex items-center gap-1">
           <Radar className="h-3 w-3" aria-hidden />«На мониторинг» показывает машину на карте сейчас
@@ -455,25 +482,29 @@ export function TripExecutionPanel({ state, onOpenTrip, onOpenMonitor, onFindOrd
   )
 }
 
-/** компактный статус свёрнутой карточки: точка текущего узла + подпись */
+/** компактный статус свёрнутой карточки: точка текущего узла + код + подпись
+ *  (словарь единого справочника: узлы ромба несут коды 10–97) */
 function CompactTripStatus({ pos }: { pos: UnifiedPosition }) {
   let label: string
   let dot: string
+  let code: number
   if (pos.endStage === 1) {
-    label = 'Отменён'; dot = 'bg-slate-400'
+    label = 'Отменён'; dot = 'bg-red-400'; code = 97
   } else if (pos.endStage === 0) {
-    label = 'Выполнено'; dot = 'bg-emerald-600'
+    label = 'Закрыт'; dot = 'bg-slate-600'; code = 95
   } else {
     const n = UNIFIED_OWN[Math.max(pos.railStage, 0)]
     label = n.label
     dot = n.dot
+    code = n.code ?? 70
   }
   return (
     <span
       className="inline-flex h-6 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-600"
-      title="Текущий узел исполнения (разверните — увидите всю схему)"
+      title={`${code} · ${label} — текущий узел исполнения (разверните — увидите всю схему)`}
     >
       <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} aria-hidden />
+      <span className="font-mono text-[10px] text-slate-400">{code}</span>
       {label}
     </span>
   )
@@ -626,8 +657,8 @@ function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, on
           </span>
         )}
         {t.waitingReturn && (
-          <span className="inline-flex h-5 items-center gap-1 rounded-full bg-violet-50 px-2 text-[11px] font-semibold text-violet-700" title="Машина освободилась и ждёт заявку обратного маршрута (биржа ATI.SU)">
-            ждёт обратку
+          <span className="inline-flex h-5 items-center gap-1 rounded-full bg-violet-50 px-2 text-[11px] font-semibold text-violet-700" title="Код 81 · Поиск обратной загрузки: машина освободилась и ждёт заявку обратного маршрута (биржа ATI.SU)">
+            поиск обратной загрузки
           </span>
         )}
         {t.incidentOpen && (

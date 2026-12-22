@@ -2,11 +2,10 @@
 
 /**
  * «Реестр заявок» (Task 66) — единый экран со всеми заявками платформы.
- * Быстрая навигация (Task 68): верхние табы — по статусам (Все / Новая / В работе /
- * Завершена / Удалена) со счётчиками и мгновенной фильтрацией (Task 69 — категории
- * удалены с платформы как ненужные). Поиск по ID/грузу, сортировка по дате создания
- * (по умолчанию — самые свежие сверху). Статусы синхронизированы с пайплайном
- * перевозчика и реестром рейсов: один источник (статус заявки в БД) + liveTick.
+ * Быстрая навигация: верхние табы — ЕДИНЫЕ СТАТУСЫ 10–97 (unified-codes.ts):
+ * таб = просто фильтр главного статуса заявки (код), названия и цвета — из
+ * справочника, точная стадия площадки — подписью под статусом. Поиск по
+ * ID/грузу, сортировка по дате создания (по умолчанию — свежие сверху).
  * Действия по правам: Просмотр — всем, Редактировать и Удалить — логисту,
  * причём удаление доступно только для текущих (не завершённых) заявок.
  */
@@ -47,7 +46,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 import { useCan } from '@/components/platform/perms'
 import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
-import { unifiedCodeOfRequest } from '@/lib/unified-codes'
+import { UNIFIED_STATUSES, unifiedCodeOfRequest } from '@/lib/unified-codes'
 import { api, secureFileUrl } from '@/lib/api'
 import { formatKm, straightLineKm } from '@/lib/geo'
 import { useRoadDistance } from '@/lib/use-road-distance'
@@ -55,8 +54,8 @@ import { pointInfo } from '@/lib/points'
 import { RouteButton } from '@/components/platform/route-dialog'
 import { RequestFormDialog } from '@/components/platform/request-form'
 import {
-  DELETABLE_STATUSES, MODE_META, REQUEST_GROUP_META, REQUEST_STATUS_META,
-  fmtDateTime, num, rate, requestGroupOf, type RequestGroup,
+  DELETABLE_STATUSES, MODE_META, REQUEST_STATUS_META,
+  fmtDateTime, num, rate,
 } from '@/lib/status'
 import {
   REQUEST_FILE_META, TRANSPORT_OWNERSHIP_META,
@@ -65,7 +64,7 @@ import {
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300'
 
-type GroupFilter = 'ALL' | RequestGroup
+type GroupFilter = 'ALL' | number // таб = ЕДИНЫЙ КОД статуса (10–97)
 type SortOrder = 'desc' | 'asc'
 
 /** Размер файла в списках обмена: до 1 МБ — килобайты, крупнее — мегабайты */
@@ -267,11 +266,11 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
     if (liveTick > 0) void load()
   }, [liveTick, load])
 
-  // ——— фильтрация и сортировка ———
+  // ——— фильтрация и сортировка: таб — ЕДИНЫЙ КОД статуса ———
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
     const list = (requests ?? []).filter((r) => {
-      if (group !== 'ALL' && requestGroupOf(r.status) !== group) return false
+      if (group !== 'ALL' && unifiedCodeOfRequest(r.status) !== group) return false
       if (!needle) return true
       // поиск по номеру заявки или названию груза (+ маршрут для удобства)
       return [r.number, r.cargo, r.fromPoint, r.toPoint]
@@ -282,10 +281,14 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
       : a.createdAt.localeCompare(b.createdAt) || a.number.localeCompare(b.number)))
   }, [requests, group, q, order])
 
+  // счётчики — по ЕДИНЫМ КОДАМ (вся база, не текущий поиск)
   const groupCounts = useMemo(() => {
-    const counts = { draft: 0, new: 0, working: 0, done: 0, deleted: 0 } as Record<string, number>
-    for (const r of requests ?? []) counts[requestGroupOf(r.status)] += 1
-    return counts
+    const by = new Map<number, number>()
+    for (const r of requests ?? []) {
+      const c = unifiedCodeOfRequest(r.status)
+      by.set(c, (by.get(c) ?? 0) + 1)
+    }
+    return by
   }, [requests])
 
   const detail = (requests ?? []).find((r) => r.id === detailId) ?? null
@@ -362,24 +365,36 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
 
       {requests !== null && !error && (
         <div className="space-y-4">
-          {/* Табы статусов (Task 68) — быстрая навигация по стадиям заявки:
-              Новая → В работе → Завершена / Удалена. Переключение мгновенно фильтрует список,
-              счётчики считаются по всей базе, а не по текущему поиску */}
-          <Tabs value={group} onValueChange={(v) => setGroup(v as GroupFilter)}>
+          {/* Табы статусов — ЕДИНАЯ СИСТЕМА (коды 10–97): таб = фильтр главного
+              статуса заявки, названия и цвета — из справочника unified-codes.ts
+              (как в «Статусах заказов»); точная стадия площадки — подписью в строке.
+              Переключение мгновенно фильтрует список, счётчики — по всей базе */}
+          <Tabs
+            value={group === 'ALL' ? 'ALL' : `c${group}`}
+            onValueChange={(v) => setGroup(v === 'ALL' ? 'ALL' : Number(v.slice(1)))}
+          >
             <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
               <TabsTrigger value="ALL" className="gap-1.5 data-[state=active]:bg-white">
                 Все заявки
                 <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{requests.length}</Badge>
               </TabsTrigger>
-              {(Object.keys(REQUEST_GROUP_META) as (keyof typeof REQUEST_GROUP_META)[]).map((g) => (
-                <TabsTrigger key={g} value={g} className="gap-1.5 data-[state=active]:bg-white">
-                  <span className="flex items-center gap-1.5">
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${REQUEST_GROUP_META[g].dot}`} aria-hidden />
-                    {REQUEST_GROUP_META[g].label}
-                  </span>
-                  <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{groupCounts[g] ?? 0}</Badge>
-                </TabsTrigger>
-              ))}
+              {[...groupCounts.entries()]
+                .filter(([code, n]) => n > 0 || code === group)
+                .sort(([a], [b]) => a - b)
+                .map(([code, n]) => {
+                  const meta = UNIFIED_STATUSES[code]
+                  if (!meta) return null
+                  return (
+                    <TabsTrigger key={code} value={`c${code}`} className="gap-1.5 data-[state=active]:bg-white">
+                      <span className="flex items-center gap-1.5" title={`${code} · ${meta.label} — единый статус. ${meta.tip}`}>
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${meta.dot}`} aria-hidden />
+                        {meta.label}
+                        <span className="font-mono text-[10px] text-slate-300">{code}</span>
+                      </span>
+                      <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{n}</Badge>
+                    </TabsTrigger>
+                  )
+                })}
             </TabsList>
           </Tabs>
 
@@ -438,8 +453,10 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
                     </TableHeader>
                     <TableBody>
                       {filtered.map((r) => {
-                        const g = REQUEST_GROUP_META[requestGroupOf(r.status)]
-                        // точный статус под группой: если слово совпадает («Черновик») — не дублируем
+                        // ЕДИНЫЙ СТАТУС: код 10–97 + подпись/цвет справочника;
+                        // точная стадия площадки — подписью под ним
+                        const uc = unifiedCodeOfRequest(r.status)
+                        const um = UNIFIED_STATUSES[uc]
                         const sub = REQUEST_STATUS_META[r.status as RequestDTO['status']]?.label ?? r.status
                         // права (Task 111): кнопки скрыты, если действия нет у учётной записи —
                         // те же права, что сервер проверяет в action 'delete' и 'edit'
@@ -451,15 +468,20 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
                             <TableCell className="whitespace-nowrap font-bold text-slate-900">№{r.number}</TableCell>
                             <TableCell className="whitespace-nowrap text-slate-600">{fmtDateTime(r.createdAt)}</TableCell>
                             <TableCell className="whitespace-nowrap">
-                              {/* группа статуса + точный статус (Task 67): «Завершена» — только закрытый рейс.
-                                  Task 73: яркий насыщенный пузырь группы + читаемая подпись под ним */}
+                              {/* ЕДИНАЯ СИСТЕМА (коды 10–97): код-чип + слово и цвет
+                                  справочника; точная стадия площадки — подписью под ним */}
                               <div className="flex flex-col items-start gap-0.5">
                                 <span className="flex items-center gap-1">
-                                  {/* код единой системы статусов (10–97): 40-я серия — привлечённый */}
-                                  <UnifiedCodeBadge code={unifiedCodeOfRequest(r.status)} />
-                                  <StatusDot dot={g.dot} tone={g === REQUEST_GROUP_META.deleted ? 'danger' : undefined}>{g.label}</StatusDot>
+                                  <UnifiedCodeBadge code={uc} title={`${uc} · ${um?.label ?? ''} — единый статус заявки. ${um?.tip ?? ''}`} />
+                                  <StatusDot
+                                    dot={um?.dot ?? 'bg-slate-400'}
+                                    tone={uc === 96 || uc === 97 ? 'danger' : undefined}
+                                    className="text-xs"
+                                  >
+                                    {um?.label ?? r.status}
+                                  </StatusDot>
                                 </span>
-                                {sub !== g.label && (
+                                {sub !== (um?.label ?? '') && (
                                   <span className="text-xs leading-tight text-slate-500">{sub}</span>
                                 )}
                               </div>
@@ -562,15 +584,18 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
               <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                 <DialogTitle className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   Заявка <span className="font-bold text-slate-900">№{detail.number}</span>
-                  {/* статус-пузырь один — группа; точный статус — рядом словом (Task 67),
+                  {/* статус — ЕДИНАЯ СИСТЕМА (код 10–97): пузырь справочника +
+                      код-чип; точная стадия площадки — рядом словом,
                       совпадающие названия не дублируются («Черновик · Черновик») */}
                   {(() => {
-                    const g = REQUEST_GROUP_META[requestGroupOf(detail.status)]
+                    const uc = unifiedCodeOfRequest(detail.status)
+                    const um = UNIFIED_STATUSES[uc]
                     const sub = REQUEST_STATUS_META[detail.status]?.label ?? detail.status
                     return (
                       <>
-                        <StatusDot dot={g.dot} className="font-normal">{g.label}</StatusDot>
-                        {sub !== g.label && <span className="text-sm font-normal text-slate-500">· {sub}</span>}
+                        <UnifiedCodeBadge code={uc} title={`${uc} · ${um?.label ?? ''} — единый статус заявки`} />
+                        <StatusDot dot={um?.dot ?? 'bg-slate-400'} className="font-normal">{um?.label ?? detail.status}</StatusDot>
+                        {sub !== (um?.label ?? '') && <span className="text-sm font-normal text-slate-500">· {sub}</span>}
                       </>
                     )
                   })()}

@@ -13,6 +13,8 @@
  *   3x — ветка СОБСТВЕННЫЙ транспорт: 30–33;
  *   4x — ветка ПРИВЛЕЧЁННЫЙ транспорт: 40–42;
  *   5x–9x — исполнение и закрытие (общие для обеих веток): 50–95;
+ *        81/82 — фазы обратного маршрута собственного парка (обратка
+ *        ищется на бирже → доставлена, состав возвращается на базу);
  *   96/97 — терминальные: путь заказа закончен навсегда.
  *
  * ПРИНЦИП (согласован, зафиксирован прогонами модели):
@@ -135,6 +137,16 @@ export const U80: UnifiedStatusMeta = {
   dot: 'bg-teal-600', badge: 'bg-teal-100 text-teal-800 border-teal-200',
   tip: 'Груз выгружен, машина освободилась',
 }
+export const U81: UnifiedStatusMeta = {
+  code: 81, label: 'Поиск обратной загрузки', short: 'Обратка: поиск', zone: 5, track: 'own',
+  dot: 'bg-violet-500', badge: 'bg-violet-100 text-violet-800 border-violet-200',
+  tip: 'Основной груз выгружен: логист ищет обратную загрузку на бирже ATI.SU (машина ждёт) либо плечо обратки уже назначено и выполняется',
+}
+export const U82: UnifiedStatusMeta = {
+  code: 82, label: 'Обратная загрузка выполнена', short: 'Обратка: доставлена', zone: 5, track: 'own',
+  dot: 'bg-violet-600', badge: 'bg-violet-200 text-violet-800 border-violet-300',
+  tip: 'Плечо обратного груза закрыто: заявка с биржи выполнена, состав добирается до базы АЭМЗ',
+}
 export const U90: UnifiedStatusMeta = {
   code: 90, label: 'Документы и сверка', short: 'Документы', zone: 5, track: null,
   dot: 'bg-teal-600', badge: 'bg-teal-100 text-teal-800 border-teal-200',
@@ -159,7 +171,7 @@ export const U97: UnifiedStatusMeta = {
 
 /** Полный справочник */
 export const UNIFIED_STATUSES: Record<number, UnifiedStatusMeta> = Object.fromEntries(
-  [U10, U15, U20, U30, U31, U32, U33, U40, U41, U42, U50, U55, U60, U65, U70, U75, U80, U90, U95, U96, U97]
+  [U10, U15, U20, U30, U31, U32, U33, U40, U41, U42, U50, U55, U60, U65, U70, U75, U80, U81, U82, U90, U95, U96, U97]
     .map((s) => [s.code, s]),
 ) as Record<number, UnifiedStatusMeta>
 
@@ -174,8 +186,9 @@ export const UNIFIED_LIVE = new Set<number>(
   Object.keys(UNIFIED_STATUSES).map(Number).filter((c) => !UNIFIED_TERMINAL.has(c)),
 )
 
-/** Коды после точки невозврата 50: срыв возможен только отсюда */
-export const UNIFIED_AFTER_50 = new Set<number>([50, 55, 60, 65, 70, 75, 80, 90])
+/** Коды после точки невозврата 50: срыв возможен только отсюда
+ *  (81/82 — фазы обратного маршрута собственного парка) */
+export const UNIFIED_AFTER_50 = new Set<number>([50, 55, 60, 65, 70, 75, 80, 81, 82, 90])
 
 // ─────────────────────────────────────────────────────────────────────────
 // 2. ПЕРЕХОДЫ (машина состояний; включает четыре зазора из прогона модели)
@@ -195,8 +208,11 @@ export const UNIFIED_TRANSITIONS: ReadonlySet<string> = new Set([
   // ветка привлечённый: вперёд + провал тендера в черновик +
   // зазоры модели: 41→15, 42→15 — перевозчик выбран, но договор не подписал
   '40>41', '40>15', '41>42', '42>50', '41>15', '42>15',
-  // исполнение
-  '50>55', '55>60', '60>65', '65>70', '70>75', '75>80', '80>90', '90>95',
+  // исполнение; 81/82 — фазы обратного маршрута (обратка ищется/выполняется/
+  // доставлена); без обратки — сразу 80>90; если обратку не нашли (порожний
+  // возврат) — 81>90
+  '50>55', '55>60', '60>65', '65>70', '70>75', '75>80',
+  '80>81', '80>82', '80>90', '81>82', '81>90', '82>90', '90>95',
   // срыв — только после 50 (исполнитель назначен и не выполнил обязательства)
   ...[...UNIFIED_AFTER_50].map((s) => `${s}>96`),
   // отмена — из любой живой точки
@@ -334,8 +350,36 @@ export function unifiedCodeOfLeg(legStatus: string, tripDone: boolean): number {
     case 'en_route': return 70
     case 'at_unloading': return 75
     case 'unloaded': return 80
+    // закрытое плечо — груз доставлен и выгружен (не 50: фикс резолвера)
+    case 'completed': return 80
     default: return 50
   }
+}
+
+/** Фаза обратного маршрута собственного парка (коды 81/82): вычисляется
+ *  по плечам рейса — как orderDisplayStatus, но в терминах справочника.
+ *    'search' — основной груз выгружен, обратка ищется (waitingReturn:
+ *              машина ждёт на выгрузке) либо плечо обратки назначено
+ *              и выполняется;
+ *    'done'   — плечо обратного груза ЗАВЕРШЕНО (заявка с биржи
+ *              выполнена), состав добирается до базы;
+ *    null     — обратки нет (80 Выгружен) либо исполнение ещё не дошло до неё.
+ *  Отменённая обратка — НЕ «выполнена»: плечо сняли → машина снова
+ *  в поиске (waitingReturn, зеркалит orderDisplayStatus). */
+export function unifiedBackhaulPhase(
+  tripStatus: string | null | undefined,
+  mainLegStatus: string | null | undefined,
+  waitingReturn: boolean | null | undefined,
+  returnLegStatuses: readonly string[],
+): 'search' | 'done' | null {
+  if (!tripStatus || tripStatus === 'completed' || tripStatus === 'cancelled') return null
+  const mainDone = mainLegStatus === 'unloaded' || mainLegStatus === 'completed'
+  if (!mainDone) return null
+  const done = returnLegStatuses.some((s) => s === 'completed')
+  const open = returnLegStatuses.some((s) => s !== 'completed' && s !== 'cancelled')
+  if (done) return 'done'
+  if (open || waitingReturn) return 'search'
+  return null
 }
 
 /**
@@ -345,7 +389,9 @@ export function unifiedCodeOfLeg(legStatus: string, tripDone: boolean): number {
  *  32 — рейс создан, задание в приложении, водитель ещё не подтвердил;
  *  33 — водитель подтвердил задание (ack);
  *  30 — ack=problem: водитель отклонил — петля на подбор (согласованный зазор);
- *  50–95 — по фазе плеча.
+ *  50–80 — по фазе плеча;
+ *  81/82 — фазы обратного маршрута (плечи обратки / waitingReturn);
+ *  95 — рейс закрыт целиком.
  */
 export function unifiedCodeOfOwnOrder(
   orderStatus: string,
@@ -353,6 +399,7 @@ export function unifiedCodeOfOwnOrder(
   ackStatus: string | null | undefined,
   legStatus: string | null | undefined,
   tripDone: boolean,
+  backhaul: 'search' | 'done' | null = null,
 ): number {
   if (tripDone) return 95
   if (!tripStatus || tripStatus === 'draft') {
@@ -360,6 +407,9 @@ export function unifiedCodeOfOwnOrder(
   }
   if (tripStatus === 'cancelled') return 30 // рейс снят — заказ вернулся на подбор
   if (ackStatus === 'problem') return 30 // петля: водитель отклонил задание
+  // фазы обратного маршрута — после выгрузки основного груза (81/82)
+  if (backhaul === 'done') return 82
+  if (backhaul === 'search') return 81
   if (ackStatus === 'pending') return 32 // задание отправлено, ждём подтверждения
   // ackStatus === 'acknowledged' — задание принято
   if (legStatus) {
@@ -388,8 +438,8 @@ export const SPINE_OWN: SpineNode[] = [U30, U31, U32, U33].map((s) => ({ code: s
 /** Ветка привлечённый транспорт (4x) */
 export const SPINE_ATTRACTED: SpineNode[] = [U40, U41, U42].map((s) => ({ code: s.code, label: s.label, dot: s.dot }))
 
-/** Исполнение и закрытие (5x–9x) */
-export const SPINE_TAIL: SpineNode[] = [U50, U55, U60, U65, U70, U75, U80, U90, U95].map((s) => ({ code: s.code, label: s.label, dot: s.dot }))
+/** Исполнение и закрытие (5x–9x); 81/82 — фазы обратного маршрута */
+export const SPINE_TAIL: SpineNode[] = [U50, U55, U60, U65, U70, U75, U80, U81, U82, U90, U95].map((s) => ({ code: s.code, label: s.label, dot: s.dot }))
 
 /** Терминальные (показываются вместо хвоста при 96/97) */
 export const SPINE_TERMINAL: SpineNode[] = [U96, U97].map((s) => ({ code: s.code, label: s.label, dot: s.dot }))

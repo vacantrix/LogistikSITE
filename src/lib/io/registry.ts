@@ -19,6 +19,7 @@
 import { db } from '@/lib/db'
 import { db as kdb, OWN_CARRIER_ID } from '@/lib/kontur/db'
 import { statusLabel } from '@/lib/status-map'
+import { UNIFIED_STATUSES, unifiedCodeOfRequest, unifiedCodeOfOwnOrder, unifiedBackhaulPhase } from '@/lib/unified-codes'
 import type { PermKey } from '@/lib/perm-catalog'
 
 /** Колонка набора: заголовок в xlsx и ключ строки импорта */
@@ -548,15 +549,30 @@ function trailersDataset(withCompany: boolean): IoDataset {
 
 // ——————————————————————————————— заказы (собственный транспорт) ———————————————————————————————
 
-/** отображаемый статус заказа (словарь раздела «Заказы»): стадия + связь с рейсом */
-const ORDER_MOVING_LEG = new Set(['en_route_to_loading', 'at_loading', 'loaded', 'en_route', 'at_unloading', 'unloaded'])
-function orderStatusText(status: string, link?: { tripStatus: string; legStatus: string }): string {
-  // «Новый» и «К планированию» объединены — один статус до назначения состава
-  if (status === 'new' || status === 'ready_to_plan') return 'Новый'
-  if (link?.tripStatus === 'completed') return 'Выполнен'
-  if (link && ORDER_MOVING_LEG.has(link.legStatus)) return 'В рейсе'
-  if (link) return 'Запланирован'
-  return status
+/** отображаемый статус заказа — ЕДИНАЯ СИСТЕМА (коды 10–97): колонка
+ *  экспорта = «код · слово справочника», как в реестрах платформы */
+interface OrderLinkText {
+  tripStatus: string
+  legStatus: string
+  ackStatus: string | null
+  waitingReturn: boolean
+  returnStatuses: string[]
+}
+function orderStatusText(status: string, link?: OrderLinkText): string {
+  if (status === 'cancelled') return '97 · Отменён'
+  if (!link) {
+    // «Новый» и «К планированию» объединены — один статус до назначения состава
+    return status === 'new' || status === 'ready_to_plan' ? '30 · Подбор экипажа' : status
+  }
+  const backhaul = unifiedBackhaulPhase(
+    link.tripStatus, link.legStatus, link.waitingReturn, link.returnStatuses,
+  )
+  const code = unifiedCodeOfOwnOrder(
+    status, link.tripStatus, link.ackStatus, link.legStatus,
+    link.tripStatus === 'completed', backhaul,
+  )
+  const meta = UNIFIED_STATUSES[code]
+  return meta ? `${code} · ${meta.label}` : status
 }
 const ORDER_SOURCE_LABEL: Record<string, string> = {
   manual: 'вручную',
@@ -566,17 +582,32 @@ const ORDER_SOURCE_LABEL: Record<string, string> = {
 }
 
 /** связь заказ → рейс (плечо с orderId) для отображаемого статуса */
-async function orderLinks(): Promise<Map<string, { tripStatus: string; legStatus: string }>> {
+async function orderLinks(): Promise<Map<string, OrderLinkText>> {
   // Trip и Leg в prisma-клиенте диспетчерской без связей — собираем вручную, как /api/state
   const [trips, legs] = await Promise.all([
-    kdb.trip.findMany({ select: { id: true, status: true } }),
-    kdb.leg.findMany({ select: { tripId: true, orderId: true, status: true } }),
+    kdb.trip.findMany({ select: { id: true, status: true, ackStatus: true, waitingReturn: true } }),
+    kdb.leg.findMany({ select: { tripId: true, orderId: true, type: true, status: true } }),
   ])
-  const tripStatus = new Map(trips.map((t) => [t.id, t.status]))
-  const map = new Map<string, { tripStatus: string; legStatus: string }>()
+  const tripById = new Map(trips.map((t) => [t.id, t]))
+  const returnsByTrip = new Map<string, string[]>()
   for (const leg of legs) {
-    if (leg.orderId && !map.has(leg.orderId)) {
-      map.set(leg.orderId, { tripStatus: tripStatus.get(leg.tripId) ?? '', legStatus: leg.status })
+    if (leg.type === 'return') {
+      const arr = returnsByTrip.get(leg.tripId) ?? []
+      arr.push(leg.status)
+      returnsByTrip.set(leg.tripId, arr)
+    }
+  }
+  const map = new Map<string, OrderLinkText>()
+  for (const leg of legs) {
+    if (leg.orderId && !map.has(leg.orderId) && leg.type === 'main') {
+      const t = tripById.get(leg.tripId)
+      map.set(leg.orderId, {
+        tripStatus: t?.status ?? '',
+        legStatus: leg.status,
+        ackStatus: t?.ackStatus ?? null,
+        waitingReturn: t?.waitingReturn ?? false,
+        returnStatuses: returnsByTrip.get(leg.tripId) ?? [],
+      })
     }
   }
   return map
@@ -679,7 +710,7 @@ const requestsRegistryDataset: IoDataset = {
   permView: 'section:requests',
   columns: [
     { key: 'number', header: 'Номер', width: 14, example: 'ЗП-0042' },
-    { key: 'status', header: 'Статус', width: 22, example: 'Рейс выполняется' },
+    { key: 'status', header: 'Статус', width: 22, example: '70 · В пути' },
     { key: 'createdAt', header: 'Создана', width: 17, example: '12.11.2026 10:24' },
     { key: 'createdBy', header: 'Создал (логист)', width: 20, example: 'Егорова А.' },
     { key: 'route', header: 'Маршрут', width: 38, example: 'Скопин → Ростов-на-Дону' },
@@ -707,7 +738,7 @@ const requestsRegistryDataset: IoDataset = {
       const savings = bestRate !== null && bestRate < r.startRate ? r.startRate - bestRate : null
       return {
         number: r.number,
-        status: statusLabel(r.status),
+        status: `${unifiedCodeOfRequest(r.status)} · ${UNIFIED_STATUSES[unifiedCodeOfRequest(r.status)]?.label ?? r.status}`,
         createdAt: fmtDateTime(r.createdAt),
         createdBy: r.createdBy,
         route: `${r.fromPoint} → ${r.toPoint}`,
@@ -738,7 +769,7 @@ const tripsRegistryDataset: IoDataset = {
   permView: 'section:registry',
   columns: [
     { key: 'number', header: 'Заявка', width: 14, example: 'ЗП-0042' },
-    { key: 'status', header: 'Статус', width: 22, example: 'Рейс выполняется' },
+    { key: 'status', header: 'Статус', width: 22, example: '70 · В пути' },
     { key: 'winnerName', header: 'Перевозчик', width: 24, example: 'ООО «Транс-Лайн»' },
     { key: 'driver', header: 'Водитель', width: 26, example: 'Иванов И. И.' },
     { key: 'truck', header: 'Тягач', width: 16, example: 'К 123 ТК 62' },
@@ -770,7 +801,7 @@ const tripsRegistryDataset: IoDataset = {
       const savings = bestRate !== null && bestRate < r.startRate ? r.startRate - bestRate : null
       return {
         number: r.number,
-        status: statusLabel(r.status),
+        status: `${unifiedCodeOfRequest(r.status)} · ${UNIFIED_STATUSES[unifiedCodeOfRequest(r.status)]?.label ?? r.status}`,
         winnerName: r.winner?.name ?? '—',
         driver: r.driverId ? driverName.get(r.driverId) ?? '—' : '—',
         truck: r.truckId ? truckPlate.get(r.truckId) ?? '—' : '—',
@@ -871,7 +902,7 @@ const ownRegistryOrdersDataset: IoDataset = {
   permView: 'section:ownRegistry',
   columns: [
     { key: 'number', header: 'Номер', width: 16, example: 'ЗК-1046' },
-    { key: 'status', header: 'Статус', width: 18, example: 'Запланирован' },
+    { key: 'status', header: 'Статус', width: 18, example: '32 · Задание отправлено' },
     { key: 'customer', header: 'Заказчик', width: 24, example: 'АЭМЗ — цех №2' },
     { key: 'route', header: 'Маршрут', width: 40, example: 'Скопин → Воронеж' },
     { key: 'loadDatePlan', header: 'Дата погрузки', width: 14, example: '02.12.2026' },

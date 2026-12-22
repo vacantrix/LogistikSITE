@@ -2,14 +2,13 @@
 
 /**
  * «Реестр рейсов» — одна запись = один рейс: заявки, ставки, документы, затраты.
- * Вид синхронизирован с «Реестром заявок»: верхние табы по статусам со
- * счётчиками (В работе / Завершён), поиск по номеру/грузу/маршруту/перевозчику,
- * сортировка, статусы из общей системы платформы, sticky-шапка таблицы под шапкой
- * сайта (md+) и список, уходящий вниз без внутреннего скролл-окна.
+ * Вид синхронизирован с «Реестром заявок»: верхние табы — ЕДИНЫЕ СТАТУСЫ 10–97
+ * (unified-codes.ts) со счётчиками, поиск, сортировка, sticky-шапка таблицы под
+ * шапкой сайта (md+) и список без внутреннего скролл-окна.
  * Действия — иконками (просмотр, закрыть рейс). Карточка рейса — этапы (Pipeline)
  * и журнал событий. В реестр попадают заявки с выбранным перевозчиком:
- * «Перевозчик выбран» → «Документы проверяются» → «У логиста — сверка» →
- * «Рейс выполняется» → «Рейс закрыт».
+ * коды 41 Перевозчик выбран → 42 Договор оформляется → 70 В пути →
+ * 90 Документы и сверка → 95 Закрыт.
  */
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -46,6 +45,8 @@ import { useCan } from '@/components/platform/perms'
 import {
   REGISTRY_STEPS, REQUEST_STATUS_META, fmtDateTime, num, rate, registryStepIndex,
 } from '@/lib/status'
+import { UNIFIED_STATUSES, unifiedCodeOfRequest } from '@/lib/unified-codes'
+import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
 import {
   REQUEST_FILE_META, TRANSPORT_OWNERSHIP_META,
   type DriverDTO, type ExecutorRole, type RequestDTO, type TrailerDTO, type TruckDTO,
@@ -149,7 +150,6 @@ function RequestFilesList({ files }: { files: RequestDTO['files'] }) {
   )
 }
 
-type TripGroup = 'work' | 'closed'
 type SortOrder = 'desc' | 'asc'
 
 /** Рейс в реестре — заявка, по которой уже выбран перевозчик. Статусы рейса
@@ -160,19 +160,6 @@ const TRIP_STATUSES = ['AWARDED', 'DOCS_REVIEW', 'AT_LOGIST', 'CONFIRMED', 'CLOS
 const isTrip = (status: string): boolean => (TRIP_STATUSES as readonly string[]).includes(status)
 const tripStatusMeta = (status: string) =>
   REQUEST_STATUS_META[status as keyof typeof REQUEST_STATUS_META] ?? REQUEST_STATUS_META.PUBLISHED
-
-/**
- * Группы рейсов в стиле «Реестра заявок» (Task 75→76): цвета и названия согласованы —
- * фиолетовый «В работе» = рейс готовится или выполняется (как «В работе» у заявок),
- * изумрудный «Завершён» = рейс закрыт (как «Завершена»). Точный статус внутри группы
- * показывается общей подписью REQUEST_STATUS_META.
- */
-const TRIP_GROUP_META: Record<TripGroup, { label: string; badge: string; dot: string }> = {
-  work: { label: 'В работе', badge: 'bg-violet-500 text-white border-violet-600 shadow-sm', dot: 'bg-violet-500' },
-  closed: { label: 'Завершён', badge: 'bg-emerald-500 text-white border-emerald-600 shadow-sm', dot: 'bg-emerald-500' },
-}
-
-const tripGroupOf = (status: string): TripGroup => (status === 'CLOSED' ? 'closed' : 'work')
 
 /** Пайплайн из 8 статусов записи реестра */
 function Pipeline({ status, passPackage, etrnStatus }: { status: string; passPackage: boolean; etrnStatus: string }) {
@@ -239,7 +226,7 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
   const [busy, setBusy] = useState<string | null>(null)
 
   // фильтры (Task 75 — вид «Реестра заявок»): таб статуса, поиск, сортировка
-  const [group, setGroup] = useState<'ALL' | TripGroup>('ALL')
+  const [group, setGroup] = useState<'ALL' | number>('ALL') // таб = ЕДИНЫЙ КОД статуса
   const [q, setQ] = useState('')
   const [order, setOrder] = useState<SortOrder>('desc')
 
@@ -282,11 +269,11 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
     [requests],
   )
 
-  // ——— фильтрация и сортировка ———
+  // ——— фильтрация и сортировка: таб — ЕДИНЫЙ КОД статуса ———
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
     const list = base.filter((r) => {
-      if (group !== 'ALL' && tripGroupOf(r.status) !== group) return false
+      if (group !== 'ALL' && unifiedCodeOfRequest(r.status) !== group) return false
       if (!needle) return true
       // поиск по номеру рейса, грузу, маршруту и перевозчику
       return [r.number, r.cargo, r.fromPoint, r.toPoint, r.winnerName ?? '']
@@ -295,10 +282,14 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
     return list.sort((a, b) => (order === 'desc' ? b.number.localeCompare(a.number) : a.number.localeCompare(b.number)))
   }, [base, group, q, order])
 
+  // счётчики — по ЕДИНЫМ КОДАМ (вся база реестра, не текущий поиск)
   const groupCounts = useMemo(() => {
-    const counts: Record<TripGroup, number> = { work: 0, closed: 0 }
-    for (const r of base) counts[tripGroupOf(r.status)] += 1
-    return counts
+    const by = new Map<number, number>()
+    for (const r of base) {
+      const c = unifiedCodeOfRequest(r.status)
+      by.set(c, (by.get(c) ?? 0) + 1)
+    }
+    return by
   }, [base])
 
   const detail = base.find((r) => r.id === detailId) ?? null
@@ -343,23 +334,35 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
 
       {requests !== null && !error && (
         <div className="space-y-4">
-          {/* Табы статусов (Task 75) — как в «Реестре заявок»: мгновенная фильтрация,
-              счётчики считаются по всей базе реестра, а не по текущему поиску */}
-          <Tabs value={group} onValueChange={(v) => setGroup(v as 'ALL' | TripGroup)}>
+          {/* Табы статусов — ЕДИНАЯ СИСТЕМА (коды 10–97): названия и цвета
+              из справочника unified-codes.ts, как в «Реестре заявок»; точная
+              стадия площадки — подписью в строке. Счётчики — по всей базе */}
+          <Tabs
+            value={group === 'ALL' ? 'ALL' : `c${group}`}
+            onValueChange={(v) => setGroup(v === 'ALL' ? 'ALL' : Number(v.slice(1)))}
+          >
             <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
               <TabsTrigger value="ALL" className="gap-1.5 data-[state=active]:bg-white">
                 Все рейсы
                 <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{base.length}</Badge>
               </TabsTrigger>
-              {(Object.keys(TRIP_GROUP_META) as TripGroup[]).map((g) => (
-                <TabsTrigger key={g} value={g} className="gap-1.5 data-[state=active]:bg-white">
-                  <span className="flex items-center gap-1.5">
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${TRIP_GROUP_META[g].dot}`} aria-hidden />
-                    {TRIP_GROUP_META[g].label}
-                  </span>
-                  <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{groupCounts[g]}</Badge>
-                </TabsTrigger>
-              ))}
+              {[...groupCounts.entries()]
+                .filter(([code, n]) => n > 0 || code === group)
+                .sort(([a], [b]) => a - b)
+                .map(([code, n]) => {
+                  const meta = UNIFIED_STATUSES[code]
+                  if (!meta) return null
+                  return (
+                    <TabsTrigger key={code} value={`c${code}`} className="gap-1.5 data-[state=active]:bg-white">
+                      <span className="flex items-center gap-1.5" title={`${code} · ${meta.label} — единый статус. ${meta.tip}`}>
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${meta.dot}`} aria-hidden />
+                        {meta.label}
+                        <span className="font-mono text-[10px] text-slate-300">{code}</span>
+                      </span>
+                      <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{n}</Badge>
+                    </TabsTrigger>
+                  )
+                })}
             </TabsList>
           </Tabs>
 
@@ -422,7 +425,10 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
                     </TableHeader>
                     <TableBody>
                       {filtered.map((r) => {
-                        const g = TRIP_GROUP_META[tripGroupOf(r.status)]
+                        // ЕДИНЫЙ СТАТУС: код 10–97 + слово/цвет справочника;
+                        // точная стадия площадки — подписью под ним
+                        const uc = unifiedCodeOfRequest(r.status)
+                        const um = UNIFIED_STATUSES[uc]
                         const driver = r.driverId ? drivers.get(r.driverId) : undefined
                         const truck = r.truckId ? trucks.get(r.truckId) : undefined
                         const trailer = r.trailerId ? trailers.get(r.trailerId) : undefined
@@ -436,9 +442,13 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
                               </div>
                             </TableCell>
                             <TableCell className="whitespace-nowrap">
-                              {/* группа точкой и словом + точный статус под ним (Task 75/76) */}
+                              {/* ЕДИНАЯ СИСТЕМА (коды 10–97): код-чип + слово и цвет
+                                  справочника; точная стадия площадки — подписью под ним */}
                               <div className="flex flex-col items-start gap-0.5">
-                                <StatusDot dot={g.dot}>{g.label}</StatusDot>
+                                <span className="flex items-center gap-1">
+                                  <UnifiedCodeBadge code={uc} title={`${uc} · ${um?.label ?? ''} — единый статус рейса. ${um?.tip ?? ''}`} />
+                                  <StatusDot dot={um?.dot ?? 'bg-slate-400'}>{um?.label ?? r.status}</StatusDot>
+                                </span>
                                 <span className="text-xs leading-tight text-slate-500">
                                   {tripStatusMeta(r.status).label}
                                 </span>
@@ -539,9 +549,18 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
               <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                 <DialogTitle className="flex flex-wrap items-center gap-2">
                   Рейс <span className="text-slate-900">№{detail.number}</span>
-                  <StatusDot dot={TRIP_GROUP_META[tripGroupOf(detail.status)].dot} className="font-normal">
-                    {TRIP_GROUP_META[tripGroupOf(detail.status)].label}
-                  </StatusDot>
+                  {(() => {
+                    const uc = unifiedCodeOfRequest(detail.status)
+                    const um = UNIFIED_STATUSES[uc]
+                    return (
+                      <>
+                        <UnifiedCodeBadge code={uc} title={`${uc} · ${um?.label ?? ''} — единый статус рейса`} />
+                        <StatusDot dot={um?.dot ?? 'bg-slate-400'} className="font-normal">
+                          {um?.label ?? detail.status}
+                        </StatusDot>
+                      </>
+                    )
+                  })()}
                   <span className="text-sm font-normal text-slate-500">
                     · {tripStatusMeta(detail.status).label}
                   </span>

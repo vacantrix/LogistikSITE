@@ -10,12 +10,11 @@
  * плашек статусов — цвет и фигурка читаются мгновенно, подпись — по запросу.
  */
 import {
-  CalendarCheck, CircleCheck, CircleX, ClipboardCheck, Factory, FilePen, Hourglass,
-  Inbox, Navigation, PackageCheck, PackageOpen, Repeat2, Search, Truck, UserCheck, UserRoundX,
+  CircleCheck, CircleX, ClipboardCheck, Factory, FilePen, Hourglass,
+  Navigation, PackageCheck, PackageOpen, Truck, UserCheck, UserRoundX,
   type LucideIcon,
 } from 'lucide-react'
-import { STATUS_LABELS, TRIP_STATUS_LABELS, ACK_LABELS, ORDER_STATUS_META, OUTCOME_LABELS } from '@/lib/kontur/constants'
-import type { OrderDisplayStatus } from '@/lib/kontur/constants'
+import { STATUS_LABELS, TRIP_STATUS_LABELS, ACK_LABELS, OUTCOME_LABELS } from '@/lib/kontur/constants'
 import type { StatusEventDto } from '@/lib/kontur/client-types'
 import { fmtDateTime } from '@/lib/kontur/client-types'
 import { InfoTip, Pill, StatusDot, StatusIcon } from '@/components/platform/common'
@@ -24,18 +23,19 @@ import { InfoTip, Pill, StatusDot, StatusIcon } from '@/components/platform/comm
 export { InfoTip, Pill }
 export { StatusDot as DotWord }
 
-// Лестница статусов плеча (B5.1): цвет по доктрине (lib/palette.ts), фигурка —
+// Лестница статусов плеча (B5.1): цвет — ЕДИНЫЙ, из справочника кодов 10–97
+// (50–75 исполнение emerald, 80 выгрузка teal, снятие red); фигурка —
 // смысл статуса; слово — в подсказке при наведении
 const STATUS_META: Record<string, { dot: string; icon: LucideIcon; tone?: 'warning' | 'danger' }> = {
-  assigned: { dot: 'bg-blue-600', icon: ClipboardCheck },
-  en_route_to_loading: { dot: 'bg-sky-500', icon: Navigation },
-  at_loading: { dot: 'bg-blue-500', icon: Factory },
-  loaded: { dot: 'bg-blue-600', icon: PackageCheck },
-  en_route: { dot: 'bg-violet-500', icon: Truck },
-  at_unloading: { dot: 'bg-cyan-500', icon: PackageOpen },
-  unloaded: { dot: 'bg-emerald-500', icon: PackageOpen },
-  completed: { dot: 'bg-emerald-600', icon: CircleCheck },
-  cancelled: { dot: 'bg-red-500', icon: CircleX, tone: 'danger' },
+  assigned: { dot: 'bg-emerald-600', icon: ClipboardCheck },        // 50
+  en_route_to_loading: { dot: 'bg-emerald-500', icon: Navigation }, // 55
+  at_loading: { dot: 'bg-emerald-500', icon: Factory },              // 60
+  loaded: { dot: 'bg-emerald-500', icon: PackageCheck },             // 65
+  en_route: { dot: 'bg-emerald-500', icon: Truck },                  // 70
+  at_unloading: { dot: 'bg-emerald-500', icon: PackageOpen },        // 75
+  unloaded: { dot: 'bg-teal-600', icon: PackageOpen },                // 80
+  completed: { dot: 'bg-teal-600', icon: CircleCheck },               // 80+
+  cancelled: { dot: 'bg-red-400', icon: CircleX, tone: 'danger' },    // снято
 }
 
 /** Статус плеча — ЗНАЧОК: кружок с фигуркой, слово — при наведении */
@@ -44,11 +44,12 @@ export function StatusChip({ status }: { status: string }) {
   return <StatusIcon dot={meta.dot} icon={meta.icon} label={STATUS_LABELS[status] || status} />
 }
 
-// Статус рейса — значок: active — машина (Truck), completed — галочка, отмена — крест
+// Статус рейса — значок: active — машина (Truck; исполнение 50–82), completed —
+// галочка (95 Закрыт), отмена — крест
 const TRIP_STATUS_META: Record<string, { dot: string; icon: LucideIcon }> = {
   draft: { dot: 'bg-slate-400', icon: FilePen },
   active: { dot: 'bg-emerald-500', icon: Truck },
-  completed: { dot: 'bg-emerald-600', icon: CircleCheck },
+  completed: { dot: 'bg-slate-600', icon: CircleCheck },
   cancelled: { dot: 'bg-red-500', icon: CircleX },
 }
 
@@ -67,24 +68,6 @@ const ACK_META: Record<string, { dot: string; icon: LucideIcon }> = {
 export function AckStatusIcon({ status, shape = 'square' }: { status: string; shape?: 'circle' | 'square' }) {
   const meta = ACK_META[status] ?? { dot: 'bg-slate-400', icon: Hourglass as LucideIcon }
   return <StatusIcon dot={meta.dot} icon={meta.icon} label={ACK_LABELS[status] || status} shape={shape} />
-}
-
-// Статус заказа — значок (словарь цветов ORDER_STATUS_META): новый — конверт,
-// запланирован — календарь, в рейсе — машина, фазы обратного маршрута —
-// галочка/поиск/обратка, выполнен — галочка в круге
-const ORDER_ICON: Record<OrderDisplayStatus, LucideIcon> = {
-  new: Inbox,
-  planned: CalendarCheck,
-  in_trip: Truck,
-  trip_done: CircleCheck,
-  backhaul_search: Search,
-  backhaul_done: Repeat2,
-  done: PackageCheck,
-}
-
-export function OrderStatusIcon({ status, shape = 'square' }: { status: OrderDisplayStatus; shape?: 'circle' | 'square' }) {
-  const meta = ORDER_STATUS_META[status]
-  return <StatusIcon dot={meta.dot} icon={ORDER_ICON[status]} label={meta.label} shape={shape} />
 }
 
 // Состояние доставки события (B7.1)

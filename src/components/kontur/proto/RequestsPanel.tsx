@@ -1,10 +1,12 @@
 'use client'
 
 /**
- * «Заказы» — единый раздел работы логиста с заказами (v1.12, система статусов):
- * клик по строке реестра открывает модальную карточку (маршрут + карта, плитки
- * полей документа, строки рейса, блок рейса и действия по статусу). Статусы —
- * жизненный цикл: Новый → К планированию → Запланирован → В рейсе → Выполнен.
+ * «Заказы» — единый раздел работы логиста с заказами (v1.13, единая система
+ * статусов): клик по строке реестра открывает модальную карточку (маршрут +
+ * карта, плитки полей документа, строки рейса, блок рейса и действия по статусу).
+ * Статусы — ЕДИНЫЙ СПРАВОЧНИК 10–97 (unified-codes.ts): табы-шапка и чипы строк
+ * суть просто фильтры главных статусов — те же названия и цвета, что в ленте
+ * «Статусы заказов» и позвоночнике; 81/82 — фазы обратного маршрута.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { authFetch } from '@/lib/kontur/session-token'
@@ -24,12 +26,15 @@ import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useToast } from '@/hooks/use-toast'
 import {
-  MONITOR_STATUSES, ORDER_STATUS_META, STATUS_LABELS,
-  type OrderDisplayStatus,
+  MONITOR_STATUSES, STATUS_LABELS,
 } from '@/lib/kontur/constants'
 import type { MatchCandidate, MatchResponse, Order, StateResponse } from '@/lib/kontur/client-types'
-import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK } from '@/lib/kontur/order-display'
-import { InfoTip, Pill, StatusChip, OrderStatusIcon, TripStatusIcon, AckStatusIcon } from './bits'
+import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK, type OrderTrip } from '@/lib/kontur/order-display'
+import {
+  UNIFIED_STATUSES, unifiedCodeOfOwnOrder, unifiedBackhaulPhase,
+} from '@/lib/unified-codes'
+import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
+import { InfoTip, Pill, StatusChip, TripStatusIcon, AckStatusIcon } from './bits'
 import { TripView } from './TripView'
 import { OrdersMapMode, C_ATI, C_TAKEN } from './OrdersMapMode'
 import { PIPELINE_META, dealPipelineStep, type AtiPipelineStep } from '@/lib/kontur/atisu/pipeline'
@@ -46,25 +51,25 @@ import { isHumanSource } from './AtiSuPanel'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 
-// Система статусов заказа: единый словарь раздела (constants.ts) — точка + слово,
-// как статусы рейсов в bits.tsx и реестр заявок привлечённого транспорта.
-type DisplayStatus = OrderDisplayStatus
-const ORDER_STATUS = ORDER_STATUS_META
+// Система статусов заказа — ЕДИНАЯ (unified-codes.ts, коды 10–97): табы шапки,
+// чипы строк и карточка говорят словами и красками главного справочника.
+// Фильтр-таб — просто фильтр главного статуса (код), порядок табов — по коду.
+type StatusFilter = 'all' | number
 
-// Стадии жизненного цикла заказа (подсказки табов — по наведению вместо постоянных надписей):
-// «Новый» и «К планированию» объединены — статус один, состав назначается прямо из «Нового»;
-// после «В рейсе» — фазы обратного маршрута (обратные рейсы ATI.SU)
-const STATUS_HINTS: Record<DisplayStatus, string> = {
-  new: 'Файлом, из потока или вручную — ждут назначения состава',
-  planned: 'Состав назначен — ожидает подтверждения водителя и выезда',
-  in_trip: 'Рейсы выполняются — детали на карточках рейсов',
-  trip_done: 'Основной груз выгружен: машина освободилась в пункте выгрузки, документы догоняют, состав ещё не на базе',
-  backhaul_search: 'Обратный маршрут в работе: машина ждёт обратную загрузку — заявка ищется на бирже ATI.SU либо плечо обратки уже выполняется',
-  backhaul_done: 'Обратное плечо с грузом закрыто: заявка с биржи выполнена, состав добирается до базы',
-  done: 'Рейсы завершены — документы закрываются',
+/** Единый код заказа собственного парка: фазы диспетчерской + фаза
+ *  обратного маршрута по плечам рейса (81/82) */
+function unifiedCodeOfOrder(o: Order, link?: OrderTrip): number {
+  const backhaul = link
+    ? unifiedBackhaulPhase(
+        link.trip.status, link.leg.status, link.trip.waitingReturn,
+        (link.trip.legs ?? []).filter((l) => l.type === 'return').map((l) => l.status),
+      )
+    : null
+  return unifiedCodeOfOwnOrder(
+    o.status, link?.trip?.status, link?.trip?.ackStatus, link?.leg?.status,
+    link?.trip?.status === 'completed', backhaul,
+  )
 }
-
-type StatusFilter = 'all' | DisplayStatus
 
 const fmtDate = (iso?: string | null): string => {
   if (!iso) return '—'
@@ -659,22 +664,22 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
     return m
   }, [state.trips])
 
-  // ——— счётчики сводки (по отображаемым статусам) ———
+  // ——— счётчики сводки — по ЕДИНЫМ КОДАМ статусов 10–97 ———
   const counts = useMemo(() => {
-    const by = new Map<DisplayStatus, number>()
+    const by = new Map<number, number>()
     for (const o of state.orders) {
-      const s = orderDisplayStatus(o, tripByOrder.get(o.id))
-      by.set(s, (by.get(s) ?? 0) + 1)
+      const c = unifiedCodeOfOrder(o, tripByOrder.get(o.id))
+      by.set(c, (by.get(c) ?? 0) + 1)
     }
     return by
   }, [state.orders, tripByOrder])
 
-  // ——— реестр: фильтрация и сортировка (статусы-табы + поиск) ———
+  // ——— реестр: фильтрация и сортировка (статусы-табы — ЕДИНЫЕ КОДЫ + поиск) ———
   const orders = useMemo(() => {
     const q = query.trim().toLowerCase()
     return state.orders
       .filter((o) => {
-        if (statusFilter !== 'all' && orderDisplayStatus(o, tripByOrder.get(o.id)) !== statusFilter) return false
+        if (statusFilter !== 'all' && unifiedCodeOfOrder(o, tripByOrder.get(o.id)) !== statusFilter) return false
         if (!q) return true
         const hay = [
           o.number, o.externalId, o.customer, o.product, o.loadPoint, o.unloadPoint, o.kp,
@@ -717,7 +722,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
       }
       toast({
         title: 'Заказ добавлен плечом к рейсу',
-        description: `${data?.driverName ?? cand.driver.fullName} получает плечо в приложении; заказ — «Запланирован».`,
+        description: `${data?.driverName ?? cand.driver.fullName} получает плечо в приложении; заказ — «Задание отправлено» (32).`,
       })
       onChanged()
     } finally {
@@ -780,7 +785,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
       }
       toast({
         title: 'Состав назначен из собственного парка',
-        description: 'Рейс создан, заказ — «Запланирован»; водитель получит назначение в приложении (подтверждение — SLA 30 мин).',
+        description: 'Рейс создан, заказ — «Задание отправлено» (32); водитель получит назначение в приложении (подтверждение — SLA 30 мин).',
       })
       setPlanOrder(null)
       onChanged()
@@ -828,29 +833,40 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
 
   return (
     <div className="space-y-4">
-      {/* Статусы заказа — табы-чипы с точками и счётчиками (как в реестре заявок
-          привлечённого транспорта). КЛИК подсвечивает выбранный статус,
-          остальные «тухнут» до 40% (директива: статусы при клике подсвечиваются,
-          другие блекнут); вернуть все — «Все заказы» */}
-      <Tabs value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
+      {/* Статусы заказа — табы-чипы ЕДИНОЙ СИСТЕМЫ (коды 10–97): подпись, точка
+          и порядок — из справочника unified-codes.ts, как в ленте «Статусы
+          заказов». Таб = просто фильтр главного статуса; клик подсвечивает
+          выбранный код, остальные «тухнут» до 40%; вернуть все — «Все заказы» */}
+      <Tabs
+        value={statusFilter === 'all' ? 'all' : `c${statusFilter}`}
+        onValueChange={(v) => setStatusFilter(v === 'all' ? 'all' : Number(v.slice(1)))}
+      >
         <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
           <TabsTrigger value="all" className={`gap-1.5 data-[state=active]:bg-white data-[state=active]:shadow-sm transition-opacity ${statusFilter !== 'all' ? 'opacity-40 hover:opacity-100' : ''}`} title="Все заказы без фильтра статуса">
             Все заказы
             <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{state.orders.length}</Badge>
           </TabsTrigger>
-          {(Object.keys(ORDER_STATUS) as DisplayStatus[]).map((s) => (
-            <TabsTrigger
-              key={s} value={s}
-              className={`gap-1.5 data-[state=active]:bg-white data-[state=active]:shadow-sm transition-opacity ${statusFilter !== 'all' && statusFilter !== s ? 'opacity-40 hover:opacity-100' : ''}`}
-              title={STATUS_HINTS[s]}
-            >
-              <span className="flex items-center gap-1.5">
-                <span className={`h-2 w-2 shrink-0 rounded-full ${ORDER_STATUS[s].dot}`} aria-hidden />
-                {ORDER_STATUS[s].label}
-              </span>
-              <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{counts.get(s) ?? 0}</Badge>
-            </TabsTrigger>
-          ))}
+          {[...counts.entries()]
+            .filter(([code, n]) => n > 0 || code === statusFilter)
+            .sort(([a], [b]) => a - b)
+            .map(([code, n]) => {
+              const meta = UNIFIED_STATUSES[code]
+              if (!meta) return null
+              return (
+                <TabsTrigger
+                  key={code} value={`c${code}`}
+                  className={`gap-1.5 data-[state=active]:bg-white data-[state=active]:shadow-sm transition-opacity ${statusFilter !== 'all' && statusFilter !== code ? 'opacity-40 hover:opacity-100' : ''}`}
+                  title={`${code} · ${meta.label} — единый статус. ${meta.tip}`}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${meta.dot}`} aria-hidden />
+                    {meta.label}
+                    <span className="font-mono text-[10px] text-slate-300">{code}</span>
+                  </span>
+                  <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{n}</Badge>
+                </TabsTrigger>
+              )
+            })}
         </TabsList>
       </Tabs>
 
@@ -891,6 +907,8 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                 {orders.map((o) => {
                   const link = tripByOrder.get(o.id)
                   const d = orderDisplayStatus(o, link)
+                  const uc = unifiedCodeOfOrder(o, link)
+                  const umeta = UNIFIED_STATUSES[uc]
                   const hl = hlOrderIds !== null && hlOrderIds.includes(o.id)
                   // ——— СИНХРОНИЗАЦИЯ С КАРТОЙ (директива «синхронизируй их»):
                   //  заказ выбран на карте — строка реестра подсвечена бирюзовым
@@ -955,10 +973,16 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                         )}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
-                        {/* статус — ОДНА строка: значок-стадия + живая деталь рейса
-                            рядом (не второй строкой); слово — при наведении */}
+                        {/* статус — ЕДИНАЯ СИСТЕМА: код-чип + слово справочника,
+                            живая деталь рейса рядом (не второй строкой) */}
                         <div className="flex items-center gap-1.5">
-                          <OrderStatusIcon status={d} />
+                          <UnifiedCodeBadge
+                            code={uc}
+                            title={`${uc} · ${umeta?.label ?? ''} — единый статус заказа. ${umeta?.tip ?? ''}`}
+                          />
+                          <span className="text-xs text-slate-700" title={umeta?.tip ?? ''}>
+                            {umeta?.short ?? uc}
+                          </span>
                           {d === 'planned' && link && link.trip.ackStatus === 'pending' && (
                             <span className="text-xs leading-tight text-amber-600" title="Водитель ещё не подтвердил назначение в приложении">подтв.</span>
                           )}
@@ -1050,6 +1074,8 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
             const o = openCard
             const link = tripByOrder.get(o.id)
             const d = orderDisplayStatus(o, link)
+            const uc = unifiedCodeOfOrder(o, link)
+            const umeta = UNIFIED_STATUSES[uc]
             const extra = parseExtra(o.extra)
             const load = splitPoint(o.loadPoint)
             const unload = splitPoint(o.unloadPoint)
@@ -1098,7 +1124,8 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                 <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                   <DialogTitle className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-lg font-bold">
                     Заказ {o.number}
-                    <OrderStatusIcon status={d} />
+                    <UnifiedCodeBadge code={uc} title={`${uc} · ${umeta?.label ?? ''} — единый статус заказа`} />
+                    <span className="text-sm font-semibold text-slate-600">{umeta?.label ?? String(uc)}</span>
                     <Pill className="bg-slate-100 text-slate-600">{orderSourceLabel(o.source)}</Pill>
                   </DialogTitle>
                 </DialogHeader>

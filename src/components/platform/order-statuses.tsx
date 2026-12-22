@@ -11,11 +11,11 @@
  *    прошедшие — красная с ЗНАЧКОМ ВНИМАНИЯ: только ⚠ и дата, без слова.
  *
  * 2) РОМБОВАЯ СХЕМА у каждой карточки: от «Заявки» линии РАСХОДЯТСЯ двумя
- *    диагоналями (верхняя стрелка ↑ — собственный транспорт: Новый заказ →
- *    Состав назначен → Водитель подтвердил → В рейсе → Рейс выполнен → Поиск
- *    заявки обратного маршрута → Обратная заявка выполнена; нижняя ↓ —
- *    привлечённый: Торги → Перевозчик выбран → Документы → Подтверждено →
- *    Рейс) и сходятся ромбом в общий финал — Выполнено → Архив. Схему можно
+ *    диагоналями (верхняя стрелка ↑ — собственный транспорт: Подбор экипажа →
+ *    Экипаж назначен → Задание принято → В пути → Выгружен → Поиск обратной
+ *    загрузки → Обратная загрузка выполнена; нижняя ↓ — привлечённый: На
+ *    тендере → Перевозчик выбран → Договор оформляется → Исполнитель назначен →
+ *    В пути) и сходятся ромбом в общий финал — Закрыт → Архив. Схему можно
  *    свернуть в один компактный статус-чип с точкой текущего узла.
  *
  * 3) ПЛИТКИ-СЛОИ ленты (очередь / свой / площадка / ATI.SU / всего) — значками
@@ -56,7 +56,8 @@ import { UnifiedTrack } from '@/components/platform/unified-track'
 import { UnifiedSpine } from '@/components/platform/unified-spine'
 import {
   UNIFIED_STATUSES, CLAIM_META, CLAIM_NEXT, CANCEL_REASONS, TEAR_REASONS, TENDER_ALERT_AT,
-  unifiedCodeOfIntake, unifiedCodeOfRequest, unifiedCodeOfOwnOrder, UNIFIED_AFTER_50, UNIFIED_TERMINAL,
+  unifiedCodeOfIntake, unifiedCodeOfRequest, unifiedCodeOfOwnOrder, unifiedBackhaulPhase,
+  UNIFIED_AFTER_50, UNIFIED_TERMINAL,
   type ClaimState,
 } from '@/lib/unified-codes'
 import type { UnifiedRow, TerminalDisplay } from '@/lib/unified-state'
@@ -304,7 +305,7 @@ function CompactStatus({ r }: { r: Row }) {
   } else if (p.endStage === 1) {
     label = 'Архив'; dot = 'bg-slate-500'
   } else if (p.endStage === 0) {
-    label = 'Выполнено'; dot = 'bg-teal-600'
+    label = 'Закрыт'; dot = 'bg-slate-600'
   } else {
     const nodes = p.rail === 'own' ? UNIFIED_OWN : UNIFIED_ATTRACTED
     const n = nodes[Math.max(p.railStage, 0)]
@@ -703,11 +704,18 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         const link: OrderTrip | undefined = links.get(o.id)
         const display = orderDisplayStatus(o, link)
         const pos = unifiedPositionOfOwnOrder(display, link?.trip.ackStatus)
+        // фаза обратного маршрута (81/82) — по плечам рейса и waitingReturn
+        const backhaul = link
+          ? unifiedBackhaulPhase(
+              link.trip.status, link.leg.status, link.trip.waitingReturn,
+              (link.trip.legs ?? []).filter((l) => l.type === 'return').map((l) => l.status),
+            )
+          : null
         const u = unifiedMap?.get(`dispatch_order:${o.id}`)
           // фолбэк: код вычисляется из фаз диспетчерской, пока слой не создан
           ?? { entityType: 'dispatch_order' as const, entityId: o.id,
                code: unifiedCodeOfOwnOrder(o.status, link?.trip?.status, link?.trip?.ackStatus,
-                 link?.leg?.status ?? 'assigned', display === 'done'),
+                 link?.leg?.status ?? 'assigned', display === 'done', backhaul),
                label: '', zone: 1, generation: 1, parent: null, intakeNumber: null,
                tenderAttempts: 0, draftReason: null, draftReasonLabel: null, cancelReason: null,
                cancelReasonLabel: null, claimState: null, claimLabel: null, tenderAlert: false, terminalCode: null }
@@ -960,8 +968,8 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
             Единая лента всех заказов по датам погрузки: очередь «АЭМЗ потока», собственный парк, площадка заявок
             и биржа ATI.SU — один экран, слои включаются и выключаются плитками-счётчиками. Схема у карточек — ромб:
             от «Заявки» линии расходятся на два маршрута, верхняя грань (стрелка вверх) — собственный транспорт
-            с фазами обратных рейсов (Рейс выполнен → Поиск заявки обратного маршрута → Обратная заявка выполнена),
-            нижняя (стрелка вниз) — привлечённый, и сходятся в общий финал «Выполнено → Архив»; карточки ATI.SU —
+            с фазами обратных рейсов (Выгружен → Поиск обратной загрузки → Обратная загрузка выполнена),
+            нижняя (стрелка вниз) — привлечённый, и сходятся в общий финал «Закрыт → Архив»; карточки ATI.SU —
             чипом стадии сделки. У карточек — быстрый комментарий, копирование номера и переход в рабочий раздел.
             Лента обновляется сама.
           </>

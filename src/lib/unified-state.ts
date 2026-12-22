@@ -25,7 +25,7 @@ import { notifyLogists } from '@/lib/notify-users'
 import {
   CANCEL_REASONS, DRAFT_REASONS, TEAR_REASONS, CLAIM_META, CLAIM_NEXT, TENDER_ALERT_AT,
   UNIFIED_STATUSES, UNIFIED_TERMINAL,
-  unifiedCodeOfRequest, unifiedCodeOfOwnOrder,
+  unifiedCodeOfRequest, unifiedCodeOfOwnOrder, unifiedBackhaulPhase,
   unifiedCanTransition,
   type ClaimState,
 } from '@/lib/unified-codes'
@@ -91,7 +91,7 @@ export async function resolveUnified(
     const o = await kdb.order.findUnique({ where: { id: entityId }, select: { status: true } })
     if (!o) return null
     const link = await ownTripLink(entityId)
-    code = unifiedCodeOfOwnOrder(o.status, link?.trip.status, link?.trip.ackStatus, link?.leg.status, !!link?.done)
+    code = unifiedCodeOfOwnOrder(o.status, link?.trip.status, link?.trip.ackStatus, link?.leg.status, !!link?.done, link?.backhaul ?? null)
   }
   return toRow(entityType, entityId, code, state)
 }
@@ -107,7 +107,9 @@ async function ownTripLink(orderId: string) {
   if (!trip) return null
   const returns = await kdb.leg.findMany({ where: { tripId: leg.tripId, type: 'return' }, select: { status: true } })
   const done = trip.status === 'completed'
-  return { trip, leg, done, returns }
+  // фаза обратного маршрута (81/82) — как orderDisplayStatus, но в кодах справочника
+  const backhaul = unifiedBackhaulPhase(trip.status, leg.status, trip.waitingReturn, returns.map((r) => r.status))
+  return { trip, leg, done, returns, backhaul }
 }
 
 function toRow(entityType: EntityType, entityId: string, code: number, state: Awaited<ReturnType<typeof unifiedStateOf>>): UnifiedRow {
@@ -301,13 +303,19 @@ async function rollbackEntity(entityType: EntityType, entityId: string, kind: 't
   } else {
     // собственный: рейс снимается, задание водителю аннулируется
     const legs = await kdb.leg.findMany({ where: { orderId: entityId }, select: { tripId: true, id: true } })
-    // плечи гасятся вместе с рейсом: иначе «открытое» плечо мёртвого рейса
-    // цепляет канал водителя (resolveOpenLeg) и резолвер слоя (ownTripLink)
-    await kdb.leg.updateMany({ where: { id: { in: legs.map((l) => l.id) } }, data: { status: 'cancelled' } })
-    for (const leg of legs) {
-      await kdb.statusEvent.create({ data: { legId: leg.id, status: 'cancelled', actorRole: 'logist', result: 'applied' } })
-    }
     const tripIds = [...new Set(legs.map((l) => l.tripId))]
+    // плечи гасятся вместе с рейсом — ВСЕ, включая плечо обратки (обратка не
+    // несёт orderId, только dealId): иначе «открытое» плечо мёртвого рейса
+    // цепляет канал водителя (resolveOpenLeg) и резолвер слоя (ownTripLink),
+    // а «Занятость» держит состав за отменённым рейсом
+    const tripLegs = tripIds.length
+      ? await kdb.leg.findMany({ where: { tripId: { in: tripIds } }, select: { id: true } })
+      : []
+    const legIds = [...new Set([...legs.map((l) => l.id), ...tripLegs.map((l) => l.id)])]
+    await kdb.leg.updateMany({ where: { id: { in: legIds } }, data: { status: 'cancelled' } })
+    for (const legId of legIds) {
+      await kdb.statusEvent.create({ data: { legId, status: 'cancelled', actorRole: 'logist', result: 'applied' } })
+    }
     for (const tripId of tripIds) {
       await kdb.trip.update({ where: { id: tripId }, data: { status: 'cancelled', ackStatus: 'pending', ackProblemReason: reasonLabel } })
       await kdb.tripEvent.create({ data: { tripId, type: 'cancelled', actorId: actor.name, payload: JSON.stringify({ reason: reasonLabel, unified: kind === 'tear_off' ? 96 : 97 }) } })

@@ -27,12 +27,12 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
-  ACK_LABELS, ORDER_STATUS_META, TRIP_STATUS_LABELS, STATUS_LABELS,
+  ACK_LABELS, TRIP_STATUS_LABELS, STATUS_LABELS,
 } from '@/lib/kontur/constants'
 import type { Leg, Order, StateResponse, Trip } from '@/lib/kontur/client-types'
 import { orderDisplayStatus, tripLinksByOrder } from '@/lib/kontur/order-display'
 import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
-import { unifiedCodeOfOwnOrder } from '@/lib/unified-codes'
+import { UNIFIED_STATUSES, unifiedCodeOfOwnOrder, unifiedBackhaulPhase } from '@/lib/unified-codes'
 import { DotWord, Pill } from './bits'
 import { TripView } from './TripView'
 
@@ -267,9 +267,9 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
                       <span className="flex items-center gap-1">
-                        {/* код единой системы статусов: 30 — подбор экипажа */}
+                        {/* единая система статусов: 30 — подбор экипажа (заказ без рейса) */}
                         <UnifiedCodeBadge code={30} />
-                        <DotWord dot={ORDER_STATUS_META.new.dot}>{ORDER_STATUS_META.new.label}</DotWord>
+                        <DotWord dot={UNIFIED_STATUSES[30].dot}>{UNIFIED_STATUSES[30].label}</DotWord>
                       </span>
                     </TableCell>
                     <TableCell onClick={(e) => e.stopPropagation()}>
@@ -377,12 +377,19 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
                         <div className="flex flex-col items-start gap-0.5">
                           <span className="flex items-center gap-1">
                             {/* код единой системы статусов: 3x-я серия собственного парка
-                                (30 подбор → 32 задание отправлено → 33 принято → 50+ исполнение) */}
+                                (30 подбор → 32 задание отправлено → 33 принято → 50+ исполнение,
+                                81/82 — фазы обратного маршрута по плечам обратки) */}
                             <UnifiedCodeBadge
                               code={unifiedCodeOfOwnOrder(
                                 'planned', t.status, t.ackStatus,
                                 t.legs.find((l) => l.type === 'main')?.status ?? 'assigned',
                                 t.status === 'completed',
+                                unifiedBackhaulPhase(
+                                  t.status,
+                                  t.legs.find((l) => l.type === 'main')?.status,
+                                  t.waitingReturn,
+                                  t.legs.filter((l) => l.type === 'return').map((l) => l.status),
+                                ),
                               )}
                             />
                             <DotWord dot={TRIP_STATUS_META[t.status] ?? 'bg-slate-400'} tone={t.status === 'cancelled' ? 'danger' : undefined}>
