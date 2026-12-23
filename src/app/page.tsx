@@ -85,6 +85,12 @@ function tabFromLocation(): TabKey | null {
  *  продолжают обновляться, даже когда шина молчит — весь интерфейс живой. */
 const HEARTBEAT_MS = 15_000
 
+/** Сколько ждём проверку сессии при загрузке платформы. Соединение, которое
+ *  «висит» без ответа (обрыв туннеля, корпоративный прокси/VPN держит запрос,
+ *  но ответ не приходит), не должно оставить вечный спиннер — после таймаута
+ *  показываем экран с кнопкой повтора. */
+const BOOT_TIMEOUT_MS = 20_000
+
 export default function Page() {
   // undefined — проверяем сессию, null — не вошёл
   const [user, setUser] = useState<SessionUserDTO | null | undefined>(undefined)
@@ -98,10 +104,16 @@ export default function Page() {
   // отсутствии сервиса интерфейс продолжает работать на автообновлении
   const [connLost, setConnLost] = useState(false)
   const wasConnectedRef = useRef(false)
+  // путь до платформы завис на проверке сессии — показываем экран повтора
+  const [bootFailed, setBootFailed] = useState(false)
 
   const loadSession = useCallback(async () => {
+    setBootFailed(false)
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), BOOT_TIMEOUT_MS)
     try {
-      const { user: u } = await api.me()
+      const { user: u } = await api.me(ac.signal)
+      if (!u) throw new Error('Пустой ответ сессии')
       setUser(u)
       setTab(() => {
         const fromUrl = tabFromLocation()
@@ -119,8 +131,13 @@ export default function Page() {
         if ((kind === 'logist' || kind === 'admin') && nav.some((n) => n.key === 'intake')) return 'intake'
         return firstTabFor(kind)
       })
-    } catch {
-      setUser(null)
+    } catch (e) {
+      // таймаут — путь до платформы завис: не показываем экран входа (вход тоже
+      // не пройдёт), а честный экран повтора; обычные ошибки (401, сеть) — как было
+      if (e instanceof DOMException && e.name === 'AbortError') setBootFailed(true)
+      else setUser(null)
+    } finally {
+      clearTimeout(timer)
     }
   }, [])
 
@@ -271,6 +288,29 @@ export default function Page() {
   }, [])
 
   if (user === undefined) {
+    if (bootFailed) {
+      // Платформа не ответила за отведённое время: путь до сервера завис
+      // (прокси/VPN держит соединение без ответа, обрыв туннеля) — вечный
+      // спиннер не честен, показываем причину и кнопку повтора.
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-slate-50 px-6" role="alert" aria-live="assertive">
+          <div className="flex max-w-md flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white px-8 py-7 text-center shadow-xl">
+            <RefreshCw className="h-8 w-8 text-slate-700" aria-hidden />
+            <div className="text-base font-semibold text-slate-900">Платформа не отвечает</div>
+            <div className="text-sm text-slate-500">
+              Не удалось связаться с сервером за 20 секунд. Проверьте подключение к сети (VPN, прокси) — и повторите попытку.
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadSession()}
+              className="mt-1 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-700"
+            >
+              Повторить
+            </button>
+          </div>
+        </div>
+      )
+    }
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50" role="status" aria-live="polite">
         <Loader2 className="h-6 w-6 animate-spin text-slate-500" aria-hidden />

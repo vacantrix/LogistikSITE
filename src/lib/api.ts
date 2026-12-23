@@ -157,7 +157,13 @@ async function runOcrJob<T>(start: Promise<{ jobId?: string }>, onQueue?: (q: Oc
 }
 
 export const api = {
-  me: () => fetch('/api/auth/me', withAuth({ cache: 'no-store' })).then(json<{ user: SessionUserDTO }>),
+  /**
+   * Сессия текущей вкладки. signal — таймаут загрузки платформы: если путь до
+   * сервера завис (обрыв туннеля, корпоративный прокси держит соединение без
+   * ответа), экран входа не крутится вечно, а предлагает повторить попытку.
+   */
+  me: (signal?: AbortSignal) =>
+    fetch('/api/auth/me', withAuth({ cache: 'no-store', signal })).then(json<{ user: SessionUserDTO }>),
   logout: () => {
     // Токен уходит заголовком: сервер сбросит общую куку только если она принадлежит
     // выходящему аккаунту — сессии других вкладок/аккаунтов не затрагиваются (Task 74)

@@ -50,6 +50,16 @@ const ROLE_LABEL: Record<'admin' | 'logist' | 'carrier', string> = {
   carrier: 'перевозчик',
 }
 
+/** Вход не должен «крутиться» вечно: если путь до платформы завис (прокси/VPN
+ *  держит соединение без ответа), через 20 с кнопка освобождается и показывается
+ *  ошибка — вместо вечного индикатора занятости. */
+const LOGIN_TIMEOUT_MS = 20_000
+const fetchWithTimeout = (url: string, init: RequestInit): Promise<Response> => {
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), LOGIN_TIMEOUT_MS)
+  return fetch(url, { ...init, signal: ac.signal }).finally(() => clearTimeout(timer))
+}
+
 export function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
@@ -83,7 +93,7 @@ export function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
     setBusy(true)
     setError(null)
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetchWithTimeout('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ login: l, password: p }),
@@ -121,7 +131,7 @@ export function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
     setBusy(true)
     setError(null)
     try {
-      const res = await fetch('/api/auth/demo-login', {
+      const res = await fetchWithTimeout('/api/auth/demo-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ login: a.login }),
