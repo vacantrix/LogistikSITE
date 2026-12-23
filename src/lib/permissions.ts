@@ -54,7 +54,8 @@ const LEGACY_DEFAULTS: Record<Contour, PermKey[]> = {
     'request:raise', 'request:offer', 'bid:submit', 'verify:decide', 'docs:upload', 'docs:request',
     'crew:assign', 'edo:sync', 'edo:sign', 'edo:send', 'directory:addManual', 'directory:edit',
     'notify:agent', 'trip:close', 'reports:view',
-    'own:process', 'own:assign', 'own:plan', 'own:atisu', 'own:directory',
+    'own:process', 'own:assign', 'own:orderEdit', 'own:plan', 'own:atisu', 'own:directory',
+    'directory:delete',
   ],
   carrier: ['bid:submit', 'crew:assign', 'docs:request', 'edo:sign', 'edo:send', 'directory:edit'],
   // Task 113 (z.ai): администрация — максимум прав платформы (все права, фильтр по роли ниже)
@@ -62,7 +63,8 @@ const LEGACY_DEFAULTS: Record<Contour, PermKey[]> = {
     'draft:create', 'draft:edit', 'draft:delete', 'request:publish', 'request:delete', 'request:quarantine', 'request:extend',
     'request:raise', 'request:offer', 'verify:decide', 'docs:upload', 'edo:sync', 'edo:sign', 'edo:send',
     'directory:addManual', 'directory:edit', 'notify:agent', 'trip:close', 'reports:view', 'profile:edit',
-    'own:process', 'own:assign', 'own:plan', 'own:atisu', 'own:directory',
+    'own:process', 'own:assign', 'own:orderEdit', 'own:plan', 'own:atisu', 'own:directory',
+    'archive:manage', 'directory:delete',
   ],
 }
 
@@ -384,6 +386,22 @@ async function backfillIntakePerm(): Promise<void> {
 let ensured = false
 let ensuring: Promise<void> | null = null
 
+/**
+ * Починка стендов, обновлённых с ранних сборок: перенос прав писал запреты на
+ * ключи, которых ещё не было в прежних дефолтах (archive:manage — управление
+ * архивом, directory:delete — удаление записей справочника с снимком в архив,
+ * own:orderEdit — правка заказов собственного парка). Должность выдаёт эти
+ * ключи по справочнику — запрет-исключение «Переноса прав» убираем, решение
+ * остаётся за должностью и администрацией.
+ */
+async function repairMigratedDenyExceptions(): Promise<void> {
+  const stale = ['archive:manage', 'directory:delete', 'own:orderEdit'] as PermKey[]
+  const removed = await db.permException.deleteMany({
+    where: { key: { in: stale }, effect: 'deny', reason: MIGRATION_REASON },
+  })
+  if (removed.count > 0) invalidateAccessCache()
+}
+
 /** Гарантировать должности и перенос прежних прав (идемпотентно, один раз на процесс) */
 export async function ensureAccess(): Promise<void> {
   if (ensured) return
@@ -405,6 +423,8 @@ export async function ensureAccess(): Promise<void> {
     const pending = await db.user.count({ where: { templateId: null, OR: [{ permOverrides: { not: null } }, { profileEditOwn: { not: null } }] } })
     const firstRun = (await db.user.count({ where: { templateId: { not: null } } })) === 0
     if (pending > 0 || firstRun) await migrateUsers()
+    // починка запрещённых «Переносом прав» новых ключей (см. repairMigratedDenyExceptions)
+    await repairMigratedDenyExceptions()
     ensured = true
   })().finally(() => { ensuring = null })
   return ensuring

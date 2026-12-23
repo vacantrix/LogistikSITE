@@ -15,13 +15,17 @@
  * (по API / вручную), статус исполнения, поиск по маршруту/грузу/фирме/№ ATI.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ChevronDown, Gavel, History, Loader2, Phone, Search, Truck } from 'lucide-react'
+import { ChevronDown, FileSpreadsheet, Gavel, History, Loader2, Phone, Search, Truck } from 'lucide-react'
 import {
   EmptyState, ErrorBlock, LoadingBlock, SectionHeader, useLiveTab, type TabProps,
 } from '@/components/platform/common'
 import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
+import { useToast } from '@/hooks/use-toast'
+import { saveBlob } from '@/components/platform/io-buttons'
 import type { AtiDealDto, StateResponse } from '@/lib/kontur/client-types'
 import { authFetch } from '@/lib/kontur/session-token'
+import { getSessionToken } from '@/lib/api'
 import {
   DEAL_SOURCE_SHORT, PAYMENT_LABEL, dealExecution, dealSourceGroup, fmtDay, fmtWhen, legsByDealIdFrom,
 } from '@/lib/kontur/atisu/history'
@@ -50,6 +54,40 @@ export default function AtiHistoryTab({ liveTick }: TabProps) {
   const [q, setQ] = useState('')
   // раскрытая карточка заказа (история — реестр со всеми данными, раскрывается кликом)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const { toast } = useToast()
+
+  // ——— Excel «История заказов по дням»: платформа формирует книгу сама ———
+  // по календарю (день × транспорт × состояния, включая пустые дни), листы —
+  // состояния грузов в цветах статусов платформы; наполняется всеми потоками:
+  // биржа ATI.SU (этот раздел), привлечённый транспорт и собственный парк
+  const [exporting, setExporting] = useState(false)
+  const exportHistory = useCallback(async () => {
+    if (exporting) return
+    setExporting(true)
+    try {
+      const token = getSessionToken()
+      const res = await fetch('/api/io/orders-history', {
+        method: 'POST',
+        // токен вкладки платформы заголовком: маршрут платформенный, без
+        // basePath диспетчерской (authFetch добавил бы /kontur и словил 404)
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({}),
+      })
+      if (!res.ok) {
+        if (res.status === 404) {
+          throw new Error('Выгрузка не найдена (404): платформа работает прежней сборкой. Перезапустите стенд: git pull → bun install → bun run build → start (или перезапустите dev-сервер)')
+        }
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(data?.error || `HTTP ${res.status}`)
+      }
+      const name = await saveBlob(res, 'История_заказов_по_дням.xlsx')
+      toast({ title: 'Excel готов', description: name })
+    } catch (e) {
+      toast({ title: 'Не удалось выгрузить', description: e instanceof Error ? e.message : 'Повторите', variant: 'destructive' })
+    } finally {
+      setExporting(false)
+    }
+  }, [exporting, toast])
 
   const load = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setError(null)
@@ -121,7 +159,21 @@ export default function AtiHistoryTab({ liveTick }: TabProps) {
             <p>История показывает, что уже возили по бирже: маршруты, грузы, ставки, фирмы и контакты. Те же заказы видны в «АЭМЗ потоке» — панель истории под рабочим местом потока.</p>
           </div>
         )}
-      />
+      >
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void exportHistory()}
+          disabled={exporting}
+          className="h-9 shrink-0 gap-1.5 border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 hover:text-emerald-900"
+          title="Excel по дням: платформа сама формирует книгу по календарю — лист «Календарь по дням» и листы-состояния (в пути, погрузка, завершено, ремонт, стоит, отмены) в цветах статусов платформы; наполняется заказами биржи ATI.SU, привлечённого транспорта и собственного парка"
+        >
+          {exporting
+            ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            : <FileSpreadsheet className="h-4 w-4" aria-hidden />}
+          Excel по дням
+        </Button>
+      </SectionHeader>
 
       {/* фильтры: источник + статус исполнения + поиск */}
       <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">

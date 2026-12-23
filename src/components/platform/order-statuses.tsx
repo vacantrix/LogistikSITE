@@ -68,7 +68,7 @@ import {
   unifiedPositionOfRequest,
   type UnifiedPosition,
 } from '@/lib/unified-status'
-import { api } from '@/lib/api'
+import { api, getSessionToken } from '@/lib/api'
 import { authFetch } from '@/lib/kontur/session-token'
 import { saveBlob } from '@/components/platform/io-buttons'
 import { orderDisplayStatus, tripLinksByOrder, type OrderTrip } from '@/lib/kontur/order-display'
@@ -966,12 +966,17 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
     if (tripsExporting) return
     setTripsExporting(true)
     try {
-      const res = await authFetch('/api/io/trips-days', {
+      const token = getSessionToken()
+      const res = await fetch('/api/io/trips-days', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // токен вкладки платформы заголовком: маршрут платформенный, без basePath
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({}),
       })
       if (!res.ok) {
+        if (res.status === 404) {
+          throw new Error('Выгрузка не найдена (404): платформа работает прежней сборкой. Перезапустите стенд: git pull → bun install → bun run build → start (или перезапустите dev-сервер)')
+        }
         const data = (await res.json().catch(() => ({}))) as { error?: string }
         throw new Error(data?.error || `HTTP ${res.status}`)
       }

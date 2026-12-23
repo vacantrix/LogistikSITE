@@ -5,6 +5,7 @@ import { requireUser } from '@/lib/auth'
 import { plog, plogError } from '@/lib/platform-log'
 import { UNIFIED_STATUSES, unifiedCodeOfRequest } from '@/lib/unified-codes'
 import { buildStyledXlsx, type StyledSheet, type StyledCell } from '@/lib/io/xlsx-style'
+import { stateCell, dayKey as dayKeyOf, keyToDate } from '@/lib/io/orders-history'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -26,31 +27,8 @@ export const dynamic = 'force-dynamic'
  */
 
 // ————————————————————————— состояния и цвета —————————————————————————
-
-interface StateStyle { fill: string; color: string }
-
-const STATE_STYLE: Record<string, StateStyle> = {
-  'В пути': { fill: 'EDE9FE', color: '5B21B6' },
-  'В пути на погрузку': { fill: 'E0F2FE', color: '075985' },
-  'На погрузке': { fill: 'DBEAFE', color: '1E40AF' },
-  'Погружен': { fill: 'DBEAFE', color: '1E40AF' },
-  'Назначен': { fill: 'DBEAFE', color: '1E40AF' },
-  'На выгрузке': { fill: 'CFFAFE', color: '155E75' },
-  'Выгружен': { fill: 'D1FAE5', color: '047857' },
-  'Завершён': { fill: 'D1FAE5', color: '047857' },
-  'Закрыт': { fill: 'D1FAE5', color: '047857' },
-  'В ремонте': { fill: 'FEE2E2', color: 'B91C1C' },
-  'Стоит (простой)': { fill: 'E2E8F0', color: '334155' },
-  'Отдых': { fill: 'FEF3C7', color: '92400E' },
-  'Отменён': { fill: 'E2E8F0', color: '475569' },
-  'Сорван': { fill: 'FEE2E2', color: '991B1B' },
-}
-
-/** подсветка состояния: свои цвета на светлой заливке */
-const stateCell = (label: string): StyledCell => {
-  const s = STATE_STYLE[label]
-  return s ? { v: label, fill: s.fill, color: s.color, bold: true, align: 'center' } : { v: label, align: 'center' }
-}
+// цвета подробных состояний — общий модуль lib/io/orders-history (те же цвета
+// в «Рейсах по дням», «Истории заказов по дням» и интерфейсе платформы)
 
 /** категория состояния для сводки по дням */
 function stateCategory(label: string): string {
@@ -65,14 +43,6 @@ function stateCategory(label: string): string {
 const fmtDate = (d: Date): string => {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()}`
-}
-
-/** «22.12.2026» | Date → сортируемый ключ YYYY-MM-DD */
-function dayKey(v: string | Date | null | undefined): string | null {
-  if (!v) return null
-  if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`
-  const m = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(String(v).trim())
-  return m ? `${m[3]}-${m[2]}-${m[1]}` : null
 }
 
 const LEG_LABEL: Record<string, string> = {
@@ -135,8 +105,8 @@ async function buildBook(from: Date | null, to: Date | null): Promise<Buffer> {
   const rows: TripRow[] = []
 
   for (const r of requests) {
-    const key = dayKey(r.loadDate)
-    const date = key ? `${key.slice(8, 10)}.${key.slice(5, 7)}.${key.slice(0, 4)}` : '—'
+    const key = dayKeyOf(r.loadDate)
+    const date = key ? keyToDate(key) : '—'
     const code = unifiedCodeOfRequest(r.status)
     const label = UNIFIED_STATUSES[code]?.label ?? r.status
     const state = r.status === 'CLOSED' ? 'Закрыт' : label
@@ -170,13 +140,16 @@ async function buildBook(from: Date | null, to: Date | null): Promise<Buffer> {
   const ownVehicleLabel = new Map(ownVehicles.map((v) => [v.id, `${v.brand} (${v.plate})`]))
   const ownTrailerPlate = new Map(ownTrailers.map((t) => [t.id, t.plate]))
   const ownVehicleById = new Map(ownVehicles.map((v) => [v.id, v]))
+  // заявки биржи: подпись плеча обратки (живёт с dealId, не с orderId)
+  const dealsForLegs = await kdb.atiDeal.findMany({ select: { id: true, cargoNumber: true, loadId: true } })
+  const dealLabel = new Map(dealsForLegs.map((d) => [d.id, d.cargoNumber ?? d.loadId.slice(0, 10)]))
 
   for (const trip of trips) {
     const tl = legsByTrip.get(trip.id) ?? []
     if (tl.length === 0) continue
     for (const leg of tl) {
-      const day = dayKey(leg.loadDatePlan ?? trip.startedAt ?? null)
-      const date = day ? `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}` : '—'
+      const day = dayKeyOf(leg.loadDatePlan ?? trip.startedAt ?? null)
+      const date = day ? keyToDate(day) : '—'
       const vehicle = trip.vehicleId ? ownVehicleById.get(trip.vehicleId) : undefined
       const tripDone = trip.status === 'completed'
       let state: string
@@ -184,9 +157,13 @@ async function buildBook(from: Date | null, to: Date | null): Promise<Buffer> {
       else if (vehicle?.isRepair && !tripDone) state = 'В ремонте'
       else if (tripDone) state = 'Завершён'
       else state = LEG_LABEL[leg.status] ?? leg.status
+      // подпись: заказ парка или груз биржи (плечо обратки живёт с dealId)
+      const label = leg.dealId
+        ? `Груз ATI ${dealLabel.get(leg.dealId) ?? '—'}`
+        : `Рейс ${leg.orderId ? orderNumber.get(leg.orderId) ?? trip.id.slice(-5) : trip.id.slice(-5)}`
       rows.push({
         dateKey: day, transport: 'Собственный парк',
-        number: `Рейс ${leg.orderId ? orderNumber.get(leg.orderId) ?? trip.id.slice(-5) : trip.id.slice(-5)} · ${date}${leg.type === 'return' ? ' · обратка' : ''}`,
+        number: `${label} · ${date}${leg.type === 'return' ? ' · обратка' : ''}`,
         route: `${leg.loadPoint} → ${leg.unloadPoint}`,
         cargo: leg.cargoDesc ?? '—',
         driver: ownDriverName.get(trip.driverId) ?? '—',
@@ -259,7 +236,7 @@ async function buildBook(from: Date | null, to: Date | null): Promise<Buffer> {
     for (const transport of ['Собственный парк', 'Привлечённый транспорт']) {
       const agg = byDay.get(day)!.get(transport)
       if (!agg) continue
-      const dateLabel = `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`
+      const dateLabel = keyToDate(day)
       summaryRows.push([
         { v: dateLabel, bold: true },
         { v: transport },

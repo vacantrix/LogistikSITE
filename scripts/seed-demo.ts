@@ -66,23 +66,53 @@ const DRIVERS: DriverSeed[] = [
   { id: 'cmxwrvkvt000jqdr0t5fyu1bl', fullName: 'Фомин Аркадий Германович', birthDate: '11.03.1975', passport: '03 11 №550827', issuedBy: 'ОУФМС России по Краснодарскому краю', issuedDate: '16.05.2011', code: '231-007', address: '353320, г. Абинск, ул. Интернациональная, 4', birthPlace: 'г. Абинск', phone: '+7 918 200-18-95', licenseUntil: '11.04.2026' },
 ]
 
-interface TruckSeed { id: string; vin: string; sts: string; color: string; techTill: string }
+interface TruckSeed { id: string; plate: string; vin: string; sts: string; color: string; techTill: string }
 const TRUCKS: TruckSeed[] = [
-  { id: 'cmxwrvkvm0004qdr0hhzhspc4', vin: 'XTC5490J1F1234567', sts: '23 АВ 456219', color: 'белый', techTill: '18.02.2027' },
-  { id: 'cmxwrvkvm0005qdr04mxgjj7k', vin: 'WMA06XZZ8MP123456', sts: '23 АВ 771304', color: 'серый', techTill: '03.04.2027' },
-  { id: 'cmxwrvkvo000bqdr0mtphxm3i', vin: 'YV2RT40A0FA123456', sts: '61 ВС 209518', color: 'красный', techTill: '22.06.2027' },
-  { id: 'cmxwrvkvq000gqdr0esz39id2', vin: 'YS2R4X2000551234', sts: '61 ВС 330214', color: 'синий', techTill: '11.09.2027' },
-  { id: 'cmxwrvkvt000kqdr04nr034qk', vin: 'Y3M5440J0AM123456', sts: '23 АВ 118325', color: 'белый', techTill: '30.05.2027' },
+  { id: 'cmxwrvkvm0004qdr0hhzhspc4', plate: 'УТ 52714 23', vin: 'XTC5490J1F1234567', sts: '23 АВ 456219', color: 'белый', techTill: '18.02.2027' },
+  { id: 'cmxwrvkvm0005qdr04mxgjj7k', plate: 'УТ 64802 23', vin: 'WMA06XZZ8MP123456', sts: '23 АВ 771304', color: 'серый', techTill: '03.04.2027' },
+  { id: 'cmxwrvkvo000bqdr0mtphxm3i', plate: 'ЕК 39165 23', vin: 'YV2RT40A0FA123456', sts: '61 ВС 209518', color: 'красный', techTill: '22.06.2027' },
+  { id: 'cmxwrvkvq000gqdr0esz39id2', plate: 'ОР 41293 23', vin: 'YS2R4X2000551234', sts: '61 ВС 330214', color: 'синий', techTill: '11.09.2027' },
+  { id: 'cmxwrvkvt000kqdr04nr034qk', plate: 'ВМ 51937 23', vin: 'Y3M5440J0AM123456', sts: '23 АВ 118325', color: 'белый', techTill: '30.05.2027' },
 ]
 
-interface TrailerSeed { id: string; brand: string; sts: string; color: string; techTill: string }
+interface TrailerSeed { id: string; plate: string; brand: string; sts: string; color: string; techTill: string }
 const TRAILERS: TrailerSeed[] = [
-  { id: 'cmxwrvkvm0006qdr05i9r7nd5', brand: 'МАЗ 975830', sts: '23 АЕ 221145', color: 'серебристый', techTill: '14.03.2027' },
-  { id: 'cmxwrvkvm0007qdr0i5gdorih', brand: 'Schmitz S.KO', sts: '23 АЕ 880431', color: 'серебристый', techTill: '09.11.2027' },
-  { id: 'cmxwrvkvo000cqdr03pxi8xbh', brand: 'НефАЗ 93341', sts: '61 АЕ 130290', color: 'серебристый', techTill: '27.07.2027' },
-  { id: 'cmxwrvkvq000hqdr0ixvm36cv', brand: 'Kässbohrer', sts: '61 АЕ 455812', color: 'серебристый', techTill: '05.10.2027' },
-  { id: 'cmxwrvkvt000lqdr06n7zg9q9', brand: 'Kögel Cargo', sts: '23 АЕ 640778', color: 'серебристый', techTill: '21.08.2027' },
+  { id: 'cmxwrvkvm0006qdr05i9r7nd5', plate: 'МВ 21154 23', brand: 'МАЗ 975830', sts: '23 АЕ 221145', color: 'серебристый', techTill: '14.03.2027' },
+  { id: 'cmxwrvkvm0007qdr0i5gdorih', plate: 'МВ 62297 23', brand: 'Schmitz S.KO', sts: '23 АЕ 880431', color: 'серебристый', techTill: '09.11.2027' },
+  { id: 'cmxwrvkvo000cqdr03pxi8xbh', plate: 'АК 15682 23', brand: 'НефАЗ 93341', sts: '61 АЕ 130290', color: 'серебристый', techTill: '27.07.2027' },
+  { id: 'cmxwrvkvq000hqdr0ixvm36cv', plate: 'АЕ 70831 23', brand: 'Kässbohrer', sts: '61 АЕ 455812', color: 'серебристый', techTill: '05.10.2027' },
+  { id: 'cmxwrvkvt000lqdr06n7zg9q9', plate: 'АТ 54206 23', brand: 'Kögel Cargo', sts: '23 АЕ 640778', color: 'серебристый', techTill: '21.08.2027' },
 ]
+
+// ————————————————————————— 0. реальные id справочника —————————————————————
+
+/**
+ * Стенд может быть налит prisma/seed.ts (свежие id) или достаться от старой
+ * сборки (id из прошлой базы). Карточки ищем по устойчивым полям — ФИО водителя
+ * и госномер техники: наполнение работает на любом стенде. Ключи сканов
+ * (имена файлов seed-photos) остаются «старыми» id — это только имена файлов.
+ */
+const driverIdOf = new Map<string, string>() // seedKey → реальный id
+const truckIdOf = new Map<string, string>()
+const trailerIdOf = new Map<string, string>()
+
+async function resolveIds(): Promise<void> {
+  for (const d of DRIVERS) {
+    const row = await db.driver.findFirst({ where: { fullName: d.fullName }, select: { id: true } })
+    if (row) driverIdOf.set(d.id, row.id)
+    else console.warn(`   ! водитель «${d.fullName}» не найден — карточка пропущена`)
+  }
+  for (const t of TRUCKS) {
+    const row = await db.truck.findFirst({ where: { plate: t.plate }, select: { id: true } })
+    if (row) truckIdOf.set(t.id, row.id)
+    else console.warn(`   ! тягач ${t.plate} не найден — карточка пропущена`)
+  }
+  for (const t of TRAILERS) {
+    const row = await db.trailer.findFirst({ where: { plate: t.plate }, select: { id: true } })
+    if (row) trailerIdOf.set(t.id, row.id)
+    else console.warn(`   ! прицеп ${t.plate} не найден — карточка пропущена`)
+  }
+}
 
 /** демо-архив: перевозка «ЮгТрансАвто» — уходит в архив и удаляется */
 const ARCH = {
@@ -108,22 +138,24 @@ async function seedPhotos(): Promise<number> {
     }))
   }
   for (const d of DRIVERS) {
-    push('driver', d.id, 'Паспорт: стр. с фото', 'pasport_foto.jpg', `driver-${d.id}-passmain`)
-    push('driver', d.id, 'Паспорт: регистрация', 'pasport_reg.jpg', `driver-${d.id}-passreg`)
+    const realId = driverIdOf.get(d.id)
+    if (!realId) continue
+    push('driver', realId, 'Паспорт: стр. с фото', 'pasport_foto.jpg', `driver-${d.id}-passmain`)
+    push('driver', realId, 'Паспорт: регистрация', 'pasport_reg.jpg', `driver-${d.id}-passreg`)
   }
-  const truckRows = await db.truck.findMany({ select: { id: true, plate: true } })
   for (const t of TRUCKS) {
-    if (!truckRows.some((r) => r.id === t.id)) continue
-    push('truck', t.id, 'СТС тягача — лицевая', 'sts_front.jpg', `truck-${t.id}-stsfront`)
-    push('truck', t.id, 'СТС тягача — оборот', 'sts_back.jpg', `truck-${t.id}-stsback`)
-    push('truck', t.id, 'Техосмотр (диагностическая карта)', 'tehosmotr.jpg', `truck-${t.id}-tech`)
+    const realId = truckIdOf.get(t.id)
+    if (!realId) continue
+    push('truck', realId, 'СТС тягача — лицевая', 'sts_front.jpg', `truck-${t.id}-stsfront`)
+    push('truck', realId, 'СТС тягача — оборот', 'sts_back.jpg', `truck-${t.id}-stsback`)
+    push('truck', realId, 'Техосмотр (диагностическая карта)', 'tehosmotr.jpg', `truck-${t.id}-tech`)
   }
-  const trailerRows = await db.trailer.findMany({ select: { id: true, plate: true } })
   for (const t of TRAILERS) {
-    if (!trailerRows.some((r) => r.id === t.id)) continue
-    push('trailer', t.id, 'СТС прицепа — лицевая', 'sts_front.jpg', `trailer-${t.id}-stsfront`)
-    push('trailer', t.id, 'СТС прицепа — оборот', 'sts_back.jpg', `trailer-${t.id}-stsback`)
-    push('trailer', t.id, 'Техосмотр (диагностическая карта)', 'tehosmotr.jpg', `trailer-${t.id}-tech`)
+    const realId = trailerIdOf.get(t.id)
+    if (!realId) continue
+    push('trailer', realId, 'СТС прицепа — лицевая', 'sts_front.jpg', `trailer-${t.id}-stsfront`)
+    push('trailer', realId, 'СТС прицепа — оборот', 'sts_back.jpg', `trailer-${t.id}-stsback`)
+    push('trailer', realId, 'Техосмотр (диагностическая карта)', 'tehosmotr.jpg', `trailer-${t.id}-tech`)
   }
   // собственный парк АЭМЗ (сущности создаются ниже — фото уже можно: refId совпадает)
   for (const d of OWN_DRIVERS) {
@@ -159,8 +191,10 @@ async function seedPhotos(): Promise<number> {
 
 async function seedDirectoryCards(): Promise<void> {
   for (const d of DRIVERS) {
+    const realId = driverIdOf.get(d.id)
+    if (!realId) continue
     await db.driver.update({
-      where: { id: d.id },
+      where: { id: realId },
       data: {
         birthDate: d.birthDate, passport: d.passport, phone: d.phone,
         birthPlace: d.birthPlace, address: d.address,
@@ -173,18 +207,22 @@ async function seedDirectoryCards(): Promise<void> {
   const ownerOf = (carrierId: string): string =>
     carriers.find((c) => c.id === carrierId)?.name ?? '—'
   for (const t of TRUCKS) {
-    const row = await db.truck.findUnique({ where: { id: t.id }, select: { carrierId: true } })
+    const realId = truckIdOf.get(t.id)
+    if (!realId) continue
+    const row = await db.truck.findUnique({ where: { id: realId }, select: { carrierId: true } })
     if (!row) continue
     await db.truck.update({
-      where: { id: t.id },
+      where: { id: realId },
       data: { vin: t.vin, sts: t.sts, color: t.color, techTill: t.techTill, owner: ownerOf(row.carrierId) },
     })
   }
   for (const t of TRAILERS) {
-    const row = await db.trailer.findUnique({ where: { id: t.id }, select: { carrierId: true } })
+    const realId = trailerIdOf.get(t.id)
+    if (!realId) continue
+    const row = await db.trailer.findUnique({ where: { id: realId }, select: { carrierId: true } })
     if (!row) continue
     await db.trailer.update({
-      where: { id: t.id },
+      where: { id: realId },
       data: { sts: t.sts, color: t.color, techTill: t.techTill, brand: t.brand, owner: ownerOf(row.carrierId) },
     })
   }
@@ -221,14 +259,21 @@ async function seedRequests(): Promise<void> {
   for (const plan of PLANS) {
     const req = await db.request.findUnique({ where: { number: plan.number }, select: { id: true } })
     if (!req) continue
-    const driver = await db.driver.findUnique({ where: { id: plan.driverId }, select: { fullName: true } })
-    const truck = await db.truck.findUnique({ where: { id: plan.truckId }, select: { brand: true, plate: true } })
-    const trailer = await db.trailer.findUnique({ where: { id: plan.trailerId }, select: { plate: true } })
+    const realDriver = driverIdOf.get(plan.driverId)
+    const realTruck = truckIdOf.get(plan.truckId)
+    const realTrailer = trailerIdOf.get(plan.trailerId)
+    if (!realDriver || !realTruck || !realTrailer) {
+      console.warn(`   ! заявка ${plan.number}: экипаж не найден в справочнике — пропущена`)
+      continue
+    }
+    const driver = await db.driver.findUnique({ where: { id: realDriver }, select: { fullName: true } })
+    const truck = await db.truck.findUnique({ where: { id: realTruck }, select: { brand: true, plate: true } })
+    const trailer = await db.trailer.findUnique({ where: { id: realTrailer }, select: { plate: true } })
     await db.request.update({
       where: { id: req.id },
       data: {
         status: plan.status,
-        driverId: plan.driverId, truckId: plan.truckId, trailerId: plan.trailerId,
+        driverId: realDriver, truckId: realTruck, trailerId: realTrailer,
         winnerId: CARRIERS_BY_NAME[plan.carrierName] ?? null,
       },
     })
@@ -433,6 +478,142 @@ async function seedIntake(): Promise<void> {
   })
 }
 
+// ————————————————————————— 6.5. история заказов ATI.SU ——————————————————
+
+/**
+ * Демо-заявки биржи для раздела «Функции → История заказов» и Excel
+ * «История заказов по дням»: разные источники (автоприём, площадка, вебхук,
+ * вручную), стадии согласования, отмена с причиной и связь с рейсами парка
+ * (плечо обратки) — «в рейсе» и «выполнена».
+ */
+async function seedAtiHistory(): Promise<void> {
+  // идемпотентность: прежние демо-заявки и плечи обратки убираем
+  await kdb.atiDealEvent.deleteMany({ where: { dealId: { startsWith: 'seeddeal-' } } })
+  await kdb.atiDeal.deleteMany({ where: { id: { startsWith: 'seeddeal-' } } })
+  await kdb.leg.deleteMany({ where: { id: { in: ['own-leg-3r', 'own-leg-4r'] } } })
+
+  const logist = await db.user.findUnique({ where: { login: 'logist1' }, select: { id: true, name: true } })
+
+  const deals: {
+    id: string; loadId: string; cargoNumber: string; from: string; to: string; cargo: string
+    weightT: number; rate: number; carrierFirm: string; source: string; stage: string
+    status: string; ownerId: string | null; ownerName: string | null; agreedAt: Date
+    docsAt?: Date; cancelReason?: string; comment?: string; contactName?: string; contactPhone?: string
+    fromRegion?: string; toRegion?: string; km?: number
+  }[] = [
+    {
+      id: 'seeddeal-1', loadId: 'seedload-2601', cargoNumber: 'VYE4832110',
+      from: 'Абинск, промзона', to: 'Воронеж, северная площадка', cargo: 'Арматура А500С',
+      weightT: 25, rate: 96000, carrierFirm: 'ООО «Воронежметалл-Трейд»', source: 'auto', stage: 'preliminary',
+      status: 'active', ownerId: null, ownerName: null, agreedAt: D('2026-12-20T09:12:00Z'),
+      comment: 'Ставка согласована по телефону, документы после погрузки', contactName: 'Ковалёв Роман Ильич',
+      contactPhone: '+7 473 212-44-19', fromRegion: 'Краснодарский край', toRegion: 'Воронежская обл.', km: 861,
+    },
+    {
+      id: 'seeddeal-2', loadId: 'seedload-2602', cargoNumber: 'OSX1188302',
+      from: 'Абинск, промзона', to: 'Ростов-на-Дону, складская зона', cargo: 'Катанка 6,5',
+      weightT: 24, rate: 73500, carrierFirm: 'АО «Донмет-Логистика»', source: 'board', stage: 'full',
+      status: 'active', ownerId: logist?.id ?? null, ownerName: logist?.name ?? null, agreedAt: D('2026-12-19T14:40:00Z'),
+      docsAt: D('2026-12-20T11:05:00Z'), comment: 'Полное согласование, документы обменяны', fromRegion: 'Краснодарский край', toRegion: 'Ростовская обл.', km: 312,
+    },
+    {
+      id: 'seeddeal-3', loadId: 'seedload-2603', cargoNumber: 'KTR5520931',
+      from: 'Краснодар, распределительный центр', to: 'Ставрополь, промзона', cargo: 'Пруток 12 мм',
+      weightT: 22, rate: 41000, carrierFirm: 'ООО «Ставрополь-Транс»', source: 'manual', stage: 'preliminary',
+      status: 'active', ownerId: logist?.id ?? null, ownerName: logist?.name ?? null, agreedAt: D('2026-12-21T10:22:00Z'),
+      comment: 'Встречное предложение грузовладельца', contactName: 'Гуреев Артём Петрович', fromRegion: 'Краснодарский край', toRegion: 'Ставропольский край', km: 265,
+    },
+    {
+      id: 'seeddeal-4', loadId: 'seedload-2604', cargoNumber: 'OSX1190554',
+      from: 'Абинск, промзона', to: 'Таганрог, порт', cargo: 'Проволока ВР-1',
+      weightT: 21, rate: 102000, carrierFirm: 'ООО «Порт-Сервис Юг»', source: 'webhook', stage: 'preliminary',
+      status: 'active', ownerId: logist?.id ?? null, ownerName: logist?.name ?? null, agreedAt: D('2026-12-22T08:55:00Z'),
+      contactName: 'Ломов Кирилл Сергеевич', fromRegion: 'Краснодарский край', toRegion: 'Ростовская обл.', km: 590,
+    },
+    {
+      // обратная загрузка рейса own-trip-3: доставлена (плечо завершено) → «выполнена»
+      id: 'seeddeal-5', loadId: 'seedload-2605', cargoNumber: 'VYE4837904',
+      from: 'Воронеж, северная площадка', to: 'Абинск, промзона', cargo: 'Метизы (саморезы), 30 паллет',
+      weightT: 18, rate: 84000, carrierFirm: 'ООО «Метиз-Торг»', source: 'auto', stage: 'full',
+      status: 'active', ownerId: logist?.id ?? null, ownerName: logist?.name ?? null, agreedAt: D('2026-12-20T16:30:00Z'),
+      docsAt: D('2026-12-20T17:00:00Z'), comment: 'Обратная загрузка после выгрузки арматуры', fromRegion: 'Воронежская обл.', toRegion: 'Краснодарский край', km: 861,
+    },
+    {
+      // обратная загрузка рейса own-trip-4: назначена (плечо в работе) → «в рейсе»
+      id: 'seeddeal-6', loadId: 'seedload-2606', cargoNumber: 'OSX1191607',
+      from: 'Ростов-на-Дону, складская зона', to: 'Абинск, промзона', cargo: 'Сетка кладочная, 12 рулонов',
+      weightT: 14, rate: 62000, carrierFirm: 'ООО «ЮгСетка»', source: 'webhook', stage: 'full',
+      status: 'active', ownerId: logist?.id ?? null, ownerName: logist?.name ?? null, agreedAt: D('2026-12-22T13:10:00Z'),
+      docsAt: D('2026-12-22T14:00:00Z'), comment: 'Обратный груз: погрузка 23.12 после выгрузки', fromRegion: 'Ростовская обл.', toRegion: 'Краснодарский край', km: 312,
+    },
+    {
+      // несостоявшаяся договорённость — остаётся в истории с причиной
+      id: 'seeddeal-7', loadId: 'seedload-2607', cargoNumber: 'KTR5529118',
+      from: 'Абинск, промзона', to: 'Новороссийск, терминал', cargo: 'Металлолом (брикеты)',
+      weightT: 28, rate: 68000, carrierFirm: 'ООО «Чермет-Юг»', source: 'auto', stage: 'preliminary',
+      status: 'cancelled', ownerId: logist?.id ?? null, ownerName: logist?.name ?? null, agreedAt: D('2026-12-18T11:35:00Z'),
+      cancelReason: 'Грузовладелец передал перевозку постоянному подрядчику', fromRegion: 'Краснодарский край', toRegion: 'Краснодарский край', km: 180,
+    },
+  ]
+  for (const d of deals) {
+    await kdb.atiDeal.create({
+      data: {
+        id: d.id, loadId: d.loadId, cargoNumber: d.cargoNumber,
+        from: d.from, fromRegion: d.fromRegion, to: d.to, toRegion: d.toRegion, km: d.km,
+        cargo: d.cargo, weightT: d.weightT, rate: d.rate, payment: 'cashless_vat', ndsPct: 20,
+        carrierFirm: d.carrierFirm, contactName: d.contactName, contactPhone: d.contactPhone,
+        stage: d.stage, status: d.status, source: d.source,
+        ownerId: d.ownerId, ownerName: d.ownerName,
+        agreedAt: d.agreedAt, docsAt: d.docsAt ?? null,
+        cancelReason: d.cancelReason ?? null, comment: d.comment ?? null,
+      },
+    })
+    // лента шагов (журнал работы по заявке) — по паре событий на заявку
+    await kdb.atiDealEvent.create({
+      data: {
+        dealId: d.id, kind: 'create', userName: d.source === 'manual' ? 'Соколов Д.А.' : 'ATI.SU · автоприём',
+        comment: d.source === 'manual' ? 'Встречное предложение грузовладельца' : 'Заявка заведена автоматически',
+        createdAt: d.agreedAt,
+      },
+    })
+    if (d.docsAt) {
+      await kdb.atiDealEvent.create({
+        data: { dealId: d.id, kind: 'docs', userName: 'Соколов Д.А.', comment: 'Документы обменяны (полное согласование)', createdAt: d.docsAt },
+      })
+    }
+    if (d.status === 'cancelled') {
+      await kdb.atiDealEvent.create({
+        data: { dealId: d.id, kind: 'cancel', userName: 'Соколов Д.А.', comment: d.cancelReason ?? 'Договорённость не состоялась', createdAt: D('2026-12-18T15:20:00Z') },
+      })
+    }
+  }
+
+  // ——— плечи обратки: связь заявок биржи с рейсами собственного парка ———
+  // own-trip-3 (завершён): обратная загрузка доставлена → заявка «выполнена»
+  await kdb.leg.create({
+    data: {
+      id: 'own-leg-3r', tripId: 'own-trip-3', seq: 2, type: 'return', cargoSource: 'ati',
+      dealId: 'seeddeal-5', orderId: null,
+      loadPoint: 'Воронеж, северная площадка', unloadPoint: 'Абинск, промзона',
+      loadDatePlan: D('2026-12-21T10:00:00Z'), unloadDatePlan: D('2026-12-21T22:00:00Z'),
+      loadDateFact: D('2026-12-21T10:40:00Z'), unloadDateFact: D('2026-12-21T21:55:00Z'),
+      status: 'completed', statusSource: 'driver', statusSetAt: D('2026-12-21T21:55:00Z'),
+      rate: 84000, cargoDesc: 'Метизы (саморезы), 30 паллет', weightT: 18, kmPlan: 861,
+    },
+  })
+  // own-trip-4 (в рейсе): обратная загрузка назначена → заявка «в рейсе»
+  await kdb.leg.create({
+    data: {
+      id: 'own-leg-4r', tripId: 'own-trip-4', seq: 2, type: 'return', cargoSource: 'ati',
+      dealId: 'seeddeal-6', orderId: null,
+      loadPoint: 'Ростов-на-Дону, складская зона', unloadPoint: 'Абинск, промзона',
+      loadDatePlan: D('2026-12-23T12:00:00Z'), unloadDatePlan: D('2026-12-23T22:00:00Z'),
+      status: 'assigned', statusSource: 'planner', statusSetAt: D('2026-12-22T14:05:00Z'),
+      rate: 62000, cargoDesc: 'Сетка кладочная, 12 рулонов', weightT: 14, kmPlan: 312,
+    },
+  })
+}
+
 // ————————————————————————— 6. демо-архив —————————————————————————
 
 async function seedArchive(): Promise<void> {
@@ -522,6 +703,28 @@ async function seedArchive(): Promise<void> {
   await snapshotDirectoryKind('trailer', ARCH.trailerId, actor, 'Техника продана')
   await snapshotDirectoryKind('carrier', ARCH.carrierId, actor, 'Сотрудничество прекращено: расторжение договора')
   await snapshotRequest(ARCH.requestId, actor, 'Заявка закрыта, перевозка исполнена ранее')
+
+  // ——— демо-доступ логистам: по модели доступа запись архива видит
+  // администрация (archive:manage) и тот, кому доступ выдан персонально.
+  // На стенде выдаём логистам — раздел «Архив» не пустой, ZIP-запись
+  // скачивается и без прав администрации
+  const logists = await db.user.findMany({ where: { role: 'logist' }, select: { id: true } })
+  const demoEntries = await db.archiveEntry.findMany({
+    where: { entityId: { in: [ARCH.driverId, ARCH.truckId, ARCH.trailerId, ARCH.carrierId, ARCH.requestId] } },
+    select: { id: true },
+  })
+  for (const l of logists) {
+    await db.archiveAccess.deleteMany({ where: { userId: l.id, grantedBy: 'seed-demo' } })
+    for (const e of demoEntries) {
+      await db.archiveAccess.create({
+        data: {
+          entryId: e.id, userId: l.id,
+          grantedBy: 'seed-demo', grantedByName: 'Наполнение стенда',
+          reason: 'Демо-стенд: доступ к записи архива',
+        },
+      }).catch(() => { /* дубль (entryId+userId) — пропускаем */ })
+    }
+  }
   // удаляем демо-записи (как при реальном удалении)
   await db.request.update({
     where: { id: ARCH.requestId },
@@ -559,18 +762,34 @@ async function cleanupArchiveDemo(): Promise<void> {
 // ————————————————————————— main —————————————————————————
 
 async function main(): Promise<void> {
-  console.log('1/6 карточки справочника…')
+  // предусловие: базовое наполнение (перевозчики/заявки) — без него демо
+  // не к чему привязывать; сначала bun prisma/seed.ts
+  const carrierCount = await db.carrier.count()
+  const requestCount = await db.request.count()
+  if (carrierCount === 0 || requestCount === 0) {
+    console.error(
+      'База пуста: сначала базовое наполнение — bun prisma/seed.ts (перевозчики, заявки Z-2295…Z-2307),\n' +
+      'затем повторите этот скрипт (экипажи, сканы, свой парк, архив).',
+    )
+    process.exitCode = 1
+    return
+  }
+  console.log('0/7 разрешение карточек справочника (ФИО/госномера → id)…')
+  await resolveIds()
+  console.log('1/7 карточки справочника…')
   await seedDirectoryCards()
-  console.log('2/6 сканы справочника…')
+  console.log('2/7 сканы справочника…')
   const photos = await seedPhotos()
   console.log(`   фото: ${photos}`)
-  console.log('3/6 экипажи и документы заявок…')
+  console.log('3/7 экипажи и документы заявок…')
   await seedRequests()
-  console.log('4/6 собственный парк (рейсы 18–23.12)…')
+  console.log('4/7 собственный парк (рейсы 18–23.12)…')
   await seedOwnPark()
-  console.log('5/6 очередь «АЭМЗ поток»…')
+  console.log('5/7 очередь «АЭМЗ поток»…')
   await seedIntake()
-  console.log('6/6 демо-архив…')
+  console.log('6/7 история заказов ATI.SU…')
+  await seedAtiHistory()
+  console.log('7/7 демо-архив…')
   await seedArchive()
 
   const counts = {
@@ -585,6 +804,7 @@ async function main(): Promise<void> {
     рейсы_парка: await kdb.trip.count(),
     плечи_парка: await kdb.leg.count(),
     архив: await db.archiveEntry.count(),
+    история_atisu: await kdb.atiDeal.count(),
   }
   console.log('ИТОГО:', JSON.stringify(counts, null, 2))
 }
