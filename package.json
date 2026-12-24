@@ -17,7 +17,9 @@
     "demo:etrn": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/demo-etrn.mjs",
     "auth:seed": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/seed-users.ts",
     "diadoc:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/diadoc-check.mjs",
-    "ws": "node --env-file-if-exists=.env --env-file-if-exists=.env.local mini-services/ws-service/index.ts"
+    "ws": "node --env-file-if-exists=.env --env-file-if-exists=.env.local mini-services/ws-service/index.ts",
+    "test:money": "bash tests/money/setup-db.sh && bun test tests/money/auction.test.ts",
+    "test:money:e2e": "bun tests/money/e2e-stand.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.11.1",

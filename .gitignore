@@ -143,3 +143,4 @@ scripts/set-ati-token.js
 
 # ключи ATI.SU (справочная копия с токеном — в git не попадает)
 ati.env
+tests/money/tmp/
