@@ -383,6 +383,23 @@ async function backfillIntakePerm(): Promise<void> {
   if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
 }
 
+/**
+ * Право «Правка заявок потока» (intake:edit): правка входящей заявки до
+ * распределения. Выдаётся существующим должностям логистов и администрации,
+ * у которых уже есть правка черновиков (draft:edit) — кто правил черновики,
+ * тот правит и заявки потока. Идемпотентно.
+ */
+async function backfillIntakeEditPerm(): Promise<void> {
+  const templates = await db.accessTemplate.findMany({
+    where: { contour: { in: ['logist', 'admin'] } },
+    select: { id: true, perms: { where: { key: { in: ['draft:edit', 'intake:edit'] } }, select: { key: true } } },
+  })
+  const rows = templates
+    .filter((t) => t.perms.some((p) => p.key === 'draft:edit') && !t.perms.some((p) => p.key === 'intake:edit'))
+    .map((t) => ({ templateId: t.id, key: 'intake:edit' }))
+  if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
+}
+
 let ensured = false
 let ensuring: Promise<void> | null = null
 
@@ -418,6 +435,7 @@ export async function ensureAccess(): Promise<void> {
     await backfillArchivePerms()
     await backfillAtiBackhaulPerms()
     await backfillIntakePerm()
+    await backfillIntakeEditPerm()
     // пользователи без должности с прежними правами (после обновления) получают ближайшую должность;
     // новые учётки создаются сразу с должностью, поэтому повторно это почти ничего не делает
     const pending = await db.user.count({ where: { templateId: null, OR: [{ permOverrides: { not: null } }, { profileEditOwn: { not: null } }] } })

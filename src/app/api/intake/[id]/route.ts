@@ -370,3 +370,83 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   return NextResponse.json({ error: 'Неизвестное направление распределения' }, { status: 400 })
 }
+
+/**
+ * PATCH /api/intake/[id] — правка входящей заявки «АЭМЗ потока» ДО распределения
+ * (право intake:edit). Правится любая часть полей: опечатки, уточнение тоннажа,
+ * смена точки или даты — заявка ещё не ушла ни в один контур. После распределения
+ * (status ≠ pending) правка запрещена: данные уже скопированы в черновик
+ * привлечённого транспорта или заказ собственного парка, менять нужно там.
+ */
+export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const auth = await requireUser('logist', 'admin')
+  if (auth instanceof NextResponse) return auth
+  if (!(await allowedFor(auth, 'intake:edit'))) {
+    return NextResponse.json({ error: permDenied('intake:edit') }, { status: 403 })
+  }
+  const { id } = await ctx.params
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Некорректный JSON' }, { status: 400 })
+
+  const intake = await db.intakeRequest.findUnique({ where: { id } })
+  if (!intake) return NextResponse.json({ error: 'Заявка потока не найдена' }, { status: 404 })
+  if (intake.status !== 'pending') {
+    return NextResponse.json({ error: 'Заявка уже распределена — правка недоступна. Меняйте черновик или заказ, куда она ушла.' }, { status: 409 })
+  }
+
+  const customer = str(body.customer, 200)
+  const cargo = str(body.cargo, 120)
+  const fromPoint = str(body.fromPoint, 200)
+  const toPoint = str(body.toPoint, 200)
+  if (!customer) return NextResponse.json({ error: 'Укажите заказчика' }, { status: 400 })
+  if (!cargo) return NextResponse.json({ error: 'Укажите груз' }, { status: 400 })
+  if (!fromPoint) return NextResponse.json({ error: 'Укажите точку погрузки' }, { status: 400 })
+  if (!toPoint) return NextResponse.json({ error: 'Укажите точку выгрузки' }, { status: 400 })
+  const tonnage = Number(body.tonnage ?? 0)
+  if (!Number.isFinite(tonnage) || tonnage < 0 || tonnage > 200) {
+    return NextResponse.json({ error: 'Тоннаж — число от 0 до 200 т' }, { status: 400 })
+  }
+  const rate = body.rate == null || body.rate === '' ? null : Number(body.rate)
+  if (rate != null && (!Number.isFinite(rate) || rate <= 0)) {
+    return NextResponse.json({ error: 'Ставка — положительное число, ₽/т' }, { status: 400 })
+  }
+  const truckType = str(body.truckType, 40) || 'Тент'
+  if (!TRUCK_TYPES.includes(truckType)) {
+    return NextResponse.json({ error: `Тип ТС — ${TRUCK_TYPES.join(' или ')}` }, { status: 400 })
+  }
+  const loadDate = str(body.loadDate, 20) || ''
+  const loadWindow = str(body.loadWindow, 40) || ''
+  const comment = str(body.comment, 1000) || ''
+
+  const updated = await db.intakeRequest.update({
+    where: { id: intake.id },
+    data: { customer, cargo, tonnage, truckType, fromPoint, toPoint, loadDate, loadWindow, comment, rate },
+  })
+  notifyLive({ type: 'INTAKE_EDITED' })
+
+  // журнал «было → стало»: что фактически поменяли в заявке
+  const changes: string[] = []
+  const cmp = (label: string, was: unknown, now: unknown) => {
+    if (String(was ?? '') !== String(now ?? '')) changes.push(`${label}: ${String(was ?? '') || '—'} → ${String(now ?? '') || '—'}`)
+  }
+  cmp('заказчик', intake.customer, customer)
+  cmp('груз', intake.cargo, cargo)
+  cmp('тоннаж', intake.tonnage, tonnage)
+  cmp('тип ТС', intake.truckType, truckType)
+  cmp('погрузка', intake.fromPoint, fromPoint)
+  cmp('выгрузка', intake.toPoint, toPoint)
+  cmp('дата', intake.loadDate, loadDate)
+  cmp('окно', intake.loadWindow, loadWindow)
+  cmp('ставка', intake.rate, rate)
+  cmp('комментарий', intake.comment, comment)
+
+  await plog({
+    type: 'INTAKE_EDITED',
+    source: 'api/intake',
+    actor: actorOf(auth),
+    message: changes.length > 0
+      ? `Заявка №${intake.number} исправлена до распределения — ${changes.join('; ').slice(0, 800)}`
+      : `Заявка №${intake.number} пересохранена без изменений`,
+  })
+  return NextResponse.json({ intake: updated })
+}

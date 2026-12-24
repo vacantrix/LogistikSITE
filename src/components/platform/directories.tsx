@@ -987,6 +987,22 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                       На проверку{verifySel.size > 0 ? ` (${verifySel.size})` : ''}
                     </Button>
                   )}
+                  {/* папка документов отмеченных водителей одним архивом: сканы
+                      «Фото документов» + карточка + итог нейропроверки паспорта.
+                      Отфильтруйте вид парка («Собственный парк»/«Наёмные»/перевозчик)
+                      и отметьте нужных — скачается папка на каждого */}
+                  {open === 'drivers' && verifySel.size > 0 && (
+                    <a
+                      href={secureFileUrl(`/api/directory/driver-docs?ids=${[...verifySel].join(',')}`)}
+                      download
+                      title="Папки документов отмеченных водителей одним архивом: сканы «Фото документов» + карточка водителя + итог нейропроверки паспорта"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-sm font-semibold text-sky-700 transition-colors hover:bg-sky-50"
+                      aria-label={`Скачать папки документов: отмечено водителей ${verifySel.size}`}
+                    >
+                      <Download className="h-4 w-4" aria-hidden />
+                      Документы ({verifySel.size})
+                    </a>
+                  )}
                   {!isLogist && role === 'carrier' && open === 'drivers' && (
                     <Button size="sm" variant="outline" className="h-9 gap-1.5" onClick={() => onNavigate('apply')}>
                       Подать документы
@@ -1076,6 +1092,7 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                             <TableHead>Нейропроверка</TableHead>
                             <TableHead>Добавлен</TableHead>
                             <TableHead className="w-10"><span className="sr-only">Фото документов</span></TableHead>
+                            <TableHead className="w-10"><span className="sr-only">Папка документов</span></TableHead>
                             {canEditRows && <TableHead className="w-10"><span className="sr-only">Изменить</span></TableHead>}
                             {canDeleteRows && <TableHead className="w-10"><span className="sr-only">Удалить</span></TableHead>}
                           </TableRow>
@@ -1089,6 +1106,7 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                               ownerName: d.ownerName === '—' ? '' : d.ownerName,
                               leaseContract: d.leaseContract === '—' ? '' : d.leaseContract,
                             })} onPhotos={() => setPhotoView({ kind: 'driver', id: d.id, title: d.fullName })}
+                              onDownloadDocs={secureFileUrl(`/api/directory/driver-docs?id=${d.id}`)}
                               onDelete={canDeleteRows ? () => setDel({ kind: 'driver', id: d.id, title: d.fullName }) : undefined}
                               selected={verifySel.has(d.id)}
                               onToggleSelect={(on) => setVerifySel((prev) => {
@@ -1100,7 +1118,7 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
                             />
                           ))}
                           {driversFlat.length === 0 && (
-                            <TableRow><TableCell colSpan={8 + (isStaff ? 1 : 0) + (canEditRows ? 1 : 0) + (canDeleteRows ? 1 : 0)} className="text-center text-slate-400">Записей нет</TableCell></TableRow>
+                            <TableRow><TableCell colSpan={9 + (isStaff ? 1 : 0) + (canEditRows ? 1 : 0) + (canDeleteRows ? 1 : 0)} className="text-center text-slate-400">Записей нет</TableCell></TableRow>
                           )}
                         </TableBody>
                       </>
@@ -1466,7 +1484,7 @@ function PhotosButton({ title, onOpen }: { title: string; onOpen: () => void }) 
   )
 }
 
-function DriverRow({ d, carrierName, showCarrier, showEdit, showDelete, flash, onEdit, onPhotos, onDelete, selected, onToggleSelect }: {
+function DriverRow({ d, carrierName, showCarrier, showEdit, showDelete, flash, onEdit, onPhotos, onDownloadDocs, onDelete, selected, onToggleSelect }: {
   d: DriverDTO
   carrierName: string
   showCarrier: boolean
@@ -1477,6 +1495,8 @@ function DriverRow({ d, carrierName, showCarrier, showEdit, showDelete, flash, o
   flash: boolean
   onEdit: () => void
   onPhotos: () => void
+  /** ссылка на ZIP-папку всех документов водителя (сканы + карточка + нейропроверка) */
+  onDownloadDocs: string
   /** удаление записи — снимок уходит в архив платформы */
   onDelete?: () => void
   /** отмечен для нейропроверки паспорта (кнопка «На проверку») */
@@ -1501,6 +1521,18 @@ function DriverRow({ d, carrierName, showCarrier, showEdit, showDelete, flash, o
       <TableCell className="whitespace-nowrap text-xs text-slate-400">{fmtCreated(d.createdAt)}</TableCell>
       <TableCell>
         <PhotosButton title={d.fullName} onOpen={onPhotos} />
+      </TableCell>
+      {/* папка документов одним архивом: сканы «Фото документов» + карточка + итог нейропроверки */}
+      <TableCell>
+        <a
+          href={onDownloadDocs}
+          download
+          title="Папка документов одним архивом: сканы «Фото документов», карточка водителя и итог нейропроверки паспорта"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-sky-50 hover:text-sky-600"
+          aria-label={`Скачать папку документов: ${d.fullName}`}
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden />
+        </a>
       </TableCell>
       {/* правка строки — по праву directory:edit (Task 111) */}
       {showEdit && (

@@ -25,6 +25,7 @@ export type PermKey =
   | 'request:offer'
   | 'request:delete'
   | 'request:quarantine'
+  | 'intake:edit'
   // — Торги (перевозчик) —
   | 'bid:submit'
   // — Документы, экипажи, рейсы —
@@ -141,6 +142,7 @@ export const PERMS: PermItem[] = [
   { key: 'request:offer', group: 'Заявки и торги', contours: L, risk: 'critical', label: 'Прямое предложение без торгов', hint: '«Предложить напрямую» — заявка уходит перевозчику без торгов' },
   { key: 'request:delete', group: 'Заявки и торги', contours: L, risk: 'critical', label: 'Удаление заявок', hint: 'Снятие заявок с площадки и из реестра' },
   { key: 'request:quarantine', group: 'Заявки и торги', contours: L, risk: 'important', label: 'Карантин заявки', hint: 'Поместить заявку в карантин с причиной и вернуть в работу после исправления' },
+  { key: 'intake:edit', group: 'Заявки и торги', contours: L, risk: 'important', label: 'Правка заявок потока', hint: 'Кнопка «Изменить» в «АЭМЗ потоке»: правка полей входящей заявки, пока она ждёт распределения; после распределения правка недоступна' },
   { key: 'bid:submit', group: 'Торги и экипажи', contours: C, risk: 'important', label: 'Ставки', hint: '«Сделать ставку», отзыв ставки' },
   { key: 'crew:assign', group: 'Торги и экипажи', contours: C, risk: 'normal', label: 'Назначение экипажа', hint: 'Водитель, тягач и прицеп по выигранной заявке' },
   { key: 'verify:decide', group: 'Документы и рейсы', contours: L, risk: 'important', label: 'Решения сверки', hint: '«Передать дальше», «Вернуть», «Отказ» по документам' },
@@ -282,7 +284,7 @@ export const TEMPLATE_SEEDS: TemplateSeed[] = [
   { contour: 'logist', name: 'Ведущий логист', description: 'Весь операционный фронт: торги, сверка, рейсы, документы, отчёты и собственный парк.', perms: allOf('logist', ['profile:edit']) },
   { contour: 'logist', name: 'Логист', description: 'Черновики заявок, документы перевозчику, справочники и планирование собственного парка. Назначение состава и ATI.SU — у ведущего логиста.', isDefault: true,
     perms: [
-      'draft:create', 'draft:edit', 'draft:delete', 'docs:upload',
+      'draft:create', 'draft:edit', 'draft:delete', 'docs:upload', 'intake:edit',
       'directory:addManual', 'directory:edit',
       ...LOGIST_VIEW_SECTIONS.filter((k) => k !== 'section:reports' && k !== 'section:journal'),
       'section:ownRequests', 'section:ownPlanning', 'section:ownOccupancy', 'section:ownRegistry', 'section:ownDirectory',

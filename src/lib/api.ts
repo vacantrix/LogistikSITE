@@ -192,6 +192,9 @@ export const api = {
     fetch('/api/intake', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ intake: IntakeDTO }>),
   routeIntake: (id: string, body: { target: 'attracted' | 'own' } & Record<string, unknown>) =>
     fetch(`/api/intake/${id}`, withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ intake: IntakeDTO; request?: { id: string; number: string }; order?: { id: string; number: string }; tripId?: string | null }>),
+  /** Правка входящей заявки потока до распределения (право intake:edit) */
+  updateIntake: (id: string, body: Record<string, unknown>) =>
+    fetch(`/api/intake/${id}`, withAuth({ method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ intake: IntakeDTO }>),
   /** Расстояние по автомобильным дорогам (OSRM) для пар точек — батчем, с кэшем на сервере */
   routeDistance: (pairs: { from: string; to: string }[]) =>
     fetch('/api/route-distance', withAuth({

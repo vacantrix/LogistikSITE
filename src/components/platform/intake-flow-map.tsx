@@ -37,8 +37,8 @@
 import { useCallback, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import {
-  ArrowRight, CalendarDays, CalendarRange, ChevronDown, Circle, Crosshair,
-  Factory, FilePen, Hourglass, Inbox, Info, Lasso, Sun, SunDim, Truck, X,
+  ArrowRight, CalendarDays, CalendarRange, ChevronDown, Circle, Copy, Crosshair,
+  Factory, FilePen, Hourglass, Inbox, Info, Lasso, Pencil, Sun, SunDim, Truck, X,
   type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -206,6 +206,11 @@ interface RequestCardProps {
   onRouteAttracted: () => void
   onRouteOwn: () => void
   onNavigate: () => void
+  /** дублирование: окно создания новой заявки с предзаполненными данными */
+  onDuplicate: () => void
+  /** правка заявки до распределения — только у кого есть право intake:edit */
+  canEdit: boolean
+  onEdit: () => void
 }
 
 /** Карточка заявки: сверху маршрут и груз, внутри (по клику) — детали и действия.
@@ -213,7 +218,7 @@ interface RequestCardProps {
  * Заявка потока — общая очередь на распределение: никаких закреплений за
  * человеком в разделе нет (закреплённый человек = собственный транспорт). */
 function RequestCard({
-  r, index, pending, firstPending, selected, expanded, flash, missing, anchorLabel, onToggle, onRouteAttracted, onRouteOwn, onNavigate,
+  r, index, pending, firstPending, selected, expanded, flash, missing, anchorLabel, onToggle, onRouteAttracted, onRouteOwn, onNavigate, onDuplicate, canEdit, onEdit,
 }: RequestCardProps) {
   const status = STATUS_META[r.status] ?? { dot: 'bg-slate-400', icon: Hourglass, label: r.status }
   return (
@@ -310,6 +315,15 @@ function RequestCard({
                 >
                   <Truck className="mr-1 h-3 w-3" aria-hidden />В собственный
                 </Button>
+                {canEdit && (
+                  <Button
+                    size="sm" variant="outline" className="h-7 text-xs"
+                    onClick={onEdit}
+                    title="Исправить поля заявки — доступно до распределения (право «Правка заявок потока»)"
+                  >
+                    <Pencil className="mr-1 h-3 w-3" aria-hidden />Изменить
+                  </Button>
+                )}
               </>
             ) : (
               <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-500 hover:text-slate-900" onClick={onNavigate}>
@@ -317,6 +331,13 @@ function RequestCard({
                 <ArrowRight className="ml-1 h-3 w-3" aria-hidden />
               </Button>
             )}
+            <Button
+              size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-500 hover:text-slate-900"
+              onClick={onDuplicate}
+              title="Открыть окно создания заявки с данными этой — проверьте поля и подтвердите"
+            >
+              <Copy className="mr-1 h-3 w-3" aria-hidden />Дублировать
+            </Button>
           </div>
         </div>
       )}
@@ -336,6 +357,11 @@ export interface IntakeFlowWorkspaceProps {
   onRouteAttracted: (r: IntakeDTO) => void
   onRouteOwn: (r: IntakeDTO) => void
   onNavigate: (tab: 'drafts' | 'own-requests') => void
+  /** дублирование: открыть окно создания заявки с данными существующей */
+  onDuplicate: (r: IntakeDTO) => void
+  /** правка заявки до распределения (право intake:edit) — кнопка «Изменить» */
+  canEditIntake: boolean
+  onEdit: (r: IntakeDTO) => void
   /** чип «Требует распределения» подсвечивает все карточки, ждущие распределения */
   flashPending: boolean
   /** закреплённая точка профиля — якорь потока (по умолчанию завод АЭМЗ):
@@ -344,7 +370,7 @@ export interface IntakeFlowWorkspaceProps {
 }
 
 export default function IntakeFlowWorkspace({
-  requests, selected, onSelect, onRouteAttracted, onRouteOwn, onNavigate, flashPending, anchorPoint,
+  requests, selected, onSelect, onRouteAttracted, onRouteOwn, onNavigate, onDuplicate, canEditIntake, onEdit, flashPending, anchorPoint,
 }: IntakeFlowWorkspaceProps) {
   // фильтры «наших точек»: какие цвета показываются на карте
   const [show, setShow] = useState({ red: true, yellow: true, green: true })
@@ -575,6 +601,9 @@ export default function IntakeFlowWorkspace({
               onToggle={() => toggleCard(r)}
               onRouteAttracted={() => onRouteAttracted(r)}
               onRouteOwn={() => onRouteOwn(r)}
+              onDuplicate={() => onDuplicate(r)}
+              canEdit={canEditIntake && r.status === 'pending'}
+              onEdit={() => onEdit(r)}
               anchorLabel={anchorLabel}
               onNavigate={() => onNavigate('drafts')}
             />
@@ -593,6 +622,9 @@ export default function IntakeFlowWorkspace({
               onToggle={() => toggleCard(r)}
               onRouteAttracted={() => onRouteAttracted(r)}
               onRouteOwn={() => onRouteOwn(r)}
+              onDuplicate={() => onDuplicate(r)}
+              canEdit={false}
+              onEdit={() => onEdit(r)}
               anchorLabel={anchorLabel}
               onNavigate={() => onNavigate(r.status === 'attracted' ? 'drafts' : 'own-requests')}
             />

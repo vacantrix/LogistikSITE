@@ -24,7 +24,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  ArrowRight, CalendarDays, Factory, FilePen, Inbox, Loader2, Plus, Truck,
+  ArrowRight, CalendarDays, Copy, Factory, FilePen, Inbox, Loader2, Pencil, Plus, Truck,
 } from 'lucide-react'
 import {
   AttentionChip, ErrorBlock, LoadingBlock, Pill, SectionHeader, useLiveTab, type TabProps,
@@ -147,6 +147,12 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
 
   // ——— создание заявки (вручную) ———
   const [createOpen, setCreateOpen] = useState(false)
+  // ——— дублирование: окно создания новой заявки с предзаполненными данными —
+  // заявка НЕ создаётся молча: человек видит все поля, правит что нужно и подтверждает ———
+  const [duplicateTarget, setDuplicateTarget] = useState<IntakeDTO | null>(null)
+  // ——— правка заявки на распределении (только pending, право intake:edit) ———
+  const [editTarget, setEditTarget] = useState<IntakeDTO | null>(null)
+  const canEditIntake = can('intake:edit')
 
   // ——— диалоги распределения ———
   const [attractedTarget, setAttractedTarget] = useState<IntakeDTO | null>(null)
@@ -166,6 +172,55 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
       await load({ silent: true })
     } catch (e) {
       toast({ title: 'Не получилось принять демо-заявку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy(null)
+    }
+  }, [load, toast])
+
+  // ——— создание/дублирование/правка: одна форма, три сценария ———
+
+  const submitCreate = useCallback(async (fields: IntakeFormFields) => {
+    setBusy('create')
+    try {
+      const d = await api.createIntake({
+        number: fields.number || undefined,
+        customer: fields.customer, cargo: fields.cargo,
+        tonnage: fields.tonnage, truckType: fields.truckType,
+        fromPoint: fields.fromPoint, toPoint: fields.toPoint,
+        loadDate: fields.loadDate, loadWindow: fields.loadWindow,
+        rate: fields.rate,
+        comment: fields.comment,
+      })
+      toast({
+        title: duplicateTarget ? 'Дубликат заявки заведён в поток' : 'Заявка заведена в поток',
+        description: `№${d.intake.number}: ${d.intake.fromPoint} → ${d.intake.toPoint} · ${d.intake.cargo}. Ждёт распределения.`,
+      })
+      setCreateOpen(false)
+      setDuplicateTarget(null)
+      await load({ silent: true })
+    } catch (e) {
+      toast({ title: 'Не удалось завести заявку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy(null)
+    }
+  }, [duplicateTarget, load, toast])
+
+  const submitEdit = useCallback(async (r: IntakeDTO, fields: IntakeFormFields) => {
+    setBusy(`edit-${r.id}`)
+    try {
+      await api.updateIntake(r.id, {
+        customer: fields.customer, cargo: fields.cargo,
+        tonnage: fields.tonnage, truckType: fields.truckType,
+        fromPoint: fields.fromPoint, toPoint: fields.toPoint,
+        loadDate: fields.loadDate, loadWindow: fields.loadWindow,
+        rate: fields.rate,
+        comment: fields.comment,
+      })
+      toast({ title: 'Заявка исправлена', description: `№${r.number}: изменения сохранены — заявка ждёт распределения` })
+      setEditTarget(null)
+      await load({ silent: true })
+    } catch (e) {
+      toast({ title: 'Не удалось сохранить правку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
     } finally {
       setBusy(null)
     }
@@ -267,6 +322,9 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
           onRouteAttracted={setAttractedTarget}
           onRouteOwn={setOwnTarget}
           onNavigate={onNavigate}
+          onDuplicate={setDuplicateTarget}
+          canEditIntake={canEditIntake}
+          onEdit={setEditTarget}
           flashPending={flashPending}
           anchorPoint={basePoint}
         />
@@ -279,13 +337,23 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
         <IntakeAtiHistory deals={state.deals} trips={state.trips} />
       )}
 
-      {/* ——— создание заявки вручную: точка погрузки предзаполняется закреплённой точкой профиля ——— */}
+      {/* ——— создание/дублирование заявки: точка погрузки предзаполняется закреплённой точкой профиля,
+              при дублировании — всеми полями исходной заявки; запись происходит только по подтверждению ——— */}
       <CreateIntakeDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
+        open={createOpen || !!duplicateTarget}
+        onOpenChange={(open) => { if (!open) { setCreateOpen(false); setDuplicateTarget(null) } }}
         busy={busy === 'create'}
         basePoint={basePoint}
-        onDone={() => { setCreateOpen(false); void load({ silent: true }) }}
+        prefill={duplicateTarget}
+        onSubmit={(fields) => void submitCreate(fields)}
+      />
+
+      {/* ——— правка заявки на распределении (право intake:edit, только ждущие) ——— */}
+      <EditIntakeDialog
+        target={editTarget}
+        busy={busy === `edit-${editTarget?.id ?? ''}`}
+        onOpenChange={(open) => { if (!open) setEditTarget(null) }}
+        onSubmit={(r, fields) => void submitEdit(r, fields)}
       />
 
       {/* ——— распределение в привлечённый транспорт ——— */}
@@ -311,33 +379,62 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
   )
 }
 
-// ——— диалог создания заявки потока (поля — отдельным компонентом внутри
-// DialogContent: Radix монтирует контент только при открытии, поля сбрасываются сами) ———
+// ——— диалог создания/дублирования заявки потока (поля — отдельным компонентом внутри
+// DialogContent: Radix монтирует контент только при открытии, поля сбрасываются сами;
+// при дублировании поля предзаполнены исходной заявкой, запись — только по кнопке) ———
 
-function CreateIntakeDialog({ open, onOpenChange, busy, basePoint, onDone }: {
+function CreateIntakeDialog({ open, onOpenChange, busy, basePoint, prefill, onSubmit }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   busy: boolean
   /** закреплённая точка профиля — предзаполнение точки погрузки */
   basePoint: string | null
-  onDone: () => void
+  /** дублирование: заявка, чьими данными предзаполнить поля (номер не переносится) */
+  prefill?: IntakeDTO | null
+  onSubmit: (fields: IntakeFormFields) => void
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent fullscreen>
         <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
-          <DialogTitle className="flex items-center gap-2 text-base font-bold">
-            <Plus className="h-4 w-4 text-blue-600" aria-hidden />
-            Заявка в «АЭМЗ поток»
+          <DialogTitle className="flex flex-wrap items-center gap-2 text-base font-bold">
+            {prefill ? (
+              <>
+                <Copy className="h-4 w-4 text-blue-600" aria-hidden />
+                Дублирование заявки №{prefill.number}
+              </>
+            ) : (
+              <>
+                <Plus className="h-4 w-4 text-blue-600" aria-hidden />
+                Заявка в «АЭМЗ поток»
+              </>
+            )}
           </DialogTitle>
           <DialogDescription>
-            Завести заявку в поток вручную. Когда интеграция с 1С заработает, заявки будут приходить сами —
-            из 1С по кнопке «Передать заявку на АЭМЗ поток».
+            {prefill ? (
+              <>
+                Поля заполнены данными заявки №{prefill.number} ({prefill.fromPoint} → {prefill.toPoint} · {prefill.cargo}).
+                Проверьте их и поправьте, что нужно — по кнопке «Завести в поток» в поток падает НОВАЯ заявка со своим номером.
+              </>
+            ) : (
+              <>
+                Завести заявку в поток вручную. Когда интеграция с 1С заработает, заявки будут приходить сами —
+                из 1С по кнопке «Передать заявку на АЭМЗ поток».
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
           <div className="w-full max-w-xl">
-        <CreateIntakeFields busy={busy} basePoint={basePoint} onClose={() => onOpenChange(false)} onDone={onDone} />
+        <IntakeRequestFields
+          busy={busy}
+          basePoint={basePoint}
+          initial={prefill}
+          mode="create"
+          submitLabel={prefill ? 'Завести дубликат в поток' : 'Завести в поток'}
+          onClose={() => onOpenChange(false)}
+          onSubmit={onSubmit}
+        />
           </div>
         </div>
       </DialogContent>
@@ -345,37 +442,101 @@ function CreateIntakeDialog({ open, onOpenChange, busy, basePoint, onDone }: {
   )
 }
 
-function CreateIntakeFields({ busy, basePoint, onClose, onDone }: { busy: boolean; basePoint: string | null; onClose: () => void; onDone: () => void }) {
-  const { toast } = useToast()
-  const [number, setNumber] = useState('')
-  const [customer, setCustomer] = useState('')
-  const [cargo, setCargo] = useState('')
-  const [tonnage, setTonnage] = useState('')
-  const [truckType, setTruckType] = useState<string>('Тент')
-  // точка погрузки — закреплённая точка профиля (завод АЭМЗ, если не задана)
-  const [fromPoint, setFromPoint] = useState(() => basePoint || '')
-  const [toPoint, setToPoint] = useState('')
-  const [loadDate, setLoadDate] = useState('')
-  const [loadWindow, setLoadWindow] = useState('')
-  const [rate, setRate] = useState('')
-  const [comment, setComment] = useState('')
+// ——— правка заявки потока ДО распределения: те же поля, но сохранение правит
+// существующую заявку (сервер проверяет право intake:edit и статус pending) ———
 
-  async function submit() {
-    try {
-      await api.createIntake({
-        number: number || undefined,
-        customer, cargo,
-        tonnage: tonnage ? Number(tonnage.replace(',', '.')) : 0,
-        truckType, fromPoint, toPoint,
-        loadDate, loadWindow,
-        rate: rate || undefined,
-        comment,
-      })
-      toast({ title: 'Заявка заведена в поток', description: `${fromPoint} → ${toPoint} · ${cargo}` })
-      onDone()
-    } catch (e) {
-      toast({ title: 'Не удалось завести заявку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
-    }
+function EditIntakeDialog({ target, busy, onOpenChange, onSubmit }: {
+  target: IntakeDTO | null
+  busy: boolean
+  onOpenChange: (open: boolean) => void
+  onSubmit: (r: IntakeDTO, fields: IntakeFormFields) => void
+}) {
+  return (
+    <Dialog open={!!target} onOpenChange={onOpenChange}>
+      <DialogContent fullscreen>
+        {target && (
+          <>
+            <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
+              <DialogTitle className="flex flex-wrap items-center gap-2 text-base font-bold">
+                <Pencil className="h-4 w-4 text-blue-600" aria-hidden />
+                Изменение заявки №{target.number}
+                <span className="font-mono text-xs font-normal text-slate-400">до распределения</span>
+              </DialogTitle>
+              <DialogDescription>
+                Правка полей входящей заявки: опечатки, тоннаж, точки, дата. Пока заявка ждёт распределения,
+                изменения касаются только её; после распределения правьте черновик или заказ, куда она ушла.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+              <div className="w-full max-w-xl">
+                <IntakeRequestFields
+                  busy={busy}
+                  initial={target}
+                  mode="edit"
+                  submitLabel="Сохранить изменения"
+                  onClose={() => onOpenChange(false)}
+                  onSubmit={(fields) => onSubmit(target, fields)}
+                />
+              </div>
+            </div>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Значения формы заявки потока (создание, дублирование, правка) */
+export type IntakeFormFields = {
+  number: string
+  customer: string
+  cargo: string
+  tonnage: number
+  truckType: string
+  fromPoint: string
+  toPoint: string
+  loadDate: string
+  loadWindow: string
+  rate: number | undefined
+  comment: string
+}
+
+function IntakeRequestFields({ busy, basePoint, initial, mode, submitLabel, onClose, onSubmit }: {
+  busy: boolean
+  /** закреплённая точка профиля — предзаполнение точки погрузки (режим создания) */
+  basePoint?: string | null
+  /** заявка, чьими данными предзаполнить поля (дублирование/правка) */
+  initial?: IntakeDTO | null
+  /** create — номер можно задать вручную; edit — номер не меняется */
+  mode: 'create' | 'edit'
+  submitLabel: string
+  onClose: () => void
+  onSubmit: (fields: IntakeFormFields) => void
+}) {
+  const [number, setNumber] = useState('')
+  const [customer, setCustomer] = useState(initial?.customer ?? '')
+  const [cargo, setCargo] = useState(initial?.cargo ?? '')
+  const [tonnage, setTonnage] = useState(initial?.tonnage ? String(initial.tonnage) : '')
+  const [truckType, setTruckType] = useState<string>(initial?.truckType || 'Тент')
+  // точка погрузки: при дублировании/правке — точка заявки, иначе закреплённая точка профиля (завод АЭМЗ)
+  const [fromPoint, setFromPoint] = useState(() => initial?.fromPoint || basePoint || '')
+  const [toPoint, setToPoint] = useState(initial?.toPoint ?? '')
+  const [loadDate, setLoadDate] = useState(initial?.loadDate ?? '')
+  const [loadWindow, setLoadWindow] = useState(initial?.loadWindow ?? '')
+  const [rate, setRate] = useState(initial?.rate != null ? String(initial.rate) : '')
+  const [comment, setComment] = useState(initial?.comment ?? '')
+
+  function submit() {
+    onSubmit({
+      number: number.trim(),
+      customer: customer.trim(),
+      cargo: cargo.trim(),
+      tonnage: tonnage ? Number(tonnage.replace(',', '.')) : 0,
+      truckType, fromPoint: fromPoint.trim(), toPoint: toPoint.trim(),
+      loadDate: loadDate.trim(), loadWindow: loadWindow.trim(),
+      rate: rate ? Number(rate.replace(',', '.')) : undefined,
+      comment,
+    })
   }
 
   const valid = customer.trim() && cargo.trim() && fromPoint.trim() && toPoint.trim()
@@ -384,10 +545,17 @@ function CreateIntakeFields({ busy, basePoint, onClose, onDone }: { busy: boolea
     <>
         <div className="grid gap-3">
           <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="intake-number">Номер (пусто — автоматический)</Label>
-              <Input id="intake-number" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="P-…" />
-            </div>
+            {mode === 'create' ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="intake-number">Номер (пусто — автоматический)</Label>
+                <Input id="intake-number" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="P-…" />
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label>Номер заявки</Label>
+                <div className="flex h-9 items-center rounded-md border border-slate-200 bg-slate-50 px-3 font-mono text-sm text-slate-500">№{initial?.number}</div>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="intake-customer">Заказчик *</Label>
               <Input id="intake-customer" value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="Абинский ЭМЗ" />
@@ -446,7 +614,10 @@ function CreateIntakeFields({ busy, basePoint, onClose, onDone }: { busy: boolea
 
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={onClose}>Отмена</Button>
-          <Button onClick={() => void submit()} disabled={busy || !valid}>Завести в поток</Button>
+          <Button onClick={submit} disabled={busy || !valid}>
+            {busy && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden />}
+            {submitLabel}
+          </Button>
         </div>
     </>
   )
