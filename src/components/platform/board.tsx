@@ -1357,6 +1357,13 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                   { label: 'Груз', value: `${detailReq.cargo}${detailReq.cargoCategory ? ` · ${detailReq.cargoCategory}` : ''}, ${detailReq.tonnage} т` },
                   { label: 'Тип ТС', value: detailReq.truckType },
                   { label: 'Погрузка', value: `${detailReq.loadDate}, ${detailReq.loadWindow}` },
+                  {
+                    label: 'Выгрузка',
+                    value: detailReq.unloadDate && detailReq.unloadDate !== '—'
+                      ? `${detailReq.unloadDate}${detailReq.unloadWindow ? `, ${detailReq.unloadWindow}` : ''}`
+                      : 'по согласованию',
+                  },
+                  { label: 'Заказчик', value: detailReq.customer || '—' },
                   { label: 'Стартовая ставка', value: rate(detailReq.startRate) },
                   { label: 'Текущая лучшая', value: detailReq.bestRate != null ? rate(detailReq.bestRate) : '—' },
                   { label: detailReq.winnerName ? 'Перевозчик' : 'Окончание ставок', value: detailReq.winnerName ?? '—' },
@@ -1367,6 +1374,21 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                   </div>
                 ))}
               </div>
+
+              {/* грузополучатель (адресат): кому и по каким контактам сдаётся груз в точке Б */}
+              {(detailReq.consigneeName || detailReq.consigneeContact || detailReq.consigneePhone) && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                  <div className="text-[11px] text-muted-foreground">Грузополучатель (адресат)</div>
+                  <div className="mt-0.5 text-sm font-semibold text-slate-900">{detailReq.consigneeName || '—'}</div>
+                  {(detailReq.consigneeInn || detailReq.consigneeContact || detailReq.consigneePhone) && (
+                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-600">
+                      {detailReq.consigneeInn && <span>ИНН {detailReq.consigneeInn}</span>}
+                      {detailReq.consigneeContact && <span>{detailReq.consigneeContact}</span>}
+                      {detailReq.consigneePhone && <span>{detailReq.consigneePhone}</span>}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* офис: состояние комплекта документов прямо в деталях заявки */}
               {isStaff && (

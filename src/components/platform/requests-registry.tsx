@@ -637,6 +637,22 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
                   <InfoCell label="Тип ТС" value={detail.truckType} />
                   <InfoCell label="Вид тендера" value={MODE_META[detail.mode].label} />
                   <InfoCell label="Погрузка" value={`${detail.loadDate} · ${detail.loadWindow}`} />
+                  <InfoCell
+                    label="Выгрузка"
+                    value={detail.unloadDate && detail.unloadDate !== '—'
+                      ? `${detail.unloadDate}${detail.unloadWindow ? ` · ${detail.unloadWindow}` : ''}`
+                      : '—'}
+                  />
+                  <InfoCell label="Заказчик" value={detail.customer || '—'} />
+                  <InfoCell
+                    label="Грузополучатель"
+                    value={detail.consigneeName || '—'}
+                    sub={[
+                      detail.consigneeInn && `ИНН ${detail.consigneeInn}`,
+                      detail.consigneeContact,
+                      detail.consigneePhone,
+                    ].filter(Boolean).join(' · ') || undefined}
+                  />
                   <InfoCell label="Приём ставок до" value={detail.deadline ? fmtDateTime(detail.deadline) : '—'} />
                   <InfoCell
                     label="Исполнитель по заявке"

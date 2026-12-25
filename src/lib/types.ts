@@ -298,6 +298,20 @@ export interface RequestDTO {
   quarantinedBy: string | null
   loadDate: string
   loadWindow: string
+  /** заказчик (кто заказал перевозку) */
+  customer: string
+  /** дата выгрузки в точке Б (ДД.ММ.ГГГГ; «—» — не указана) */
+  unloadDate: string
+  /** окно выгрузки */
+  unloadWindow: string
+  /** грузополучатель (адресат) — организация или ФИО */
+  consigneeName: string
+  /** ИНН грузополучателя */
+  consigneeInn: string
+  /** контактное лицо на выгрузке */
+  consigneeContact: string
+  /** контактные телефоны на выгрузке */
+  consigneePhone: string
   deadline: string | null
   winnerId: string | null
   /** имя победителя: логисту — всегда, перевозчику — только если победил он сам */

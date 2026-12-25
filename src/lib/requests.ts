@@ -302,6 +302,56 @@ export function parseRuDate(s: string | null | undefined): Date | null {
   return Number.isNaN(d.getTime()) ? null : d
 }
 
+// ———————————————— заказчик и грузополучатель (адресат) ————————————————
+
+export interface RequestPartyFields {
+  /** заказчик (кто заказал перевозку) */
+  customer: string
+  /** дата выгрузки ДД.ММ.ГГГГ; «—» — не указана */
+  unloadDate: string
+  /** окно выгрузки */
+  unloadWindow: string
+  /** грузополучатель — организация или ФИО */
+  consigneeName: string
+  /** ИНН грузополучателя (10 или 12 цифр) */
+  consigneeInn: string
+  /** контактное лицо на выгрузке */
+  consigneeContact: string
+  /** контактные телефоны на выгрузке */
+  consigneePhone: string
+}
+
+/** Разбор и проверка полей «заказчик + грузополучатель» из тела запроса.
+ *  Возвращает поля для записи или текст ошибки (клиент покажет его как есть). */
+export function parsePartyFields(body: Record<string, unknown>): { fields: RequestPartyFields } | { error: string } {
+  const s = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+  const customer = s(body.customer, 200)
+  const consigneeName = s(body.consigneeName, 200)
+  const consigneeContact = s(body.consigneeContact, 120)
+  const consigneePhone = s(body.consigneePhone, 120)
+  let consigneeInn = s(body.consigneeInn, 12).replace(/\s/g, '')
+  if (consigneeInn && !/^\d{10}(\d{2})?$/.test(consigneeInn)) {
+    return { error: 'ИНН грузополучателя — 10 цифр для организации или 12 для ИП' }
+  }
+  const unloadWindow = s(body.unloadWindow, 40)
+  const unloadRaw = s(body.unloadDate, 20)
+  const unloadDate = unloadRaw && unloadRaw !== '—' ? unloadRaw : '—'
+  if (unloadDate !== '—') {
+    const d = parseRuDate(unloadDate)
+    if (!d) return { error: 'Дата выгрузки — в формате ДД.ММ.ГГГГ' }
+  }
+  // выгрузка не раньше погрузки (если обе даты указаны)
+  const loadRaw = s(body.loadDate, 20)
+  if (unloadDate !== '—' && loadRaw && loadRaw !== '—') {
+    const load = parseRuDate(loadRaw)
+    const unload = parseRuDate(unloadDate)
+    if (load && unload && unload < load) return { error: 'Дата выгрузки не может быть раньше даты погрузки' }
+  }
+  return {
+    fields: { customer, unloadDate, unloadWindow, consigneeName, consigneeInn, consigneeContact, consigneePhone },
+  }
+}
+
 /** Дата, на которую экипаж должен быть «в сроке»: день погрузки, а если он не указан — сегодня */
 function checkDate(loadDate: string): Date {
   const load = parseRuDate(loadDate)

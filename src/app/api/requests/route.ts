@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { isStaff, requireUser, viewerOf } from '@/lib/auth'
 import { REQUEST_INCLUDE, toRequestDTO } from '@/lib/serialize'
-import { finalizeExpired, money, parseRuDate, requestWhereFor, TRUCK_TYPES } from '@/lib/requests'
+import { finalizeExpired, money, parsePartyFields, parseRuDate, requestWhereFor, TRUCK_TYPES } from '@/lib/requests'
 import { notifyLive } from '@/lib/notify'
 import { plog, plogError } from '@/lib/platform-log'
 import { normalizePoint } from '@/lib/points'
@@ -105,6 +105,9 @@ export async function POST(req: NextRequest) {
   const cargoTypeId = str(body.cargoTypeId, 64) || null
   const truckType = str(body.truckType, 40) || 'Тент'
   const loadWindow = str(body.loadWindow, 40) || '08:00–12:00'
+  // заказчик и грузополучатель (адресат): кто заказал, кто примет груз — ИНН, контакты, дата выгрузки
+  const party = parsePartyFields(body)
+  if ('error' in party) return NextResponse.json({ error: party.error }, { status: 400 })
   const loadDateRaw = str(body.loadDate, 20)
   const mode = body.mode == null || body.mode === '' ? 'AUCTION' : body.mode
   const startRate = Number(body.startRate)
@@ -179,6 +182,13 @@ export async function POST(req: NextRequest) {
           tonnage, truckType, mode,
           startRate: rateOptional ? 0 : Math.round(startRate),
           loadDate, loadWindow, deadline,
+          customer: party.fields.customer,
+          unloadDate: party.fields.unloadDate,
+          unloadWindow: party.fields.unloadWindow,
+          consigneeName: party.fields.consigneeName,
+          consigneeInn: party.fields.consigneeInn,
+          consigneeContact: party.fields.consigneeContact,
+          consigneePhone: party.fields.consigneePhone,
           status: isDraft ? 'DRAFT' : 'PUBLISHED',
           events: {
             create: isDraft

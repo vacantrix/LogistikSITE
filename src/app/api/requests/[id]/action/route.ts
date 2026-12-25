@@ -7,7 +7,7 @@ import { plog, plogError } from '@/lib/platform-log'
 import { normalizePoint } from '@/lib/points'
 import { diadocEnabled } from '@/lib/diadoc/config'
 import {
-  applyCrew, finalizeExpired, inTx, loadRequestFor, losingBidders, lostNotice, minActiveBid, money, parseRuDate, TRUCK_TYPES, validateCrew,
+  applyCrew, finalizeExpired, inTx, loadRequestFor, losingBidders, lostNotice, minActiveBid, money, parsePartyFields, parseRuDate, TRUCK_TYPES, validateCrew,
 } from '@/lib/requests'
 import { verifyDriverByRequestDocs } from '@/lib/driver-verify'
 import { snapshotRequest } from '@/lib/archive'
@@ -115,7 +115,13 @@ const EDIT_FIELD_LABEL: Record<string, string> = {
   cargo: 'груз', cargoTypeId: 'груз', fromPoint: 'точка погрузки', toPoint: 'точка выгрузки',
   loadDate: 'дата погрузки', loadWindow: 'окно погрузки', comment: 'комментарий', tonnage: 'тоннаж',
   truckType: 'тип ТС', startRate: 'стартовая ставка', mode: 'вид тендера',
+  customer: 'заказчик', unloadDate: 'дата выгрузки', unloadWindow: 'окно выгрузки',
+  consigneeName: 'грузополучатель', consigneeInn: 'ИНН грузополучателя',
+  consigneeContact: 'контактное лицо', consigneePhone: 'телефоны на выгрузке',
 }
+
+/** Ключи блока «заказчик + грузополучатель» — правится целиком, если хоть одно поле пришло */
+const PARTY_KEYS = ['customer', 'unloadDate', 'unloadWindow', 'consigneeName', 'consigneeInn', 'consigneeContact', 'consigneePhone'] as const
 
 /**
  * POST /api/requests/[id]/action — действия рабочего процесса.
@@ -607,6 +613,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           }
           if (typeof body.loadWindow === 'string' && body.loadWindow.trim()) patch.loadWindow = body.loadWindow.trim().slice(0, 40)
           if (typeof body.comment === 'string') patch.comment = body.comment.trim().slice(0, 1000)
+          // заказчик и грузополучатель: блок правится целиком (форма присылает все поля);
+          // выгрузка сверяется с итоговой датой погрузки — новой, если её тоже правят
+          if (PARTY_KEYS.some((k) => k in body)) {
+            const effectiveLoad = typeof body.loadDate === 'string' && body.loadDate.trim() ? body.loadDate : r.loadDate
+            const party = parsePartyFields({ ...body, loadDate: effectiveLoad })
+            if ('error' in party) fail(party.error)
+            Object.assign(patch, party.fields)
+          }
           if (body.tonnage != null && body.tonnage !== '') {
             const t = Number(body.tonnage)
             if (!Number.isFinite(t) || t <= 0 || t > 200) fail('Тоннаж — число от 0 до 200 т')

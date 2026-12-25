@@ -10,7 +10,7 @@ import { allowedFor, permDenied } from '@/lib/permissions'
 import { notifyLive } from '@/lib/notify'
 import { plog } from '@/lib/platform-log'
 import { normalizePoint } from '@/lib/points'
-import { parseRuDate, TRUCK_TYPES } from '@/lib/requests'
+import { parsePartyFields, parseRuDate, TRUCK_TYPES } from '@/lib/requests'
 import { scopeAllows } from '@/lib/transport-scope'
 import { bindOrderToIntake } from '@/lib/unified-state'
 
@@ -123,6 +123,9 @@ async function createRoutedAttracted(auth: SessionUser, body: Record<string, unk
     if (!d) return NextResponse.json({ error: 'Дата погрузки — в формате ДД.ММ.ГГГГ' }, { status: 400 })
   }
   const loadWindow = str(body.loadWindow, 40) || '08:00–12:00'
+  // заказчик и грузополучатель (адресат): кто заказал, кто примет груз — ИНН, контакты, дата выгрузки
+  const party = parsePartyFields(body)
+  if ('error' in party) return NextResponse.json({ error: party.error }, { status: 400 })
   const rateRaw = body.rate == null || body.rate === '' ? null : Number(body.rate)
   const rate = rateRaw != null && Number.isFinite(rateRaw) && rateRaw > 0 ? Math.round(rateRaw) : null
   const comment = str(body.comment, 1000)
@@ -143,6 +146,13 @@ async function createRoutedAttracted(auth: SessionUser, body: Record<string, unk
           mode: 'AUCTION',
           startRate: rate ?? 0,
           loadDate, loadWindow,
+          customer: party.fields.customer,
+          unloadDate: party.fields.unloadDate,
+          unloadWindow: party.fields.unloadWindow,
+          consigneeName: party.fields.consigneeName,
+          consigneeInn: party.fields.consigneeInn,
+          consigneeContact: party.fields.consigneeContact,
+          consigneePhone: party.fields.consigneePhone,
           deadline: null,
           status: 'DRAFT',
           events: {

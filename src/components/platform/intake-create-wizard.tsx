@@ -7,7 +7,9 @@
  * расходится тремя живыми потоками (анимация течения по линиям; при наведении
  * по ветке едет маленькая машина) в три карточки-выбора:
  *   Наемный транспорт (синий) — торги на площадке: заявка уходит черновиком
- *     в раздел привлечённого транспорта, публикация — оттуда;
+ *     в раздел привлечённого транспорта (маршрут с датами погрузки и выгрузки,
+ *     заказчик, грузополучатель — адресат: ФИО/организация, ИНН, контакты),
+ *     публикация — оттуда;
  *   ATI.SU (фиолетовый, для возвратов машин) — обратный груз с биржи: точка на
  *     карте и карточка в разделе ATI.SU, сразу выбор водителя из списка по
  *     планированию (первыми — тех, кого нужно раньше загрузить);
@@ -53,11 +55,11 @@ type WizardRoute = 'attracted' | 'atisu' | 'own'
  *  (filters — подвкладка раздела, например view=atisu биржи) */
 export type WizardDoneHint = { text: string; go: TabKey; filters?: Record<string, string> } | null
 
-/** Анимация «живого потока» по линиям стрелки (геймификация, как круг по правам) */
+/** Анимация «живого потока» по линиям стрелки (геймификация, как круг по правам).
+ *  Линии спокойные: поток бежит только под курсором — и не спешит (3 с на цикл) */
 const FLOW_CSS = `
 @keyframes wizard-flow { from { stroke-dashoffset: 64; } to { stroke-dashoffset: 0; } }
-.wizard-flow { animation: wizard-flow 1.7s linear infinite; }
-.wizard-flow-fast { animation: wizard-flow 0.75s linear infinite; }
+.wizard-flow { animation: wizard-flow 3s linear infinite; }
 `
 
 const isoToRuDate = (iso: string): string => {
@@ -146,19 +148,19 @@ function ArrowFlowSvg({ hovered }: { hovered: WizardRoute | null }) {
         const color = colorOf(b.id)
         return (
           <g key={b.id}>
-            {/* спокойная подложка + цветной «живой» поток поверх */}
+            {/* спокойная подложка + цветная линия: поток бежит только под курсором */}
             <path d={b.d} fill="none" stroke="#e2e8f0" strokeWidth={10} strokeLinecap="round" />
             <path
               d={b.d} fill="none" stroke={color} strokeLinecap="round"
               strokeWidth={active ? 5 : 3.5}
               strokeDasharray="18 14"
-              className={active ? 'wizard-flow-fast' : 'wizard-flow'}
-              style={{ opacity: active ? 1 : 0.55, transition: 'opacity .2s, stroke-width .2s' }}
+              className={active ? 'wizard-flow' : undefined}
+              style={{ opacity: active ? 1 : 0.45, transition: 'opacity .25s, stroke-width .25s' }}
             />
             <polygon
               points={`${b.tip[0]},${b.tip[1]} ${b.tip[0] - 16},${b.tip[1] - 8} ${b.tip[0] - 16},${b.tip[1] + 8}`}
               fill={color}
-              style={{ opacity: active ? 1 : 0.75, transition: 'opacity .2s' }}
+              style={{ opacity: active ? 1 : 0.7, transition: 'opacity .25s' }}
             />
             {/* по наведенной ветке едет машина — выбор «оживает» */}
             {active && (
@@ -167,15 +169,15 @@ function ArrowFlowSvg({ hovered }: { hovered: WizardRoute | null }) {
                 <rect x={3} y={-6} width={7} height={5} rx={1.5} fill={color} opacity={0.75} />
                 <circle cx={-6} cy={0} r={2.4} fill="#1e293b" />
                 <circle cx={6} cy={0} r={2.4} fill="#1e293b" />
-                <animateMotion dur="2.4s" repeatCount="indefinite" path={b.d} />
+                <animateMotion dur="3.6s" repeatCount="indefinite" path={b.d} />
               </g>
             )}
           </g>
         )
       })}
-      {/* узел-источник: заявка с пульсирующим кольцом */}
+      {/* узел-источник: заявка; кольцо пульсирует, только когда курсор на схеме */}
       <circle cx={95} cy={75} r={30} fill="#ede9fe" opacity={0.5} />
-      <circle cx={95} cy={75} r={30} fill="none" stroke="#8b5cf6" strokeWidth={1.5} opacity={0.35} className="animate-ping" />
+      <circle cx={95} cy={75} r={30} fill="none" stroke="#8b5cf6" strokeWidth={1.5} opacity={0.35} className={hovered ? 'animate-ping' : undefined} />
       <circle cx={95} cy={75} r={30} fill="#7c3aed" />
       <circle cx={95} cy={75} r={30} fill="none" stroke="#a78bfa" strokeWidth={3} />
       <g stroke="#ffffff" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none">
@@ -203,17 +205,20 @@ function ArrowScreen({ onPick, enabled }: {
       {/* десктоп: узел «Заявка» расходится тремя живыми потоками в карточки */}
       <ArrowFlowSvg hovered={hovered} />
 
-      {/* мобильная стрелка: вертикальный живой поток от узла к карточкам */}
+      {/* мобильная стрелка: вертикальный поток от узла к карточкам — оживает под пальцем */}
       <div className="relative mx-auto w-fit lg:hidden" aria-hidden>
         <svg viewBox="0 0 60 86" className="h-16 w-14">
           <circle cx={30} cy={16} r={15} fill="#7c3aed" />
-          <circle cx={30} cy={16} r={15} fill="none" stroke="#a78bfa" strokeWidth={2} className="animate-ping" />
+          <circle cx={30} cy={16} r={15} fill="none" stroke="#a78bfa" strokeWidth={2} className={hovered ? 'animate-ping' : undefined} />
           <g stroke="#ffffff" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" fill="none">
             <path d="M 23 11 h 14 l 4 5 v 8 a 2 2 0 0 1 -2 2 h -18 a 2 2 0 0 1 -2 -2 v -8 z" />
             <path d="M 23 11 l 7 5 7 -5" />
           </g>
           <path d="M 30 34 C 30 46, 30 56, 30 72" fill="none" stroke="#cbd5e1" strokeWidth={6} strokeLinecap="round" />
-          <path d="M 30 34 C 30 46, 30 56, 30 72" fill="none" stroke="#8b5cf6" strokeWidth={2.6} strokeDasharray="10 8" strokeLinecap="round" className="wizard-flow" />
+          <path
+            d="M 30 34 C 30 46, 30 56, 30 72" fill="none" stroke="#8b5cf6" strokeWidth={2.6} strokeDasharray="10 8" strokeLinecap="round"
+            className={hovered ? 'wizard-flow' : undefined}
+          />
           <polygon points="30,84 22,70 38,70" fill="#8b5cf6" />
         </svg>
       </div>
@@ -401,6 +406,12 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
   const [toPoint, setToPoint] = useState(() => prefill?.toPoint ?? '')
   const [loadDate, setLoadDate] = useState(() => ruToIsoDate(prefill?.loadDate ?? ''))
   const [loadWindow, setLoadWindow] = useState(() => prefill?.loadWindow || '08:00–12:00')
+  const [unloadDate, setUnloadDate] = useState(() => ruToIsoDate(prefill?.unloadDate ?? ''))
+  const [unloadWindow, setUnloadWindow] = useState(() => prefill?.unloadWindow ?? '')
+  const [consigneeName, setConsigneeName] = useState(() => prefill?.consigneeName ?? '')
+  const [consigneeInn, setConsigneeInn] = useState(() => prefill?.consigneeInn ?? '')
+  const [consigneeContact, setConsigneeContact] = useState(() => prefill?.consigneeContact ?? '')
+  const [consigneePhone, setConsigneePhone] = useState(() => prefill?.consigneePhone ?? '')
   const [rate, setRate] = useState(() => prefill?.rate ?? '')
   const [comment, setComment] = useState(() => prefill?.comment ?? '')
   const [saving, setSaving] = useState(false)
@@ -426,7 +437,12 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
   }, [prefill?.cargo])
 
   const effectiveCargoId = cargoTypeId || guessId || ''
-  const valid = effectiveCargoId !== '' && fromPoint.trim() !== '' && toPoint.trim() !== '' && Number(tonnage) > 0
+  // ИНН адресата: если указан — 10 цифр (организация) или 12 (ИП)
+  const innClean = consigneeInn.replace(/\s/g, '')
+  const innOk = innClean === '' || /^\d{10}(\d{2})?$/.test(innClean)
+  // выгрузка не раньше погрузки (сравнение ISO-дат — ГГГГ-ММ-ДД)
+  const unloadOk = !unloadDate || !loadDate || unloadDate >= loadDate
+  const valid = effectiveCargoId !== '' && fromPoint.trim() !== '' && toPoint.trim() !== '' && Number(tonnage) > 0 && innOk && unloadOk
 
   async function submit() {
     setSaving(true)
@@ -440,6 +456,12 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
         fromPoint, toPoint,
         loadDate: loadDate ? isoToRuDate(loadDate) : '—',
         loadWindow: loadWindow.trim() || '08:00–12:00',
+        unloadDate: unloadDate ? isoToRuDate(unloadDate) : '—',
+        unloadWindow: unloadWindow.trim(),
+        consigneeName: consigneeName.trim(),
+        consigneeInn: innClean,
+        consigneeContact: consigneeContact.trim(),
+        consigneePhone: consigneePhone.trim(),
         rate: rate.trim() ? Number(String(rate).replace(',', '.')) : undefined,
         comment: comment.trim(),
       })
@@ -512,6 +534,18 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
             <Label htmlFor="iw-att-window">Окно погрузки</Label>
             <Input id="iw-att-window" value={loadWindow} onChange={(e) => setLoadWindow(e.target.value)} placeholder="08:00–12:00" />
           </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-udate" className="flex items-center gap-1.5">
+              Дата выгрузки
+              <InfoTip label="Когда груз должен быть в точке Б">Необязательно, но перевозчику важно знать срок: без даты карточка покажет «по согласованию».</InfoTip>
+            </Label>
+            <Input id="iw-att-udate" type="date" value={unloadDate} onChange={(e) => setUnloadDate(e.target.value)} />
+            {!unloadOk && <p className="text-[11px] text-red-600">Дата выгрузки раньше даты погрузки</p>}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-uwindow">Окно выгрузки</Label>
+            <Input id="iw-att-uwindow" value={unloadWindow} onChange={(e) => setUnloadWindow(e.target.value)} placeholder="09:00–18:00" />
+          </div>
         </div>
       </section>
       <section aria-label="Параметры" className="space-y-3">
@@ -541,6 +575,35 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
         <div className="space-y-1.5">
           <Label htmlFor="iw-att-comment">Комментарий для перевозчиков</Label>
           <Textarea id="iw-att-comment" rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Особенности погрузки, контакты на месте…" />
+        </div>
+      </section>
+
+      <section aria-label="Грузополучатель (адресат)" className="space-y-3">
+        <SectionTitle n={3} text="Грузополучатель (адресат)" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-cons" className="flex items-center gap-1.5">
+              Адресат — кто примет груз
+              <InfoTip label="Кто и что это">Организация или ФИО человека на выгрузке. Попадёт в карточку заявки — перевозчик увидит, кому сдаёт груз.</InfoTip>
+            </Label>
+            <Input id="iw-att-cons" value={consigneeName} onChange={(e) => setConsigneeName(e.target.value)} placeholder="ООО «СтройМеталл» или Иванов И. И." />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-inn" className="flex items-center gap-1.5">
+              ИНН адресата
+              <InfoTip label="Зачем ИНН">Для документов на выгрузке: 10 цифр — организация, 12 — ИП.</InfoTip>
+            </Label>
+            <Input id="iw-att-inn" value={consigneeInn} onChange={(e) => setConsigneeInn(e.target.value)} inputMode="numeric" placeholder="2311000000" />
+            {!innOk && <p className="text-[11px] text-red-600">ИНН — 10 цифр для организации или 12 для ИП</p>}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-contact">Контактное лицо на выгрузке</Label>
+            <Input id="iw-att-contact" value={consigneeContact} onChange={(e) => setConsigneeContact(e.target.value)} placeholder="Кто встретит машину, должность" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-phone">Контактные номера</Label>
+            <Input id="iw-att-phone" value={consigneePhone} onChange={(e) => setConsigneePhone(e.target.value)} inputMode="tel" placeholder="+7 900 000-00-00, доп. 112" />
+          </div>
         </div>
       </section>
       <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">

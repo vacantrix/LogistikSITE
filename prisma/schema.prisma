@@ -361,6 +361,20 @@ model Request {
   statusBeforeQuarantine String?
   loadDate           String
   loadWindow         String
+  /** заказчик (кто заказал перевозку — с площадки «АЭМЗ поток» / мастера «Добавить заявку») */
+  customer           String         @default("")
+  /** дата выгрузки в точке Б (ДД.ММ.ГГГГ; «—» — не указана) */
+  unloadDate         String         @default("—")
+  /** окно выгрузки, например 09:00–18:00 */
+  unloadWindow       String         @default("")
+  /** грузополучатель (адресат) — организация или ФИО */
+  consigneeName      String         @default("")
+  /** ИНН грузополучателя (10 или 12 цифр; пусто — не указан) */
+  consigneeInn       String         @default("")
+  /** контактное лицо на выгрузке («кто это» — кто примет груз) */
+  consigneeContact   String         @default("")
+  /** контактные телефоны на выгрузке */
+  consigneePhone     String         @default("")
   deadline           DateTime?
   winnerId           String?
   winner             Carrier?       @relation("winner", fields: [winnerId], references: [id])

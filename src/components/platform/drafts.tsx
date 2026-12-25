@@ -213,6 +213,30 @@ export default function DraftsTab({ onNavigate, liveTick, navFilters }: TabProps
                       </div>
                     </div>
 
+                    {/* заказчик · выгрузка · грузополучатель (адресат) */}
+                    {(r.customer || (r.unloadDate && r.unloadDate !== '—') || r.consigneeName) && (
+                      <div className="space-y-1 border-t border-slate-100 pt-2 text-xs text-slate-600">
+                        {r.customer && (
+                          <div>Заказчик: <b className="font-semibold text-slate-800">{r.customer}</b></div>
+                        )}
+                        {r.unloadDate && r.unloadDate !== '—' && (
+                          <div className="flex items-center gap-1.5">
+                            <CalendarDays className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                            <span>Выгрузка {r.unloadDate}{r.unloadWindow ? `, ${r.unloadWindow}` : ''}</span>
+                          </div>
+                        )}
+                        {r.consigneeName && (
+                          <div>
+                            Грузополучатель: <b className="font-semibold text-slate-800">{r.consigneeName}</b>
+                            {r.consigneeInn ? ` · ИНН ${r.consigneeInn}` : ''}
+                            {(r.consigneeContact || r.consigneePhone) && (
+                              <> · {[r.consigneeContact, r.consigneePhone].filter(Boolean).join(', ')}</>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
                       <ModeBadge mode={r.mode} />
                       <span className="text-sm text-slate-700">

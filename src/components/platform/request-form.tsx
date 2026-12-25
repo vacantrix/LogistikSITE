@@ -48,6 +48,13 @@ const EMPTY_FORM = {
   toPoint: '',
   loadDate: '', // YYYY-MM-DD (input type=date); в заявку уходит ДД.ММ.ГГГГ
   loadWindow: '08:00–12:00',
+  unloadDate: '', // YYYY-MM-DD; «—» в заявке — не указана
+  unloadWindow: '',
+  customer: '',
+  consigneeName: '',
+  consigneeInn: '',
+  consigneeContact: '',
+  consigneePhone: '',
   comment: '',
   tonnage: '20',
   truckType: 'Тент',
@@ -74,6 +81,13 @@ function formFromRequest(r: RequestDTO): FormState {
     toPoint: r.toPoint,
     loadDate: ruToIsoDate(r.loadDate),
     loadWindow: r.loadWindow === '—' ? '08:00–12:00' : r.loadWindow,
+    unloadDate: ruToIsoDate(r.unloadDate),
+    unloadWindow: r.unloadWindow ?? '',
+    customer: r.customer ?? '',
+    consigneeName: r.consigneeName ?? '',
+    consigneeInn: r.consigneeInn ?? '',
+    consigneeContact: r.consigneeContact ?? '',
+    consigneePhone: r.consigneePhone ?? '',
     comment: r.comment ?? '',
     tonnage: String(r.tonnage),
     truckType: r.truckType,
@@ -131,9 +145,14 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
   const rateNum = Number(form.startRate.replace(/\s/g, '').replace(',', '.'))
   const rateOk = form.startRate.trim() !== '' && Number.isFinite(rateNum) && rateNum > 0
   const baseOk = form.cargoTypeId !== '' && form.fromPoint !== '' && form.toPoint !== ''
-  const canDraft = baseOk && (form.startRate.trim() === '' || rateOk)
+  // ИНН адресата: если указан — 10 цифр (организация) или 12 (ИП)
+  const innClean = form.consigneeInn.replace(/\s/g, '')
+  const innOk = innClean === '' || /^\d{10}(\d{2})?$/.test(innClean)
+  // выгрузка не раньше погрузки
+  const unloadOk = !form.unloadDate || !form.loadDate || form.unloadDate >= form.loadDate
+  const canDraft = baseOk && innOk && unloadOk && (form.startRate.trim() === '' || rateOk)
   // на площадку — только с датой погрузки (сервер тоже не опубликует без неё)
-  const canPublish = baseOk && rateOk && !!form.loadDate
+  const canPublish = baseOk && innOk && unloadOk && rateOk && !!form.loadDate
   // правка заявки на площадке требует ставку, черновик можно сохранить и без неё
   const canSave = editing && (isDraft ? canDraft : canPublish)
 
@@ -164,6 +183,13 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
     mode: form.mode,
     loadDate: form.loadDate ? isoToRuDate(form.loadDate) : '—',
     loadWindow: form.loadWindow.trim() || '08:00–12:00',
+    unloadDate: form.unloadDate ? isoToRuDate(form.unloadDate) : '—',
+    unloadWindow: form.unloadWindow.trim(),
+    customer: form.customer.trim(),
+    consigneeName: form.consigneeName.trim(),
+    consigneeInn: innClean,
+    consigneeContact: form.consigneeContact.trim(),
+    consigneePhone: form.consigneePhone.trim(),
     comment: form.comment.trim(),
   })
 
@@ -277,11 +303,53 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
                 <Label htmlFor="rf-window">Окно погрузки</Label>
                 <Input id="rf-window" placeholder="08:00–12:00" value={form.loadWindow} onChange={(e) => set('loadWindow', e.target.value)} />
               </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="rf-udate" className="flex items-center gap-1.5">
+                  Дата выгрузки
+                  <InfoTip label="Когда груз должен быть в точке Б">Необязательно: без даты карточка покажет «по согласованию». Не может быть раньше даты погрузки.</InfoTip>
+                </Label>
+                <Input id="rf-udate" type="date" value={form.unloadDate} onChange={(e) => set('unloadDate', e.target.value)} />
+                {!unloadOk && <p className="text-xs text-red-600">Дата выгрузки раньше даты погрузки</p>}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="rf-uwindow">Окно выгрузки</Label>
+                <Input id="rf-uwindow" placeholder="09:00–18:00" value={form.unloadWindow} onChange={(e) => set('unloadWindow', e.target.value)} />
+              </div>
+            </div>
+          </section>
+
+          <section aria-label="Заказчик и грузополучатель" className="space-y-3">
+            {sectionTitle(2, 'Заказчик и грузополучатель')}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="rf-customer">Заказчик</Label>
+                <Input id="rf-customer" placeholder="Абинский ЭМЗ" value={form.customer} onChange={(e) => set('customer', e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="rf-cons" className="flex items-center gap-1.5">
+                  Адресат — кто примет груз
+                  <InfoTip label="Кто и что это">Организация или ФИО человека на выгрузке — попадёт в карточку заявки, перевозчик увидит, кому сдаёт груз.</InfoTip>
+                </Label>
+                <Input id="rf-cons" placeholder="ООО «СтройМеталл» или Иванов И. И." value={form.consigneeName} onChange={(e) => set('consigneeName', e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="rf-inn">ИНН адресата</Label>
+                <Input id="rf-inn" inputMode="numeric" placeholder="2311000000" value={form.consigneeInn} onChange={(e) => set('consigneeInn', e.target.value)} />
+                {!innOk && <p className="text-xs text-red-600">ИНН — 10 цифр для организации или 12 для ИП</p>}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="rf-contact">Контактное лицо на выгрузке</Label>
+                <Input id="rf-contact" placeholder="Кто встретит машину, должность" value={form.consigneeContact} onChange={(e) => set('consigneeContact', e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="rf-phone">Контактные номера</Label>
+                <Input id="rf-phone" inputMode="tel" placeholder="+7 900 000-00-00, доп. 112" value={form.consigneePhone} onChange={(e) => set('consigneePhone', e.target.value)} />
+              </div>
             </div>
           </section>
 
           <section aria-label="Параметры торгов" className="space-y-3">
-            {sectionTitle(2, 'Параметры торгов')}
+            {sectionTitle(3, 'Параметры торгов')}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="rf-tonnage">Тоннаж, т</Label>
@@ -328,7 +396,7 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
           </section>
 
           <section aria-label="Дополнительно" className="space-y-3">
-            {sectionTitle(3, 'Дополнительно')}
+            {sectionTitle(4, 'Дополнительно')}
             <div className="space-y-1.5">
               <Label htmlFor="rf-comment">Комментарий для исполнителя</Label>
               <Textarea

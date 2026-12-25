@@ -23,6 +23,18 @@ export interface IntakeWizardPrefill {
   /** ДД.ММ.ГГГГ */
   loadDate?: string
   loadWindow?: string
+  /** дата выгрузки ДД.ММ.ГГГГ */
+  unloadDate?: string
+  /** окно выгрузки */
+  unloadWindow?: string
+  /** грузополучатель (адресат) — организация или ФИО */
+  consigneeName?: string
+  /** ИНН грузополучателя */
+  consigneeInn?: string
+  /** контактное лицо на выгрузке */
+  consigneeContact?: string
+  /** контактные телефоны на выгрузке */
+  consigneePhone?: string
   rate?: string
   comment?: string
 }
@@ -61,6 +73,13 @@ export function prefillFromRequest(r: RequestDTO, sourceLabel: string): IntakeWi
     toPoint: r.toPoint,
     loadDate: r.loadDate && r.loadDate !== '—' ? r.loadDate : '',
     loadWindow: r.loadWindow && r.loadWindow !== '—' ? r.loadWindow : '',
+    unloadDate: r.unloadDate && r.unloadDate !== '—' ? r.unloadDate : '',
+    unloadWindow: r.unloadWindow || '',
+    customer: r.customer || '',
+    consigneeName: r.consigneeName || '',
+    consigneeInn: r.consigneeInn || '',
+    consigneeContact: r.consigneeContact || '',
+    consigneePhone: r.consigneePhone || '',
     rate: r.startRate > 0 ? String(r.startRate) : '',
     comment: r.comment ?? '',
   }
@@ -85,6 +104,13 @@ export function prefillFromArchiveRecord(record: Record<string, unknown>, source
     toPoint: s('toPoint'),
     loadDate: s('loadDate'),
     loadWindow: s('loadWindow'),
+    unloadDate: s('unloadDate'),
+    unloadWindow: s('unloadWindow'),
+    customer: s('customer'),
+    consigneeName: s('consigneeName'),
+    consigneeInn: s('consigneeInn'),
+    consigneeContact: s('consigneeContact'),
+    consigneePhone: s('consigneePhone'),
     rate: num('startRate'),
     comment: s('comment'),
   }

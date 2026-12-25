@@ -719,6 +719,10 @@ const requestsRegistryDataset: IoDataset = {
     { key: 'truckType', header: 'Тип ТС', width: 18, example: 'штора' },
     { key: 'loadDate', header: 'Дата погрузки', width: 14, example: '13.11.2026' },
     { key: 'loadWindow', header: 'Окно погрузки', width: 14, example: '08:00–14:00' },
+    { key: 'customer', header: 'Заказчик', width: 22, example: 'Абинский ЭМЗ' },
+    { key: 'unloadDate', header: 'Дата выгрузки', width: 14, example: '14.11.2026' },
+    { key: 'unloadWindow', header: 'Окно выгрузки', width: 14, example: '09:00–18:00' },
+    { key: 'consignee', header: 'Грузополучатель', width: 28, example: 'ООО «СтройМеталл» · ИНН 2311000000' },
     { key: 'deadline', header: 'Дедлайн', width: 17, example: '14.11.2026 18:00' },
     { key: 'startRate', header: 'Ставка старт, ₽', width: 14, example: '52000' },
     { key: 'bestRate', header: 'Лучшая ставка, ₽', width: 16, example: '47500' },
@@ -747,6 +751,12 @@ const requestsRegistryDataset: IoDataset = {
         truckType: r.truckType,
         loadDate: r.loadDate,
         loadWindow: r.loadWindow,
+        customer: r.customer || '—',
+        unloadDate: r.unloadDate && r.unloadDate !== '—' ? r.unloadDate : '—',
+        unloadWindow: r.unloadWindow || '—',
+        consignee: r.consigneeName
+          ? `${r.consigneeName}${r.consigneeInn ? ` · ИНН ${r.consigneeInn}` : ''}`
+          : '—',
         deadline: r.deadline ? fmtDateTime(r.deadline) : '—',
         startRate: r.startRate,
         bestRate: bestRate ?? '—',
