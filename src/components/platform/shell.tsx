@@ -25,7 +25,7 @@ import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
   Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
   Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
-  UserCog, UserPen, UserPlus, UserRoundCheck, Users, Waypoints,
+  UserCog, UserPen, UserPlus, UserRoundCheck, Users, Waypoints, DatabaseBackup,
 } from 'lucide-react'
 import {
   Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle,
@@ -134,6 +134,7 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   { key: 'ati-token', label: 'Токен ATI.SU', roles: ['admin'], group: 'funcs' },
   { key: 'admin-users', label: 'Профили и доступы', roles: ['admin'], group: 'funcs' },
   { key: 'admin-db', label: 'База данных', roles: ['admin'], group: 'funcs' },
+  { key: 'backups', label: 'Резервные копии', roles: ['admin'], group: 'funcs' },
 ]
 
 /** Иконка и короткая подпись раздела для нижнего Tab Bar (мобильные) */
@@ -157,6 +158,7 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   llm: { Icon: CloudCog, short: 'LLM' },
   'admin-users': { Icon: UserCog, short: 'Профили' },
   'admin-db': { Icon: Database, short: 'База' },
+  'backups': { Icon: DatabaseBackup, short: 'Копии' },
   support: { Icon: MessagesSquare, short: 'Обращения' },
   ai: { Icon: Bot, short: 'ИИ' },
   favorites: { Icon: Star, short: 'Избранное' },
@@ -198,6 +200,7 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   'own-atisu': 'ATI.SU', // ATI.SU
   'own-contacts': 'Контакты', // Память контактов
   'ati-token': 'Токен ATI.SU', // Токен ATI.SU
+  'backups': 'Копии', // Резервные копии
   'ati-history': 'История', // История заказов
 }
 
@@ -371,6 +374,7 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   'driver-app': 'section:driverApp',
   'ati-token': 'section:atiToken',
   'ati-history': 'section:ownAtisu',
+  'backups': 'section:adminDb',
 }
 
 export function sectionAllowed(tab: TabKey, can: (key: PermKey) => boolean): boolean {

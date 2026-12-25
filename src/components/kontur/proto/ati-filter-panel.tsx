@@ -474,9 +474,9 @@ function Section({ icon: Icon, title, hint, active, defaultOpen = false, childre
         <Icon className="h-3.5 w-3.5 shrink-0 text-violet-500" aria-hidden />
         <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{title}</span>
         {!!active && active > 0 && (
-          <span className="rounded-full bg-violet-100 px-1.5 py-px text-[9px] font-bold text-violet-700">{active}</span>
+          <span className="shrink-0 whitespace-nowrap rounded-full bg-violet-100 px-1.5 py-px text-[9px] font-bold tabular-nums text-violet-700">{active}</span>
         )}
-        {hint && <span className="ml-1 text-[9px] text-slate-300 hover:text-slate-500" title={hint}>?</span>}
+        {hint && <span className="ml-1 shrink-0 text-[9px] text-slate-300 hover:text-slate-500" title={hint}>?</span>}
         <ChevronDown
           className={`ml-auto h-3 w-3 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`}
           aria-hidden
@@ -662,7 +662,7 @@ function CheckCombo({ label, options, selected, onChange, ariaLabel, title, plac
               {selected.length === 0 ? (placeholder ?? 'любой') : selected.length === 1 ? selected[0] : `${selected[0]} +${selected.length - 1}`}
             </span>
             {selected.length > 0 && (
-              <span className="rounded-full bg-violet-600 px-1.5 text-[9px] font-bold text-white">{selected.length}</span>
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-violet-600 px-1.5 text-[9px] font-bold tabular-nums text-white">{selected.length}</span>
             )}
             <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
           </button>
@@ -782,7 +782,7 @@ function NumStep({ unit, value, onChange, placeholder, step, ariaLabel, classNam
         placeholder={placeholder}
         aria-label={ariaLabel}
         title={ariaLabel}
-        className="h-8 min-w-[2.25rem] flex-1 border-0 bg-transparent px-2 text-[12px] tabular-nums text-slate-800 outline-none placeholder:text-slate-400"
+        className="h-8 min-w-[4.5rem] flex-1 border-0 bg-transparent px-2 text-[12px] tabular-nums text-slate-800 outline-none placeholder:text-slate-400"
       />
       <span className="flex shrink-0 flex-col border-l border-slate-200" role="group" aria-label={`Шаг значения (${step} ${unit}, Shift — ×10, зажатие — автоповтор)`}>
         <button
@@ -831,7 +831,7 @@ function RangeStep({ label, unit, from, to, onFrom, onTo, step, fromLabel, toLab
   toLabel: string
 }) {
   return (
-    <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <span className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-slate-400">{label}</span>
       <NumStep className="min-w-0 flex-1" unit={unit} value={from} onChange={onFrom} placeholder="от" step={step} ariaLabel={fromLabel} />
       <span className="shrink-0 self-center text-slate-300" aria-hidden>–</span>
@@ -1112,7 +1112,7 @@ export function AtiFilterBody(props: {
               from={v.tempFrom} to={v.tempTo} onFrom={(x) => set('tempFrom', x)} onTo={(x) => set('tempTo', x)}
               fromLabel="Фильтр: температура от, градусов" toLabel="Фильтр: температура до, градусов"
             />
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <span className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-slate-400">Палеты, до</span>
               <NumStep className="min-w-0 flex-1" unit="шт" value={v.palletsTo} onChange={(x) => set('palletsTo', x)} placeholder="шт." step={1} ariaLabel="Фильтр: палеты до, штук" />
             </div>
@@ -1143,7 +1143,7 @@ export function AtiFilterBody(props: {
             />
             только не взятые в заявки
           </label>
-          <span className="font-mono text-[11px] text-slate-500" title="Сколько сущностей слоя ATI.su проходит фильтр прямо сейчас">
+          <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-slate-500" title="Сколько сущностей слоя ATI.su проходит фильтр прямо сейчас">
             подходит: {props.dealsCount} {plural(props.dealsCount, ['заявка', 'заявки', 'заявок'])} · {props.loadsCount} {plural(props.loadsCount, ['груз', 'груза', 'грузов'])}
           </span>
         </div>
@@ -1214,11 +1214,11 @@ export function AtiFilterControl(props: {
         >
           <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />
           <ListFilter className={`h-3 w-3 shrink-0 ${n > 0 ? 'text-white' : 'text-slate-400'}`} aria-hidden />
-          <span className={n > 0 ? 'text-white' : 'text-slate-400'}>фильтры{n > 0 ? ` · ${n}` : ''}</span>
+          <span className={`whitespace-nowrap ${n > 0 ? 'text-white' : 'text-slate-400'}`}>фильтры{n > 0 ? ` · ${n}` : ''}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="flex max-h-[min(80vh,680px)] w-[560px] flex-col gap-0 overflow-hidden p-0"
+        className="flex max-h-[min(80vh,680px)] w-[min(94vw,740px)] flex-col gap-0 overflow-hidden p-0"
         align="start"
       >
         {/* шапка — всегда видна */}

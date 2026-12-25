@@ -24,6 +24,8 @@ import { apiCallLine, logTech } from '@/lib/tech-log'
  *  — фоновая сверка ЭТрН с Диадоком (если интеграция настроена).
  *    Подписи перевозчика (Т2/Т4), УИД ГИС ЭПД и ошибки приходят без участия логиста;
  *    период — DIADOC_SYNC_INTERVAL_SEC (по умолчанию 180 с, 0 — только по кнопке).
+ *  — фоновые авто-резервные копии базы (раздел «Функции» → «Резервные копии»):
+ *    раз в интервал снимок VACUUM INTO в db/backups + ротация; настройки — там же.
  */
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return
@@ -46,6 +48,7 @@ export async function register(): Promise<void> {
     __auctionSweepTimer?: ReturnType<typeof setInterval>
     __atiOrdersTimer?: ReturnType<typeof setInterval>
     __atiBoardsTimer?: ReturnType<typeof setInterval>
+    __backupTimer?: ReturnType<typeof setInterval>
   }
   const sweepSec = Number(process.env.AUCTION_SWEEP_SEC ?? 30)
   if (g.__auctionSweepTimer) clearInterval(g.__auctionSweepTimer)
@@ -80,6 +83,19 @@ export async function register(): Promise<void> {
         .then(({ boardsTick }) => boardsTick())
         .catch((e) => console.error('[ati-boards-sync] сбой съёма грузов с площадок', e))
     }, atiBoardsSec * 1000)
+  }
+  // авто-резервные копии базы (раздел «Функции» → «Резервные копии»):
+  // тик раз в 10 мин смотрит настройки сам (вкл/выкл, интервал, сколько
+  // хранить); снимок — VACUUM INTO в db/backups + ротация; период таймера —
+  // BACKUP_TICK_SEC (0 — выкл.)
+  const backupSec = Number(process.env.BACKUP_TICK_SEC ?? 600)
+  if (g.__backupTimer) clearInterval(g.__backupTimer)
+  if (Number.isFinite(backupSec) && backupSec > 0) {
+    g.__backupTimer = setInterval(() => {
+      void import('@/lib/backup')
+        .then(({ backupTick }) => backupTick())
+        .catch((e) => console.error('[backup] сбой авто-копий', e))
+    }, backupSec * 1000)
   }
   const { diadocConfig, diadocEnabled } = await import('@/lib/diadoc/config')
   const interval = diadocConfig().syncIntervalSec
