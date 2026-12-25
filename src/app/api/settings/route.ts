@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { toSettingsDTO } from '@/lib/settings'
 import { plog } from '@/lib/platform-log'
 
@@ -12,17 +13,23 @@ const num = (v: unknown): number | null => {
   return v == null || v === '' || !Number.isFinite(n) ? null : n
 }
 
-/** GET /api/settings — пороги уверенности и правила проверки (офис) */
+/** GET /api/settings — пороги уверенности и правила проверки (вкладка «PaddleOCR») */
 export async function GET() {
-  const auth = await requireUser('logist', 'admin')
+  const auth = await requireUser('admin')
   if (auth instanceof NextResponse) return auth
+  if (!(await allowedFor(auth, 'section:neural'))) {
+    return NextResponse.json({ error: permDenied('section:neural') }, { status: 403 })
+  }
   return NextResponse.json(toSettingsDTO(await db.setting.findUnique({ where: { id: 'main' } })))
 }
 
-/** PUT /api/settings — обновить пороги и правила (офис) */
+/** PUT /api/settings — обновить пороги и правила (вкладка «PaddleOCR») */
 export async function PUT(req: NextRequest) {
-  const auth = await requireUser('logist', 'admin')
+  const auth = await requireUser('admin')
   if (auth instanceof NextResponse) return auth
+  if (!(await allowedFor(auth, 'section:neural'))) {
+    return NextResponse.json({ error: permDenied('section:neural') }, { status: 403 })
+  }
 
   const body = await req.json().catch(() => null)
   if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Некорректный JSON' }, { status: 400 })

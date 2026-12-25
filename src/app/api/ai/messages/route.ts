@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { db } from '@/lib/db'
 import { aiLog } from '@/lib/ai/core'
 import { plog } from '@/lib/platform-log'
@@ -40,6 +41,10 @@ async function listSessions(userId: string) {
 export async function GET(req: NextRequest) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
 
   try {
     // одноразовая миграция: сообщения до появления чатов — в архивный чат,
@@ -140,6 +145,10 @@ export async function GET(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
 
   try {
     const sessionId = req.nextUrl.searchParams.get('sessionId')

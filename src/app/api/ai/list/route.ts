@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { db } from '@/lib/db'
 import { aiLog } from '@/lib/ai/core'
 import { plog } from '@/lib/platform-log'
@@ -15,6 +16,10 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: Request) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
   const latestOnly = new URL(req.url).searchParams.get('latest') === '1'
   if (latestOnly) {
     const item = await db.aiListItem.findFirst({ orderBy: { createdAt: 'desc' } })
@@ -28,6 +33,10 @@ export async function GET(req: Request) {
 export async function DELETE() {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
   const result = await db.aiListItem.deleteMany({})
   await aiLog('warn', 'list_clear', `Список нейросети очищен (${auth.login}); удалено записей: ${result.count}`)
   await plog({

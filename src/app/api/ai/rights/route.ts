@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { db } from '@/lib/db'
 import { plog } from '@/lib/platform-log'
 import {
@@ -28,6 +29,11 @@ export const dynamic = 'force-dynamic'
 export async function GET() {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // матрицу прав ИИ читает и раздел «ИИ-помощник» (section:ai), и админская
+  // вкладка «Облачная LLM» (section:llm) — достаточно одного из них
+  if (!(await allowedFor(auth, 'section:ai')) && !(await allowedFor(auth, 'section:llm'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
 
   const rights = await getAiRights()
   return NextResponse.json({
@@ -41,6 +47,10 @@ export async function GET() {
 export async function PUT(req: Request) {
   const auth = await requireUser('admin')
   if (auth instanceof NextResponse) return auth
+  // правами ИИ управляет вкладка «Облачная LLM» — она и решает доступом (section:llm)
+  if (!(await allowedFor(auth, 'section:llm'))) {
+    return NextResponse.json({ error: permDenied('section:llm') }, { status: 403 })
+  }
 
   const body = (await req.json().catch(() => null)) as { key?: unknown; mode?: unknown } | null
   const key = typeof body?.key === 'string' ? body.key : ''

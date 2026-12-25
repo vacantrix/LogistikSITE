@@ -1,13 +1,18 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/kontur/db'
 import { db as platformDb } from '@/lib/db'
+import { requireKonturAny, OWN_SECTION_KEYS } from '@/lib/kontur/access'
 
 export const dynamic = 'force-dynamic'
 
 // Карточка рейса: плечи, таймлайн (status_events + trip_events), документы, аудит.
 // Аудит — из единого журнала платформы (PlatformLog, источник dispatcher):
 // отдельной таблицы аудита диспетчерской больше нет.
+// Доступ — любой раздел собственного транспорта (как /api/state): карточка
+// открывается из «Исполнения», реестра, планирования и мониторинга.
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const auth = await requireKonturAny(OWN_SECTION_KEYS)
+  if (auth instanceof NextResponse) return auth
   const { id } = await params
   const trip = await db.trip.findUnique({ where: { id } })
   if (!trip) return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Рейс не найден' } }, { status: 404 })

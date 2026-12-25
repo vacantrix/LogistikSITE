@@ -1,0 +1,1112 @@
+'use client'
+
+/**
+ * Мастер «Добавить заявку» — направленное создание заявки в один из контуров.
+ *
+ * Шаг 1 — «стрелочка»: геймифицированная схема, как круг по правам. Узел «Заявка»
+ * расходится тремя живыми потоками (анимация течения по линиям; при наведении
+ * по ветке едет маленькая машина) в три карточки-выбора:
+ *   Наемный транспорт (синий) — торги на площадке: заявка уходит черновиком
+ *     в раздел привлечённого транспорта, публикация — оттуда;
+ *   ATI.SU (фиолетовый, для возвратов машин) — обратный груз с биржи: точка на
+ *     карте и карточка в разделе ATI.SU, сразу выбор водителя из списка по
+ *     планированию (первыми — тех, кого нужно раньше загрузить);
+ *   Собственный транспорт (зелёный) — авто уходит с завода: заказ собственного
+ *     парка, коммерческий рейс или хозяйственная перевозка для предприятия
+ *     (груз для себя — без выручки).
+ *
+ * Шаг 2 — экран выбранного контура со всеми важными полями заявки. Мастер
+ * открывается предзаполненным при дублировании: из «Черновиков заявок», с
+ * «Площадки заявок» (активные), из «Реестра заявок» и из «Архива» (снимок
+ * удалённой заявки) — поля переносятся целиком, остаётся поправить и сохранить.
+ */
+import { useEffect, useMemo, useState } from 'react'
+import {
+  ArrowLeft, ArrowRight, CalendarDays, CircleCheck, Copy, Factory, Inbox, Loader2, Truck, Undo2,
+} from 'lucide-react'
+import {
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
+import { InfoTip, Pill, type TabKey, type TabProps } from '@/components/platform/common'
+import { useCan } from '@/components/platform/perms'
+import { PointSelect } from '@/components/platform/point-autocomplete'
+import { SearchSelect } from '@/components/platform/search-select'
+import { DriverPhoto } from '@/components/platform/driver-photo'
+import { useToast } from '@/hooks/use-toast'
+import { api } from '@/lib/api'
+import { authFetch } from '@/lib/kontur/session-token'
+import { dealCandidates, fmtWhen, type DealCandidate } from '@/lib/kontur/planner'
+import type { AtiDealDto, StateResponse } from '@/lib/kontur/client-types'
+import type { CargoTypeDTO } from '@/lib/types'
+import type { IntakeWizardPrefill } from '@/lib/intake-wizard'
+
+const TRUCK_TYPES = ['Тент', 'Борт'] as const
+
+type WizardRoute = 'attracted' | 'atisu' | 'own'
+
+/** Куда уходит заявка после создания — для экранов «Готово» и подводки
+ *  (filters — подвкладка раздела, например view=atisu биржи) */
+export type WizardDoneHint = { text: string; go: TabKey; filters?: Record<string, string> } | null
+
+/** Анимация «живого потока» по линиям стрелки (геймификация, как круг по правам) */
+const FLOW_CSS = `
+@keyframes wizard-flow { from { stroke-dashoffset: 64; } to { stroke-dashoffset: 0; } }
+.wizard-flow { animation: wizard-flow 1.7s linear infinite; }
+.wizard-flow-fast { animation: wizard-flow 0.75s linear infinite; }
+`
+
+const isoToRuDate = (iso: string): string => {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : iso
+}
+const ruToIsoDate = (s: string): string => {
+  const m = (s ?? '').trim().match(/^(\d{2})\.(\d{2})\.(\d{4})$/)
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : ''
+}
+
+/** Заявка мастера как «сделка» — кандидатов состава считает общий движок планирования */
+function pseudoDeal(p: { from: string; to: string; cargo: string; weightT: number | null; rate: number | null; loadDate: string | null }): AtiDealDto {
+  return {
+    id: 'wizard', loadId: 'wizard', atiId: null,
+    from: p.from, fromRegion: null, to: p.to, toRegion: null,
+    km: null, bodies: null, cargo: p.cargo, weightT: p.weightT, volumeM3: null,
+    loadDateFrom: p.loadDate, loadDateTo: null, rate: p.rate, perKm: null, payment: null, ndsPct: null,
+    carrierFirm: '—', carrierRating: null, contactName: null, contactPhone: null,
+    stage: 'full', status: 'active', source: 'manual', comment: null, cancelReason: null,
+    agreedAt: '', docsAt: null, createdByName: null, createdAt: '', updatedAt: '',
+  }
+}
+
+/** Список по планированию: первыми — те, кого нужно раньше загрузить
+ *  (машина раньше освобождается и раньше встаёт под погрузку) */
+function planningSorted(candidates: DealCandidate[]): DealCandidate[] {
+  return [...candidates].sort((a, b) => (a.freesAt ?? 0) - (b.freesAt ?? 0))
+}
+
+// ————————————————————————————————————————————————
+// Шаг 1 — «стрелочка»: три живых потока из узла «Заявка»
+// ————————————————————————————————————————————————
+
+const ROUTES: {
+  id: WizardRoute
+  title: string
+  short: string
+  desc: string
+  chip: string
+  icon: typeof Truck
+  color: string
+  soft: string
+  ring: string
+  border: string
+  text: string
+}[] = [
+  {
+    id: 'attracted', title: 'Наемный транспорт', short: 'Наемный',
+    desc: 'Привлечём перевозчика: торги на площадке — ставки снижаются, экономия остаётся вам.',
+    chip: 'Черновики заявок',
+    icon: Truck, color: '#2563eb', soft: 'bg-blue-50', ring: 'ring-blue-100', border: 'border-blue-200', text: 'text-blue-700',
+  },
+  {
+    id: 'atisu', title: 'ATI.SU', short: 'возврат машин',
+    desc: 'Обратный груз с биржи: точка на карте и карточка в разделе, сразу выбор водителя по планированию.',
+    chip: 'ATI.SU · возврат машины',
+    icon: Undo2, color: '#7c3aed', soft: 'bg-violet-50', ring: 'ring-violet-100', border: 'border-violet-200', text: 'text-violet-700',
+  },
+  {
+    id: 'own', title: 'Собственный транспорт', short: 'от завода',
+    desc: 'Коммерческий рейс или хозяйственная перевозка для предприятия — груз для себя, без выручки.',
+    chip: 'Заказы собственного парка',
+    icon: Factory, color: '#059669', soft: 'bg-emerald-50', ring: 'ring-emerald-100', border: 'border-emerald-200', text: 'text-emerald-700',
+  },
+]
+
+/** SVG-ветки стрелки: из узла «Заявка» — к трём карточкам */
+const BRANCHES: { id: WizardRoute; d: string; tip: [number, number] }[] = [
+  { id: 'attracted', d: 'M 150 75 C 330 75, 430 22, 745 22', tip: [768, 22] },
+  { id: 'atisu', d: 'M 150 75 C 330 75, 430 75, 745 75', tip: [768, 75] },
+  { id: 'own', d: 'M 150 75 C 330 75, 430 128, 745 128', tip: [768, 128] },
+]
+
+function ArrowFlowSvg({ hovered }: { hovered: WizardRoute | null }) {
+  const colorOf = (id: WizardRoute) => ROUTES.find((r) => r.id === id)!.color
+  return (
+    <svg
+      viewBox="0 0 900 150"
+      className="hidden h-auto w-full lg:block"
+      role="img"
+      aria-label="Схема: заявка уходит в один из трёх контуров — наемный транспорт, ATI.SU или собственный транспорт"
+    >
+      {BRANCHES.map((b) => {
+        const active = hovered === b.id
+        const color = colorOf(b.id)
+        return (
+          <g key={b.id}>
+            {/* спокойная подложка + цветной «живой» поток поверх */}
+            <path d={b.d} fill="none" stroke="#e2e8f0" strokeWidth={10} strokeLinecap="round" />
+            <path
+              d={b.d} fill="none" stroke={color} strokeLinecap="round"
+              strokeWidth={active ? 5 : 3.5}
+              strokeDasharray="18 14"
+              className={active ? 'wizard-flow-fast' : 'wizard-flow'}
+              style={{ opacity: active ? 1 : 0.55, transition: 'opacity .2s, stroke-width .2s' }}
+            />
+            <polygon
+              points={`${b.tip[0]},${b.tip[1]} ${b.tip[0] - 16},${b.tip[1] - 8} ${b.tip[0] - 16},${b.tip[1] + 8}`}
+              fill={color}
+              style={{ opacity: active ? 1 : 0.75, transition: 'opacity .2s' }}
+            />
+            {/* по наведенной ветке едет машина — выбор «оживает» */}
+            {active && (
+              <g>
+                <rect x={-11} y={-9} width={14} height={8} rx={2} fill={color} />
+                <rect x={3} y={-6} width={7} height={5} rx={1.5} fill={color} opacity={0.75} />
+                <circle cx={-6} cy={0} r={2.4} fill="#1e293b" />
+                <circle cx={6} cy={0} r={2.4} fill="#1e293b" />
+                <animateMotion dur="2.4s" repeatCount="indefinite" path={b.d} />
+              </g>
+            )}
+          </g>
+        )
+      })}
+      {/* узел-источник: заявка с пульсирующим кольцом */}
+      <circle cx={95} cy={75} r={30} fill="#ede9fe" opacity={0.5} />
+      <circle cx={95} cy={75} r={30} fill="none" stroke="#8b5cf6" strokeWidth={1.5} opacity={0.35} className="animate-ping" />
+      <circle cx={95} cy={75} r={30} fill="#7c3aed" />
+      <circle cx={95} cy={75} r={30} fill="none" stroke="#a78bfa" strokeWidth={3} />
+      <g stroke="#ffffff" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <path d="M 82 66 h 26 l 7 10 v 18 a 3 3 0 0 1 -3 3 h -34 a 3 3 0 0 1 -3 -3 v -18 z" />
+        <path d="M 82 66 l 13 10 13 -10" />
+      </g>
+      <text x={95} y={128} textAnchor="middle" fontSize={12} fontWeight={600} fill="#475569">Заявка</text>
+    </svg>
+  )
+}
+
+function ArrowScreen({ onPick, enabled }: {
+  onPick: (r: WizardRoute) => void
+  enabled: Record<WizardRoute, boolean>
+}) {
+  const [hovered, setHovered] = useState<WizardRoute | null>(null)
+  return (
+    <div className="space-y-5">
+      <style dangerouslySetInnerHTML={{ __html: FLOW_CSS }} />
+      <div className="text-center">
+        <h3 className="text-lg font-semibold text-slate-900">Куда отправляем заявку?</h3>
+        <p className="mt-1 text-sm text-slate-500">Выберите контур — заявка сразу попадёт в нужный раздел платформы</p>
+      </div>
+
+      {/* десктоп: узел «Заявка» расходится тремя живыми потоками в карточки */}
+      <ArrowFlowSvg hovered={hovered} />
+
+      {/* мобильная стрелка: вертикальный живой поток от узла к карточкам */}
+      <div className="relative mx-auto w-fit lg:hidden" aria-hidden>
+        <svg viewBox="0 0 60 86" className="h-16 w-14">
+          <circle cx={30} cy={16} r={15} fill="#7c3aed" />
+          <circle cx={30} cy={16} r={15} fill="none" stroke="#a78bfa" strokeWidth={2} className="animate-ping" />
+          <g stroke="#ffffff" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" fill="none">
+            <path d="M 23 11 h 14 l 4 5 v 8 a 2 2 0 0 1 -2 2 h -18 a 2 2 0 0 1 -2 -2 v -8 z" />
+            <path d="M 23 11 l 7 5 7 -5" />
+          </g>
+          <path d="M 30 34 C 30 46, 30 56, 30 72" fill="none" stroke="#cbd5e1" strokeWidth={6} strokeLinecap="round" />
+          <path d="M 30 34 C 30 46, 30 56, 30 72" fill="none" stroke="#8b5cf6" strokeWidth={2.6} strokeDasharray="10 8" strokeLinecap="round" className="wizard-flow" />
+          <polygon points="30,84 22,70 38,70" fill="#8b5cf6" />
+        </svg>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {ROUTES.map((r, i) => {
+          const Icon = r.icon
+          const on = enabled[r.id]
+          return (
+            <button
+              key={r.id}
+              type="button"
+              disabled={!on}
+              onMouseEnter={() => setHovered(r.id)}
+              onMouseLeave={() => setHovered(null)}
+              onFocus={() => setHovered(r.id)}
+              onBlur={() => setHovered(null)}
+              onClick={() => on && onPick(r.id)}
+              title={on ? `Создать: ${r.title}` : 'Нет доступа к этому контуру — обратитесь к администрации'}
+              className={`group relative flex h-full flex-col rounded-xl border bg-white p-4 text-left transition-all duration-200 animate-in fade-in slide-in-from-bottom-2 fill-mode-both
+                ${on
+                  ? `cursor-pointer hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none ${hovered === r.id ? `${r.border} shadow-md ring-2 ${r.ring} -translate-y-0.5` : 'border-slate-200'}`
+                  : 'cursor-not-allowed border-slate-200 opacity-50'}`}
+              style={{ animationDelay: `${i * 90}ms` }}
+            >
+              <div className="flex items-center gap-3">
+                <span className={`relative flex h-10 w-10 items-center justify-center rounded-full ${r.soft} ${r.text}`}>
+                  <Icon className="h-5 w-5" aria-hidden />
+                  {on && hovered === r.id && (
+                    <span className={`absolute inset-0 rounded-full ${r.soft} animate-ping`} aria-hidden />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-slate-900">{r.title}</div>
+                  <div className={`text-[11px] font-medium ${r.text}`}>{r.short}</div>
+                </div>
+              </div>
+              <p className="mt-2.5 flex-1 text-xs leading-relaxed text-slate-600">{r.desc}</p>
+              <span className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600">
+                <ArrowRight className="h-3 w-3 text-slate-400" aria-hidden />
+                {r.chip}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <p className="text-center text-xs text-slate-400">
+        Нужна копия прошлой перевозки? Заявки дублируются в один клик — из черновиков, активных и архива
+      </p>
+    </div>
+  )
+}
+
+// ————————————————————————————————————————————————
+// Общие кирпичи экранов
+// ————————————————————————————————————————————————
+
+function SectionTitle({ n, text }: { n: number; text: string }) {
+  return (
+    <h4 className="flex items-center gap-2 text-xs font-medium text-slate-500">
+      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-600" aria-hidden>{n}</span>
+      {text}
+    </h4>
+  )
+}
+
+/** Плашка предзаполнения при дублировании */
+function PrefillBanner({ label }: { label?: string }) {
+  if (!label) return null
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900">
+      <Copy className="h-3.5 w-3.5 shrink-0 text-sky-600" aria-hidden />
+      {label} — поля заполнены, поправьте что нужно и сохраните
+    </div>
+  )
+}
+
+/** Список водителей по планированию: номер приоритета, фото, машина, когда освободится */
+function CandidatesList({ candidates, busyKey, onPick, note }: {
+  candidates: DealCandidate[]
+  busyKey: string | null
+  onPick: (c: DealCandidate) => void
+  note?: string
+}) {
+  if (candidates.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed border-slate-200 px-4 py-4 text-sm text-slate-500">
+        Подходящего состава нет: свободных водителей под вес груза не осталось, а рейсы в работе
+        не успевают к окну погрузки. Создайте без назначения — состав подберут позже.
+      </div>
+    )
+  }
+  return (
+    <div className="space-y-1.5">
+      {note && <div className="text-[11px] leading-relaxed text-slate-400">{note}</div>}
+      {candidates.map((c, i) => (
+        <div
+          key={`${c.kind}-${c.driverId}`}
+          className="rounded-lg border border-slate-200 px-3 py-2 transition-colors hover:border-slate-300"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-800 text-[11px] font-bold text-white"
+              title={`Приоритет по планированию: ${i + 1}`}
+              aria-label={`Кандидат ${i + 1} по планированию`}
+            >
+              {i + 1}
+            </span>
+            <div className="flex min-w-0 flex-1 basis-64 items-start gap-2.5">
+              <DriverPhoto driverId={c.driverId} fullName={c.driverName} size="sm" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold text-slate-900">{c.driverName}</div>
+                <div className="truncate text-xs text-slate-500">
+                  {c.vehicleLabel}{c.trailerPlate ? ` + ${c.trailerPlate}` : ''}
+                </div>
+              </div>
+            </div>
+            <div className="min-w-0 flex-1 basis-56 text-xs text-slate-600">
+              {c.kind === 'trip' ? (
+                <>
+                  <div className="truncate">
+                    <CalendarDays className="mr-1 inline h-3 w-3 text-emerald-600" aria-hidden />
+                    освободится {fmtWhen(c.freesAt, Date.now())}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-400">
+                    {c.freesPoint ?? '—'} → погрузка{c.deadheadKm != null ? ` · ${c.deadheadKm} км порожняка` : ''}
+                  </div>
+                </>
+              ) : (
+                <div className="truncate text-[11px] text-slate-500">
+                  {c.deadheadKm != null ? `с базы АЭМЗ · ${c.deadheadKm} км до погрузки` : 'выезд с базы АЭМЗ'}
+                </div>
+              )}
+            </div>
+            <Button size="sm" disabled={busyKey !== null} onClick={() => onPick(c)}>
+              {busyKey === `${c.kind}-${c.driverId}` ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <Truck className="mr-1 h-3.5 w-3.5" aria-hidden />}
+              Назначить
+            </Button>
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {c.reasons.map((reason, j) => (
+              <Pill key={j} className={reason.kind === 'plus' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}>
+                {reason.text}
+              </Pill>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function SuccessPanel({ title, text, children }: { title: string; text: string; children?: React.ReactNode }) {
+  return (
+    <div className="mx-auto max-w-xl space-y-4 py-6 text-center animate-in fade-in duration-300">
+      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 ring-4 ring-emerald-50/60">
+        <CircleCheck className="h-7 w-7 text-emerald-600" aria-hidden />
+      </div>
+      <h3 className="text-base font-semibold text-slate-900">{title}</h3>
+      <p className="text-sm leading-relaxed text-slate-600">{text}</p>
+      {children}
+    </div>
+  )
+}
+
+// ————————————————————————————————————————————————
+// Экран «Наемный транспорт» — черновик привлечённого контура
+// ————————————————————————————————————————————————
+
+function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
+  basePoint: string | null
+  prefill: IntakeWizardPrefill | null
+  onBack: () => void
+  onNavigate: TabProps['onNavigate']
+  onDone: (hint: WizardDoneHint) => void
+}) {
+  const { toast } = useToast()
+  const [cargoTypes, setCargoTypes] = useState<CargoTypeDTO[] | null>(null)
+  const [customer, setCustomer] = useState(() => prefill?.customer ?? '')
+  const [cargoTypeId, setCargoTypeId] = useState('')
+  const [guessId, setGuessId] = useState<string | null>(null)
+  const [tonnage, setTonnage] = useState(() => prefill?.tonnage ?? '20')
+  const [truckType, setTruckType] = useState<string>(() => (prefill?.truckType && TRUCK_TYPES.includes(prefill.truckType as 'Тент' | 'Борт') ? prefill.truckType : 'Тент'))
+  const [fromPoint, setFromPoint] = useState(() => prefill?.fromPoint || basePoint || '')
+  const [toPoint, setToPoint] = useState(() => prefill?.toPoint ?? '')
+  const [loadDate, setLoadDate] = useState(() => ruToIsoDate(prefill?.loadDate ?? ''))
+  const [loadWindow, setLoadWindow] = useState(() => prefill?.loadWindow || '08:00–12:00')
+  const [rate, setRate] = useState(() => prefill?.rate ?? '')
+  const [comment, setComment] = useState(() => prefill?.comment ?? '')
+  const [saving, setSaving] = useState(false)
+  const [done, setDone] = useState<{ number: string } | null>(null)
+
+  // груз — только из справочника (единое имя по всем разделам); при дублировании
+  // подставляем точное совпадение по имени или ближайший совет
+  useEffect(() => {
+    let cancelled = false
+    void api.directory().then((d) => {
+      if (cancelled) return
+      const list = d.cargoTypes ?? []
+      setCargoTypes(list)
+      const name = (prefill?.cargo ?? '').trim().toLowerCase()
+      if (name) {
+        const exact = list.find((c) => c.name.toLowerCase() === name)
+        const guess = exact ?? list.find((c) => c.name.toLowerCase().includes(name) || name.includes(c.name.toLowerCase()))
+        if (exact) setCargoTypeId(exact.id)
+        else if (guess) setGuessId(guess.id)
+      }
+    }).catch(() => { if (!cancelled) setCargoTypes([]) })
+    return () => { cancelled = true }
+  }, [prefill?.cargo])
+
+  const effectiveCargoId = cargoTypeId || guessId || ''
+  const valid = effectiveCargoId !== '' && fromPoint.trim() !== '' && toPoint.trim() !== '' && Number(tonnage) > 0
+
+  async function submit() {
+    setSaving(true)
+    try {
+      const d = await api.createIntakeRouted({
+        route: 'attracted',
+        customer: customer.trim() || '—',
+        cargoTypeId: effectiveCargoId,
+        tonnage: Number(String(tonnage).replace(',', '.')) || 20,
+        truckType,
+        fromPoint, toPoint,
+        loadDate: loadDate ? isoToRuDate(loadDate) : '—',
+        loadWindow: loadWindow.trim() || '08:00–12:00',
+        rate: rate.trim() ? Number(String(rate).replace(',', '.')) : undefined,
+        comment: comment.trim(),
+      })
+      setDone({ number: d.request?.number ?? d.intake.number })
+    } catch (e) {
+      toast({ title: 'Не удалось сохранить черновик', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (done) {
+    return (
+      <SuccessPanel
+        title={`Черновик №${done.number} сохранён`}
+        text="Заявка в «Черновиках заявок» раздела привлечённого транспорта. Опубликуйте её на площадку — пойдут торги перевозчиков."
+      >
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button size="sm" onClick={() => onNavigate('drafts')}>
+            Открыть «Черновики заявок»<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => onDone({ text: `Черновик №${done.number} ждёт публикации в «Черновиках заявок»`, go: 'drafts' })}>
+            Готово
+          </Button>
+        </div>
+      </SuccessPanel>
+    )
+  }
+
+  const req = <span className="text-red-500" aria-hidden>*</span>
+  return (
+    <div className="mx-auto max-w-2xl space-y-5">
+      <PrefillBanner label={prefill?.sourceLabel} />
+      <section aria-label="Груз и маршрут" className="space-y-3">
+        <SectionTitle n={1} text="Груз и маршрут" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-customer">Заказчик</Label>
+            <Input id="iw-att-customer" value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="Абинский ЭМЗ" />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Груз — из справочника {req}</Label>
+            <SearchSelect
+              value={effectiveCargoId}
+              options={(cargoTypes ?? []).map((c) => ({ value: c.id, label: c.name, sub: c.category }))}
+              onChange={setCargoTypeId}
+              placeholder={cargoTypes ? 'Выберите груз' : 'Загружаем справочник…'}
+              ariaLabel="Груз"
+              disabled={!cargoTypes}
+            />
+            {prefill?.cargo && !cargoTypeId && (
+              <p className="text-[11px] text-amber-700">
+                Груз «{prefill.cargo}» в справочнике не найден точно{guessId ? ' — предложен ближайший, проверьте' : ' — выберите подходящий или добавьте в «Справочниках»'}
+              </p>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            <Label>Точка А — погрузка {req}</Label>
+            <PointSelect id="iw-att-from" value={fromPoint} onChange={setFromPoint} placeholder="Абинск" ariaLabel="Точка погрузки" />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Точка Б — выгрузка {req}</Label>
+            <PointSelect id="iw-att-to" value={toPoint} onChange={setToPoint} placeholder="Краснодар" ariaLabel="Точка выгрузки" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-date">Дата погрузки</Label>
+            <Input id="iw-att-date" type="date" value={loadDate} onChange={(e) => setLoadDate(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-window">Окно погрузки</Label>
+            <Input id="iw-att-window" value={loadWindow} onChange={(e) => setLoadWindow(e.target.value)} placeholder="08:00–12:00" />
+          </div>
+        </div>
+      </section>
+      <section aria-label="Параметры" className="space-y-3">
+        <SectionTitle n={2} text="Параметры" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-tonnage">Тоннаж, т {req}</Label>
+            <Input id="iw-att-tonnage" type="number" min={1} max={200} value={tonnage} onChange={(e) => setTonnage(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-truck">Тип ТС {req}</Label>
+            <Select value={truckType} onValueChange={setTruckType}>
+              <SelectTrigger id="iw-att-truck" className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {TRUCK_TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-rate" className="flex items-center gap-1.5">
+              Ставка, ₽/т
+              <InfoTip label="Стартовая ставка торгов">Можно не указывать — зададите при публикации черновика. Ставка отдела сбыта = максимум, перевозчики будут её снижать.</InfoTip>
+            </Label>
+            <Input id="iw-att-rate" type="number" min={1} step={100} value={rate} onChange={(e) => setRate(e.target.value)} placeholder="не задана" />
+          </div>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="iw-att-comment">Комментарий для перевозчиков</Label>
+          <Textarea id="iw-att-comment" rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Особенности погрузки, контакты на месте…" />
+        </div>
+      </section>
+      <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+        <Button variant="outline" onClick={onBack}>Назад к выбору</Button>
+        <Button onClick={() => void submit()} disabled={!valid || saving}>
+          {saving && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden />}
+          {saving ? 'Сохраняем…' : 'Сохранить в черновики'}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+// ————————————————————————————————————————————————
+// Экран «ATI.SU · возврат машины» — сделка + выбор водителя по планированию
+// ————————————————————————————————————————————————
+
+function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
+  state: StateResponse | null
+  nowTick: number
+  onBack: () => void
+  onNavigate: TabProps['onNavigate']
+  onDone: (hint: WizardDoneHint) => void
+}) {
+  const { toast } = useToast()
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const [cargo, setCargo] = useState('')
+  const [weightT, setWeightT] = useState('')
+  const [rate, setRate] = useState('')
+  const [loadDate, setLoadDate] = useState('')
+  const [carrierFirm, setCarrierFirm] = useState('')
+  const [contactName, setContactName] = useState('')
+  const [contactPhone, setContactPhone] = useState('')
+  const [comment, setComment] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [deal, setDeal] = useState<{ id: string; from: string; to: string; cargo: string; carrierFirm: string; rate: number | null; loadDateFrom: string | null } | null>(null)
+  const [driversOpen, setDriversOpen] = useState(true)
+  const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [planned, setPlanned] = useState<{ driverName: string; notified: boolean } | null>(null)
+
+  const valid = from.trim() !== '' && to.trim() !== '' && cargo.trim() !== '' && carrierFirm.trim() !== ''
+
+  const dealLike = useMemo(() => {
+    if (deal) {
+      return pseudoDeal({ from: deal.from, to: deal.to, cargo: deal.cargo, weightT: null, rate: deal.rate, loadDate: deal.loadDateFrom })
+    }
+    if (!valid) return null
+    return pseudoDeal({
+      from, to, cargo,
+      weightT: weightT ? Number(String(weightT).replace(',', '.')) : null,
+      rate: rate ? Number(String(rate).replace(',', '.')) : null,
+      loadDate: loadDate ? isoToRuDate(loadDate) : null,
+    })
+  }, [deal, valid, from, to, cargo, weightT, rate, loadDate])
+
+  const candidates = useMemo(
+    () => (dealLike && state ? planningSorted(dealCandidates(dealLike, state, nowTick, state.basePoint ?? undefined)) : []),
+    [dealLike, state, nowTick],
+  )
+
+  async function createDeal() {
+    setSaving(true)
+    try {
+      const d = await api.createIntakeRouted({
+        route: 'atisu',
+        from, to, cargo,
+        weightT: weightT ? Number(String(weightT).replace(',', '.')) : 0,
+        rate: rate.trim() ? Number(String(rate).replace(',', '.')) : undefined,
+        loadDate: loadDate ? isoToRuDate(loadDate) : '',
+        carrierFirm, contactName, contactPhone, comment,
+      })
+      setDeal(d.deal ?? null)
+      setDriversOpen(true)
+      toast({ title: 'Обратный груз создан', description: `${from} → ${to} · ${cargo}: точка на карте и карточка в разделе ATI.SU` })
+    } catch (e) {
+      toast({ title: 'Не удалось создать заявку ATI.SU', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function plan(c: DealCandidate) {
+    if (!deal) return
+    setBusyKey(`${c.kind}-${c.driverId}`)
+    try {
+      const res = await authFetch('/api/atisu/deals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'plan',
+          dealId: deal.id,
+          mode: c.kind === 'composition' ? 'new' : 'append',
+          driverId: c.driverId,
+          vehicleId: c.vehicleId,
+          tripId: c.tripId ?? undefined,
+        }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+      setPlanned({ driverName: c.driverName, notified: Boolean(json?.driverNotified) })
+    } catch (e) {
+      toast({ title: 'Не удалось назначить водителя', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  // ——— создана: карточка сделки + сразу выбор водителя (список по планированию) ———
+  if (deal) {
+    return (
+      <SuccessPanel
+        title="Обратный груз на карте ATI.SU"
+        text={`Заявка «${deal.from} → ${deal.to} · ${deal.cargo}» создана: точка появилась на карте и карточка — в разделе ATI.SU. Осталось выбрать водителя — машина вернётся с грузом, а не порожняком.`}
+      >
+        {planned ? (
+          <div className="space-y-3">
+            <p className="text-sm text-slate-600">
+              Груз назначен: <span className="font-semibold text-slate-900">{planned.driverName}</span>.
+              {planned.notified ? ' Водитель получил уведомление в приложении.' : ' Водитель увидит рейс в приложении.'}
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => onNavigate('own-requests', { filters: { view: 'atisu' } })}>
+                Открыть ATI.SU<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => onNavigate('own-schedule')}>
+                К планированию<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
+              </Button>
+              <Button size="sm" onClick={() => onDone({ text: `Обратный груз ${deal.from} → ${deal.to} назначен ${planned.driverName} — видно в разделе ATI.SU и «Планировании»`, go: 'own-requests', filters: { view: 'atisu' } })}>
+                Готово
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3 text-left">
+            <button
+              type="button"
+              onClick={() => setDriversOpen((v) => !v)}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-violet-200 bg-violet-50/60 px-4 py-3 text-left transition-colors hover:border-violet-300"
+              aria-expanded={driversOpen}
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-100 text-violet-700">
+                  <Truck className="h-4 w-4" aria-hidden />
+                </span>
+                <span>
+                  <span className="block text-sm font-semibold text-slate-900">Выбрать водителя</span>
+                  <span className="block text-xs text-slate-500">список по планированию — первыми те, кого нужно раньше загрузить</span>
+                </span>
+              </span>
+              <ArrowRight className={`h-4 w-4 shrink-0 text-violet-500 transition-transform ${driversOpen ? 'rotate-90' : ''}`} aria-hidden />
+            </button>
+            {driversOpen && (
+              <div className="space-y-2 animate-in fade-in slide-in-from-top-1 duration-200">
+                {state === null ? (
+                  <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-3 text-sm text-slate-400">
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Загружаем план парка…
+                  </div>
+                ) : (
+                  <CandidatesList
+                    candidates={candidates}
+                    busyKey={busyKey}
+                    onPick={(c) => void plan(c)}
+                    note="Порядок по планированию: первыми — те, кого нужно раньше загрузить. Машина освобождается раньше — она раньше встанет под погрузку обратного груза."
+                  />
+                )}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <Button size="sm" variant="outline" onClick={() => onDone({ text: `Обратный груз ${deal.from} → ${deal.to} создан: карточка и точка на карте — в разделе ATI.SU. Водителя можно назначить позже`, go: 'own-requests', filters: { view: 'atisu' } })}>
+                Назначить позже
+              </Button>
+            </div>
+          </div>
+        )}
+      </SuccessPanel>
+    )
+  }
+
+  const req = <span className="text-red-500" aria-hidden>*</span>
+  return (
+    <div className="mx-auto max-w-2xl space-y-5">
+      <div className="flex items-start gap-2.5 rounded-lg border border-violet-100 bg-violet-50/50 px-3 py-2.5 text-xs leading-relaxed text-violet-900">
+        <Undo2 className="mt-0.5 h-4 w-4 shrink-0 text-violet-500" aria-hidden />
+        Машина выгрузилась вдали от завода и должна вернуться? Введите согласованный
+        обратный груз с биржи — он появится точкой на карте и карточкой в разделе ATI.SU,
+        а водителя можно выбрать сразу: список отсортирован по планированию.
+      </div>
+      <section aria-label="Груз с биржи" className="space-y-3">
+        <SectionTitle n={1} text="Груз с биржи" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label>Откуда заберём {req}</Label>
+            <PointSelect id="iw-ati-from" value={from} onChange={setFrom} placeholder="город выгрузки машины" ariaLabel="Точка погрузки обратного груза" />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Куда повезём {req}</Label>
+            <PointSelect id="iw-ati-to" value={to} onChange={setTo} placeholder="город выгрузки обратного груза" ariaLabel="Точка выгрузки обратного груза" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-ati-cargo">Груз {req}</Label>
+            <Input id="iw-ati-cargo" value={cargo} onChange={(e) => setCargo(e.target.value)} placeholder="Металл, тара, оборудование…" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-ati-weight">Вес, т</Label>
+            <Input id="iw-ati-weight" value={weightT} onChange={(e) => setWeightT(e.target.value)} inputMode="decimal" placeholder="20" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-ati-date">Дата погрузки</Label>
+            <Input id="iw-ati-date" type="date" value={loadDate} onChange={(e) => setLoadDate(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-ati-rate">Ставка за рейс, ₽</Label>
+            <Input id="iw-ati-rate" value={rate} onChange={(e) => setRate(e.target.value)} inputMode="decimal" placeholder="не задана" />
+          </div>
+        </div>
+      </section>
+      <section aria-label="Грузовладелец" className="space-y-3">
+        <SectionTitle n={2} text="Грузовладелец" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-ati-firm">Фирма на бирже {req}</Label>
+            <Input id="iw-ati-firm" value={carrierFirm} onChange={(e) => setCarrierFirm(e.target.value)} placeholder="ООО «Полимер Юг»" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-ati-contact">Контакт</Label>
+            <Input id="iw-ati-contact" value={contactName} onChange={(e) => setContactName(e.target.value)} placeholder="Имя" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-ati-phone">Телефон</Label>
+            <Input id="iw-ati-phone" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} placeholder="+7…" />
+          </div>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="iw-ati-comment">Комментарий (условия договорённости)</Label>
+          <Textarea id="iw-ati-comment" rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Оплата, документы, нюансы погрузки…" />
+        </div>
+      </section>
+      <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+        <Button variant="outline" onClick={onBack}>Назад к выбору</Button>
+        <Button onClick={() => void createDeal()} disabled={!valid || saving}>
+          {saving && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden />}
+          {saving ? 'Создаём…' : 'Создать на карте ATI.SU'}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+// ————————————————————————————————————————————————
+// Экран «Собственный транспорт» — заказ от завода (коммерческий или хозяйственный)
+// ————————————————————————————————————————————————
+
+function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, onNavigate, onDone }: {
+  basePoint: string | null
+  state: StateResponse | null
+  stateDenied: boolean
+  nowTick: number
+  prefill: IntakeWizardPrefill | null
+  onBack: () => void
+  onNavigate: TabProps['onNavigate']
+  onDone: (hint: WizardDoneHint) => void
+}) {
+  const { toast } = useToast()
+  const [customer, setCustomer] = useState(() => prefill?.customer ?? '')
+  const [cargo, setCargo] = useState(() => prefill?.cargo ?? '')
+  const [tonnage, setTonnage] = useState(() => prefill?.tonnage ?? '20')
+  const [fromPoint, setFromPoint] = useState(() => prefill?.fromPoint || basePoint || '')
+  const [toPoint, setToPoint] = useState(() => prefill?.toPoint ?? '')
+  const [loadDate, setLoadDate] = useState(() => ruToIsoDate(prefill?.loadDate ?? ''))
+  const [loadWindow, setLoadWindow] = useState(() => prefill?.loadWindow || '08:00–12:00')
+  const [purpose, setPurpose] = useState<'commercial' | 'internal'>('commercial')
+  const [rate, setRate] = useState(() => prefill?.rate ?? '')
+  const [comment, setComment] = useState(() => prefill?.comment ?? '')
+  const [saving, setSaving] = useState(false)
+  const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [done, setDone] = useState<{ number: string; assigned: string | null } | null>(null)
+
+  const valid = customer.trim() !== '' && cargo.trim() !== '' && fromPoint.trim() !== '' && toPoint.trim() !== ''
+    && (purpose === 'internal' || Number(String(rate).replace(',', '.')) > 0)
+
+  const dealLike = useMemo(
+    () => (valid ? pseudoDeal({
+      from: fromPoint, to: toPoint, cargo,
+      weightT: tonnage ? Number(String(tonnage).replace(',', '.')) : null,
+      rate: rate ? Number(String(rate).replace(',', '.')) : null,
+      loadDate: loadDate ? isoToRuDate(loadDate) : null,
+    }) : null),
+    [valid, fromPoint, toPoint, cargo, tonnage, rate, loadDate],
+  )
+  const candidates = useMemo(
+    () => (dealLike && state ? planningSorted(dealCandidates(dealLike, state, nowTick, state.basePoint ?? undefined)) : []),
+    [dealLike, state, nowTick],
+  )
+
+  async function submit(crew?: DealCandidate) {
+    setSaving(true)
+    if (crew) setBusyKey(`${crew.kind}-${crew.driverId}`)
+    try {
+      const d = await api.createIntakeRouted({
+        route: 'own',
+        customer, cargo,
+        tonnage: Number(String(tonnage).replace(',', '.')) || 0,
+        fromPoint, toPoint,
+        loadDate: loadDate ? isoToRuDate(loadDate) : '',
+        loadWindow: loadWindow.trim() || '08:00–12:00',
+        purpose,
+        rate: purpose === 'commercial' ? Number(String(rate).replace(',', '.')) : undefined,
+        comment: comment.trim(),
+        ...(crew ? { driverId: crew.driverId, vehicleId: crew.vehicleId, tripId: crew.tripId ?? undefined } : {}),
+      })
+      setDone({ number: d.order?.number ?? d.intake.number, assigned: crew?.driverName ?? null })
+    } catch (e) {
+      toast({ title: 'Не удалось создать заказ', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setSaving(false)
+      setBusyKey(null)
+    }
+  }
+
+  if (done) {
+    return (
+      <SuccessPanel
+        title={`Заказ №${done.number} создан`}
+        text={done.assigned
+          ? `Заказ назначен: ${done.assigned}. Водитель получил уведомление в приложении — рейс виден в «Заказах» и «Планировании».`
+          : 'Заказ в разделе «Заказы» со статусом «новый» — назначьте состав, когда решите, кого из парка отправить.'}
+      >
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button size="sm" onClick={() => onNavigate('own-requests', { filters: { view: 'list' } })}>
+            Открыть «Заказы»<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => onDone({ text: done.assigned ? `Заказ №${done.number} назначен ${done.assigned} — рейс в работе` : `Заказ №${done.number} ждёт назначения состава в «Заказах»`, go: 'own-requests', filters: { view: 'list' } })}>
+            Готово
+          </Button>
+        </div>
+      </SuccessPanel>
+    )
+  }
+
+  const req = <span className="text-red-500" aria-hidden>*</span>
+  return (
+    <div className="mx-auto max-w-2xl space-y-5">
+      <PrefillBanner label={prefill?.sourceLabel} />
+      <section aria-label="Груз и маршрут" className="space-y-3">
+        <SectionTitle n={1} text="Груз и маршрут — от завода" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-customer">Заказчик {req}</Label>
+            <Input id="iw-own-customer" value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="Абинский ЭМЗ" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-cargo">Груз {req}</Label>
+            <Input id="iw-own-cargo" value={cargo} onChange={(e) => setCargo(e.target.value)} placeholder="Металлоконструкции" />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Погрузка {req}</Label>
+            <PointSelect id="iw-own-from" value={fromPoint} onChange={setFromPoint} placeholder="завод АЭМЗ" ariaLabel="Точка погрузки" />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Выгрузка {req}</Label>
+            <PointSelect id="iw-own-to" value={toPoint} onChange={setToPoint} placeholder="город или адрес" ariaLabel="Точка выгрузки" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-date">Дата погрузки</Label>
+            <Input id="iw-own-date" type="date" value={loadDate} onChange={(e) => setLoadDate(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-window">Окно погрузки</Label>
+            <Input id="iw-own-window" value={loadWindow} onChange={(e) => setLoadWindow(e.target.value)} placeholder="08:00–12:00" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-tonnage">Тоннаж, т</Label>
+            <Input id="iw-own-tonnage" type="number" min={0} max={200} value={tonnage} onChange={(e) => setTonnage(e.target.value)} />
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Назначение перевозки" className="space-y-3">
+        <SectionTitle n={2} text="Назначение перевозки" />
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Тип перевозки">
+          <button
+            type="button"
+            onClick={() => setPurpose('commercial')}
+            aria-pressed={purpose === 'commercial'}
+            className={`rounded-xl border px-4 py-3 text-left transition-all ${purpose === 'commercial' ? 'border-emerald-300 bg-emerald-50/70 ring-2 ring-emerald-100' : 'border-slate-200 hover:border-slate-300'}`}
+          >
+            <div className="text-sm font-semibold text-slate-900">Коммерческий рейс</div>
+            <div className="mt-0.5 text-xs leading-relaxed text-slate-500">Зарабатываем на перевозке — укажите ставку</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPurpose('internal')}
+            aria-pressed={purpose === 'internal'}
+            title="Возим для своих площадок и нужд завода — заработка с рейса не будет, и это нормально: заказ просто помечается как внутренний"
+            className={`rounded-xl border px-4 py-3 text-left transition-all ${purpose === 'internal' ? 'border-amber-300 bg-amber-50/70 ring-2 ring-amber-100' : 'border-slate-200 hover:border-slate-300'}`}
+          >
+            <div className="text-sm font-semibold text-slate-900">Хозяйственная перевозка</div>
+            <div className="mt-0.5 text-xs leading-relaxed text-slate-500">Груз для предприятия, без выручки — ставка не нужна</div>
+          </button>
+        </div>
+        {purpose === 'commercial' && (
+          <div className="space-y-1.5 animate-in fade-in duration-200">
+            <Label htmlFor="iw-own-rate">Ставка, ₽/т {req}</Label>
+            <Input id="iw-own-rate" type="number" min={1} step={100} value={rate} onChange={(e) => setRate(e.target.value)} placeholder="8400" />
+          </div>
+        )}
+        <div className="space-y-1.5">
+          <Label htmlFor="iw-own-comment">Комментарий</Label>
+          <Textarea id="iw-own-comment" rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Для чего рейс, контакты на выгрузке…" />
+        </div>
+      </section>
+
+      <section aria-label="Состав" className="space-y-3">
+        <SectionTitle n={3} text="Состав к окну погрузки" />
+        {stateDenied ? (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            Данные парка недоступны: нет доступа к разделам собственного транспорта.
+            Заказ можно создать без назначения — состав подберут в «Заказах».
+          </div>
+        ) : state === null ? (
+          <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-3 text-sm text-slate-400">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Загружаем план парка…
+          </div>
+        ) : (
+          <CandidatesList candidates={candidates} busyKey={busyKey} onPick={(c) => void submit(c)} />
+        )}
+      </section>
+
+      <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
+        <Button variant="outline" onClick={onBack}>Назад к выбору</Button>
+        <Button variant="secondary" onClick={() => void submit()} disabled={!valid || saving}>
+          {saving && busyKey === null && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden />}
+          Создать без назначения
+        </Button>
+        <Button onClick={() => void submit(candidates[0])} disabled={!valid || saving || candidates.length === 0} title={candidates.length > 0 ? `Назначить ${candidates[0].driverName} — первый по планированию` : 'Подходящего состава нет'}>
+          {saving && busyKey !== null && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden />}
+          Создать и назначить
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+// ————————————————————————————————————————————————
+// Диалог мастера: рамка + шаги
+// ————————————————————————————————————————————————
+
+const STEP_META: Record<'arrow' | WizardRoute, { title: string; desc: string; icon: typeof Truck; iconClass: string }> = {
+  arrow: {
+    title: 'Добавить заявку',
+    desc: 'Стрелка подскажет, куда заявка пойдёт дальше — как круг по правам показывает доступы',
+    icon: Inbox, iconClass: 'text-violet-600',
+  },
+  attracted: {
+    title: 'Наемный транспорт',
+    desc: 'Заявка сохранится черновиком в разделе привлечённого транспорта — публикация на площадку запустит торги',
+    icon: Truck, iconClass: 'text-blue-600',
+  },
+  atisu: {
+    title: 'ATI.SU · возврат машин',
+    desc: 'Обратный груз с биржи: точка на карте, карточка в разделе ATI.SU и сразу выбор водителя',
+    icon: Undo2, iconClass: 'text-violet-600',
+  },
+  own: {
+    title: 'Собственный транспорт',
+    desc: 'Авто уходит с завода: коммерческий рейс или хозяйственная перевозка для предприятия',
+    icon: Factory, iconClass: 'text-emerald-600',
+  },
+}
+
+export function IntakeCreateWizard({ open, onOpenChange, basePoint, state, stateDenied, nowTick, prefill, onNavigate, onDone }: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  basePoint: string | null
+  state: StateResponse | null
+  stateDenied: boolean
+  nowTick: number
+  /** предзаполнение при дублировании (черновик / активная / архив) */
+  prefill: IntakeWizardPrefill | null
+  onNavigate: TabProps['onNavigate']
+  onDone: (hint: WizardDoneHint) => void
+}) {
+  const can = useCan()
+  const enabled: Record<WizardRoute, boolean> = {
+    attracted: can('draft:create'),
+    atisu: can('section:ownAtisu') || can('own:atisu'),
+    own: can('own:process'),
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent fullscreen>
+        {/* содержимое монтируется при открытии: шаги и формы сбрасываются сами */}
+        {open && (
+          <WizardBody
+            basePoint={basePoint}
+            state={state}
+            stateDenied={stateDenied}
+            nowTick={nowTick}
+            prefill={prefill}
+            enabled={enabled}
+            onNavigate={(t, opts) => { onOpenChange(false); onNavigate(t, opts) }}
+            onClose={(hint) => { onOpenChange(false); onDone(hint) }}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function WizardBody({ basePoint, state, stateDenied, nowTick, prefill, enabled, onNavigate, onClose }: {
+  basePoint: string | null
+  state: StateResponse | null
+  stateDenied: boolean
+  nowTick: number
+  prefill: IntakeWizardPrefill | null
+  enabled: Record<WizardRoute, boolean>
+  onNavigate: TabProps['onNavigate']
+  onClose: (hint: WizardDoneHint) => void
+}) {
+  // при дублировании мастер открывается сразу на экране контура с заполненными полями
+  const [step, setStep] = useState<'arrow' | WizardRoute>(() => (prefill ? 'attracted' : 'arrow'))
+  const meta = STEP_META[step]
+  const back = () => setStep('arrow')
+  const StepIcon = meta.icon
+
+  return (
+    <>
+      <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
+        <DialogTitle className="flex flex-wrap items-center gap-x-3 gap-y-1 text-base font-bold">
+          {step !== 'arrow' && (
+            <button
+              type="button"
+              onClick={back}
+              className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+              aria-label="Назад к выбору контура"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden />
+            </button>
+          )}
+          <span className="flex items-center gap-2">
+            <StepIcon className={`h-4 w-4 ${meta.iconClass}`} aria-hidden />
+            {meta.title}
+          </span>
+        </DialogTitle>
+        <DialogDescription>{meta.desc}</DialogDescription>
+      </DialogHeader>
+
+      <div className="flex-1 overflow-y-auto p-5">
+        <div key={step} className="animate-in fade-in slide-in-from-right-2 fill-mode-both duration-300">
+          {step === 'arrow' && <ArrowScreen onPick={(r) => setStep(r)} enabled={enabled} />}
+          {step === 'attracted' && (
+            <AttractedScreen basePoint={basePoint} prefill={prefill} onBack={back} onNavigate={onNavigate} onDone={onClose} />
+          )}
+          {step === 'atisu' && (
+            <AtiSuScreen state={state} nowTick={nowTick} onBack={back} onNavigate={onNavigate} onDone={onClose} />
+          )}
+          {step === 'own' && (
+            <OwnScreen
+              basePoint={basePoint} state={state} stateDenied={stateDenied} nowTick={nowTick}
+              prefill={prefill} onBack={back} onNavigate={onNavigate} onDone={onClose}
+            />
+          )}
+        </div>
+      </div>
+    </>
+  )
+}

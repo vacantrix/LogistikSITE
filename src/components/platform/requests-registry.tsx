@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
+  Copy,
   Download,
   Eye,
   FileText,
@@ -48,6 +49,7 @@ import { useCan } from '@/components/platform/perms'
 import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
 import { UNIFIED_STATUSES, unifiedCodeOfRequest } from '@/lib/unified-codes'
 import { api, secureFileUrl } from '@/lib/api'
+import { prefillFromRequest, setIntakeWizardPrefill } from '@/lib/intake-wizard'
 import { formatKm, straightLineKm } from '@/lib/geo'
 import { useRoadDistance } from '@/lib/use-road-distance'
 import { pointInfo } from '@/lib/points'
@@ -222,7 +224,7 @@ function RequestFilesList({ files }: { files: RequestDTO['files'] }) {
   )
 }
 
-export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId, onNavigate: _onNavigate, liveTick, navFilters }: TabProps) {
+export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId, onNavigate, liveTick, navFilters }: TabProps) {
   const { toast } = useToast()
   const can = useCan()
   const [requests, setRequests] = useState<RequestDTO[] | null>(null)
@@ -584,9 +586,6 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
               <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
                 <DialogTitle className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   Заявка <span className="font-bold text-slate-900">№{detail.number}</span>
-                  {/* статус — ЕДИНАЯ СИСТЕМА (код 10–97): пузырь справочника +
-                      код-чип; точная стадия площадки — рядом словом,
-                      совпадающие названия не дублируются («Черновик · Черновик») */}
                   {(() => {
                     const uc = unifiedCodeOfRequest(detail.status)
                     const um = UNIFIED_STATUSES[uc]
@@ -599,6 +598,22 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
                       </>
                     )
                   })()}
+                  {can('draft:create') && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="ml-auto gap-1.5"
+                      onClick={() => {
+                        setIntakeWizardPrefill(prefillFromRequest(detail, `Дублирование заявки ${detail.number}`))
+                        onNavigate('intake', { filters: { wizard: '1' } })
+                      }}
+                      aria-label={`Дублировать заявку ${detail.number}`}
+                      title="Дублировать: мастер «Добавить заявку» откроется с полями этой заявки"
+                    >
+                      <Copy className="h-4 w-4" aria-hidden />
+                      Дублировать
+                    </Button>
+                  )}
                 </DialogTitle>
                 <DialogDescription>
                   Создана {fmtDateTime(detail.createdAt)} · {detail.createdBy}

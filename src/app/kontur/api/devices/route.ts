@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/kontur/db'
+import { requireKonturPerm } from '@/lib/kontur/access'
 
 export const dynamic = 'force-dynamic'
 
-// Устройства (B4.23): поддержка сбрасывает счётчик после синхронизации времени (B7.2.13)
+// Устройства (B4.23): поддержка сбрасывает счётчик после синхронизации времени (B7.2.13).
+// Доступ — право «Мониторинг» (section:ownMonitor): кнопки живут в панели мониторинга.
 export async function POST(req: Request) {
+  const auth = await requireKonturPerm('section:ownMonitor')
+  if (auth instanceof NextResponse) return auth
   const body = await req.json()
   if (body.action === 'reset-skew') {
     const d = await db.device.update({

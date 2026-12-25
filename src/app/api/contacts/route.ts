@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { plog } from '@/lib/platform-log'
 
 export const dynamic = 'force-dynamic'
@@ -97,6 +98,10 @@ function toContactDTO(c: ContactRow) {
 export async function GET() {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «Память контактов»: без права вкладки (section:contacts) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:contacts'))) {
+    return NextResponse.json({ error: permDenied('section:contacts') }, { status: 403 })
+  }
 
   try {
     const rows = await db.memoryContact.findMany({
@@ -124,6 +129,10 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «Память контактов»: без права вкладки (section:contacts) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:contacts'))) {
+    return NextResponse.json({ error: permDenied('section:contacts') }, { status: 403 })
+  }
 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
   if (!body) return NextResponse.json({ error: 'Неверный формат запроса' }, { status: 400 })

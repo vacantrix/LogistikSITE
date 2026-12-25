@@ -11,6 +11,7 @@ import {
   ChevronsUpDown,
   Clock,
   ClockPlus,
+  Copy,
   EyeOff,
   FilePen,
   FileSpreadsheet,
@@ -69,6 +70,7 @@ import { AnimatedRate } from '@/components/platform/animated-rate'
 import { useCan } from '@/components/platform/perms'
 import { useToast } from '@/hooks/use-toast'
 import { api } from '@/lib/api'
+import { prefillFromRequest, setIntakeWizardPrefill } from '@/lib/intake-wizard'
 import { pointInfo } from '@/lib/points'
 import { formatKm, haversineKm, pointCoords, straightLineKm } from '@/lib/geo'
 import { useRoadKm } from '@/lib/use-road-distance'
@@ -1081,6 +1083,21 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
                                   {r.mode === 'AUCTION' ? 'Торги' : 'Ставки'}
                                   {expandedId === r.id ? <ChevronUp className="h-4 w-4" aria-hidden /> : <ChevronDown className="h-4 w-4" aria-hidden />}
                                 </Button>
+                                {isStaff && can('draft:create') && (
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-8 w-8 shrink-0 text-slate-400 hover:bg-sky-50 hover:text-sky-600"
+                                    onClick={() => {
+                                      setIntakeWizardPrefill(prefillFromRequest(r, `Дублирование заявки ${r.number}`))
+                                      onNavigate('intake', { filters: { wizard: '1' } })
+                                    }}
+                                    aria-label={`Дублировать заявку ${r.number}`}
+                                    title="Дублировать: мастер «Добавить заявку» откроется с полями этой заявки"
+                                  >
+                                    <Copy className="h-4 w-4" aria-hidden />
+                                  </Button>
+                                )}
                                 {isStaff && can('request:delete') && DELETABLE_STATUSES.includes(r.status) && (
                                   <Button
                                     size="icon"

@@ -1,11 +1,16 @@
 import { NextResponse } from 'next/server'
 import { applyCorrection, cancelLastCorrection } from '@/lib/kontur/engine'
 import { LADDER } from '@/lib/kontur/constants'
+import { requireKonturPerm } from '@/lib/kontur/access'
 
 export const dynamic = 'force-dynamic'
 
-// B5.7: корректировка статуса и отмена последней корректировки
+// B5.7: корректировка статуса и отмена последней корректировки.
+// Право «Обработка заказов» (own:process) — коррекции статусов плеча
+// перевода в план и исполнения, как в «Заказах» и «Исполнении рейсов».
 export async function POST(req: Request) {
+  const auth = await requireKonturPerm('own:process')
+  if (auth instanceof NextResponse) return auth
   const body = await req.json()
   const mode: 'apply' | 'cancel' = body.mode
   try {

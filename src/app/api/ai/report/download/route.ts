@@ -12,6 +12,7 @@ import {
   WidthType,
 } from 'docx'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { aiLog } from '@/lib/ai/core'
 import { plog } from '@/lib/platform-log'
 import { toAiReport } from '@/lib/ai/tools'
@@ -30,6 +31,10 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: Request) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
 
   const body = (await req.json().catch(() => null)) as { report?: unknown } | null
   const report = toAiReport(body?.report)

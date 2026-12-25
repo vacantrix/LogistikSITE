@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { db } from '@/lib/db'
 import { aiLog } from '@/lib/ai/core'
 import { plog } from '@/lib/platform-log'
@@ -21,6 +22,10 @@ function clean(value: unknown, max: number): string {
 export async function GET() {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
 
   const messages = await db.aiSavedMessage.findMany({
     where: { userId: auth.id },
@@ -34,6 +39,10 @@ export async function GET() {
 export async function POST(req: Request) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
 
   const body = await req.json().catch(() => null)
   const answer = clean(body?.answer, 20000)
@@ -86,6 +95,10 @@ export async function POST(req: Request) {
 export async function DELETE(req: Request) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
 
   const id = clean(new URL(req.url).searchParams.get('id'), 64)
   if (!id) return NextResponse.json({ error: 'Не указан id записи' }, { status: 400 })

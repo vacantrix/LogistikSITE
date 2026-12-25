@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { db } from '@/lib/db'
 import { plog } from '@/lib/platform-log'
 import {
@@ -75,6 +76,10 @@ function sanitizeFiles(raw: unknown): ChatFile[] {
 export async function POST(req: Request) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
 
   const body = (await req.json().catch(() => null)) as
     | { message?: unknown; history?: unknown; model?: unknown; files?: unknown; sessionId?: unknown }

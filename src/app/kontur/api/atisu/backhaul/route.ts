@@ -3,6 +3,7 @@ import { db } from '@/lib/kontur/db'
 import { AtiError } from '@/lib/kontur/atisu/client'
 import { buildTruckPublishDraft, enrichLoadsWithCities, searchLoadsByBoards } from '@/lib/kontur/atisu/free'
 import { stubAverageRates, stubDistance, stubNearestCities } from '@/lib/kontur/atisu/paid-stubs'
+import { requireKonturAny } from '@/lib/kontur/access'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,7 +23,13 @@ function cityMatches(a: string, b: string): boolean {
 //   заглушки: средние ставки, расстояние, ближайшие города (платные API);
 //   dry-run:  тело публикации машины на биржу (отправка выключена).
 // GET /api/atisu/backhaul?tripId=...
+// Доступ — как у грузов биржи: любой раздел собственного транспорта, где
+// есть поиск обратки (Распределение, Исполнение, ATI.SU, Планирование парка).
 export async function GET(req: Request) {
+  const auth = await requireKonturAny([
+    'section:ownAtisu', 'section:ownPlanning', 'section:ownOccupancy', 'section:ownRequests', 'section:ownSchedule',
+  ])
+  if (auth instanceof NextResponse) return auth
   const { searchParams } = new URL(req.url)
   const tripId = searchParams.get('tripId') ?? ''
   if (!tripId) {

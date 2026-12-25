@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { plog } from '@/lib/platform-log'
 
 export const dynamic = 'force-dynamic'
@@ -58,6 +59,10 @@ type Params = { params: Promise<{ id: string }> }
 export async function POST(req: NextRequest, { params }: Params) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «Память контактов»: без права вкладки (section:contacts) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:contacts'))) {
+    return NextResponse.json({ error: permDenied('section:contacts') }, { status: 403 })
+  }
 
   const { id } = await params
 

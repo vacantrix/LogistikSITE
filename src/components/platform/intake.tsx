@@ -27,11 +27,13 @@ import {
   ArrowRight, CalendarDays, Copy, Factory, FilePen, Inbox, Loader2, Pencil, Plus, Radar, Truck,
 } from 'lucide-react'
 import {
-  AttentionChip, ErrorBlock, LoadingBlock, Pill, SectionHeader, useLiveTab, type TabProps,
+  AttentionChip, ErrorBlock, LoadingBlock, Pill, SectionHeader, useLiveTab, type TabKey, type TabProps,
 } from '@/components/platform/common'
 import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from '@/components/kontur/proto/card-spread'
 import { DriverPhoto } from '@/components/platform/driver-photo'
 import { useCan } from '@/components/platform/perms'
+import { IntakeCreateWizard } from '@/components/platform/intake-create-wizard'
+import { takeIntakeWizardPrefill } from '@/lib/intake-wizard'
 import { PointSelect } from '@/components/platform/point-autocomplete'
 import IntakeFlowWorkspace from '@/components/platform/intake-flow-map'
 import { IntakeAtiHistory } from '@/components/platform/intake-ati-history'
@@ -53,6 +55,13 @@ import type { CargoTypeDTO, IntakeDTO } from '@/lib/types'
 
 const TRUCK_TYPES = ['Тент', 'Борт'] as const
 
+/** Подписи кнопки подводки «куда ушла заявка» (мастер и распределение потока) */
+const ROUTED_HINT_LABELS: Partial<Record<TabKey, string>> = {
+  drafts: 'Открыть «Черновики заявок»',
+  'own-requests': 'Открыть «Распределение и поиск»',
+  'own-schedule': 'К планированию парка',
+}
+
 /** Заявка потока как «сделка» — кандидатoв считает общий движок планирования */
 function pseudoDealOf(r: IntakeDTO): AtiDealDto {
   return {
@@ -66,7 +75,7 @@ function pseudoDealOf(r: IntakeDTO): AtiDealDto {
   }
 }
 
-export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
+export default function IntakeTab({ onNavigate, liveTick, navFilters }: TabProps) {
   const { toast } = useToast()
   const can = useCan()
 
@@ -145,10 +154,25 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
     }, 30)
   }
 
-  // ——— создание заявки (вручную) ———
-  const [createOpen, setCreateOpen] = useState(false)
-  // ——— дублирование: окно создания новой заявки с предзаполненными данными —
-  // заявка НЕ создаётся молча: человек видит все поля, правит что нужно и подтверждает ———
+  // ——— создание заявки: мастер-стрелка — контур выбирается сразу (наемный /
+  // ATI.SU / собственный), экран контура создаёт заявку в целевом разделе.
+  // При дублировании (черновики, площадка, реестр, архив) предзаполнение
+  // кладёт раздел-источник — мастер открывается сразу на экране контура ———
+  const [wizardOpen, setWizardOpen] = useState(false)
+  const [wizardPrefill, setWizardPrefill] = useState<ReturnType<typeof takeIntakeWizardPrefill>>(null)
+
+  // дублирование: снимок одноразовый — повторный заход во вкладку мастер не открывает
+  useEffect(() => {
+    if (navFilters?.tab !== 'intake') return
+    const prefill = takeIntakeWizardPrefill()
+    if (!prefill) return
+    setWizardPrefill(prefill)
+    setWizardOpen(true)
+  }, [navFilters])
+
+  // ——— дублирование заявки потока: окно создания новой заявки с предзаполненными
+  // данными (история заказов ATI.SU / карточки потока); заявка НЕ создаётся молча:
+  // человек видит все поля, правит что нужно и подтверждает ———
   const [duplicateTarget, setDuplicateTarget] = useState<IntakeDTO | null>(null)
   // ——— правка заявки на распределении (только pending, право intake:edit) ———
   const [editTarget, setEditTarget] = useState<IntakeDTO | null>(null)
@@ -158,7 +182,7 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
   const [attractedTarget, setAttractedTarget] = useState<IntakeDTO | null>(null)
   const [ownTarget, setOwnTarget] = useState<IntakeDTO | null>(null)
   // подводка после распределения: куда ушла заявка и что делать дальше
-  const [routedHint, setRoutedHint] = useState<{ text: string; go: 'drafts' | 'own-requests' } | null>(null)
+  const [routedHint, setRoutedHint] = useState<{ text: string; go: TabKey; filters?: Record<string, string> } | null>(null)
 
   // ——— выбранная заявка: карточка слева раскрыта, точка мигает на карте ———
   // (заявки из 1С грузятся на заводе — мигает только выгрузка)
@@ -199,7 +223,6 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
         title: duplicateTarget ? 'Дубликат заявки заведён в поток' : 'Заявка заведена в поток',
         description: `№${d.intake.number}: ${d.intake.fromPoint} → ${d.intake.toPoint} · ${d.intake.cargo}. Ждёт распределения.`,
       })
-      setCreateOpen(false)
       setDuplicateTarget(null)
       await load({ silent: true })
     } catch (e) {
@@ -281,7 +304,7 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
             {busy === 'demo' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Factory className="mr-1 h-3.5 w-3.5" />}
             Демо из 1С
           </Button>
-          <Button size="sm" className="h-9" onClick={() => setCreateOpen(true)}>
+          <Button size="sm" className="h-9" onClick={() => { setWizardPrefill(null); setWizardOpen(true) }}>
             <Plus className="mr-1 h-3.5 w-3.5" />Добавить заявку
           </Button>
         </div>
@@ -304,8 +327,8 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
       {routedHint && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-sm text-blue-900">
           <span>{routedHint.text}</span>
-          <Button size="sm" variant="outline" className="h-8" onClick={() => { onNavigate(routedHint.go); setRoutedHint(null) }}>
-            {routedHint.go === 'drafts' ? 'Открыть «Черновики заявок»' : 'Открыть «Заказы»'}
+          <Button size="sm" variant="outline" className="h-8" onClick={() => { onNavigate(routedHint.go, routedHint.filters ? { filters: routedHint.filters } : undefined); setRoutedHint(null) }}>
+            {ROUTED_HINT_LABELS[routedHint.go] ?? 'Открыть'}
             <ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
           </Button>
         </div>
@@ -341,15 +364,33 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
         <IntakeAtiHistory deals={state.deals} trips={state.trips} />
       )}
 
-      {/* ——— создание/дублирование заявки: точка погрузки предзаполняется закреплённой точкой профиля,
-              при дублировании — всеми полями исходной заявки; запись происходит только по подтверждению ——— */}
+      {/* ——— дубликат заявки потока (из истории ATI.SU / карточек потока):
+              прежняя форма без выбора контура — запись по подтверждению ——— */}
       <CreateIntakeDialog
-        open={createOpen || !!duplicateTarget}
-        onOpenChange={(open) => { if (!open) { setCreateOpen(false); setDuplicateTarget(null) } }}
+        open={!!duplicateTarget}
+        onOpenChange={(open) => { if (!open) setDuplicateTarget(null) }}
         busy={busy === 'create'}
         basePoint={basePoint}
         prefill={duplicateTarget}
         onSubmit={(fields) => void submitCreate(fields)}
+      />
+
+      {/* ——— мастер «Добавить заявку»: стрелка с выбором контура — наемный /
+          ATI.SU (возврат машин) / собственный транспорт; экран контура создаёт
+          заявку сразу в целевом разделе ——— */}
+      <IntakeCreateWizard
+        open={wizardOpen}
+        onOpenChange={(o) => {
+          setWizardOpen(o)
+          if (!o) { setWizardPrefill(null); void load({ silent: true }); void loadPark() }
+        }}
+        basePoint={basePoint}
+        state={state}
+        stateDenied={stateDenied}
+        nowTick={nowTick}
+        prefill={wizardPrefill}
+        onNavigate={onNavigate}
+        onDone={(hint) => { if (hint) setRoutedHint(hint) }}
       />
       {/* ——— правка заявки на распределении (право intake:edit, только ждущие) ——— */}
       <EditIntakeDialog

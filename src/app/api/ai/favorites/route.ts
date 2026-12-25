@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireUser } from '@/lib/auth'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import { db } from '@/lib/db'
 import { plog } from '@/lib/platform-log'
 
@@ -25,6 +26,10 @@ function favoriteKey(title: string, route: string, rate: string): string {
 export async function GET() {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
   const favorites = await db.aiFavorite.findMany({
     orderBy: { createdAt: 'desc' },
     take: 200,
@@ -36,6 +41,10 @@ export async function GET() {
 export async function POST(req: Request) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
 
   const body = await req.json().catch(() => null)
   const offer = body?.offer
@@ -89,6 +98,10 @@ export async function POST(req: Request) {
 export async function PATCH(req: Request) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
 
   const body = await req.json().catch(() => null)
   const id = clean(body?.id, 100)
@@ -120,6 +133,10 @@ export async function PATCH(req: Request) {
 export async function DELETE(req: Request) {
   const auth = await requireUser('logist', 'admin')
   if (auth instanceof NextResponse) return auth
+  // раздел «ИИ-помощник»: без права вкладки (section:ai) API тоже закрыт
+  if (!(await allowedFor(auth, 'section:ai'))) {
+    return NextResponse.json({ error: permDenied('section:ai') }, { status: 403 })
+  }
 
   const url = new URL(req.url)
   const id = clean(url.searchParams.get('id'), 100)

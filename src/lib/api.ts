@@ -190,6 +190,18 @@ export const api = {
   listIntake: () => fetch('/api/intake', withAuth({ cache: 'no-store' })).then(json<{ intake: IntakeDTO[]; basePoint?: string }>),
   createIntake: (body: Record<string, unknown>) =>
     fetch('/api/intake', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ intake: IntakeDTO }>),
+  /** Направленное создание из мастера «Добавить заявку»: контур выбран сразу —
+   *  attracted → черновик привлечённого транспорта; own → заказ собственного
+   *  парка (± состав); atisu → сделка ATI.SU (обратный груз, вручную) */
+  createIntakeRouted: (body: Record<string, unknown>) =>
+    fetch('/api/intake', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{
+      intake: IntakeDTO
+      request?: { id: string; number: string }
+      order?: { id: string; number: string }
+      tripId?: string | null
+      driverNotified?: boolean
+      deal?: { id: string; from: string; to: string; cargo: string; carrierFirm: string; rate: number | null; loadDateFrom: string | null }
+    }>),
   routeIntake: (id: string, body: { target: 'attracted' | 'own' } & Record<string, unknown>) =>
     fetch(`/api/intake/${id}`, withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ intake: IntakeDTO; request?: { id: string; number: string }; order?: { id: string; number: string }; tripId?: string | null }>),
   /** Правка входящей заявки потока до распределения (право intake:edit) */

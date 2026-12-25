@@ -190,14 +190,16 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
     const nextQ = navFilters.filters.q?.trim()
     if (nextQ && nextQ !== query) setQuery(nextQ)
   }, [navFilters])
-  // гиперссылки с view=atisu/contacts/monitor (тетрадь, нейросеть, прежние ссылки)
-  // открывают СООТВЕТСТВУЮЩУЮ подвкладку внутри «Распределения и поиска обратных рейсов»
+  // гиперссылки с view=atisu/contacts/monitor/list (мастер «Добавить заявку»,
+  // тетрадь, нейросеть, прежние ссылки) открывают СООТВЕТСТВУЮЩУЮ подвкладку
+  // внутри «Распределения и поиска обратных рейсов»
   useEffect(() => {
     if (!navFilters || navFilters.tab !== 'own-requests') return
     const v = navFilters.filters.view
     if (v === 'atisu') setOwnSub('atisu')
     else if (v === 'contacts') setOwnSub('contacts')
     else if (v === 'monitor') setOwnSub('monitor')
+    else if (v === 'list') setOwnSub('list')
   }, [navFilters])
   // прежние прямые пункты меню own-atisu / own-contacts / own-monitor (избранное, старые
   // ссылки, URL с tab=) внутри workspace показывают ту же подвкладку

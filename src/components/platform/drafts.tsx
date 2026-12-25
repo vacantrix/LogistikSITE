@@ -9,7 +9,7 @@
  * сроком и ставкой или удаляют.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarDays, FilePen, Pencil, Plus, Send, Trash2, Truck } from 'lucide-react'
+import { CalendarDays, Copy, FilePen, Pencil, Plus, Send, Trash2, Truck } from 'lucide-react'
 import {
   EmptyState, ErrorBlock, InfoTip, LoadingBlock, ModeBadge, NoticeLine, Pill, SectionHeader, StatusDot, type TabProps,
 } from '@/components/platform/common'
@@ -30,6 +30,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 import { api } from '@/lib/api'
+import { prefillFromRequest, setIntakeWizardPrefill } from '@/lib/intake-wizard'
 import { pointInfo } from '@/lib/points'
 import { fmtDateTime, num, rate } from '@/lib/status'
 import type { RequestDTO } from '@/lib/types'
@@ -227,6 +228,21 @@ export default function DraftsTab({ onNavigate, liveTick, navFilters }: TabProps
                         {canEdit && (
                           <Button size="icon" variant="ghost" className="h-8 w-8 text-slate-500 hover:bg-amber-50 hover:text-amber-700" onClick={() => setEditId(r.id)} aria-label={`Изменить черновик ${r.number}`} title="Изменить">
                             <Pencil className="h-4 w-4" aria-hidden />
+                          </Button>
+                        )}
+                        {canCreate && (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8 text-slate-500 hover:bg-sky-50 hover:text-sky-700"
+                            onClick={() => {
+                              setIntakeWizardPrefill(prefillFromRequest(r, `Дублирование черновика ${r.number}`))
+                              onNavigate('intake', { filters: { wizard: '1' } })
+                            }}
+                            aria-label={`Дублировать черновик ${r.number}`}
+                            title="Дублировать: мастер «Добавить заявку» откроется с полями этого черновика"
+                          >
+                            <Copy className="h-4 w-4" aria-hidden />
                           </Button>
                         )}
                         {canDelete && (

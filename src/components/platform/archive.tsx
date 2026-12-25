@@ -22,13 +22,14 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Archive, Ban, CircleCheck, CircleHelp, Eye, FileStack, FileWarning,
+  Archive, Ban, CircleCheck, CircleHelp, Copy, Eye, FileStack, FileWarning,
   Image as ImageIcon, Inbox, KeyRound, Loader2, Lock, Package, Search, ShieldCheck, Truck, UserRound, X,
 } from 'lucide-react'
 import {
   EmptyState, ErrorBlock, InfoTip, LoadingBlock, SectionHeader, StatusDot, useLiveTab, type TabProps,
 } from '@/components/platform/common'
 import { useCan } from '@/components/platform/perms'
+import { prefillFromArchiveRecord, setIntakeWizardPrefill } from '@/lib/intake-wizard'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -100,7 +101,7 @@ function fmtMoney(v: unknown): string {
   return Number.isFinite(n) ? `${n.toLocaleString('ru-RU')} ₽` : '—'
 }
 
-export default function ArchiveTab({ navFilters, liveTick }: TabProps) {
+export default function ArchiveTab({ onNavigate, navFilters, liveTick }: TabProps) {
   const can = useCan()
   const { toast } = useToast()
   const [entries, setEntries] = useState<ArchiveEntryDTO[] | null>(null)
@@ -281,6 +282,7 @@ export default function ArchiveTab({ navFilters, liveTick }: TabProps) {
           manage={manage}
           onClose={() => setOpenId(null)}
           onAccessChanged={() => void load()}
+          onNavigate={onNavigate}
         />
       )}
       {!manage && (entries ?? []).length > 0 && (
@@ -302,11 +304,12 @@ function plural(n: number): string {
 
 // ==================== Карточка записи: снимок ====================
 
-function EntryDialog({ entryId, manage, onClose, onAccessChanged }: {
+function EntryDialog({ entryId, manage, onClose, onAccessChanged, onNavigate }: {
   entryId: string
   manage: boolean
   onClose: () => void
   onAccessChanged: () => void
+  onNavigate: TabProps['onNavigate']
 }) {
   const { toast } = useToast()
   const [data, setData] = useState<ArchiveEntryDetailDTO | null>(null)
@@ -370,7 +373,7 @@ function EntryDialog({ entryId, manage, onClose, onAccessChanged }: {
               </div>
             ) : data ? (
               <div className="space-y-4">
-                <SnapshotView data={data} />
+                <SnapshotView data={data} onNavigate={onNavigate} />
                 {manage && <AccessPanel data={data} onChanged={() => { void load(); onAccessChanged() }} />}
               </div>
             ) : null}
@@ -382,7 +385,8 @@ function EntryDialog({ entryId, manage, onClose, onAccessChanged }: {
 }
 
 /** Универсальный рендер снимка: карточка, проверки, фото, документы, ставки, события */
-function SnapshotView({ data }: { data: ArchiveEntryDetailDTO }) {
+function SnapshotView({ data, onNavigate }: { data: ArchiveEntryDetailDTO; onNavigate: TabProps['onNavigate'] }) {
+  const can = useCan()
   const snap = data.snapshot
   if (!snap) {
     return <ErrorBlock message="Снимок записи повреждён" onRetry={undefined} />
@@ -390,6 +394,10 @@ function SnapshotView({ data }: { data: ArchiveEntryDetailDTO }) {
   const record = (snap.record ?? {}) as Record<string, unknown>
   const kind = data.entry.entityType
   const fields = Object.entries(record).filter(([k, v]) => !SKIP_FIELDS.has(k) && v != null && v !== '' && v !== '—' && typeof v !== 'object')
+  // заявка (удалённая) — можно завести заново мастером «Добавить заявку»
+  const requestPrefill = kind === 'request' && can('draft:create')
+    ? prefillFromArchiveRecord(record, typeof record.number === 'string' ? `Дублирование из архива: заявка ${record.number}` : 'Дублирование из архива')
+    : null
 
   return (
     <div className="space-y-4">
@@ -413,7 +421,22 @@ function SnapshotView({ data }: { data: ArchiveEntryDetailDTO }) {
                   Скачать папкой (ZIP)
                 </a>
               </>
-            ) : null}
+            ) : <span className="flex-1" />}
+            {requestPrefill && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIntakeWizardPrefill(requestPrefill)
+                  onNavigate?.('intake', { filters: { wizard: '1' } })
+                }}
+                className="inline-flex w-fit items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-sky-700 transition-colors hover:bg-sky-50"
+                aria-label="Дублировать заявку из архива"
+                title="Завести заново: мастер «Добавить заявку» откроется с полями удалённой заявки"
+              >
+                <Copy className="h-3.5 w-3.5" aria-hidden />
+                Дублировать заявку
+              </button>
+            )}
           </div>
           <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
             {fields.map(([k, v]) => (

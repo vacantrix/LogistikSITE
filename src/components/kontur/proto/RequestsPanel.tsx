@@ -84,11 +84,13 @@ const fmtCreated = (iso?: string | null): string =>
 const fmtT = (v?: number): string =>
   v ? v.toLocaleString('ru-RU', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : ''
 
-/** Строки продукции из extra загруженного документа */
+/** Строки продукции из extra загруженного документа; purpose=internal —
+ *  хозяйственная перевозка (создана мастером «Добавить заявку»: груз для предприятия, без выручки) */
 interface ExtraLines {
   lines?: { product?: string; qty?: number; point?: string; spec?: string; customer?: string }[]
   loadWindow?: string
   customers?: string[]
+  purpose?: 'commercial' | 'internal'
 }
 
 function parseExtra(raw?: string | null): ExtraLines | null {
@@ -956,10 +958,14 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                         </div>
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-slate-800">
-                        <span className="inline-flex items-baseline gap-1.5">
-                          {o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽` : '—'}
-                          {o.kp && <span className="font-mono text-[10px] text-slate-400" title={`Спецификация/КП: ${o.kp}`}>{o.kp}</span>}
-                        </span>
+                        {parseExtra(o.extra)?.purpose === 'internal' ? (
+                          <span className="text-xs text-amber-700" title="Груз для предприятия — перевозка без выручки">хозяйственная</span>
+                        ) : (
+                          <span className="inline-flex items-baseline gap-1.5">
+                            {o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽` : '—'}
+                            {o.kp && <span className="font-mono text-[10px] text-slate-400" title={`Спецификация/КП: ${o.kp}`}>{o.kp}</span>}
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell>
                         {link ? (
@@ -1127,6 +1133,14 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                     <UnifiedCodeBadge code={uc} title={`${uc} · ${umeta?.label ?? ''} — единый статус заказа`} />
                     <span className="text-sm font-semibold text-slate-600">{umeta?.label ?? String(uc)}</span>
                     <Pill className="bg-slate-100 text-slate-600">{orderSourceLabel(o.source)}</Pill>
+                    {extra?.purpose === 'internal' && (
+                      <Pill
+                        className="bg-amber-50 text-amber-700"
+                        title="Груз для предприятия — заработка с рейса не будет"
+                      >
+                        хозяйственная перевозка
+                      </Pill>
+                    )}
                   </DialogTitle>
                 </DialogHeader>
 
@@ -1228,7 +1242,11 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                   </FieldCard>
                   <FieldCard label="Выгрузка">{fmtDate(o.unloadDatePlan)}</FieldCard>
                   <FieldCard label="Ставка">
-                    {o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽/т` : '—'}
+                    {extra?.purpose === 'internal' ? (
+                      <span className="text-slate-400" title="Груз для предприятия — перевозка без выручки">без выручки · для предприятия</span>
+                    ) : (
+                      <>{o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽/т` : '—'}</>
+                    )}
                     {o.kp && <div className="mt-0.5 font-mono text-[11px] font-normal text-slate-500" title={`Спецификация/КП: ${o.kp}`}>{o.kp}</div>}
                   </FieldCard>
                   <FieldCard label="Документ">

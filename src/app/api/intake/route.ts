@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { db as kdb } from '@/lib/kontur/db'
+import { audit } from '@/lib/kontur/audit'
+import { shortName } from '@/lib/kontur/auth'
+import { pushNoteToDriverApp } from '@/lib/kontur/driver-bridge'
 import { BASE_POINT } from '@/lib/kontur/planner'
 import { requireUser, type SessionUser } from '@/lib/auth'
 import { allowedFor, permDenied } from '@/lib/permissions'
 import { notifyLive } from '@/lib/notify'
 import { plog } from '@/lib/platform-log'
+import { normalizePoint } from '@/lib/points'
+import { parseRuDate, TRUCK_TYPES } from '@/lib/requests'
+import { scopeAllows } from '@/lib/transport-scope'
+import { bindOrderToIntake } from '@/lib/unified-state'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,6 +32,435 @@ async function nextNumber(): Promise<number> {
 }
 
 const actorOf = (u: SessionUser) => ({ login: u.login, name: u.name, role: u.role })
+
+// ————————————————————————————————————————————————————————————————
+// Направленное создание «Добавить заявку» (мастер со стрелкой):
+//  route=attracted → заявка потока + сразу черновик привлечённого транспорта;
+//  route=own       → заявка потока + заказ собственного парка (± состав);
+//  route=atisu     → сделка ATI.SU вручную (обратный груз для возврата машины) —
+//                    точка на карте и карточка в разделе ATI.SU, сразу выбор водителя.
+// Заявка потока при attracted/own сохраняет след «откуда пришли» (P-номер,
+// статус, кто распределил) — «АЭМЗ поток» показывает её в ленте распределённых.
+// ————————————————————————————————————————————————————————————————
+
+/** Строка заявки потока при направленном создании: P-номер, поля для ленты
+ *  «АЭМЗ потока» и отметка распределения (кто и когда, куда ушла — targetId) */
+async function createIntakeRow(opts: {
+  auth: SessionUser
+  route: 'attracted' | 'own'
+  fields: {
+    customer: string
+    cargo: string
+    tonnage: number
+    truckType: string
+    fromPoint: string
+    toPoint: string
+    loadDate: string
+    loadWindow: string
+    comment: string
+    rate: number | null
+  }
+  targetId: string
+  number?: string
+}) {
+  const row = await db.intakeRequest.create({
+    data: {
+      number: opts.number || `P-${await nextNumber()}`,
+      customer: opts.fields.customer,
+      cargo: opts.fields.cargo,
+      tonnage: opts.fields.tonnage,
+      truckType: opts.fields.truckType,
+      fromPoint: opts.fields.fromPoint,
+      toPoint: opts.fields.toPoint,
+      loadDate: opts.fields.loadDate,
+      loadWindow: opts.fields.loadWindow,
+      comment: opts.fields.comment,
+      rate: opts.fields.rate,
+      source: 'manual',
+      managerName: null,
+      managerPhone: null,
+      managerEmail: null,
+      // заявка потока — общая очередь (см. GET); при направленном создании
+      // она распределяется в момент создания тем, кто её завёл
+      ownerId: null,
+      ownerName: null,
+      status: opts.route,
+      routedBy: opts.auth.name || opts.auth.login,
+      routedAt: new Date(),
+      targetId: opts.targetId,
+    },
+  })
+  return row
+}
+
+/** route=attracted: заявка потока + черновик привлечённого транспорта (Z-N) */
+async function createRoutedAttracted(auth: SessionUser, body: Record<string, unknown>) {
+  if (!(await allowedFor(auth, 'draft:create'))) {
+    return NextResponse.json({ error: permDenied('draft:create') }, { status: 403 })
+  }
+  const customer = str(body.customer, 200) || '—'
+  const cargoTypeId = str(body.cargoTypeId, 64) || null
+  const cargoType = cargoTypeId ? await db.cargoType.findUnique({ where: { id: cargoTypeId } }) : null
+  if (!cargoType) return NextResponse.json({ error: 'Выберите груз из справочника грузов' }, { status: 400 })
+  const tonnage = Number(body.tonnage ?? 0)
+  if (!Number.isFinite(tonnage) || tonnage <= 0 || tonnage > 200) {
+    return NextResponse.json({ error: 'Тоннаж — число от 1 до 200 т' }, { status: 400 })
+  }
+  const truckType = str(body.truckType, 40) || 'Тент'
+  if (!TRUCK_TYPES.includes(truckType)) {
+    return NextResponse.json({ error: `Тип ТС — ${TRUCK_TYPES.join(' или ')}` }, { status: 400 })
+  }
+  if (auth.role === 'logist' && !scopeAllows(auth.transportScope, truckType)) {
+    return NextResponse.json({ error: `Заявки типа «${truckType}» вне вашей специализации — обратитесь к администратору` }, { status: 403 })
+  }
+  const fromPoint = normalizePoint(body.fromPoint)
+  const toPoint = normalizePoint(body.toPoint)
+  if (!fromPoint) return NextResponse.json({ error: 'Укажите точку погрузки' }, { status: 400 })
+  if (!toPoint) return NextResponse.json({ error: 'Укажите точку выгрузки' }, { status: 400 })
+  const loadDate = str(body.loadDate, 20) || '—'
+  if (loadDate !== '—') {
+    const d = parseRuDate(loadDate)
+    if (!d) return NextResponse.json({ error: 'Дата погрузки — в формате ДД.ММ.ГГГГ' }, { status: 400 })
+  }
+  const loadWindow = str(body.loadWindow, 40) || '08:00–12:00'
+  const rateRaw = body.rate == null || body.rate === '' ? null : Number(body.rate)
+  const rate = rateRaw != null && Number.isFinite(rateRaw) && rateRaw > 0 ? Math.round(rateRaw) : null
+  const comment = str(body.comment, 1000)
+
+  // черновик Z-N: коллизия номера — пробуем следующий
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const number = `Z-${(await nextRequestNumber()) + attempt}`
+    try {
+      const request = await db.request.create({
+        data: {
+          number,
+          fromPoint, toPoint,
+          cargo: cargoType.name,
+          cargoTypeId: cargoType.id,
+          comment,
+          createdBy: auth.name || '—',
+          tonnage, truckType,
+          mode: 'AUCTION',
+          startRate: rate ?? 0,
+          loadDate, loadWindow,
+          deadline: null,
+          status: 'DRAFT',
+          events: {
+            create: {
+              type: 'REQUEST_DRAFTED',
+              message: `Создана через «Добавить заявку» (ветка — наемный транспорт): черновик ждёт публикации на площадке`,
+            },
+          },
+        },
+      })
+      const intake = await createIntakeRow({
+        auth, route: 'attracted', targetId: request.id,
+        fields: { customer, cargo: cargoType.name, tonnage, truckType, fromPoint, toPoint, loadDate, loadWindow, comment, rate },
+      })
+      // ЕДИНАЯ СИСТЕМА СТАТУСОВ: заявка распределена → черновик-поколение в слое
+      await bindOrderToIntake('request', request.id, intake.id)
+      notifyLive({ type: 'INTAKE_ROUTED', requestId: request.id })
+      await plog({
+        type: 'INTAKE_ROUTED',
+        source: 'api/intake',
+        actor: actorOf(auth),
+        requestId: request.id,
+        requestNumber: request.number,
+        message: `«Добавить заявку» → наемный транспорт: черновик №${request.number} (${fromPoint} → ${toPoint}, ${cargoType.name}) создан в «Черновиках заявок»`,
+      })
+      return NextResponse.json({ intake, request: { id: request.id, number: request.number } }, { status: 201 })
+    } catch (e) {
+      const code = (e as { code?: string }).code
+      if (code === 'P2002') continue
+      console.error('intake routed attracted error', e)
+      return NextResponse.json({ error: 'Не удалось создать черновик заявки' }, { status: 500 })
+    }
+  }
+  return NextResponse.json({ error: 'Не удалось выдать номер заявки — повторите' }, { status: 409 })
+}
+
+/** route=own: заявка потока + заказ собственного парка (сразу составом или без) */
+async function createRoutedOwn(auth: SessionUser, body: Record<string, unknown>) {
+  if (!(await allowedFor(auth, 'own:process'))) {
+    return NextResponse.json({ error: permDenied('own:process') }, { status: 403 })
+  }
+  const customer = str(body.customer, 200)
+  const cargo = str(body.cargo, 120)
+  const fromPoint = normalizePoint(body.fromPoint)
+  const toPoint = normalizePoint(body.toPoint)
+  if (!customer) return NextResponse.json({ error: 'Укажите заказчика' }, { status: 400 })
+  if (!cargo) return NextResponse.json({ error: 'Укажите груз' }, { status: 400 })
+  if (!fromPoint) return NextResponse.json({ error: 'Укажите точку погрузки' }, { status: 400 })
+  if (!toPoint) return NextResponse.json({ error: 'Укажите точку выгрузки' }, { status: 400 })
+  const tonnage = Number(body.tonnage ?? 0)
+  if (!Number.isFinite(tonnage) || tonnage < 0 || tonnage > 200) {
+    return NextResponse.json({ error: 'Тоннаж — число от 0 до 200 т' }, { status: 400 })
+  }
+  // назначение перевозки: commercial — зарабатываем (ставка обязательна);
+  // internal — хозяйственная для предприятия, без выручки (ставки нет)
+  const purpose = str(body.purpose, 20) === 'internal' ? 'internal' : 'commercial'
+  const loadDate = str(body.loadDate, 20)
+  const parsed = parseRuDate(loadDate || '—')
+  if (loadDate && !parsed) {
+    return NextResponse.json({ error: 'Дата погрузки — в формате ДД.ММ.ГГГГ' }, { status: 400 })
+  }
+  const loadPlan = parsed ? new Date(parsed.getTime() + 9 * 3600_000) : null
+  const rateRaw = body.rate == null || body.rate === '' ? null : Number(body.rate)
+  if (purpose === 'commercial' && (rateRaw == null || !Number.isFinite(rateRaw) || rateRaw <= 0)) {
+    return NextResponse.json({ error: 'Коммерческая перевозка — укажите ставку, ₽/т' }, { status: 400 })
+  }
+  const rate = rateRaw != null && Number.isFinite(rateRaw) && rateRaw > 0 ? rateRaw : null
+  const tariff = purpose === 'internal' ? null : rate != null ? Math.round(rate * (tonnage > 0 ? tonnage : 1)) : null
+  const loadWindow = str(body.loadWindow, 40) || '08:00–12:00'
+  const comment = str(body.comment, 1000)
+  const truckType = str(body.truckType, 40) || 'Тент'
+
+  const driverId = str(body.driverId, 64) || null
+  const vehicleId = str(body.vehicleId, 64) || null
+  const trailerId = str(body.trailerId, 64) || null
+  const tripId = str(body.tripId, 64) || null
+  const append = !!tripId
+  const newTrip = !tripId && !!driverId && !!vehicleId
+  const assign = append || newTrip
+  if (assign && !(await allowedFor(auth, 'own:assign'))) {
+    return NextResponse.json({ error: permDenied('own:assign') }, { status: 403 })
+  }
+
+  // проверка состава при новом рейсе (как в /kontur/api/orders action=plan)
+  if (newTrip) {
+    const vehicle = await kdb.vehicle.findUnique({ where: { id: vehicleId! } })
+    if (!vehicle || vehicle.ownershipType !== 'OWNED') {
+      return NextResponse.json({ error: 'ТС должен принадлежать собственному парку АЭМЗ' }, { status: 400 })
+    }
+    if (vehicle.isRepair) {
+      return NextResponse.json({ error: 'ТС в ремонте — назначение недоступно' }, { status: 400 })
+    }
+    const trailer = trailerId ? await kdb.trailer.findUnique({ where: { id: trailerId } }) : null
+    if (trailerId && (!trailer || trailer.ownershipType !== 'OWNED')) {
+      return NextResponse.json({ error: 'Прицеп должен принадлежать собственному парку АЭМЗ' }, { status: 400 })
+    }
+    const driver = await kdb.driver.findUnique({ where: { id: driverId! } })
+    if (!driver || driver.status !== 'active') {
+      return NextResponse.json({ error: 'Водитель должен быть из штатного состава и готов к работе' }, { status: 400 })
+    }
+    const busy = await kdb.trip.findFirst({
+      where: {
+        status: { in: ['active', 'draft'] },
+        OR: [{ vehicleId: vehicleId! }, { driverId: driverId! }, ...(trailer ? [{ trailerId: trailer.id }] : [])],
+      },
+    })
+    if (busy) {
+      return NextResponse.json({ error: 'ТС/водитель/прицеп уже в активном рейсе — выберите свободные из парка' }, { status: 409 })
+    }
+  }
+  if (append) {
+    const trip = await kdb.trip.findUnique({ where: { id: tripId! } })
+    if (!trip || trip.status !== 'active') {
+      return NextResponse.json({ error: 'Рейс не найден или уже завершён' }, { status: 409 })
+    }
+    if (driverId && trip.driverId !== driverId) {
+      return NextResponse.json({ error: 'Состав рейса изменился — обновите подсказки' }, { status: 409 })
+    }
+  }
+
+  const intakeNumber = `P-${await nextNumber()}`
+  const order = await kdb.order.create({
+    data: {
+      externalId: `INTAKE-${intakeNumber}`,
+      number: intakeNumber,
+      customer,
+      product: cargo,
+      loadPoint: fromPoint,
+      unloadPoint: toPoint,
+      loadDatePlan: loadPlan,
+      unloadDatePlan: null,
+      tariff,
+      kp: null,
+      source: 'intake',
+      extra: JSON.stringify({
+        from: 'Добавить заявку · собственный транспорт',
+        purpose,
+        loadWindow,
+        comment,
+        tonnage: tonnage > 0 ? tonnage : undefined,
+      }),
+      status: assign ? 'planned' : 'new',
+    },
+  })
+
+  let tripIdOut: string | null = null
+  let driverName: string | null = null
+  let driverNotified = false
+  if (newTrip || append) {
+    if (newTrip) {
+      const driver = await kdb.driver.findUnique({ where: { id: driverId! } })
+      const vehicle = await kdb.vehicle.findUnique({ where: { id: vehicleId! } })
+      const trip = await kdb.trip.create({
+        data: { vehicleId: vehicleId!, trailerId: trailerId || null, driverId: driverId!, status: 'active', ackStatus: 'pending' },
+      })
+      const leg = await kdb.leg.create({
+        data: {
+          tripId: trip.id, seq: 1, type: 'main', cargoSource: 'manual',
+          loadPoint: order.loadPoint, unloadPoint: order.unloadPoint,
+          loadDatePlan: order.loadDatePlan, unloadDatePlan: order.unloadDatePlan,
+          cargoDesc: order.product, rate: order.tariff, orderId: order.id,
+          status: 'assigned', statusSource: 'driver',
+        },
+      })
+      await kdb.statusEvent.create({ data: { legId: leg.id, status: 'assigned', actorRole: 'system', result: 'applied' } })
+      await kdb.tripEvent.create({ data: { tripId: trip.id, type: 'assigned' } })
+      tripIdOut = trip.id
+      driverName = driver?.fullName ?? null
+      const note = await pushNoteToDriverApp(
+        driverId!,
+        `Назначен рейс по заказу №${order.number}: ${order.loadPoint} → ${order.unloadPoint} · ${order.product}`,
+        'info',
+      )
+      driverNotified = note.sent
+      await audit({
+        actorRole: auth.role === 'admin' ? 'admin' : 'logist',
+        actorName: shortName(auth.name || auth.login),
+        object: 'trip', objectId: trip.id, field: 'assigned',
+        became: `${driver?.fullName ?? '—'} · ${vehicle?.brand ?? ''} (${vehicle?.plate ?? '—'})`,
+        comment: `Назначение из «Добавить заявку»: заказ №${order.number}`,
+      })
+    } else {
+      const trip = await kdb.trip.findUnique({ where: { id: tripId! } })
+      const maxSeq = await kdb.leg.findFirst({ where: { tripId: tripId! }, orderBy: { seq: 'desc' } })
+      const leg = await kdb.leg.create({
+        data: {
+          tripId: tripId!, seq: (maxSeq?.seq ?? 0) + 1, type: 'main', cargoSource: 'manual',
+          loadPoint: order.loadPoint, unloadPoint: order.unloadPoint,
+          loadDatePlan: order.loadDatePlan, unloadDatePlan: order.unloadDatePlan,
+          cargoDesc: order.product, rate: order.tariff, orderId: order.id,
+          status: 'assigned', statusSource: 'driver',
+        },
+      })
+      await kdb.statusEvent.create({ data: { legId: leg.id, status: 'assigned', actorRole: 'system', result: 'applied' } })
+      await kdb.tripEvent.create({
+        data: { tripId: tripId!, type: 'leg_appended', actorId: shortName(auth.name || auth.login), payload: JSON.stringify({ orderId: order.id, legId: leg.id }) },
+      })
+      tripIdOut = tripId!
+      driverName = trip?.driverId ? (await kdb.driver.findUnique({ where: { id: trip.driverId } }))?.fullName ?? null : null
+      if (trip?.driverId) {
+        const note = await pushNoteToDriverApp(
+          trip.driverId,
+          `К рейсу добавлен заказ №${order.number}: ${order.loadPoint} → ${order.unloadPoint} · ${order.product}`,
+          'info',
+        )
+        driverNotified = note.sent
+      }
+      await audit({
+        actorRole: auth.role === 'admin' ? 'admin' : 'logist',
+        actorName: shortName(auth.name || auth.login),
+        object: 'trip', objectId: tripId!, field: 'leg_appended',
+        became: `заказ №${order.number} (из «Добавить заявку»)`,
+        comment: `Заказ №${order.number} добавлен плечом к рейсу`,
+      })
+    }
+  }
+
+  const intake = await createIntakeRow({
+    auth, route: 'own', targetId: order.id, number: intakeNumber,
+    fields: { customer, cargo, tonnage, truckType, fromPoint, toPoint, loadDate, loadWindow, comment, rate },
+  })
+  // ЕДИНАЯ СИСТЕМА СТАТУСОВ: заявка распределена → заказ-поколение в слое
+  await bindOrderToIntake('dispatch_order', order.id, intake.id)
+  notifyLive({ type: 'INTAKE_ROUTED' })
+  await plog({
+    type: 'INTAKE_ROUTED',
+    source: 'api/intake',
+    actor: actorOf(auth),
+    message: assign
+      ? `«Добавить заявку» → собственный транспорт: заказ №${order.number}${driverName ? ` назначен ${driverName}` : ' (плечом к рейсу)'}, рейс создан`
+      : `«Добавить заявку» → собственный транспорт: заказ №${order.number} ожидает назначения состава в «Заказах»`,
+  })
+  return NextResponse.json({ intake, order: { id: order.id, number: order.number }, tripId: tripIdOut, driverNotified }, { status: 201 })
+}
+
+/** route=atisu: сделка ATI.SU вручную — обратный груз с биржи для возврата машины.
+ *  Создаётся сразу «в силе» (stage=full): логист договорился и вводит согласованное,
+ *  дальше сразу выбирает водителя из списка по планированию. */
+async function createRoutedAtisu(auth: SessionUser, body: Record<string, unknown>) {
+  if (!(await allowedFor(auth, 'own:atisu'))) {
+    return NextResponse.json({ error: permDenied('own:atisu') }, { status: 403 })
+  }
+  const from = normalizePoint(body.from)
+  const to = normalizePoint(body.to)
+  const cargo = str(body.cargo, 120)
+  const carrierFirm = str(body.carrierFirm, 200)
+  if (!from) return NextResponse.json({ error: 'Укажите точку погрузки' }, { status: 400 })
+  if (!to) return NextResponse.json({ error: 'Укажите точку выгрузки' }, { status: 400 })
+  if (!cargo) return NextResponse.json({ error: 'Укажите груз' }, { status: 400 })
+  if (!carrierFirm) return NextResponse.json({ error: 'Укажите грузовладельца' }, { status: 400 })
+  const weightT = Number(body.weightT ?? 0)
+  if (!Number.isFinite(weightT) || weightT < 0 || weightT > 200) {
+    return NextResponse.json({ error: 'Вес — число от 0 до 200 т' }, { status: 400 })
+  }
+  const rateRaw = body.rate == null || body.rate === '' ? null : Number(body.rate)
+  const rate = rateRaw != null && Number.isFinite(rateRaw) && rateRaw > 0 ? Math.round(rateRaw) : null
+  const loadDate = str(body.loadDate, 20) || null
+  if (loadDate && !parseRuDate(loadDate)) {
+    return NextResponse.json({ error: 'Дата погрузки — в формате ДД.ММ.ГГГГ' }, { status: 400 })
+  }
+  const contactName = str(body.contactName, 120) || null
+  const contactPhone = str(body.contactPhone, 60) || null
+  const comment = str(body.comment, 1000) || null
+
+  // loadId — уникальный «номер груза»: ручные сделки получают префикс MAN-
+  const deal = await kdb.atiDeal.create({
+    data: {
+      loadId: `MAN-${Date.now().toString(36).toUpperCase()}`,
+      atiId: null,
+      from, to,
+      fromRegion: null, toRegion: null,
+      km: null, bodies: null,
+      cargo,
+      weightT: weightT > 0 ? weightT : null,
+      volumeM3: null,
+      loadDateFrom: loadDate,
+      loadDateTo: null,
+      rate, perKm: null, payment: null, ndsPct: null,
+      carrierFirm, carrierRating: null,
+      contactName, contactPhone,
+      stage: 'full',
+      status: 'active',
+      source: 'manual',
+      ownerId: auth.id,
+      ownerName: auth.name || auth.login,
+      comment,
+      cancelReason: null,
+      agreedAt: new Date(),
+      docsAt: new Date(),
+      createdById: auth.id,
+      createdByName: shortName(auth.name || auth.login),
+    },
+  })
+  await audit({
+    actorRole: auth.role === 'admin' ? 'admin' : 'logist',
+    actorName: shortName(auth.name || auth.login),
+    object: 'ati_deal', objectId: deal.id,
+    field: 'full',
+    became: `${from} → ${to} · ${carrierFirm}`,
+    comment: 'Обратный груз с биржи введён вручную через «Добавить заявку» — заявка сразу в силе',
+  })
+  notifyLive({ type: 'ATI_DEAL_CREATED' })
+  await plog({
+    type: 'INTAKE_ROUTED',
+    source: 'api/intake',
+    actor: actorOf(auth),
+    message: `«Добавить заявку» → ATI.SU (возврат машины): обратный груз ${from} → ${to} · ${cargo} · ${carrierFirm} — точка на карте и карточка в разделе ATI.SU`,
+  })
+  return NextResponse.json({ deal }, { status: 201 })
+}
+
+/** Следующий номер черновика привлечённого транспорта (Z-N): как в /api/requests */
+async function nextRequestNumber(): Promise<number> {
+  const rows = await db.$queryRaw<{ n: bigint | number | null }[]>`
+    SELECT MAX(CAST(SUBSTR(number, 3) AS INTEGER)) AS n FROM "Request" WHERE number LIKE 'Z-%'`
+  const max = Number(rows[0]?.n ?? 1000)
+  return (Number.isFinite(max) ? Math.max(max, 1000) : 1000) + 1
+}
 
 /** GET /api/intake — список заявок потока: сначала ждут распределения, затем распределённые.
  *  Для распределённых — номер целевого объекта (черновик Z-… или заказ), чтобы
@@ -109,6 +545,13 @@ export async function POST(req: NextRequest) {
   }
   const body = await req.json().catch(() => null)
   if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Некорректный JSON' }, { status: 400 })
+
+  // ——— направленное создание из мастера «Добавить заявку»: контур выбран сразу,
+  // промежуточная очередь не нужна — заявка создаётся сразу в целевом разделе ———
+  const route = str(body.route, 20)
+  if (route === 'attracted') return createRoutedAttracted(auth, body as Record<string, unknown>)
+  if (route === 'own') return createRoutedOwn(auth, body as Record<string, unknown>)
+  if (route === 'atisu') return createRoutedAtisu(auth, body as Record<string, unknown>)
 
   const demo = body.demo === true
   // ручная заявка: поля проверяем; демо — генерируем сами

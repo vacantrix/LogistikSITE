@@ -19,6 +19,7 @@ import { getSessionUser, type SessionUser } from '@/lib/kontur/auth'
 export const OWN_SECTION_KEYS: PermKey[] = [
   'section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory',
+  'section:ownSchedule',
 ]
 
 export async function konturAllowed(user: SessionUser, key: PermKey): Promise<boolean> {
@@ -55,5 +56,21 @@ export async function requireKonturPerm(key: PermKey): Promise<{ user: SessionUs
   }
   const denied = await denyUnless(user, key)
   if (denied) return denied
+  return { user }
+}
+
+/**
+ * Текущий пользователь + хотя бы одно из прав (например, любой раздел
+ * собственного транспорта): готовый 401/403 или сессия. Для чтения
+ * маршрутов, которые обслуживают сразу несколько вкладок.
+ */
+export async function requireKonturAny(keys: PermKey[]): Promise<{ user: SessionUser } | NextResponse> {
+  const user = await getSessionUser()
+  if (!user) {
+    return NextResponse.json({ error: { code: 'AUTH', message: 'Нужен вход в платформу' } }, { status: 401 })
+  }
+  if (!(await konturAllowedAny(user, keys))) {
+    return forbidden()
+  }
   return { user }
 }

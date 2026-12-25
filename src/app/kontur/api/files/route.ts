@@ -2,11 +2,16 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
 import { recomputeDocs } from '@/lib/kontur/engine'
+import { requireKonturPerm } from '@/lib/kontur/access'
 
 export const dynamic = 'force-dynamic'
 
-// B7.2.3/B5.4: доставку файла подтверждаем через confirm; потеря — через lost
+// B7.2.3/B5.4: доставку файла подтверждаем через confirm; потеря — через lost.
+// Доступ — право «Обработка заказов» (own:process): подтверждение доставки
+// документов меняет состояние документов рейса, это действие офиса.
 export async function POST(req: Request) {
+  const auth = await requireKonturPerm('own:process')
+  if (auth instanceof NextResponse) return auth
   const body = await req.json()
   const action: 'confirm' | 'lost' = body.action
   const clientIds: string[] = body.clientIds ?? []
