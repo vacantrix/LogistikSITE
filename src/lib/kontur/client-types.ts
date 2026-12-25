@@ -40,6 +40,9 @@ export type Leg = {
   odometerStart?: number | null; odometerEnd?: number | null; kmFact?: number | null
   // источник груза и связка со сделкой ATI.SU (для сквозной синхронизации разделов)
   cargoSource?: string | null; dealId?: string | null; weightT?: number | null
+  // контакт менеджера-контрагента по плечу (раздел «Планирование»,
+  // правая колонка срез-листа Excel: с кем заключалась сделка)
+  managerName?: string | null; managerPhone?: string | null; managerEmail?: string | null
   loadDateFact?: string | null; unloadDateFact?: string | null
   // Маршрут офиса из Яндекс.Карт (сохраняется в карточке плеча)
   routeLink?: string | null; routeWaypoints?: string | null
@@ -379,6 +382,29 @@ export type BoardsSyncDto = {
 }
 
 export type BoardInfoDto = { id: string; name: string; contentCount: number }
+
+// —— Поиск обратного груза вокруг точки (ответ /api/planning?near=…) ——
+// Гиперссылка точки выгрузки в «Планировании»: грузы площадок ATI.SU,
+// у которых ПОГРУЗКА в радиусе (по умолчанию +100 км) от точки
+export type PlanningRadiusLoad = {
+  id: string; loadId: string; cargoNumber: string | null; boardName: string | null
+  from: string; fromRegion: string | null; to: string; toRegion: string | null
+  km: number | null; bodies: string | null; cargo: string; weightT: number | null; volumeM3: number | null
+  loadDateFrom: string | null; loadDateTo: string | null; rate: number | null; perKm: number | null
+  payment: string | null; note: string | null; offerCount: number | null
+  /** км от точки до погрузки груза (null — совпадение по городу без координат) */
+  distanceKm: number | null
+  /** груз уже взят в заявки (есть AtiDeal по loadId) — не участвует в поиске */
+  claimed: boolean
+  claimedBy: string | null
+}
+export type PlanningRadiusResponse = {
+  center: { point: string; city: string; lat: number | null; lng: number | null; resolvedBy: 'client' | 'platform' | null } | null
+  radiusKm: number
+  total: number
+  freeCount: number
+  loads: PlanningRadiusLoad[]
+}
 
 export function fmtTime(iso?: string | null): string {
   if (!iso) return '—'

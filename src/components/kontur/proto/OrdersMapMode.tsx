@@ -100,7 +100,7 @@ import { BASE_CITY } from '@/lib/zone-map-data'
 import { pinSize } from '@/lib/pin-scale'
 import { pointInArea } from '@/lib/map-area'
 import { RF_WIDE_MIN_ZOOM, inRfWide } from '@/lib/rf-bounds'
-import { openAtiBackhaulSearch, openAtiLoadPage, atiEntityCode, cityOfPoint, copyTextToClipboard } from '@/lib/kontur/atisu/ati-link'
+import { openAtiBackhaulSearch, openAtiLoadCardSync, atiLoadCardUrl, atiEntityCode, cityOfPoint, copyTextToClipboard } from '@/lib/kontur/atisu/ati-link'
 import { OrgContactHint, fetchOrgContacts, orgKey, type OrgContactDTO } from './org-contact-hint'
 import {
   AtiFilterState, atiFilterActiveCount, atiFilterActiveLabel, atiFilterPassDeal, atiFilterPassLoad,
@@ -1405,22 +1405,23 @@ function AtiCardOverlay(props: {
         <Button
           size="sm" variant="outline" className="h-8 text-[11px]"
           onClick={() => {
-            // ГЛАВНЫЙ ПУТЬ — прямая карточка ГРУЗА по его ПОЛНОМУ №
-            // («OSX10240722»/«VYE113850» из выдачи API; atiId — код ФИРМЫ
-            // грузовладельца: ati.su/loads/{код фирмы} = 404 — починено).
-            // ВАЖНО (диагностика 25.12.2026, живые запросы): страница груза
-            // на ATI.SU видна ТОЛЬКО залогиненным участникам площадки —
-            // аноним и посторонний аккаунт получают 404 «нет доступа»
-            // (ATI отдаёт этот же 404 даже на случайный числовой номер).
-            // Поэтому № груза копируется в буфер — на ATI.SU его можно
-            // вставить в поиск, а подсказка в карточке объясняет про вход.
-            if (x.cargoNumber) {
-              const num = x.cargoNumber
+            // ПРЯМАЯ карточка груза в формате самой биржи:
+            // loads.ati.su/loadinfo/{cargo_id} (UUID из выдачи API — тот же
+            // формат в адресе живой страницы «подробнее о грузе»), фолбэк —
+            // ati.su/loads/{№}. ВАЖНО (диагностика 25.12.2026): окно
+            // открывается СИНХРОННО в стеке клика — window.open из .then()
+            // после асинхронного буфера обмена попап-блокировщик молча
+            // съедал, и кнопка «не работала». Буфер копируется после.
+            const card = openAtiLoadCardSync(x)
+            if (card.url) {
+              const num = x.cargoNumber ?? x.loadId ?? ''
+              const mark = `${num}|${card.opened ? 1 : 0}`
               void copyTextToClipboard(num).then((copied) => {
-                openAtiLoadPage(num)
-                setAtiLoadHint(`${num}|${copied ? 1 : 0}`)
-                setTimeout(() => setAtiLoadHint((st) => (st === `${num}|${copied ? 1 : 0}` ? null : st)), 12000)
+                setAtiLoadHint(`${mark}|${copied ? 1 : 0}`)
               })
+              // буфер завис/недоступен — подсказка всё равно нужна (короткая)
+              setTimeout(() => setAtiLoadHint((st) => st ?? `${mark}|0`), 700)
+              setTimeout(() => setAtiLoadHint((st) => (st ?? '').startsWith(`${mark}|`) ? null : st), 15000)
               return
             }
             // Фолбэк (заявка создана вручную / груз площадки без ATI №):
@@ -1435,7 +1436,7 @@ function AtiCardOverlay(props: {
             })
           }}
           title={x.cargoNumber
-            ? `Карточка груза № ${x.cargoNumber} на ATI.SU (ati.su/loads/${x.cargoNumber}) — откроется в новой вкладке, № груза скопируется в буфер. ВНИМАНИЕ: ATI.SU показывает груз только залогиненным участникам площадки — без входа будет 404 «нет доступа»`
+            ? `Карточка груза № ${x.cargoNumber} на ATI.SU (loads.ati.su/loadinfo — прямой формат биржи) — откроется в новой вкладке, № груза скопируется в буфер. ВНИМАНИЕ: ATI.SU показывает груз только залогиненным участникам площадки — без входа будет 404 «нет доступа»`
             : `Открыть биржу грузов ATI.SU (loads.ati.su) в новой вкладке: город погрузки «${x.from}» скопируется в буфер обмена — вставьте его в поле «Загрузка» поиска на бирже (Ctrl+V)`}
         >
           <ExternalLink className="mr-1 h-3 w-3" aria-hidden />
@@ -1447,11 +1448,26 @@ function AtiCardOverlay(props: {
             Город «{atiCopiedCity}» — в буфере обмена. Вставьте его в поле «Загрузка» на открытой бирже (Ctrl+V)
           </div>
         )}
-        {atiLoadHint && x.cargoNumber && atiLoadHint.split('|')[0] === x.cargoNumber && (
-          <div className="mt-1.5 rounded-md border border-sky-200 bg-sky-50 px-2 py-1 text-[10px] leading-snug text-sky-700">
-            № {x.cargoNumber}{atiLoadHint.endsWith('|1') ? ' — в буфере обмена (вставьте в поиск на ATI.SU).' : '.'} Если открылась ошибка «404 — нет доступа»: груз виден на ATI.SU только участникам площадки{l?.boardName ? ` «${l.boardName}»` : ''} — войдите на ATI.SU под аккаунтом фирмы-участника
-          </div>
-        )}
+        {(() => {
+          if (!atiLoadHint || !x.cargoNumber) return null
+          const parts = atiLoadHint.split('|')
+          if (parts[0] !== x.cargoNumber) return null
+          const opened = parts[1] === '1'
+          const copied = parts[2] === '1'
+          const url = atiLoadCardUrl(x)
+          return (
+            <div className="mt-1.5 rounded-md border border-sky-200 bg-sky-50 px-2 py-1 text-[10px] leading-snug text-sky-700">
+              № {x.cargoNumber}{copied ? ' — в буфере обмена (вставьте в поиск на ATI.SU).' : '.'}
+              {!opened && url ? (
+                <>
+                  {' '}Браузер заблокировал автоматическую вкладку —{' '}
+                  <a href={url} target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-1">открыть карточку груза вручную</a>.
+                </>
+              ) : null}
+              {' '}Если открылась ошибка «404 — нет доступа»: груз виден на ATI.SU только участникам площадки{l?.boardName ? ` «${l.boardName}»` : ''} — войдите на ATI.SU под аккаунтом фирмы-участника
+            </div>
+          )
+        })()}
         {/* форма встречного предложения (кнопка — в тулбаре выше) */}
         {counterOpen && (
           <div className="mt-1.5 rounded-lg border border-violet-200 bg-white p-2.5">

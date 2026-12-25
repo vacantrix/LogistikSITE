@@ -42,6 +42,7 @@ import { MonitoringPanel } from '@/components/kontur/proto/MonitoringPanel'
 import { TripExecutionPanel } from '@/components/kontur/proto/TripExecutionPanel'
 import { RegistryPanel } from '@/components/kontur/proto/RegistryPanel'
 import { AtiSuPanel } from '@/components/kontur/proto/AtiSuPanel'
+import { PlanningPanel } from '@/components/kontur/proto/PlanningPanel'
 import ContactsMemoryTab from '@/components/platform/contacts-memory'
 
 /**
@@ -52,6 +53,7 @@ import ContactsMemoryTab from '@/components/platform/contacts-memory'
 
 const TITLES: Partial<Record<TabKey, string>> = {
   'own-requests': 'Распределение и поиск обратных рейсов',
+  'own-schedule': 'Планирование парка',
   'own-planning': 'Исполнение рейсов',
   'own-registry': 'Реестр рейсов и заказов',
 }
@@ -59,6 +61,7 @@ const TITLES: Partial<Record<TabKey, string>> = {
 // Описания разделов — под значком «i» заголовка (постоянных надписей в интерфейсе нет)
 const TITLES_DESC: Partial<Record<TabKey, string>> = {
   'own-requests': 'Изначальный экран — карта заказов АЭМЗ: точки погрузки и выгрузки, клик по карточке мигает точками. Заявки и грузы биржи ATI.SU — слой над картой (взятые — изумрудные), ЗАКРЕПЛЁННЫЕ ЗА ЛОГИСТАМИ: карточки и точки показывают только СВОИ заявки и общую очередь. Карточка заявки на карте — полная (данные ATI.SU целиком): клик по чипу стадии меняет статус (взята → не дозвонились → связались → договорились → документы → состав), быстрый поиск находит по ATI №/городу/фирме, «встречное предложение» отправляет СВОЮ цену грузовладельцу прямо по API биржи (cargo-counter-offers), «заключили — назначить водителя» передаёт груз дальше в системе. Подвкладки: «Список» — реестр заказов и зеркало карты, «Биржа» — внутренние заявки (пайплайн, без карты), «Контакты» — рабочая тетрадь, «Мониторинг» — где машины сейчас: карта парка, трек за период с отклонениями и контрольными точками, простои и устройства водителей.',
+  'own-schedule': 'Срез-лист собственного транспорта по датам — живой аналог Excel-планировщика: строка = плечо рейса (даты погрузки/выгрузки, клиент, продукт, точки-гиперссылки, тягач и прицеп с госномерами из справочника, водитель, ставка, примечание). Слева цвет строки и чип — единые статусы 10–97, справа — контакт менеджера-контрагента (с кем заключалась сделка). Разделение по типам машин (тент/реф/борт/контейнеровоз) + поиск по госномеру/марке/водителю/клиенту. Гиперссылка точки (погрузки или выгрузки) открывает поиск грузов в радиусе +100 км: грузы внутренних площадок ATI.SU («взять в заявки» — платформа подтянет все данные), переход на открытую биржу и заявка в «АЭМЗ поток» с автозаполнением из реестров. Очередь «к плану» — заказы без рейса и заявки ATI.SU без состава. Всё синхронизировано со статусами платформы: изменение видно в «Исполнении рейсов» и у водителя в приложении.',
   'own-planning': 'Лента исполнения рейсов собственного транспорта по датам погрузки — как «Статусы заказов», но для рейсов парка: у каждой карточки ромбовая схема исполнения (Подбор экипажа → Экипаж назначен → Задание принято → В пути → Выгружен → Поиск обратной загрузки → Обратная загрузка выполнена → Закрыт — единые коды 30–82 → 95), плечи с лестницей статусов, документы, груз и связанный заказ. Плитки-счётчики и фильтры по стадиям, быстрый поиск, живое обновление. Рабочие действия — в «Распределении и поиске обратных рейсов» и на подвкладке «Мониторинг».',
   'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Заказы». Рабочие действия — в «Заказах» и «Исполнении рейсов».',
 }
@@ -136,6 +139,12 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   const { toast } = useToast()
   const [state, setState] = useState<StateResponse | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  // живой «сейчас» для движка планирования (освобождения составов, просрочка)
+  const [nowTick, setNowTick] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 60000)
+    return () => clearInterval(t)
+  }, [])
   const [query, setQuery] = useState('')
   const [focusTrip, setFocusTrip] = useState<{ id: string; ts: number } | null>(null)
   const [focusDevice, setFocusDevice] = useState<{ id: string; ts: number } | null>(null)
@@ -463,6 +472,14 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
                 <ContactsMemoryTab {...tabProps} />
               )}
             </>
+          )}
+          {tab === 'own-schedule' && (
+            <PlanningPanel
+              state={state}
+              onChanged={onChanged}
+              nowTick={nowTick}
+              onOpenTrip={openTripAnywhere}
+            />
           )}
           {tab === 'own-planning' && (
             <TripExecutionPanel

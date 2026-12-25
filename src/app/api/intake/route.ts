@@ -138,6 +138,13 @@ export async function POST(req: NextRequest) {
   const loadWindow = str(body.loadWindow, 40) || ''
   const comment = str(body.comment, 1000) || ''
   const manualNumber = str(body.number, 40)
+  // контакт менеджера-контрагента (реестры/ввод логиста) и источник поиска
+  // обратного рейса: ati-board — внутренняя площадка, ati-market — открытая биржа
+  const managerName = demo ? null : str(body.managerName, 120) || null
+  const managerPhone = demo ? null : str(body.managerPhone, 60) || null
+  const managerEmail = demo ? null : str(body.managerEmail, 120) || null
+  const searchSourceRaw = demo ? '' : str(body.searchSource, 20)
+  const searchSource = searchSourceRaw === 'ati-board' || searchSourceRaw === 'ati-market' ? searchSourceRaw : ''
 
   // номер: P-N (или ручной — уникален); при коллизии пробуем следующий
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -157,7 +164,10 @@ export async function POST(req: NextRequest) {
           loadWindow,
           comment,
           rate: data.rate ?? null,
-          source: demo ? 'demo' : 'manual',
+          source: demo ? 'demo' : (searchSource || 'manual'),
+          managerName,
+          managerPhone,
+          managerEmail,
           // заявка потока — общая очередь на распределение: закрепления за
           // логистом нет («закреплён человек» = собственный транспорт, не поток)
           ownerId: null,

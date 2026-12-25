@@ -76,7 +76,7 @@ export type PermKey =
   | 'section:llm'
   | 'section:ownRequests'
   | 'section:ownAtisu'
-
+  | 'section:ownSchedule'
   | 'section:ownOccupancy'
   | 'section:ownPlanning'
   | 'section:ownMonitor'
@@ -184,6 +184,7 @@ export const PERMS: PermItem[] = [
   { key: 'section:contacts', group: 'Разделы: привлечённый транспорт', contours: L, risk: 'normal', label: 'Память контактов', hint: 'Вкладка «Память контактов»: с кем работали и какие сделки заключались' },
   { key: 'section:ownRequests', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Распределение и поиск обратных рейсов', hint: 'Раздел «Распределение и поиск обратных рейсов»: карта заказов, реестр и назначение состава, подвкладки «Биржа», «Контакты» и «Мониторинг»' },
   { key: 'section:ownAtisu', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'ATI.SU', hint: 'Вкладка «ATI.SU»: реестр заказов биржи — заказы, по которым грузовладелец принял встречное предложение, приходят вебхуком и API, дальше логист назначает водителя' },
+  { key: 'section:ownSchedule', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Планирование парка', hint: 'Раздел «Планирование парка»: срез-лист собственного транспорта по датам (замена Excel-планировщика) — типы машин, госномера, менеджер-контрагент, поиск обратного груза в радиусе +100 км от точки, очередь «к плану»' },
   { key: 'section:ai', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'ИИ-помощник', hint: 'Вкладка «ИИ-помощник»: нейросеть-консультант по грузам и машинам ATI.SU; права жёстко ограничены (запись — только свой список и журнал)' },
   { key: 'section:ownOccupancy', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Исполнение рейсов — доп. доступ', hint: 'Дополнительный доступ к разделу «Исполнение рейсов» и данным биржи (ранее — вид «Сейчас» планирования; сохранён для должностей с прежним набором прав)' },
   { key: 'section:ownPlanning', group: 'Разделы: собственный транспорт', contours: L, risk: 'normal', label: 'Исполнение рейсов', hint: 'Раздел «Исполнение рейсов»: лента рейсов собственного транспорта по датам — стадии исполнения, плечи, документы и обратка' },
@@ -268,7 +269,7 @@ export const LOGIST_VIEW_SECTIONS: PermKey[] = [
   'section:reports', 'section:journal', 'section:archive', 'section:edo', 'section:directory', 'section:support', 'section:contacts',
 ]
 export const OWN_VIEW_SECTIONS: PermKey[] = [
-  'section:ownRequests', 'section:ownAtisu', 'section:ownOccupancy',
+  'section:ownRequests', 'section:ownAtisu', 'section:ownSchedule', 'section:ownOccupancy',
   'section:ownPlanning', 'section:ownMonitor', 'section:ownRegistry', 'section:ownDirectory', 'section:ai',
 ]
 export const ADMIN_VIEW_SECTIONS: PermKey[] = [
@@ -287,7 +288,7 @@ export const TEMPLATE_SEEDS: TemplateSeed[] = [
       'draft:create', 'draft:edit', 'draft:delete', 'docs:upload', 'intake:edit',
       'directory:addManual', 'directory:edit',
       ...LOGIST_VIEW_SECTIONS.filter((k) => k !== 'section:reports' && k !== 'section:journal'),
-      'section:ownRequests', 'section:ownPlanning', 'section:ownOccupancy', 'section:ownRegistry', 'section:ownDirectory',
+      'section:ownRequests', 'section:ownSchedule', 'section:ownPlanning', 'section:ownOccupancy', 'section:ownRegistry', 'section:ownDirectory',
       'own:process', 'own:plan', 'own:directory',
     ] },
   { contour: 'logist', name: 'Наблюдатель', description: 'Видит все разделы привлечённого и собственного транспорта, ничего не меняет. Для стажёров и руководства.', perms: [...LOGIST_VIEW_SECTIONS, ...OWN_VIEW_SECTIONS] },

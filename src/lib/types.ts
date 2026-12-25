@@ -198,6 +198,10 @@ export interface IntakeDTO {
   targetId: string | null
   /** номер целевого объекта (черновик Z-… или заказ) — только в списке GET /api/intake */
   targetNumber?: string | null
+  /** контакт менеджера-контрагента заявки (правая колонка срез-листа планирования) */
+  managerName?: string | null
+  managerPhone?: string | null
+  managerEmail?: string | null
   source: string
   createdAt: string
   updatedAt: string

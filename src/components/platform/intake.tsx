@@ -24,7 +24,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  ArrowRight, CalendarDays, Copy, Factory, FilePen, Inbox, Loader2, Pencil, Plus, Truck,
+  ArrowRight, CalendarDays, Copy, Factory, FilePen, Inbox, Loader2, Pencil, Plus, Radar, Truck,
 } from 'lucide-react'
 import {
   AttentionChip, ErrorBlock, LoadingBlock, Pill, SectionHeader, useLiveTab, type TabProps,
@@ -44,7 +44,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
-import { api } from '@/lib/api'
+import { api, getSessionToken } from '@/lib/api'
 import { authFetch } from '@/lib/kontur/session-token'
 import { dealCandidates, fmtWhen } from '@/lib/kontur/planner'
 import type { AtiDealDto, StateResponse } from '@/lib/kontur/client-types'
@@ -190,6 +190,10 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
         loadDate: fields.loadDate, loadWindow: fields.loadWindow,
         rate: fields.rate,
         comment: fields.comment,
+        managerName: fields.managerName || undefined,
+        managerPhone: fields.managerPhone || undefined,
+        managerEmail: fields.managerEmail || undefined,
+        searchSource: fields.searchSource,
       })
       toast({
         title: duplicateTarget ? 'Дубликат заявки заведён в поток' : 'Заявка заведена в поток',
@@ -347,7 +351,6 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
         prefill={duplicateTarget}
         onSubmit={(fields) => void submitCreate(fields)}
       />
-
       {/* ——— правка заявки на распределении (право intake:edit, только ждущие) ——— */}
       <EditIntakeDialog
         target={editTarget}
@@ -383,7 +386,7 @@ export default function IntakeTab({ onNavigate, liveTick }: TabProps) {
 // DialogContent: Radix монтирует контент только при открытии, поля сбрасываются сами;
 // при дублировании поля предзаполнены исходной заявкой, запись — только по кнопке) ———
 
-function CreateIntakeDialog({ open, onOpenChange, busy, basePoint, prefill, onSubmit }: {
+function CreateIntakeDialog({ open, onOpenChange, busy, basePoint, prefill, prefillLoad, onSubmit }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   busy: boolean
@@ -391,6 +394,8 @@ function CreateIntakeDialog({ open, onOpenChange, busy, basePoint, prefill, onSu
   basePoint: string | null
   /** дублирование: заявка, чьими данными предзаполнить поля (номер не переносится) */
   prefill?: IntakeDTO | null
+  /** найденный груз (поиск обратки в «Планировании»): автозаполнение всех возможных полей */
+  prefillLoad?: IntakeLoadPrefill | null
   onSubmit: (fields: IntakeFormFields) => void
 }) {
   return (
@@ -398,7 +403,13 @@ function CreateIntakeDialog({ open, onOpenChange, busy, basePoint, prefill, onSu
       <DialogContent fullscreen>
         <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
           <DialogTitle className="flex flex-wrap items-center gap-2 text-base font-bold">
-            {prefill ? (
+            {prefillLoad ? (
+              <>
+                <Radar className="h-4 w-4 text-violet-600" aria-hidden />
+                Заявка из найденного груза
+                {prefillLoad.cargoNumber ? <span className="font-mono text-xs font-normal text-slate-400">{prefillLoad.cargoNumber}</span> : null}
+              </>
+            ) : prefill ? (
               <>
                 <Copy className="h-4 w-4 text-blue-600" aria-hidden />
                 Дублирование заявки №{prefill.number}
@@ -411,7 +422,13 @@ function CreateIntakeDialog({ open, onOpenChange, busy, basePoint, prefill, onSu
             )}
           </DialogTitle>
           <DialogDescription>
-            {prefill ? (
+            {prefillLoad ? (
+              <>
+                Поля заполнены данными груза{prefillLoad.cargoNumber ? ` №${prefillLoad.cargoNumber}` : ''} с площадки ATI.SU
+                {prefillLoad.searchPoint ? ` (найден в ${prefillLoad.radiusKm ?? 100} км от ${prefillLoad.searchPoint})` : ''}.
+                Клиента и менеджера платформа подставит из реестров — если работали с фирмой. Проверьте и «Заведите в поток».
+              </>
+            ) : prefill ? (
               <>
                 Поля заполнены данными заявки №{prefill.number} ({prefill.fromPoint} → {prefill.toPoint} · {prefill.cargo}).
                 Проверьте их и поправьте, что нужно — по кнопке «Завести в поток» в поток падает НОВАЯ заявка со своим номером.
@@ -430,8 +447,9 @@ function CreateIntakeDialog({ open, onOpenChange, busy, basePoint, prefill, onSu
           busy={busy}
           basePoint={basePoint}
           initial={prefill}
+          prefillLoad={prefillLoad}
           mode="create"
-          submitLabel={prefill ? 'Завести дубликат в поток' : 'Завести в поток'}
+          submitLabel={prefillLoad ? 'Завести в поток' : prefill ? 'Завести дубликат в поток' : 'Завести в поток'}
           onClose={() => onOpenChange(false)}
           onSubmit={onSubmit}
         />
@@ -499,32 +517,105 @@ export type IntakeFormFields = {
   loadWindow: string
   rate: number | undefined
   comment: string
+  /** контакт менеджера-контрагента — правая колонка срез-листа планирования */
+  managerName: string
+  managerPhone: string
+  managerEmail: string
+  /** откуда логист взял груз: внутренняя площадка / открытая биржа / вручную */
+  searchSource: 'manual' | 'ati-board' | 'ati-market'
 }
 
-function IntakeRequestFields({ busy, basePoint, initial, mode, submitLabel, onClose, onSubmit }: {
+/** Предзаполнение заявки из НАЙДЕННОГО ГРУЗА (поиск обратки в «Планировании»):
+ *  платформа подтягивает всё, что возможно, — логист допроверяет и сохраняет */
+export type IntakeLoadPrefill = {
+  cargo: string
+  weightT: number | null
+  fromPoint: string
+  toPoint: string
+  loadDate: string
+  rate: number | undefined
+  note: string
+  source: 'manual' | 'ati-board' | 'ati-market'
+  cargoNumber: string | null
+  searchPoint?: string
+  radiusKm?: number
+}
+
+function IntakeRequestFields({ busy, basePoint, initial, prefillLoad, mode, submitLabel, onClose, onSubmit }: {
   busy: boolean
   /** закреплённая точка профиля — предзаполнение точки погрузки (режим создания) */
   basePoint?: string | null
   /** заявка, чьими данными предзаполнить поля (дублирование/правка) */
   initial?: IntakeDTO | null
+  /** найденный груз (поиск обратки в «Планировании»): автозаполнение */
+  prefillLoad?: IntakeLoadPrefill | null
   /** create — номер можно задать вручную; edit — номер не меняется */
   mode: 'create' | 'edit'
   submitLabel: string
   onClose: () => void
   onSubmit: (fields: IntakeFormFields) => void
 }) {
+  const L = prefillLoad ?? null
   const [number, setNumber] = useState('')
-  const [customer, setCustomer] = useState(initial?.customer ?? '')
-  const [cargo, setCargo] = useState(initial?.cargo ?? '')
-  const [tonnage, setTonnage] = useState(initial?.tonnage ? String(initial.tonnage) : '')
+  const [customer, setCustomer] = useState('')
+  const [cargo, setCargo] = useState(initial?.cargo ?? L?.cargo ?? '')
+  const [tonnage, setTonnage] = useState(initial?.tonnage ? String(initial.tonnage) : L?.weightT != null ? String(L.weightT) : '')
   const [truckType, setTruckType] = useState<string>(initial?.truckType || 'Тент')
-  // точка погрузки: при дублировании/правке — точка заявки, иначе закреплённая точка профиля (завод АЭМЗ)
-  const [fromPoint, setFromPoint] = useState(() => initial?.fromPoint || basePoint || '')
-  const [toPoint, setToPoint] = useState(initial?.toPoint ?? '')
-  const [loadDate, setLoadDate] = useState(initial?.loadDate ?? '')
+  // точка погрузки: при дублировании/правке — точка заявки, иначе закреплённая точка профиля (завод АЭМЗ);
+  // из найденного груза — точка его погрузки (куда освободившийся состав подъедет)
+  const [fromPoint, setFromPoint] = useState(() => initial?.fromPoint || L?.fromPoint || basePoint || '')
+  const [toPoint, setToPoint] = useState(initial?.toPoint ?? L?.toPoint ?? '')
+  const [loadDate, setLoadDate] = useState(initial?.loadDate ?? L?.loadDate ?? '')
   const [loadWindow, setLoadWindow] = useState(initial?.loadWindow ?? '')
-  const [rate, setRate] = useState(initial?.rate != null ? String(initial.rate) : '')
-  const [comment, setComment] = useState(initial?.comment ?? '')
+  const [rate, setRate] = useState(initial?.rate != null ? String(initial.rate) : L?.rate != null ? String(L.rate) : '')
+  const [comment, setComment] = useState(
+    initial?.comment
+    ?? (L ? [L.note, L.searchPoint ? `груз найден в ${L.radiusKm ?? 100} км от ${L.searchPoint}` : null].filter(Boolean).join('; ') : '')
+    ?? '',
+  )
+  // контакт менеджера-контрагента + источник поиска (внутренняя площадка / биржа / вручную)
+  const [managerName, setManagerName] = useState('')
+  const [managerPhone, setManagerPhone] = useState('')
+  const [managerEmail, setManagerEmail] = useState('')
+  const [searchSource, setSearchSource] = useState<'manual' | 'ati-board' | 'ati-market'>(L?.source ?? 'manual')
+  // ——— реестры: клиент-автокомплит + статичные данные ранее работавших фирм ———
+  const [firms, setFirms] = useState<{ company: string; name: string | null; phone: string | null; email: string | null }[]>([])
+  const [firmPicked, setFirmPicked] = useState<string | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    const token = getSessionToken()
+    void fetch('/api/contacts', { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      .then(async (res) => {
+        if (!res.ok) return
+        const json = (await res.json()) as { contacts?: { name: string; company: string; phone: string; email: string }[] }
+        if (cancelled) return
+        const seen = new Set<string>()
+        const list: { company: string; name: string | null; phone: string | null; email: string | null }[] = []
+        for (const c of json.contacts ?? []) {
+          const key = (c.company || c.name).toLowerCase().trim()
+          if (!key || seen.has(key)) continue
+          seen.add(key)
+          list.push({ company: c.company || c.name, name: c.name || null, phone: c.phone || null, email: c.email || null })
+        }
+        setFirms(list.slice(0, 80))
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
+  function pickCustomer(v: string) {
+    setCustomer(v)
+    const hit = firms.find((f) => f.company.toLowerCase() === v.trim().toLowerCase())
+    if (hit) {
+      setFirmPicked(hit.company)
+      // статичные данные ранее работавшей фирмы подтягиваются сразу
+      if (hit.name) setManagerName(hit.name)
+      if (hit.phone) setManagerPhone(hit.phone)
+      if (hit.email) setManagerEmail(hit.email)
+    } else {
+      setFirmPicked(null)
+    }
+  }
 
   function submit() {
     onSubmit({
@@ -536,6 +627,10 @@ function IntakeRequestFields({ busy, basePoint, initial, mode, submitLabel, onCl
       loadDate: loadDate.trim(), loadWindow: loadWindow.trim(),
       rate: rate ? Number(rate.replace(',', '.')) : undefined,
       comment,
+      managerName: managerName.trim(),
+      managerPhone: managerPhone.trim(),
+      managerEmail: managerEmail.trim(),
+      searchSource,
     })
   }
 
@@ -558,9 +653,44 @@ function IntakeRequestFields({ busy, basePoint, initial, mode, submitLabel, onCl
             )}
             <div className="space-y-1.5">
               <Label htmlFor="intake-customer">Заказчик *</Label>
-              <Input id="intake-customer" value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="Абинский ЭМЗ" />
+              <Input
+                id="intake-customer"
+                list="intake-firms"
+                value={customer}
+                onChange={(e) => pickCustomer(e.target.value)}
+                placeholder="Абинский ЭМЗ"
+              />
+              <datalist id="intake-firms">
+                {firms.slice(0, 40).map((f, i) => (
+                  <option key={i} value={f.company}>{f.name ? `${f.name} · тетрадь` : 'тетрадь контактов'}</option>
+                ))}
+              </datalist>
+              {firmPicked && (
+                <div className="text-[10px] leading-snug text-emerald-700">фирма из реестров — контакт менеджера подтянут ниже</div>
+              )}
             </div>
           </div>
+          {/* источник поиска обратного рейса: внутренняя площадка / открытая биржа / вручную */}
+          {mode === 'create' && (
+            <div className="space-y-1.5">
+              <Label htmlFor="intake-src">Откуда груз</Label>
+              <Select value={searchSource} onValueChange={(v) => setSearchSource(v as typeof searchSource)}>
+                <SelectTrigger id="intake-src" className="h-9"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="manual">Вручную (свой клиент)</SelectItem>
+                  <SelectItem value="ati-board">Внутренняя площадка ATI.SU</SelectItem>
+                  <SelectItem value="ati-market">Открытая биржа ATI.SU</SelectItem>
+                </SelectContent>
+              </Select>
+              {searchSource !== 'manual' && (
+                <div className="text-[10px] leading-snug text-slate-500">
+                  {searchSource === 'ati-board'
+                    ? 'груз найден в кэше площадок ATI.SU — поля заполнены автоматически'
+                    : 'груз с открытой биржи: данные вносит логист, статичные — подтянутся из реестров по фирме'}
+                </div>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="intake-cargo">Груз *</Label>
@@ -610,6 +740,27 @@ function IntakeRequestFields({ busy, basePoint, initial, mode, submitLabel, onCl
             <Label htmlFor="intake-comment">Комментарий</Label>
             <Textarea id="intake-comment" value={comment} onChange={(e) => setComment(e.target.value)} rows={2} placeholder="Особенности погрузки, контакт на месте…" />
           </div>
+          {/* контакт менеджера-контрагента: подтягивается из реестров по фирме
+              (тетрадь контактов), уточняется вручную; уйдёт в строку плана */}
+          {mode === 'create' && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+              <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Менеджер контрагента</div>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="int-mgr-name">Имя</Label>
+                  <Input id="int-mgr-name" value={managerName} onChange={(e) => setManagerName(e.target.value)} placeholder="Ирина П." />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="int-mgr-phone">Телефон</Label>
+                  <Input id="int-mgr-phone" value={managerPhone} onChange={(e) => setManagerPhone(e.target.value)} placeholder="+7 900 000-00-00" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="int-mgr-email">Почта</Label>
+                  <Input id="int-mgr-email" value={managerEmail} onChange={(e) => setManagerEmail(e.target.value)} placeholder="mail@firma.ru" />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="flex justify-end gap-2">
@@ -919,5 +1070,56 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
         </div>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// ——— БЫСТРАЯ ЗАЯВКА из разделов планирования (поиск обратки): тот же диалог
+// создания, но самодостаточный — сам отправляет POST /api/intake и тостит.
+// Используется из «Планирования» («Создать заявку в поток» по найденному
+// грузу): поля предзаполнены грузом, клиент/менеджер — из реестров ———
+export function IntakeQuickDialog({ prefillLoad, basePoint, onDone, onClose }: {
+  prefillLoad: IntakeLoadPrefill | null
+  basePoint: string | null
+  onDone?: () => void
+  onClose: () => void
+}) {
+  const { toast } = useToast()
+  const [busy, setBusy] = useState(false)
+  return (
+    <CreateIntakeDialog
+      open={!!prefillLoad}
+      onOpenChange={(open) => { if (!open) onClose() }}
+      busy={busy}
+      basePoint={basePoint}
+      prefillLoad={prefillLoad}
+      onSubmit={(fields) => {
+        setBusy(true)
+        void api.createIntake({
+          number: fields.number || undefined,
+          customer: fields.customer, cargo: fields.cargo,
+          tonnage: fields.tonnage, truckType: fields.truckType,
+          fromPoint: fields.fromPoint, toPoint: fields.toPoint,
+          loadDate: fields.loadDate, loadWindow: fields.loadWindow,
+          rate: fields.rate,
+          comment: fields.comment,
+          managerName: fields.managerName || undefined,
+          managerPhone: fields.managerPhone || undefined,
+          managerEmail: fields.managerEmail || undefined,
+          searchSource: fields.searchSource,
+        })
+          .then((d) => {
+            toast({
+              title: 'Заявка заведена в поток',
+              description: `№${d.intake.number}: ${d.intake.fromPoint} → ${d.intake.toPoint} · ${d.intake.cargo}. Ждёт распределения.`,
+            })
+            onClose()
+            onDone?.()
+          })
+          .catch((e) => {
+            toast({ title: 'Не удалось завести заявку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+          })
+          .finally(() => setBusy(false))
+      }}
+    />
   )
 }

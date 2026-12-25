@@ -47,6 +47,42 @@ export function atiLoadPageUrl(loadNumber: string): string {
   return `https://ati.su/loads/${encodeURIComponent(loadNumber)}`
 }
 
+/**
+ * ПРЯМАЯ карточка груза на самой бирже — формат самой ATI.SU:
+ * loads.ati.su/loadinfo/{cargo_id}, где cargo_id — UUID груза из выдачи API
+ * (тот же идентификатор в адресной строке живой страницы «подробнее о грузе»,
+ * показан пользователем на работающей бирже). Приоритет: UUID груза, если он
+ * есть (у грузов площадок и заявок — всегда), иначе фолбэк ati.su/loads/{№}.
+ * Страница по-прежнему видна только залогиненным участникам площадки:
+ * аноним получает 404 «нет доступа» (см. диагностику выше) — поэтому вместе
+ * со ссылкой всегда подсказываем про вход на ATI.SU.
+ */
+export function atiLoadCardUrl(x: { loadId?: string | null; cargoNumber?: string | null }): string | null {
+  const id = x.loadId?.trim() ?? ''
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return `https://loads.ati.su/loadinfo/${id}`
+  }
+  const num = x.cargoNumber?.trim() ?? ''
+  return num ? atiLoadPageUrl(num) : null
+}
+
+/**
+ * Открыть карточку груза ATI.SU ИЗ ОБРАБОТЧИКА КЛИКА — СИНХРОННО.
+ * ДИАГНОСТИКА (25.12.2026, «кнопка не работает»): window.open обязан
+ * выполняться в стеке пользовательского жеста; открытие из .then() после
+ * асинхронного буфера обмена попап-блокировщик молча съедал — вкладка не
+ * открывалась, кнопка «не работала». Теперь окно открывается СРАЗУ, буфер
+ * обмена копируется ПОСЛЕ (асинхронно). Возвращает { url, opened }:
+ * opened=false — вкладка заблокирована браузером; вызывающий код показывает
+ * прямую ссылку в карточке для клика вручную.
+ */
+export function openAtiLoadCardSync(x: { loadId?: string | null; cargoNumber?: string | null }): { url: string | null; opened: boolean } {
+  const url = atiLoadCardUrl(x)
+  if (!url) return { url: null, opened: false }
+  const win = window.open(url, '_blank', 'noopener,noreferrer')
+  return { url, opened: !!win }
+}
+
 /** Открыть карточку груза на ATI.SU в новой вкладке. Возвращает URL
  *  (для подсказки/тоста — логист видит, куда ушёл переход). */
 export function openAtiLoadPage(loadNumber: string): string {

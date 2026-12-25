@@ -220,6 +220,33 @@ async function backfillOwnRegistryPerm(): Promise<void> {
   if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
 }
 
+/**
+ * Новый раздел «Планирование парка» (срез-лист собственного транспорта).
+ * Существующие должности уже хранят свои section:*, поэтому выдаём право
+ * адресно: кто работал с обратками/исполнением рейсов (ownRequests |
+ * ownPlanning | ownOccupancy), тот видит и срез-лист планирования. Идемпотентно.
+ */
+async function backfillOwnSchedulePerm(): Promise<void> {
+  const templates = await db.accessTemplate.findMany({
+    where: { contour: { in: ['logist', 'admin'] } },
+    select: {
+      id: true,
+      perms: {
+        where: { key: { in: ['section:ownRequests', 'section:ownPlanning', 'section:ownOccupancy', 'section:ownSchedule'] } },
+        select: { key: true },
+      },
+    },
+  })
+  const rows = templates
+    .filter(
+      (t) =>
+        t.perms.some((p) => ['section:ownRequests', 'section:ownPlanning', 'section:ownOccupancy'].includes(p.key)) &&
+        !t.perms.some((p) => p.key === 'section:ownSchedule'),
+    )
+    .map((t) => ({ templateId: t.id, key: 'section:ownSchedule' }))
+  if (rows.length > 0) await db.templatePerm.createMany({ data: rows })
+}
+
 /** Права действий собственного транспорта у существующих должностей — по прежнему объёму. */
 async function backfillOwnTransportPerms(): Promise<void> {
   const templates = await db.accessTemplate.findMany({ include: { perms: { select: { key: true } } } })
@@ -430,6 +457,7 @@ export async function ensureAccess(): Promise<void> {
     await backfillOwnTransportPerms()
     await backfillOrderEditPerm()
     await backfillOwnRegistryPerm()
+    await backfillOwnSchedulePerm()
     await backfillAiPerms()
     await backfillLlmPerm()
     await backfillArchivePerms()

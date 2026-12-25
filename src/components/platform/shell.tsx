@@ -25,7 +25,7 @@ import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
   Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
   Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
-  UserCog, UserPen, UserPlus, UserRoundCheck, Users, Waypoints, DatabaseBackup,
+  UserCog, UserPen, UserPlus, UserRoundCheck, Users, Waypoints, DatabaseBackup, CalendarRange,
 } from 'lucide-react'
 import {
   Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle,
@@ -99,6 +99,13 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // Ключи own-atisu / own-contacts из меню убраны; прежние гиперссылки (view=atisu / contacts)
   // открывают подвкладки внутри раздела.
   { key: 'own-requests', label: 'Распределение и поиск обратных рейсов', roles: ['logist', 'admin'], group: 'own' },
+  // — «Планирование парка» — срез-лист собственного транспорта по датам
+  // (замена Excel-планировщика с фото заказчика): даты, клиент, продукт,
+  // точки-гиперссылки (клик — грузы в радиусе +100 км), тягач/прицеп/водитель
+  // из справочника, ставка, менеджер-контрагент справа; разделение по типам
+  // машин, цвета по статусам единой системы 10–97; очередь «к плану» —
+  // заказы без рейса и заявки ATI.SU без состава
+  { key: 'own-schedule', label: 'Планирование парка', roles: ['logist', 'admin'], group: 'own' },
   // — «Исполнение рейсов» (бывшее «Планирование»): лента рейсов собственного
   // транспорта по датам — как «Статусы заказов» у заявок. Ключ остался
   // own-planning: прежние гиперссылки, права и фильтры работают
@@ -163,6 +170,7 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   ai: { Icon: Bot, short: 'ИИ' },
   favorites: { Icon: Star, short: 'Избранное' },
   'own-requests': { Icon: Waypoints, short: 'Обратные рейсы' },
+  'own-schedule': { Icon: CalendarRange, short: 'План' },
   'own-planning': { Icon: ClipboardList, short: 'Исполнение' },
   // own-monitor / own-atisu / own-contacts — бывшие прямые разделы: в меню их
   // нет, ключи живут для прежних ссылок — они открывают подвкладки
@@ -366,6 +374,7 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   'admin-users': 'section:adminUsers',
   'admin-db': 'section:adminDb',
   'own-requests': 'section:ownRequests',
+  'own-schedule': 'section:ownSchedule',
   'own-planning': ['section:ownPlanning', 'section:ownOccupancy'],
   'own-monitor': 'section:ownMonitor',
   'own-registry': 'section:ownRegistry',
