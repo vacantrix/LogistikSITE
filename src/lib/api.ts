@@ -396,7 +396,7 @@ export const api = {
   adminUserDelete: (id: string) =>
     fetch(`/api/admin/users?id=${encodeURIComponent(id)}`, withAuth({ method: 'DELETE' })).then(json<{ ok: boolean }>),
 
-  /** Редактор базы данных (администрация, Task 109) */
+  /** Просмотр базы данных (администрация, Task 109) — только чтение */
   adminDbTables: () =>
     fetch('/api/admin/db', withAuth({ cache: 'no-store' })).then(json<{ tables: AdminDbTableDTO[] }>),
   adminDbTable: (table: string, params?: { q?: string; limit?: number; id?: string }) => {
@@ -406,8 +406,6 @@ export const api = {
     if (params?.id) sp.set('id', params.id)
     return fetch(`/api/admin/db?${sp}`, withAuth({ cache: 'no-store' })).then(json<{ data?: AdminDbTableData; row?: AdminDbTableData['rows'][number] }>)
   },
-  adminDbMutate: (body: { table: string; op: 'create' | 'update' | 'delete'; id?: string; data?: Record<string, string | number | boolean | null> }) =>
-    fetch('/api/admin/db', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ ok: boolean; id?: string }>),
 
   /** Обмен документами по заявке (Task 109): доверенность/заявка от перевозчика, документы от логиста */
   uploadRequestFile: (id: string, body: { kind: string; fileName: string; dataUri: string }) =>

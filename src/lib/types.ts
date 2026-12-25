@@ -721,7 +721,7 @@ export interface AccessUserInput {
 }
 
 
-// ——— Редактор базы данных (администрация, Task 109) ———
+// ——— Просмотр базы данных (администрация, Task 109) ———
 
 /** Таблица базы данных, доступная администрации */
 export interface AdminDbTableDTO {

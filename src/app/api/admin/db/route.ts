@@ -2,23 +2,18 @@ import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { requireUser } from '@/lib/auth'
-import { plog } from '@/lib/platform-log'
-import { notifyLive } from '@/lib/notify'
-import { allowedFor, invalidateAccessCache, permDenied } from '@/lib/permissions'
+import { allowedFor, permDenied } from '@/lib/permissions'
 import type { AdminDbTableData, AdminDbTableDTO } from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
 
 /**
- * Прямой редактор базы данных для администрации (Task 109).
- * Администрация может создавать, изменять и удалять записи любой таблицы «как угодно» —
- * это служебная часть платформы: каждый доступ выписан явно, действия пишутся в журнал.
+ * Просмотр базы данных для администрации (Task 109).
+ * Раздел «База данных» показывает записи, которые платформа создаёт сама:
+ * заявки, справочники, журнал, ATI.SU. Только чтение — записи не создаются
+ * и не изменяются отсюда (правка удалена 2026-12-25: данные пишет платформа,
+ * руками их менять не нужно; восстановление — через «Резервные копии»).
  */
-
-/** Правка базы видна сразу у всех открытых вкладок; правка учёток — ещё и пересчёт прав */
-function liveAfter(table: string): void {
-  notifyLive({ type: table === 'user' ? 'PERMS_CHANGED' : 'DB_CHANGED' })
-}
 
 /** Таблицы, доступные администрации: ключ Prisma-делегата → человекочитаемое название */
 const TABLES: Record<string, { model: Prisma.ModelName; label: string }> = {
@@ -53,7 +48,7 @@ type ScalarField = {
   hasDefault: boolean
 }
 
-/** Скалярные поля модели из DMMF (связи и служебные списки не редактируются) */
+/** Скалярные поля модели из DMMF (связи и служебные списки не показываются) */
 function scalarFields(modelName: string): ScalarField[] {
   const model = Prisma.dmmf.datamodel.models.find((m) => m.name === modelName)
   if (!model) return []
@@ -71,50 +66,18 @@ function scalarFields(modelName: string): ScalarField[] {
     }))
 }
 
-/** Минимальный контракт делегата Prisma, который использует редактор */
+/** Минимальный контракт делегата Prisma, который использует просмотр */
 interface TableDelegate {
   findMany(args: Record<string, unknown>): Promise<Record<string, unknown>[]>
   findUnique(args: Record<string, unknown>): Promise<Record<string, unknown> | null>
-  create(args: Record<string, unknown>): Promise<Record<string, unknown>>
-  update(args: Record<string, unknown>): Promise<Record<string, unknown>>
-  delete(args: Record<string, unknown>): Promise<Record<string, unknown>>
   count(args?: Record<string, unknown>): Promise<number>
 }
 
 const delegate = (key: string): TableDelegate =>
   (db as unknown as Record<string, TableDelegate>)[key]
 
-/** Приведение значения формы к типу поля (пустая строка → null для необязательных) */
-function coerceField(f: ScalarField, raw: unknown): unknown {
-  if (raw === null || raw === '') {
-    if (!f.isRequired) return null
-    if (f.kind === 'string') return ''
-    throw new Error(`Поле «${f.name}» обязательно для заполнения`)
-  }
-  switch (f.kind) {
-    case 'string':
-      return String(raw).slice(0, 2_000_000)
-    case 'number': {
-      const n = Number(String(raw).replace(',', '.'))
-      if (!Number.isFinite(n)) throw new Error(`Поле «${f.name}» — должно быть числом`)
-      return Math.round(n)
-    }
-    case 'boolean':
-      return raw === true || raw === 'true' || raw === '1' || raw === 1
-    case 'datetime': {
-      const s = String(raw).trim()
-      // ISO или «ДД.ММ.ГГГГ [ЧЧ:мм]»
-      const ru = /^(\d{2})\.(\d{2})\.(\d{4})(?:[ T](\d{2}):(\d{2}))?$/.exec(s)
-      const d = ru
-        ? new Date(Number(ru[3]), Number(ru[2]) - 1, Number(ru[1]), Number(ru[4] ?? 0), Number(ru[5] ?? 0))
-        : new Date(s)
-      if (Number.isNaN(d.getTime())) throw new Error(`Поле «${f.name}» — неверная дата (ГГГГ-ММ-ДД ЧЧ:мм)`)
-      return d
-    }
-  }
-}
-
-/** Значение ячейки для списка: даты в ISO, длинные строки обрезаются */
+/** Значение ячейки для списка: даты в ISO, длинные строки обрезаются
+ *  (окно записи запрашивается отдельно — со значениями без обрезки) */
 function cellValue(f: ScalarField, v: unknown, full: boolean): string | number | boolean | null {
   if (v === null || v === undefined) return null
   if (f.kind === 'datetime') return v instanceof Date ? v.toISOString() : String(v)
@@ -157,7 +120,7 @@ export async function GET(req: NextRequest) {
   const fields = scalarFields(t.model)
   const delegate_ = delegate(tableKey)
 
-  // одна строка целиком (для окна редактирования)
+  // одна строка целиком (для окна просмотра записи)
   const id = sp.get('id')
   if (id) {
     const row = await delegate_.findUnique({ where: { id } })
@@ -196,84 +159,4 @@ export async function GET(req: NextRequest) {
     truncated,
   }
   return NextResponse.json({ data })
-}
-
-/**
- * POST /api/admin/db — создать / изменить / удалить запись:
- * { table, op: 'create' | 'update' | 'delete', id?, data? }
- */
-export async function POST(req: NextRequest) {
-  const auth = await requireUser('admin')
-  if (auth instanceof NextResponse) return auth
-  if (!(await allowedFor(auth, 'admin:db'))) return NextResponse.json({ error: permDenied('admin:db') }, { status: 403 })
-
-  const body = (await req.json().catch(() => null)) as {
-    table?: string; op?: string; id?: string; data?: Record<string, unknown>
-  } | null
-  const t = body?.table ? TABLES[body.table] : undefined
-  if (!t) return NextResponse.json({ error: 'Неизвестная таблица' }, { status: 400 })
-  const op = body?.op ?? ''
-  if (op !== 'create' && op !== 'update' && op !== 'delete') {
-    return NextResponse.json({ error: 'Неизвестная операция' }, { status: 400 })
-  }
-  const delegate_ = delegate(body!.table!)
-
-  try {
-    if (op === 'delete') {
-      const id = String(body?.id ?? '')
-      if (!id) return NextResponse.json({ error: 'Не указана запись' }, { status: 400 })
-      await delegate_.delete({ where: { id } })
-      invalidateAccessCache() // правка учёток (роль, должность) действует сразу
-      await plog({
-        type: 'DB_ROW_DELETED', source: 'api/admin/db',
-        actor: { login: auth.login, name: auth.name, role: auth.role },
-        message: `База данных: удалена запись ${body!.table} (${id})`,
-      })
-      liveAfter(body!.table!)
-      return NextResponse.json({ ok: true })
-    }
-
-    const fields = scalarFields(t.model)
-    const data: Record<string, unknown> = {}
-    for (const [key, raw] of Object.entries(body?.data ?? {})) {
-      const f = fields.find((x) => x.name === key)
-      if (!f || f.isId) continue // первичный ключ не редактируется
-      data[key] = coerceField(f, raw)
-    }
-    if (Object.keys(data).length === 0) {
-      return NextResponse.json({ error: 'Нет данных для сохранения' }, { status: 400 })
-    }
-
-    if (op === 'create') {
-      const row = await delegate_.create({ data })
-      invalidateAccessCache()
-      await plog({
-        type: 'DB_ROW_CREATED', source: 'api/admin/db',
-        actor: { login: auth.login, name: auth.name, role: auth.role },
-        message: `База данных: создана запись ${body!.table} (${String(row.id)})`,
-      })
-      liveAfter(body!.table!)
-      return NextResponse.json({ ok: true, id: String(row.id) }, { status: 201 })
-    }
-
-    const id = String(body?.id ?? '')
-    if (!id) return NextResponse.json({ error: 'Не указана запись' }, { status: 400 })
-    await delegate_.update({ where: { id }, data })
-    invalidateAccessCache()
-    await plog({
-      type: 'DB_ROW_UPDATED', source: 'api/admin/db',
-      actor: { login: auth.login, name: auth.name, role: auth.role },
-      message: `База данных: изменена запись ${body!.table} (${id}) — поля: ${Object.keys(data).join(', ')}`,
-    })
-    liveAfter(body!.table!)
-    return NextResponse.json({ ok: true })
-  } catch (e) {
-    const message = e instanceof Error ? e.message : 'Не удалось выполнить операцию'
-    // внешние ключи SQLite — понятное сообщение вместо кода P2003
-    const fk = /P2003|FOREIGN KEY/i.test(message)
-    return NextResponse.json(
-      { error: fk ? 'Запись связана с другими данными — сначала удалите связанные записи' : message },
-      { status: 400 },
-    )
-  }
 }

@@ -193,13 +193,13 @@ export const PERMS: PermItem[] = [
   { key: 'section:driverApp', group: 'Разделы: функции', contours: A, risk: 'normal', label: 'Приложение водителя', hint: 'Вкладка «Приложение водителя»: веб-версия, APK, состояние сервиса и GPS' },
   { key: 'section:atiToken', group: 'Разделы: функции', contours: A, risk: 'important', label: 'Токен ATI.SU', hint: 'Вкладка «Токен ATI.SU» в «Функциях»: ключ доступа к API биржи (ENV имеет приоритет) и канал автоприёма заказов — интервал съёма и вебхук' },
   { key: 'section:adminUsers', group: 'Разделы: функции', contours: A, risk: 'critical', label: 'Профили и доступы', hint: 'Раздел «Профили и доступы» в «Функциях»: учётные записи, круговая схема прав, должности и исключения' },
-  { key: 'section:adminDb', group: 'Разделы: функции', contours: A, risk: 'critical', label: 'База данных', hint: 'Раздел «База данных» в «Функциях»: прямая правка записей' },
+  { key: 'section:adminDb', group: 'Разделы: функции', contours: A, risk: 'critical', label: 'База данных', hint: 'Раздел «База данных» в «Функциях»: просмотр записей' },
   { key: 'section:neural', group: 'Разделы: функции', contours: A, risk: 'normal', label: 'PaddleOCR', hint: 'Раздел «PaddleOCR» в «Функциях»: единый конструктор распознавания — движок, пороги приёмки, шаблоны полей и пропуск документов' },
   { key: 'section:llm', group: 'Разделы: функции', contours: A, risk: 'important', label: 'Облачная LLM', hint: 'Раздел «Облачная LLM» в «Функциях»: права нейросети ИИ-помощника и состояние облачного движка GigaChat' },
 
   { key: 'admin:users', group: 'Управление', contours: A, risk: 'critical', label: 'Профили и доступы', hint: 'Учётные записи, должности и исключения' },
   { key: 'archive:manage', group: 'Управление', contours: A, risk: 'important', label: 'Управление архивом', hint: 'Раздел «Архив»: все записи и содержимое, выдача и отзыв доступа к конкретным записям' },
-  { key: 'admin:db', group: 'Управление', contours: A, risk: 'critical', label: 'Редактор базы данных', hint: 'Раздел «База данных»: прямая правка записей' },
+  { key: 'admin:db', group: 'Управление', contours: A, risk: 'critical', label: 'Просмотр базы данных', hint: 'Раздел «База данных»: чтение записей (без изменения)' },
   { key: 'reports:view', group: 'Разделы и профиль', contours: ['logist', 'admin'], risk: 'normal', label: 'Отчёты', hint: 'Раздел «Отчёты» и выгрузка' },
   { key: 'profile:edit', group: 'Разделы и профиль', contours: ['logist', 'carrier', 'admin'], risk: 'normal', label: 'Правка своего профиля', hint: '«Изменить» в меню аккаунта: ФИО, должность, телефон, почта' },
 ]

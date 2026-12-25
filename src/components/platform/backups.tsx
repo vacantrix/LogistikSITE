@@ -8,7 +8,11 @@
  *  компьютер и хранится локально на сервере; восстановление — из локального
  *  снимка или из загруженного файла. Перед каждым восстановлением платформа
  *  сама снимает страховочную копию текущего состояния — откат работает
- *  в обе стороны. */
+ *  в обе стороны.
+ *
+ *  Оформление — единый строй «Функций платформы» (как у «Токена ATI.SU»):
+ *  полноширинные карточки, иконка + заголовок + статус-пилюля, светлые
+ *  бесшовные вставки внутри, минимум цвета. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -19,7 +23,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { SectionHeader, useLiveTab, NoticeLine } from '@/components/platform/common'
+import { SectionHeader, useLiveTab } from '@/components/platform/common'
 import { useToast } from '@/hooks/use-toast'
 import { authFetch } from '@/lib/kontur/session-token'
 import {
@@ -52,13 +56,6 @@ type RestoreReport = {
   skippedTables: string[]
   warnings: string[]
   tookMs: number
-}
-
-const KIND_BADGE: Record<BackupFile['kind'], string> = {
-  auto: 'bg-sky-100 text-sky-800',
-  manual: 'bg-violet-100 text-violet-800',
-  'pre-restore': 'bg-amber-100 text-amber-800',
-  upload: 'bg-slate-100 text-slate-700',
 }
 
 const fmtSize = (bytes: number): string => {
@@ -191,12 +188,18 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
     )
   }
 
+  // самый свежий снимок — кандидат на «скачать на компьютер» из шапки раздела
+  const latest = backups && backups.length > 0 ? backups[0] : null
+
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-4">
+    <div className="space-y-4">
       <SectionHeader eyebrow="Функции платформы" tone="blue" title="Резервные копии"
-        desc="Система восстановления: снимок всей базы — скачать на компьютер или оставить на сервере; после сбоя загрузить обратно и продолжить работу без потерь."
+        desc="Система восстановления: снимок всей базы — скачать на компьютер или оставить на сервере; после сбоя загрузить обратно и продолжить работу без потерь. Перед каждым восстановлением платформа сама снимает страховочную копию текущего состояния."
       >
-        <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+        <span
+          className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-500"
+          title="Карточка обновляется сама: события платформы и опрос каждые 15 секунд"
+        >
           {loading
             ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
             : <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden />}
@@ -225,27 +228,36 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
             </div>
           )}
 
-          {/* ——— Снять снимок сейчас ——— */}
-          <div className="flex flex-wrap items-center gap-3">
+          {/* ——— Снять снимок и сразу забрать на компьютер ——— */}
+          <div className="flex flex-wrap items-center gap-2">
             <Button
-              size="sm" className="h-8 gap-1.5"
+              size="sm" className="h-9"
               disabled={busy === 'create'}
-              onClick={async () => { await act({ action: 'create' }, 'create', 'Снимок базы создан') }}
+              title="Создать консистентную копию всей базы (VACUUM INTO) — файл появится в списке ниже"
+              onClick={async () => { setReport(null); await act({ action: 'create' }, 'create', 'Снимок базы создан') }}
             >
-              {busy === 'create' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <HardDriveDownload className="h-3.5 w-3.5" aria-hidden />}
+              {busy === 'create' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <HardDriveDownload className="mr-1 h-3.5 w-3.5" aria-hidden />}
               Снять снимок сейчас
             </Button>
-            <span className="text-xs text-slate-500">
-              Консистентная копия всей базы (VACUUM INTO) — можно скачать и хранить где угодно
-            </span>
+            {latest && (
+              <Button
+                size="sm" variant="outline" className="h-9"
+                disabled={busy === `download-${latest.name}`}
+                title={`Скачать на компьютер самый свежий снимок: ${latest.name} (${fmtSize(latest.sizeBytes)})`}
+                onClick={() => void download(latest.name)}
+              >
+                {busy === `download-${latest.name}` ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <Download className="mr-1 h-3.5 w-3.5" aria-hidden />}
+                Скачать снимок на компьютер
+              </Button>
+            )}
           </div>
 
-          <NoticeLine tone="info">
-            <b>Как это работает:</b> «Снять снимок» → «Скачать» — копия базы у вас на компьютере.
-            После сбоя — «Восстановить из файла» и платформа целиком вернётся в состояние снимка:
-            заявки, документы, справочники, логи. Перед каждым восстановлением платформа сама
-            снимает страховочную копию текущего состояния — ошибку можно откатить назад.
-          </NoticeLine>
+          <p className="text-xs leading-relaxed text-slate-600">
+            Консистентная копия всей базы. Скачанный файл храните где угодно — после сбоя он
+            полностью восстанавливает платформу: заявки, документы, справочники и журнал.
+            Перед каждым восстановлением платформа сама снимает страховочную копию текущего
+            состояния, поэтому ошибочное восстановление можно откатить назад.
+          </p>
         </CardContent>
       </Card>
 
@@ -255,20 +267,20 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
           <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
             <RefreshCw className="h-4 w-4 text-sky-500" aria-hidden />
             Автоматические копии
-            <span className={`rounded-full px-2 py-px text-[10px] font-bold ${settings?.autoEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
-              {settings?.autoEnabled ? 'включены' : 'выключены'}
+            <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-px text-[10px] font-bold ${settings?.autoEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+              <span className={`h-2 w-2 rounded-full ${settings?.autoEnabled ? 'bg-emerald-500' : 'bg-slate-400'}`} aria-hidden />
+              {settings?.autoEnabled ? 'работают' : 'выключены'}
             </span>
-          </div>
-          <div className="grid gap-3 md:grid-cols-3">
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
-              <Label htmlFor="backups-auto" className="text-xs font-medium text-slate-700">Снимать автоматически</Label>
+            <div className="ml-auto flex items-center gap-2">
+              <span className="text-xs text-slate-500">{settings?.autoEnabled ? 'вкл.' : 'выкл.'}</span>
               <Switch
-                id="backups-auto"
+                aria-label="Автоматические снимки базы"
                 checked={settings?.autoEnabled ?? false}
                 onCheckedChange={(v) => setSettings((s) => (s ? { ...s, autoEnabled: v } : s))}
-                aria-label="Автоматические снимки базы"
               />
             </div>
+          </div>
+          <div className="grid gap-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="backups-interval" className="text-xs text-slate-600">Интервал, часов</Label>
               <Input
@@ -286,9 +298,9 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
               />
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="outline" className="h-8" disabled={busy === 'settings' || !settings} onClick={saveSettings}>
-              {busy === 'settings' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />}
+              {busy === 'settings' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <CheckCircle2 className="mr-1 h-3.5 w-3.5" aria-hidden />}
               Сохранить настройки
             </Button>
             {settings?.lastAutoAt && (
@@ -299,7 +311,7 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
       </Card>
 
       {/* ==================== Восстановление из файла ==================== */}
-      <Card className="rounded-xl border-amber-200 shadow-sm">
+      <Card className="rounded-xl border-slate-200 shadow-sm">
         <CardContent className="space-y-3 p-4">
           <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
             <Upload className="h-4 w-4 text-amber-500" aria-hidden />
@@ -310,14 +322,14 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
             скачанный ранее. Платформа проверит его целостность, снимет страховочную копию текущего
             состояния и заменит все данные на данные снимка — в одной транзакции, без перезапуска сервера.
           </p>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               ref={fileRef} type="file" accept=".db" className="hidden"
               onChange={(e) => { setPendingFile(e.target.files?.[0] ?? null); setReport(null) }}
               aria-label="Файл снимка базы"
             />
-            <Button size="sm" variant="outline" className="h-8 gap-1.5" onClick={() => fileRef.current?.click()}>
-              <Upload className="h-3.5 w-3.5" aria-hidden /> Выбрать файл
+            <Button size="sm" variant="outline" className="h-8" onClick={() => fileRef.current?.click()}>
+              <Upload className="mr-1 h-3.5 w-3.5" aria-hidden /> Выбрать файл
             </Button>
             {pendingFile && (
               <>
@@ -326,11 +338,11 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
                 </span>
                 <span className="text-xs text-slate-500">{fmtSize(pendingFile.size)}</span>
                 <Button
-                  size="sm" className="h-8 gap-1.5"
+                  size="sm" className="h-8"
                   disabled={busy.startsWith('restore-')}
                   onClick={() => setConfirm({ kind: 'upload', name: pendingFile.name })}
                 >
-                  {busy.startsWith('restore-') ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <ArchiveRestore className="h-3.5 w-3.5" aria-hidden />}
+                  {busy.startsWith('restore-') ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <ArchiveRestore className="mr-1 h-3.5 w-3.5" aria-hidden />}
                   Восстановить из файла
                 </Button>
               </>
@@ -345,15 +357,18 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
           <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
             <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden />
             Снимки на сервере
+            <span className="text-xs font-normal text-slate-500">{backups?.length ?? 0} шт.</span>
           </div>
           {!loading && backups?.length === 0 && (
             <p className="text-xs text-slate-500">Снимков ещё нет — нажмите «Снять снимок сейчас» или включите авто-копии.</p>
           )}
-          <div className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200">
+          <div className="space-y-1.5">
             {(backups ?? []).map((b) => (
-              <div key={b.name} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-white px-3 py-2">
-                <span className={`rounded-full px-2 py-px text-[9px] font-bold ${KIND_BADGE[b.kind]}`}>{b.kindLabel}</span>
-                <span className="font-mono text-xs text-slate-800" title={b.name}>{b.name}</span>
+              <div key={b.name} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-slate-50 px-3 py-2">
+                <span className="shrink-0 rounded-full bg-slate-200/80 px-2 py-px text-[10px] font-bold text-slate-600" title="Как появился снимок">
+                  {b.kindLabel}
+                </span>
+                <span className="min-w-0 max-w-full break-all font-mono text-xs text-slate-800" title={b.name}>{b.name}</span>
                 <span className="text-xs text-slate-500">{fmtSize(b.sizeBytes)}</span>
                 <span className="text-xs text-slate-400">{fmtDate(b.createdAt)}</span>
                 <span className="ml-auto flex items-center gap-1.5">
@@ -393,7 +408,7 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
 
       {/* ==================== Отчёт восстановления ==================== */}
       {report && (
-        <Card className="rounded-xl border-emerald-200 bg-emerald-50/40 shadow-sm">
+        <Card className="rounded-xl border-slate-200 shadow-sm">
           <CardContent className="space-y-2 p-4">
             <div className="flex items-center gap-2 text-base font-bold text-slate-900">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden />
