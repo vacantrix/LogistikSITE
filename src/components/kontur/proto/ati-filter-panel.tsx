@@ -472,8 +472,12 @@ function Section({ icon: Icon, title, hint, active, defaultOpen = false, childre
         title={hint ? `${title} — ${hint}` : `${open ? 'Свернуть' : 'Развернуть'} раздел «${title}»`}
       >
         <Icon className="h-3.5 w-3.5 shrink-0 text-violet-500" aria-hidden />
-        <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{title}</span>
+        <span className="min-w-0 truncate text-[10px] font-bold uppercase tracking-wide text-slate-500">{title}</span>
         {!!active && active > 0 && (
+          // бейдж активных условий: авто-ширина + nowrap + tabular-nums —
+          // ЛЮБОЕ число (хоть 6 знаков) помещается в свой «пузырь» и не
+          // наезжает на заголовок (shrink-0), заголовок при этом
+          // обрезается многоточием, а не бейджем
           <span className="shrink-0 whitespace-nowrap rounded-full bg-violet-100 px-1.5 py-px text-[9px] font-bold tabular-nums text-violet-700">{active}</span>
         )}
         {hint && <span className="ml-1 shrink-0 text-[9px] text-slate-300 hover:text-slate-500" title={hint}>?</span>}
@@ -832,6 +836,10 @@ function RangeStep({ label, unit, from, to, onFrom, onTo, step, fromLabel, toLab
 }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      {/* метка фиксированной ширины: колонка меток выровнена по рядам,
+          длинные подписи переносятся на 2 строки (leading-tight), а поля
+          «от–до» растягиваются flex-1 c min-w — стрелки-степперы никогда
+          не наезжают на число, даже 6-значное */}
       <span className="w-[4.5rem] shrink-0 text-[10px] font-semibold uppercase leading-tight tracking-wide text-slate-400">{label}</span>
       <NumStep className="min-w-0 flex-1" unit={unit} value={from} onChange={onFrom} placeholder="от" step={step} ariaLabel={fromLabel} />
       <span className="shrink-0 self-center text-slate-300" aria-hidden>–</span>
@@ -1218,14 +1226,21 @@ export function AtiFilterControl(props: {
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="flex max-h-[min(80vh,680px)] w-[min(94vw,740px)] flex-col gap-0 overflow-hidden p-0"
+        // ШИРИНА (директива 25.12.2026 «сделай ширину выше — элементы обрезаются»):
+        // раньше было w-[min(94vw,740px)] — 740px НИЖЕ брейкпоинта md (768px),
+        // поэтому сетка секций ВСЕГДА оставалась одной узкой колонкой и
+        // подписи/поля/кнопки обрезались правым краем. Теперь панель широкая:
+        // на десктопе две колонки секций (grid md:grid-cols-2 в AtiFilterBody
+        // наконец срабатывает), у полей и чекбоксов хватает места; на узких
+        // экранах — 96vw, как раньше (Radix сам двигает, чтобы не вылезла)
+        className="flex max-h-[min(80vh,760px)] w-[min(96vw,1240px)] flex-col gap-0 overflow-hidden p-0"
         align="start"
       >
         {/* шапка — всегда видна */}
         <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-100 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700">
-          <span className="h-2 w-2 rounded-full" style={{ background: C_ATI }} aria-hidden />
-          ФИЛЬТРЫ ATI.SU — полный набор биржи
-          <span className="ml-auto font-normal text-slate-400" title="Разделы свернуты: клик по заголовку разворачивает">
+          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />
+          <span className="min-w-0 truncate">ФИЛЬТРЫ ATI.SU — полный набор биржи</span>
+          <span className="ml-auto shrink-0 whitespace-nowrap font-normal text-slate-400" title="Разделы свернуты: клик по заголовку разворачивает">
             {atiFilterActiveLabel(n)}
           </span>
         </div>

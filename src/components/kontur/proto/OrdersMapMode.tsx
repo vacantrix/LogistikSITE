@@ -100,7 +100,7 @@ import { BASE_CITY } from '@/lib/zone-map-data'
 import { pinSize } from '@/lib/pin-scale'
 import { pointInArea } from '@/lib/map-area'
 import { RF_WIDE_MIN_ZOOM, inRfWide } from '@/lib/rf-bounds'
-import { openAtiBackhaulSearch, openAtiLoadPage, atiEntityCode, cityOfPoint } from '@/lib/kontur/atisu/ati-link'
+import { openAtiBackhaulSearch, openAtiLoadPage, atiEntityCode, cityOfPoint, copyTextToClipboard } from '@/lib/kontur/atisu/ati-link'
 import { OrgContactHint, fetchOrgContacts, orgKey, type OrgContactDTO } from './org-contact-hint'
 import {
   AtiFilterState, atiFilterActiveCount, atiFilterActiveLabel, atiFilterPassDeal, atiFilterPassLoad,
@@ -672,6 +672,10 @@ function AtiCardOverlay(props: {
   /** город, скопированный «Открыть на ATI.SU» (подсказка в карточке) */
   atiCopiedCity: string | null
   setAtiCopiedCity: Dispatch<SetStateAction<string | null>>
+  /** подсказка после «Открыть на ATI.SU» с № груза: страница груза на ATI
+   *  видна только участникам площадки, аноним получает 404 «нет доступа» */
+  atiLoadHint: string | null
+  setAtiLoadHint: Dispatch<SetStateAction<string | null>>
   /** кто в кабинете (state.me): «Взять себе» и границы действий по закреплению */
   me: { id: string; role: 'logist' | 'admin' } | null
   /** закреплённая точка профиля — «до точки N км» в данных карточки */
@@ -686,7 +690,7 @@ function AtiCardOverlay(props: {
   /** карточка рейса по назначенному плечу — переход в реестр раздела */
   onOpenTrip?: (tripId: string) => void
 }) {
-  const { deal: d, load: l, deals, legByDealId, otherLoads, onClose, onFocus, onOpenBoardLoad, onClaimed, claimedBy, takenDeal, onShowOnMap, atiCopiedCity, setAtiCopiedCity, me, basePoint, runDealAction, onCountered, onPlan, onOpenTrip } = props
+  const { deal: d, load: l, deals, legByDealId, otherLoads, onClose, onFocus, onOpenBoardLoad, onClaimed, claimedBy, takenDeal, onShowOnMap, atiCopiedCity, setAtiCopiedCity, atiLoadHint, setAtiLoadHint, me, basePoint, runDealAction, onCountered, onPlan, onOpenTrip } = props
   // ——— МИНИ-КАРТА МАРШРУТА ЭТОЙ сущности (директива «при открытии карточки
   // высвечивается рейс с карты — только именно этот — в небольшом размере»):
   // точки «П»/«В» + дуга, как на большой карте; цвет — цвет сущности
@@ -1404,10 +1408,19 @@ function AtiCardOverlay(props: {
             // ГЛАВНЫЙ ПУТЬ — прямая карточка ГРУЗА по его ПОЛНОМУ №
             // («OSX10240722»/«VYE113850» из выдачи API; atiId — код ФИРМЫ
             // грузовладельца: ati.su/loads/{код фирмы} = 404 — починено).
-            // Грузы закрытых площадок видны на странице только участникам
-            // площадки (логист залогинен на ATI.SU); снятые грузы — 404
+            // ВАЖНО (диагностика 25.12.2026, живые запросы): страница груза
+            // на ATI.SU видна ТОЛЬКО залогиненным участникам площадки —
+            // аноним и посторонний аккаунт получают 404 «нет доступа»
+            // (ATI отдаёт этот же 404 даже на случайный числовой номер).
+            // Поэтому № груза копируется в буфер — на ATI.SU его можно
+            // вставить в поиск, а подсказка в карточке объясняет про вход.
             if (x.cargoNumber) {
-              openAtiLoadPage(x.cargoNumber)
+              const num = x.cargoNumber
+              void copyTextToClipboard(num).then((copied) => {
+                openAtiLoadPage(num)
+                setAtiLoadHint(`${num}|${copied ? 1 : 0}`)
+                setTimeout(() => setAtiLoadHint((st) => (st === `${num}|${copied ? 1 : 0}` ? null : st)), 12000)
+              })
               return
             }
             // Фолбэк (заявка создана вручную / груз площадки без ATI №):
@@ -1422,7 +1435,7 @@ function AtiCardOverlay(props: {
             })
           }}
           title={x.cargoNumber
-            ? `Карточка груза № ${x.cargoNumber} на ATI.SU (ati.su/loads/${x.cargoNumber}) — откроется в новой вкладке. Грузы закрытых площадок видны участникам площадки (нужен вход на ATI.SU)`
+            ? `Карточка груза № ${x.cargoNumber} на ATI.SU (ati.su/loads/${x.cargoNumber}) — откроется в новой вкладке, № груза скопируется в буфер. ВНИМАНИЕ: ATI.SU показывает груз только залогиненным участникам площадки — без входа будет 404 «нет доступа»`
             : `Открыть биржу грузов ATI.SU (loads.ati.su) в новой вкладке: город погрузки «${x.from}» скопируется в буфер обмена — вставьте его в поле «Загрузка» поиска на бирже (Ctrl+V)`}
         >
           <ExternalLink className="mr-1 h-3 w-3" aria-hidden />
@@ -1432,6 +1445,11 @@ function AtiCardOverlay(props: {
         {atiCopiedCity && atiCopiedCity === cityOfPoint(x.from) && (
           <div className="mt-1.5 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] leading-snug text-amber-700">
             Город «{atiCopiedCity}» — в буфере обмена. Вставьте его в поле «Загрузка» на открытой бирже (Ctrl+V)
+          </div>
+        )}
+        {atiLoadHint && x.cargoNumber && atiLoadHint.split('|')[0] === x.cargoNumber && (
+          <div className="mt-1.5 rounded-md border border-sky-200 bg-sky-50 px-2 py-1 text-[10px] leading-snug text-sky-700">
+            № {x.cargoNumber}{atiLoadHint.endsWith('|1') ? ' — в буфере обмена (вставьте в поиск на ATI.SU).' : '.'} Если открылась ошибка «404 — нет доступа»: груз виден на ATI.SU только участникам площадки{l?.boardName ? ` «${l.boardName}»` : ''} — войдите на ATI.SU под аккаунтом фирмы-участника
           </div>
         )}
         {/* форма встречного предложения (кнопка — в тулбаре выше) */}
@@ -2017,6 +2035,9 @@ export function OrdersMapMode({
   }, [topCard, selectedId, onSuSelect])
   // город, скопированный в буфер кнопкой «Открыть на ATI.SU» (подсказка в карточке)
   const [atiCopiedCity, setAtiCopiedCity] = useState<string | null>(null)
+  // подсказка «Открыть на ATI.SU»: № груза + вход на ATI — страница груза
+  // видна только участникам площадки, аноним получает 404 «нет доступа»
+  const [atiLoadHint, setAtiLoadHint] = useState<string | null>(null)
 
   // ——— РАБОЧИЕ ДЕЙСТВИЯ по заявке прямо с карты (директива «карточка берёт
   // данные ATI.su полностью, статус меняется кликом, заключили — передаём
@@ -3715,6 +3736,8 @@ export function OrdersMapMode({
                   onShowOnMap={() => showCardRouteOnMap(c)}
                   atiCopiedCity={atiCopiedCity}
                   setAtiCopiedCity={setAtiCopiedCity}
+                  atiLoadHint={atiLoadHint}
+                  setAtiLoadHint={setAtiLoadHint}
                   me={state.me ?? null}
                   basePoint={state.basePoint || 'Абинск (АЭМЗ)'}
                   runDealAction={runDealAction}
