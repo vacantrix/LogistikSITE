@@ -3,8 +3,8 @@
 /**
  * Мастер «Добавить заявку» — направленное создание заявки в один из контуров.
  *
- * Шаг 1 — «стрелочка»: геймифицированная схема, как круг по правам. Узел «Заявка»
- * стоит сверху и веером расходится тремя ветками ВНИЗ к карточкам-выборам:
+ * Шаг 1 — «стрелочка»: геймифицированная схема, как круг по правам. Метро-схема:
+ * станция «Заявка» сверху, магистраль уходит ВНИЗ к трём станциям у карточек:
  *   Наемный транспорт (синий) — торги на площадке: заявка уходит черновиком
  *     в раздел привлечённого транспорта (маршрут с датами погрузки и выгрузки,
  *     заказчик, грузополучатель — адресат: ФИО/организация, ИНН, контакты),
@@ -16,10 +16,9 @@
  *     парка, коммерческий рейс или хозяйственная перевозка для предприятия
  *     (груз для себя — без выручки).
  *
- * Анимация стрелки статичная, в духе круга прав: постоянных бегущих линий
- * нет; в покое ветки спокойные (пунктир — потенциал, как на карте планирования),
- * под курсором ветка «загорается» — насыщенный цвет контура, линия толще,
- * наконечник наливается и появляется мягкое свечение.
+ * Анимация статичная, в духе круга прав: постоянных бегущих линий нет; в покое
+ * линии спокойные сплошные, под курсором ветка «загорается» — линия толще,
+ * станция наливается и появляется мягкое свечение.
  *
  * Шаг 2 — экран выбранного контура со всеми важными полями заявки. Мастер
  * открывается предзаполненным при дублировании: из «Черновиков заявок», с
@@ -124,89 +123,66 @@ const ROUTES: {
   },
 ]
 
-/** Веер стрелки: узел «Заявка» сверху, три ветки расходятся ВНИЗ к карточкам.
+/** Метро-схема: станция «Заявка» сверху, магистраль и три станции у карточек.
  *  Геометрия — под сетку карточек lg:grid-cols-3: центры колонок 1/6, 1/2 и 5/6
- *  ширины контейнера (780 → 130 / 390 / 650), ветка приходит к карточке сверху */
-const FAN_BRANCHES: { id: WizardRoute; d: string; tip: [number, number] }[] = [
-  { id: 'attracted', d: 'M 390 90 C 390 128, 130 110, 130 158', tip: [130, 174] },
-  { id: 'atisu', d: 'M 390 90 C 390 114, 390 134, 390 158', tip: [390, 174] },
-  { id: 'own', d: 'M 390 90 C 390 128, 650 110, 650 158', tip: [650, 174] },
+ *  ширины контейнера (780 → 130 / 390 / 650), станция стоит над карточкой */
+const METRO_STOPS: { id: WizardRoute; cx: number }[] = [
+  { id: 'attracted', cx: 130 },
+  { id: 'atisu', cx: 390 },
+  { id: 'own', cx: 650 },
 ]
-
-/** Наконечник ветки: аккуратная стрелка вниз — указывает на карточку */
-const fanArrow = (x: number, tipY: number): string =>
-  `M ${x - 9} ${tipY - 18} L ${x} ${tipY} L ${x + 9} ${tipY - 18} Z`
 
 function ArrowFlowSvg({ hovered }: { hovered: WizardRoute | null }) {
   const colorOf = (id: WizardRoute) => ROUTES.find((r) => r.id === id)!.color
   return (
     <svg
-      viewBox="0 0 780 178"
+      viewBox="0 0 780 128"
       className="hidden h-auto w-full lg:block"
       role="img"
-      aria-label="Схема: заявка уходит вниз в один из трёх контуров — наемный транспорт, ATI.SU или собственный транспорт"
+      aria-label="Схема: линия от станции заявка уходит вниз к трём контурам — наемный транспорт, ATI.SU или собственный транспорт"
     >
-      <defs>
-        <radialGradient id="wizard-hub" cx="36%" cy="30%" r="80%">
-          <stop offset="0%" stopColor="#a78bfa" />
-          <stop offset="100%" stopColor="#6d28d9" />
-        </radialGradient>
-      </defs>
-
-      {/* ветки: спокойная подложка + пунктирная линия (пунктир = потенциал);
-          под курсором ветка «загорается» — насыщенный цвет, толще, свечение,
-          как сектор круга прав при наведении. Никаких бегущих линий */}
-      {FAN_BRANCHES.map((b) => {
-        const active = hovered === b.id
-        const color = colorOf(b.id)
+      {METRO_STOPS.map((s) => {
+        const active = hovered === s.id
+        const color = colorOf(s.id)
+        const { cx } = s
         return (
-          <g
-            key={b.id}
-            style={{
-              filter: active ? `drop-shadow(0 0 8px ${color}59)` : undefined,
-              transition: 'filter .3s ease-out',
-            }}
-          >
-            <path d={b.d} fill="none" stroke="#e2e8f0" strokeWidth={8} strokeLinecap="round" />
+          <g key={s.id}>
+            {/* спуск с магистрали до станции: цвет контура, под курсором толще */}
             <path
-              d={b.d} fill="none" stroke={color} strokeLinecap="round"
-              strokeWidth={active ? 4.5 : 3}
-              strokeDasharray="15 13"
-              style={{ opacity: active ? 1 : 0.45, transition: 'opacity .3s ease-out, stroke-width .3s ease-out' }}
+              d={`M ${cx} 92 V 103`} fill="none" stroke={color} strokeLinecap="round"
+              strokeWidth={active ? 7 : 5}
+              style={{ transition: 'stroke-width .25s ease-out' }}
             />
-            <path
-              d={fanArrow(b.tip[0], b.tip[1])}
-              fill={color} stroke={color} strokeWidth={3} strokeLinejoin="round"
-              style={{
-                opacity: active ? 1 : 0.5,
-                transformBox: 'fill-box',
-                transformOrigin: 'center',
-                transform: active ? 'scale(1.06)' : 'scale(1)',
-                transition: 'opacity .3s ease-out, transform .25s ease-out',
-              }}
-            />
+            {/* станция у карточки: наливается и слегка растёт под курсором */}
+            <g style={{ filter: active ? `drop-shadow(0 0 7px ${color}66)` : undefined, transition: 'filter .3s ease-out' }}>
+              <circle
+                cx={cx} cy={114} r={8} fill="#ffffff" stroke={color}
+                strokeWidth={active ? 4 : 3}
+                style={{
+                  transformBox: 'fill-box',
+                  transformOrigin: 'center',
+                  transform: active ? 'scale(1.12)' : 'scale(1)',
+                  transition: 'transform .25s ease-out, stroke-width .25s ease-out',
+                }}
+              />
+              <circle cx={cx} cy={114} r={3} fill={color} />
+            </g>
           </g>
         )
       })}
 
-      {/* узел-источник «Заявка»: медальон с градиентом; ореол подкрашивается
-          цветом выбранной ветки — как подсветка сектора круга прав */}
-      <circle cx={390} cy={48} r={39} fill="#f5f3ff" />
-      <circle
-        cx={390} cy={48} r={39} fill="none"
-        stroke={hovered ? colorOf(hovered) : '#ddd6fe'} strokeWidth={1.5}
-        style={{ transition: 'stroke .3s ease-out' }}
-      />
-      <circle cx={390} cy={48} r={29} fill="url(#wizard-hub)" />
-      <circle cx={390} cy={48} r={29} fill="none" stroke="#ffffff" strokeOpacity={0.35} strokeWidth={2} />
-      <g stroke="#ffffff" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" fill="none">
-        <rect x={377.5} y={33} width={25} height={18} rx={3} />
-        <path d="M 380.5 36 L 390 44 L 399.5 36" />
+      {/* станция-источник «Заявка» и магистраль */}
+      <g fill="none" strokeLinecap="round">
+        <path d="M 390 57 L 390 68 Q 390 78 380 78 L 140 78 Q 130 78 130 88 L 130 90" stroke="#7c3aed" strokeWidth={5} />
+        <path d="M 390 57 L 390 68 Q 390 78 400 78 L 640 78 Q 650 78 650 88 L 650 90" stroke="#7c3aed" strokeWidth={5} />
+        <path d="M 390 57 L 390 90" stroke="#7c3aed" strokeWidth={5} />
       </g>
-      <text x={390} y={65} textAnchor="middle" fontSize={11} fontWeight={600} fill="#ffffff">Заявка</text>
-
-      {/* точка, из которой веер расходится вниз */}
-      <circle cx={390} cy={90} r={4} fill="#7c3aed" stroke="#ffffff" strokeWidth={2} />
+      <circle cx={390} cy={30} r={27} fill="#ffffff" stroke="#7c3aed" strokeWidth={3} />
+      <g stroke="#7c3aed" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <rect x={381} y={19} width={18} height={13} rx={2} />
+        <path d="M 383 21.5 L 390 26.5 L 397 21.5" />
+      </g>
+      <text x={390} y={41} textAnchor="middle" fontSize={8.5} fontWeight={700} fill="#7c3aed">Заявка</text>
     </svg>
   )
 }
@@ -223,25 +199,24 @@ function ArrowScreen({ onPick, enabled }: {
         <p className="mt-1 text-sm text-slate-500">Выберите контур — заявка сразу попадёт в нужный раздел платформы</p>
       </div>
 
-      {/* десктоп: узел «Заявка» сверху, веер веток вниз к карточкам */}
+      {/* десктоп: метро-схема — станция «Заявка» сверху, линии вниз к карточкам */}
       <ArrowFlowSvg hovered={hovered} />
 
-      {/* мобильная стрелка: спокойный вертикальный поток от узла к карточкам */}
+      {/* мобильная стрелка: линия метро от станции «Заявка» вниз */}
       <div className="relative mx-auto w-fit py-1 lg:hidden" aria-hidden>
         <svg viewBox="0 0 60 84" className="h-24 w-14">
-          <circle cx={30} cy={16} r={13.5} fill="#f5f3ff" />
-          <circle cx={30} cy={16} r={10} fill="#7c3aed" />
-          <g stroke="#ffffff" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" fill="none">
-            <rect x={26} y={11.5} width={8} height={6} rx={1} />
-            <path d="M 26.7 12.8 L 30 15.2 L 33.3 12.8" />
+          <circle cx={30} cy={16} r={14} fill="#ffffff" stroke="#7c3aed" strokeWidth={2.5} />
+          <g stroke="#7c3aed" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" fill="none">
+            <rect x={25} y={11} width={10} height={7.5} rx={1.2} />
+            <path d="M 26.2 12.6 L 30 15.3 L 33.8 12.6" />
           </g>
-          <path d="M 30 34 L 30 62" fill="none" stroke="#e2e8f0" strokeWidth={4.5} strokeLinecap="round" />
-          <path d="M 30 34 L 30 62" fill="none" stroke="#7c3aed" strokeWidth={1.9} strokeDasharray="6 5" strokeLinecap="round" opacity={0.55} />
-          <path d="M 26.5 62 L 30 70 L 33.5 62 Z" fill="#7c3aed" opacity={0.85} stroke="#7c3aed" strokeWidth={1.5} strokeLinejoin="round" />
+          <path d="M 30 32 L 30 60" fill="none" stroke="#7c3aed" strokeWidth={3.5} strokeLinecap="round" />
+          <circle cx={30} cy={66} r={5.5} fill="#ffffff" stroke="#7c3aed" strokeWidth={2.5} />
+          <circle cx={30} cy={66} r={2} fill="#7c3aed" />
         </svg>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:-mt-5">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:-mt-2">
         {ROUTES.map((r, i) => {
           const Icon = r.icon
           const on = enabled[r.id]
@@ -1077,7 +1052,7 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
 const STEP_META: Record<'arrow' | WizardRoute, { title: string; desc: string; icon: typeof Truck; iconClass: string }> = {
   arrow: {
     title: 'Добавить заявку',
-    desc: 'Стрелка подскажет, куда заявка пойдёт дальше — как круг по правам показывает доступы',
+    desc: 'Схема подскажет, куда заявка пойдёт дальше — как круг по правам показывает доступы',
     icon: Inbox, iconClass: 'text-violet-600',
   },
   attracted: {
