@@ -4,8 +4,7 @@
  * Мастер «Добавить заявку» — направленное создание заявки в один из контуров.
  *
  * Шаг 1 — «стрелочка»: геймифицированная схема, как круг по правам. Узел «Заявка»
- * расходится тремя живыми потоками (анимация течения по линиям; при наведении
- * по ветке едет маленькая машина) в три карточки-выбора:
+ * стоит сверху и веером расходится тремя ветками ВНИЗ к карточкам-выборам:
  *   Наемный транспорт (синий) — торги на площадке: заявка уходит черновиком
  *     в раздел привлечённого транспорта (маршрут с датами погрузки и выгрузки,
  *     заказчик, грузополучатель — адресат: ФИО/организация, ИНН, контакты),
@@ -16,6 +15,11 @@
  *   Собственный транспорт (зелёный) — авто уходит с завода: заказ собственного
  *     парка, коммерческий рейс или хозяйственная перевозка для предприятия
  *     (груз для себя — без выручки).
+ *
+ * Анимация стрелки статичная, в духе круга прав: постоянных бегущих линий
+ * нет; в покое ветки спокойные (пунктир — потенциал, как на карте планирования),
+ * под курсором ветка «загорается» — насыщенный цвет контура, линия толще,
+ * наконечник наливается и появляется мягкое свечение.
  *
  * Шаг 2 — экран выбранного контура со всеми важными полями заявки. Мастер
  * открывается предзаполненным при дублировании: из «Черновиков заявок», с
@@ -54,13 +58,6 @@ type WizardRoute = 'attracted' | 'atisu' | 'own'
 /** Куда уходит заявка после создания — для экранов «Готово» и подводки
  *  (filters — подвкладка раздела, например view=atisu биржи) */
 export type WizardDoneHint = { text: string; go: TabKey; filters?: Record<string, string> } | null
-
-/** Анимация «живого потока» по линиям стрелки (геймификация, как круг по правам).
- *  Линии спокойные: поток бежит только под курсором — и не спешит (3 с на цикл) */
-const FLOW_CSS = `
-@keyframes wizard-flow { from { stroke-dashoffset: 64; } to { stroke-dashoffset: 0; } }
-.wizard-flow { animation: wizard-flow 3s linear infinite; }
-`
 
 const isoToRuDate = (iso: string): string => {
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/)
@@ -127,64 +124,89 @@ const ROUTES: {
   },
 ]
 
-/** SVG-ветки стрелки: из узла «Заявка» — к трём карточкам */
-const BRANCHES: { id: WizardRoute; d: string; tip: [number, number] }[] = [
-  { id: 'attracted', d: 'M 150 75 C 330 75, 430 22, 745 22', tip: [768, 22] },
-  { id: 'atisu', d: 'M 150 75 C 330 75, 430 75, 745 75', tip: [768, 75] },
-  { id: 'own', d: 'M 150 75 C 330 75, 430 128, 745 128', tip: [768, 128] },
+/** Веер стрелки: узел «Заявка» сверху, три ветки расходятся ВНИЗ к карточкам.
+ *  Геометрия — под сетку карточек lg:grid-cols-3: центры колонок 1/6, 1/2 и 5/6
+ *  ширины контейнера (780 → 130 / 390 / 650), ветка приходит к карточке сверху */
+const FAN_BRANCHES: { id: WizardRoute; d: string; tip: [number, number] }[] = [
+  { id: 'attracted', d: 'M 390 90 C 390 128, 130 110, 130 158', tip: [130, 174] },
+  { id: 'atisu', d: 'M 390 90 C 390 114, 390 134, 390 158', tip: [390, 174] },
+  { id: 'own', d: 'M 390 90 C 390 128, 650 110, 650 158', tip: [650, 174] },
 ]
+
+/** Наконечник ветки: аккуратная стрелка вниз — указывает на карточку */
+const fanArrow = (x: number, tipY: number): string =>
+  `M ${x - 9} ${tipY - 18} L ${x} ${tipY} L ${x + 9} ${tipY - 18} Z`
 
 function ArrowFlowSvg({ hovered }: { hovered: WizardRoute | null }) {
   const colorOf = (id: WizardRoute) => ROUTES.find((r) => r.id === id)!.color
   return (
     <svg
-      viewBox="0 0 900 150"
+      viewBox="0 0 780 178"
       className="hidden h-auto w-full lg:block"
       role="img"
-      aria-label="Схема: заявка уходит в один из трёх контуров — наемный транспорт, ATI.SU или собственный транспорт"
+      aria-label="Схема: заявка уходит вниз в один из трёх контуров — наемный транспорт, ATI.SU или собственный транспорт"
     >
-      {BRANCHES.map((b) => {
+      <defs>
+        <radialGradient id="wizard-hub" cx="36%" cy="30%" r="80%">
+          <stop offset="0%" stopColor="#a78bfa" />
+          <stop offset="100%" stopColor="#6d28d9" />
+        </radialGradient>
+      </defs>
+
+      {/* ветки: спокойная подложка + пунктирная линия (пунктир = потенциал);
+          под курсором ветка «загорается» — насыщенный цвет, толще, свечение,
+          как сектор круга прав при наведении. Никаких бегущих линий */}
+      {FAN_BRANCHES.map((b) => {
         const active = hovered === b.id
         const color = colorOf(b.id)
         return (
-          <g key={b.id}>
-            {/* спокойная подложка + цветная линия: поток бежит только под курсором */}
-            <path d={b.d} fill="none" stroke="#e2e8f0" strokeWidth={10} strokeLinecap="round" />
+          <g
+            key={b.id}
+            style={{
+              filter: active ? `drop-shadow(0 0 8px ${color}59)` : undefined,
+              transition: 'filter .3s ease-out',
+            }}
+          >
+            <path d={b.d} fill="none" stroke="#e2e8f0" strokeWidth={8} strokeLinecap="round" />
             <path
               d={b.d} fill="none" stroke={color} strokeLinecap="round"
-              strokeWidth={active ? 5 : 3.5}
-              strokeDasharray="18 14"
-              className={active ? 'wizard-flow' : undefined}
-              style={{ opacity: active ? 1 : 0.45, transition: 'opacity .25s, stroke-width .25s' }}
+              strokeWidth={active ? 4.5 : 3}
+              strokeDasharray="15 13"
+              style={{ opacity: active ? 1 : 0.45, transition: 'opacity .3s ease-out, stroke-width .3s ease-out' }}
             />
-            <polygon
-              points={`${b.tip[0]},${b.tip[1]} ${b.tip[0] - 16},${b.tip[1] - 8} ${b.tip[0] - 16},${b.tip[1] + 8}`}
-              fill={color}
-              style={{ opacity: active ? 1 : 0.7, transition: 'opacity .25s' }}
+            <path
+              d={fanArrow(b.tip[0], b.tip[1])}
+              fill={color} stroke={color} strokeWidth={3} strokeLinejoin="round"
+              style={{
+                opacity: active ? 1 : 0.5,
+                transformBox: 'fill-box',
+                transformOrigin: 'center',
+                transform: active ? 'scale(1.06)' : 'scale(1)',
+                transition: 'opacity .3s ease-out, transform .25s ease-out',
+              }}
             />
-            {/* по наведенной ветке едет машина — выбор «оживает» */}
-            {active && (
-              <g>
-                <rect x={-11} y={-9} width={14} height={8} rx={2} fill={color} />
-                <rect x={3} y={-6} width={7} height={5} rx={1.5} fill={color} opacity={0.75} />
-                <circle cx={-6} cy={0} r={2.4} fill="#1e293b" />
-                <circle cx={6} cy={0} r={2.4} fill="#1e293b" />
-                <animateMotion dur="3.6s" repeatCount="indefinite" path={b.d} />
-              </g>
-            )}
           </g>
         )
       })}
-      {/* узел-источник: заявка; кольцо пульсирует, только когда курсор на схеме */}
-      <circle cx={95} cy={75} r={30} fill="#ede9fe" opacity={0.5} />
-      <circle cx={95} cy={75} r={30} fill="none" stroke="#8b5cf6" strokeWidth={1.5} opacity={0.35} className={hovered ? 'animate-ping' : undefined} />
-      <circle cx={95} cy={75} r={30} fill="#7c3aed" />
-      <circle cx={95} cy={75} r={30} fill="none" stroke="#a78bfa" strokeWidth={3} />
-      <g stroke="#ffffff" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none">
-        <path d="M 82 66 h 26 l 7 10 v 18 a 3 3 0 0 1 -3 3 h -34 a 3 3 0 0 1 -3 -3 v -18 z" />
-        <path d="M 82 66 l 13 10 13 -10" />
+
+      {/* узел-источник «Заявка»: медальон с градиентом; ореол подкрашивается
+          цветом выбранной ветки — как подсветка сектора круга прав */}
+      <circle cx={390} cy={48} r={39} fill="#f5f3ff" />
+      <circle
+        cx={390} cy={48} r={39} fill="none"
+        stroke={hovered ? colorOf(hovered) : '#ddd6fe'} strokeWidth={1.5}
+        style={{ transition: 'stroke .3s ease-out' }}
+      />
+      <circle cx={390} cy={48} r={29} fill="url(#wizard-hub)" />
+      <circle cx={390} cy={48} r={29} fill="none" stroke="#ffffff" strokeOpacity={0.35} strokeWidth={2} />
+      <g stroke="#ffffff" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <rect x={377.5} y={33} width={25} height={18} rx={3} />
+        <path d="M 380.5 36 L 390 44 L 399.5 36" />
       </g>
-      <text x={95} y={128} textAnchor="middle" fontSize={12} fontWeight={600} fill="#475569">Заявка</text>
+      <text x={390} y={65} textAnchor="middle" fontSize={11} fontWeight={600} fill="#ffffff">Заявка</text>
+
+      {/* точка, из которой веер расходится вниз */}
+      <circle cx={390} cy={90} r={4} fill="#7c3aed" stroke="#ffffff" strokeWidth={2} />
     </svg>
   )
 }
@@ -195,38 +217,35 @@ function ArrowScreen({ onPick, enabled }: {
 }) {
   const [hovered, setHovered] = useState<WizardRoute | null>(null)
   return (
-    <div className="space-y-5">
-      <style dangerouslySetInnerHTML={{ __html: FLOW_CSS }} />
+    <div className="space-y-4">
       <div className="text-center">
         <h3 className="text-lg font-semibold text-slate-900">Куда отправляем заявку?</h3>
         <p className="mt-1 text-sm text-slate-500">Выберите контур — заявка сразу попадёт в нужный раздел платформы</p>
       </div>
 
-      {/* десктоп: узел «Заявка» расходится тремя живыми потоками в карточки */}
+      {/* десктоп: узел «Заявка» сверху, веер веток вниз к карточкам */}
       <ArrowFlowSvg hovered={hovered} />
 
-      {/* мобильная стрелка: вертикальный поток от узла к карточкам — оживает под пальцем */}
-      <div className="relative mx-auto w-fit lg:hidden" aria-hidden>
-        <svg viewBox="0 0 60 86" className="h-16 w-14">
-          <circle cx={30} cy={16} r={15} fill="#7c3aed" />
-          <circle cx={30} cy={16} r={15} fill="none" stroke="#a78bfa" strokeWidth={2} className={hovered ? 'animate-ping' : undefined} />
-          <g stroke="#ffffff" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" fill="none">
-            <path d="M 23 11 h 14 l 4 5 v 8 a 2 2 0 0 1 -2 2 h -18 a 2 2 0 0 1 -2 -2 v -8 z" />
-            <path d="M 23 11 l 7 5 7 -5" />
+      {/* мобильная стрелка: спокойный вертикальный поток от узла к карточкам */}
+      <div className="relative mx-auto w-fit py-1 lg:hidden" aria-hidden>
+        <svg viewBox="0 0 60 84" className="h-24 w-14">
+          <circle cx={30} cy={16} r={13.5} fill="#f5f3ff" />
+          <circle cx={30} cy={16} r={10} fill="#7c3aed" />
+          <g stroke="#ffffff" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" fill="none">
+            <rect x={26} y={11.5} width={8} height={6} rx={1} />
+            <path d="M 26.7 12.8 L 30 15.2 L 33.3 12.8" />
           </g>
-          <path d="M 30 34 C 30 46, 30 56, 30 72" fill="none" stroke="#cbd5e1" strokeWidth={6} strokeLinecap="round" />
-          <path
-            d="M 30 34 C 30 46, 30 56, 30 72" fill="none" stroke="#8b5cf6" strokeWidth={2.6} strokeDasharray="10 8" strokeLinecap="round"
-            className={hovered ? 'wizard-flow' : undefined}
-          />
-          <polygon points="30,84 22,70 38,70" fill="#8b5cf6" />
+          <path d="M 30 34 L 30 62" fill="none" stroke="#e2e8f0" strokeWidth={4.5} strokeLinecap="round" />
+          <path d="M 30 34 L 30 62" fill="none" stroke="#7c3aed" strokeWidth={1.9} strokeDasharray="6 5" strokeLinecap="round" opacity={0.55} />
+          <path d="M 26.5 62 L 30 70 L 33.5 62 Z" fill="#7c3aed" opacity={0.85} stroke="#7c3aed" strokeWidth={1.5} strokeLinejoin="round" />
         </svg>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:-mt-5">
         {ROUTES.map((r, i) => {
           const Icon = r.icon
           const on = enabled[r.id]
+          const hot = on && hovered === r.id
           return (
             <button
               key={r.id}
@@ -238,18 +257,21 @@ function ArrowScreen({ onPick, enabled }: {
               onBlur={() => setHovered(null)}
               onClick={() => on && onPick(r.id)}
               title={on ? `Создать: ${r.title}` : 'Нет доступа к этому контуру — обратитесь к администрации'}
-              className={`group relative flex h-full flex-col rounded-xl border bg-white p-4 text-left transition-all duration-200 animate-in fade-in slide-in-from-bottom-2 fill-mode-both
+              className={`group relative flex h-full flex-col rounded-xl border bg-white p-4 text-left animate-in fade-in slide-in-from-bottom-2 fill-mode-both
                 ${on
-                  ? `cursor-pointer hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none ${hovered === r.id ? `${r.border} shadow-md ring-2 ${r.ring} -translate-y-0.5` : 'border-slate-200'}`
+                  ? `cursor-pointer hover:-translate-y-0.5 focus-visible:outline-none ${hot ? `${r.border} ring-2 ${r.ring} -translate-y-0.5` : 'border-slate-200'}`
                   : 'cursor-not-allowed border-slate-200 opacity-50'}`}
-              style={{ animationDelay: `${i * 90}ms` }}
+              style={{
+                animationDelay: `${i * 90}ms`,
+                boxShadow: hot ? `0 10px 26px -10px ${r.color}66` : undefined,
+                transition: 'all .2s ease-out, box-shadow .3s ease-out',
+              }}
             >
               <div className="flex items-center gap-3">
-                <span className={`relative flex h-10 w-10 items-center justify-center rounded-full ${r.soft} ${r.text}`}>
+                <span
+                  className={`flex h-10 w-10 items-center justify-center rounded-full ${r.soft} ${r.text} transition-transform duration-200 ${hot ? 'scale-105' : ''}`}
+                >
                   <Icon className="h-5 w-5" aria-hidden />
-                  {on && hovered === r.id && (
-                    <span className={`absolute inset-0 rounded-full ${r.soft} animate-ping`} aria-hidden />
-                  )}
                 </span>
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-slate-900">{r.title}</div>
@@ -640,7 +662,7 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
   const [contactPhone, setContactPhone] = useState('')
   const [comment, setComment] = useState('')
   const [saving, setSaving] = useState(false)
-  const [deal, setDeal] = useState<{ id: string; from: string; to: string; cargo: string; carrierFirm: string; rate: number | null; loadDateFrom: string | null } | null>(null)
+  const [deal, setDeal] = useState<AtiDealDto | null>(null)
   const [driversOpen, setDriversOpen] = useState(true)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [planned, setPlanned] = useState<{ driverName: string; notified: boolean } | null>(null)

@@ -619,7 +619,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             const effectiveLoad = typeof body.loadDate === 'string' && body.loadDate.trim() ? body.loadDate : r.loadDate
             const party = parsePartyFields({ ...body, loadDate: effectiveLoad })
             if ('error' in party) fail(party.error)
-            Object.assign(patch, party.fields)
+            else Object.assign(patch, party.fields)
           }
           if (body.tonnage != null && body.tonnage !== '') {
             const t = Number(body.tonnage)

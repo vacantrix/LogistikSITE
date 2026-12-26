@@ -5,6 +5,7 @@ import type {
 import type { ReportId, ReportPreview, ReportSettings } from '@/lib/reports/catalog'
 import type { EtrnT1Input } from '@/lib/diadoc/waybill'
 import type { SuggestKind, Suggestion } from '@/lib/suggest'
+import type { AtiDealDto } from '@/lib/kontur/client-types'
 import {
   ACTIVE_TOKEN_KEY, accountById, getLastAccountId,
   listAccounts, migrateLegacyToken, removeAccountByToken, upsertAccount,
@@ -200,7 +201,7 @@ export const api = {
       order?: { id: string; number: string }
       tripId?: string | null
       driverNotified?: boolean
-      deal?: { id: string; from: string; to: string; cargo: string; carrierFirm: string; rate: number | null; loadDateFrom: string | null }
+      deal?: AtiDealDto
     }>),
   routeIntake: (id: string, body: { target: 'attracted' | 'own' } & Record<string, unknown>) =>
     fetch(`/api/intake/${id}`, withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ intake: IntakeDTO; request?: { id: string; number: string }; order?: { id: string; number: string }; tripId?: string | null }>),
