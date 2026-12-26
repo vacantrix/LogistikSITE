@@ -788,6 +788,18 @@ model AiSavedMessage {
   @@index([userId, createdAt])
 }
 
+/** Записи человека в «Избранном»: свои карточки-заметки без нейросети —
+ *  контакты, договорённости, напоминания. Запись видна только своему автору. */
+model AiUserNote {
+  id        String   @id @default(cuid())
+  userId    String // чья запись (auth.id)
+  title     String
+  body      String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
 /** Журнал нейросети: что она делала и когда — видно человеку в разделе «ИИ-помощник». */
 model AiLog {
   id        String   @id @default(cuid())

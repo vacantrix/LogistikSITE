@@ -22,7 +22,9 @@
 # перезагрузке песочницы).
 set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-RUN="$ROOT/.run"; mkdir -p "$RUN"
+# Логи — ВНЕ дерева проекта: dev-сервер (Turbopack) следит за файлами проекта,
+# и его собственный лог внутри дерева вызывал бесконечную петлю пересборки-HMR.
+RUN="/home/z/my-project/.sandbox-run"; mkdir -p "$RUN"
 LOCK="$RUN/supervisor.pid"
 LOG="$RUN/supervisor.log"
 

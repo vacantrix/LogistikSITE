@@ -4,7 +4,9 @@
 # Команды: start (по умолчанию) | stop | status
 set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-LOG="$ROOT/.run"; mkdir -p "$LOG"
+# Логи — ВНЕ дерева проекта: dev-сервер (Turbopack) следит за файлами проекта,
+# и его собственный лог внутри дерева вызывал бесконечную петлю пересборки-HMR.
+LOG="/home/z/my-project/.sandbox-run"; mkdir -p "$LOG"
 DB="$ROOT/db/custom.db"
 DRIVER_DB="$ROOT/driver/db/custom.db"
 

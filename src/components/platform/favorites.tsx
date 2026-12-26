@@ -1,12 +1,14 @@
 'use client'
 
 /**
- * «Избранное» ИИ-помощника — календарь всего, что дал агент:
+ * «Избранное» ИИ-помощника — календарь рабочего дня: всё, что дал агент,
+ *  и всё, что человек записал сам.
  *  — ответы чата, сохранённые кнопкой «В избранное» (AiSavedMessage);
- *  — варианты, отобранные человеком из списков ai-best (AiFavorite).
+ *  — варианты, отобранные человеком из списков ai-best (AiFavorite);
+ *  — свои записи человека (AiUserNote): контакт, договорённость, напоминание.
  * Календарь показывает дни с сохранениями; клик по дню открывает всё
- * сохранённое за него — с вопросом, ответом, моделью и временем.
- * Отсюда можно позвонить, скопировать карточку или убрать сохранение.
+ * сохранённое за него. Отсюда можно позвонить, скопировать карточку
+ * или убрать сохранение.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
@@ -21,9 +23,11 @@ import {
   Copy,
   Loader2,
   NotebookPen,
+  PenLine,
   Phone,
   Star,
   Trash2,
+  X,
 } from 'lucide-react'
 import {
   EmptyState,
@@ -48,6 +52,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { useToast } from '@/hooks/use-toast'
 import { aiFetch } from '@/components/platform/ai-shared'
 import { gigaModelLabel } from '@/lib/ai/models'
@@ -77,6 +82,15 @@ interface SavedMessageDTO {
   answer: string
   modelKey: string | null
   engine: string | null
+  createdAt: string
+}
+
+/** своя запись человека (AiUserNote) — без нейросети */
+interface UserNoteDTO {
+  id: string
+  userId: string
+  title: string
+  body: string
   createdAt: string
 }
 
@@ -137,10 +151,15 @@ function savedText(s: SavedMessageDTO): string {
   return [s.question && `Вопрос: ${s.question}`, `Ответ: ${s.answer}`].filter(Boolean).join('\n\n')
 }
 
+function userNoteText(n: UserNoteDTO): string {
+  return [n.title, n.body].filter(Boolean).join('\n\n')
+}
+
 export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
   const { toast } = useToast()
   const [items, setItems] = useState<FavoriteDTO[] | null>(null)
   const [answers, setAnswers] = useState<SavedMessageDTO[] | null>(null)
+  const [myNotes, setMyNotes] = useState<UserNoteDTO[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   // календарь: показываемый месяц (первое число) и выбранный день
@@ -155,16 +174,20 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
   const load = useCallback(async () => {
     setError(null)
     try {
-      const [favRes, ansRes] = await Promise.all([
+      const [favRes, ansRes, notesRes] = await Promise.all([
         aiFetch('/api/ai/favorites'),
         aiFetch('/api/ai/saved-messages'),
+        aiFetch('/api/ai/user-notes'),
       ])
       const favJson = await favRes.json().catch(() => ({}))
       if (!favRes.ok) throw new Error(favJson?.error ?? `HTTP ${favRes.status}`)
       const ansJson = await ansRes.json().catch(() => ({}))
       if (!ansRes.ok) throw new Error(ansJson?.error ?? `HTTP ${ansRes.status}`)
+      const notesJson = await notesRes.json().catch(() => ({}))
+      if (!notesRes.ok) throw new Error(notesJson?.error ?? `HTTP ${notesRes.status}`)
       setItems(Array.isArray(favJson?.favorites) ? (favJson.favorites as FavoriteDTO[]) : [])
       setAnswers(Array.isArray(ansJson?.messages) ? (ansJson.messages as SavedMessageDTO[]) : [])
+      setMyNotes(Array.isArray(notesJson?.notes) ? (notesJson.notes as UserNoteDTO[]) : [])
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
@@ -177,6 +200,90 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
   // живое окно: избранное и сохранённые ответы обновляются сами — общий «пульс»
   // платформы (события WS + такт page.tsx) и страховочный интервал; тихо, на месте
   useLiveTab(load, liveTick, 20_000)
+
+  // ——— свои записи человека: что важно, логист пишет сам ———
+  const [noteFormOpen, setNoteFormOpen] = useState(false)
+  const [noteFormId, setNoteFormId] = useState<string | null>(null)
+  const [noteFormTitle, setNoteFormTitle] = useState('')
+  const [noteFormBody, setNoteFormBody] = useState('')
+
+  const openNoteForm = useCallback(() => {
+    setNoteFormId(null)
+    setNoteFormTitle('')
+    setNoteFormBody('')
+    setNoteFormOpen(true)
+  }, [])
+
+  const openNoteEdit = useCallback((n: UserNoteDTO) => {
+    setNoteFormId(n.id)
+    setNoteFormTitle(n.title)
+    setNoteFormBody(n.body)
+    setNoteFormOpen(true)
+  }, [])
+
+  const saveMyNote = useCallback(async () => {
+    const title = noteFormTitle.trim()
+    if (!title) {
+      toast({ title: 'Укажите заголовок записи', variant: 'destructive' })
+      return
+    }
+    const body = noteFormBody.trim()
+    const id = noteFormId
+    setBusy(id ?? 'user-note')
+    try {
+      const res = await aiFetch('/api/ai/user-notes', {
+        method: id ? 'PATCH' : 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(id ? { id, title, body } : { title, body }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      const note = json.note as UserNoteDTO
+      setMyNotes((prev) =>
+        id ? (prev ? prev.map((n) => (n.id === id ? note : n)) : prev) : [note, ...(prev ?? [])],
+      )
+      toast({ title: id ? 'Запись поправлена' : 'Записано в избранное', description: title })
+      // показать день, куда легла запись
+      const at = new Date(note.createdAt)
+      setMonth(new Date(at.getFullYear(), at.getMonth(), 1))
+      setSelectedDay(dayKey(at))
+      setShowAll(false)
+      setNoteFormOpen(false)
+      setNoteFormId(null)
+      setNoteFormTitle('')
+      setNoteFormBody('')
+    } catch (e) {
+      toast({
+        title: 'Не удалось сохранить запись',
+        description: e instanceof Error ? e.message : String(e),
+        variant: 'destructive',
+      })
+    } finally {
+      setBusy(null)
+    }
+  }, [noteFormBody, noteFormId, noteFormTitle, toast])
+
+  const removeMyNote = useCallback(
+    async (id: string) => {
+      setBusy(id)
+      try {
+        const res = await aiFetch(`/api/ai/user-notes?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+        const json = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+        setMyNotes((prev) => (prev ? prev.filter((n) => n.id !== id) : prev))
+        toast({ title: 'Запись убрана' })
+      } catch (e) {
+        toast({
+          title: 'Не удалось убрать запись',
+          description: e instanceof Error ? e.message : String(e),
+          variant: 'destructive',
+        })
+      } finally {
+        setBusy(null)
+      }
+    },
+    [toast],
+  )
 
   // ——— заметка человека по варианту (рабочая память: договорились, спросить) ———
   const [noteEditId, setNoteEditId] = useState<string | null>(null)
@@ -267,14 +374,18 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
 
   // ——— календарь: всё сохранённое по дням ———
   const byDay = useMemo(() => {
-    const map = new Map<string, { offers: FavoriteDTO[]; answers: SavedMessageDTO[] }>()
+    const map = new Map<string, { offers: FavoriteDTO[]; answers: SavedMessageDTO[]; notes: UserNoteDTO[] }>()
     const put = (key: string) => {
       let cell = map.get(key)
       if (!cell) {
-        cell = { offers: [], answers: [] }
+        cell = { offers: [], answers: [], notes: [] }
         map.set(key, cell)
       }
       return cell
+    }
+    for (const n of myNotes ?? []) {
+      const key = dayKey(new Date(n.createdAt))
+      put(key).notes.push(n)
     }
     for (const f of items ?? []) {
       const key = dayKey(new Date(f.createdAt))
@@ -288,9 +399,10 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
       // внутри дня — от старого к новому, как в ленте чата
       cell.offers.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       cell.answers.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      cell.notes.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     }
     return map
-  }, [items, answers])
+  }, [items, answers, myNotes])
 
   /** дни месяца: 6 недель от понедельника — чтобы сетка была ровной */
   const grid = useMemo(() => {
@@ -328,17 +440,20 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
   const kpi = useMemo(() => {
     const offers = items ?? []
     const saved = answers ?? []
+    const notes = myNotes ?? []
     return {
-      total: offers.length + saved.length,
+      total: offers.length + saved.length + notes.length,
+      notes: notes.length,
       answers: saved.length,
       offers: offers.length,
     }
-  }, [items, answers])
+  }, [items, answers, myNotes])
 
   const todayKey = dayKey(new Date())
   const dayCell = byDay.get(selectedDay)
   const dayOffers = dayCell?.offers ?? []
   const dayAnswers = dayCell?.answers ?? []
+  const dayNotes = dayCell?.notes ?? []
   const listTitle = showAll ? 'Все сохранения' : fmtDayLong(selectedDay)
 
   // при «всё»: сначала новые дни
@@ -354,26 +469,36 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
         eyebrow="ИИ-помощник"
         tone="amber"
         title="Избранное"
-        desc="Календарь всего, что дал агент: сохранённые ответы чата (кнопка «В избранное» у ответа) и отобранные варианты из списков нейросети. Кликните день — увидите сохранённое за него; у вариантов можно позвонить и скопировать карточку."
+        desc={(
+          <div className="space-y-1.5">
+            <span className="block">Календарь рабочего дня: что дал ИИ-помощник и что вы записали сами. Клик по дню открывает сохранённое за него.</span>
+            <span className="block">Кнопка «Записать» добавляет свою карточку — контакт, договорённость, напоминание. У вариантов можно позвонить и скопировать карточку.</span>
+          </div>
+        )}
       >
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" className="h-9" onClick={() => onNavigate('ai')}>
+          <Button size="sm" className="h-9" onClick={openNoteForm}>
+            <NotebookPen aria-hidden className="mr-1 h-3.5 w-3.5" />
+            Записать
+          </Button>
+          <Button size="sm" variant="outline" className="h-9" onClick={() => onNavigate('ai')}>
             <ArrowLeft aria-hidden className="mr-1 h-3.5 w-3.5" />
             К ИИ-помощнику
           </Button>
         </div>
       </SectionHeader>
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard icon={<Star className="h-5 w-5" aria-hidden />} label="Сохранено всего" value={kpi.total} tone="violet" />
+        <KpiCard icon={<NotebookPen className="h-5 w-5" aria-hidden />} label="Мои записи" value={kpi.notes} tone="blue" />
         <KpiCard icon={<Bot className="h-5 w-5" aria-hidden />} label="Ответов агента" value={kpi.answers} tone="navy" />
         <KpiCard icon={<Building2 className="h-5 w-5" aria-hidden />} label="Вариантов" value={kpi.offers} tone="green" />
       </div>
 
       {error && <ErrorBlock message={error} onRetry={() => void load()} />}
-      {items === null && answers === null && !error && <LoadingBlock label="Загружаем избранное…" />}
+      {items === null && answers === null && myNotes === null && !error && <LoadingBlock label="Загружаем избранное…" />}
 
-      {items !== null && answers !== null && (
+      {items !== null && answers !== null && myNotes !== null && (
         <div className="space-y-5">
           {/* ——— календарь сохранённого ——— */}
           <Card className="border-slate-200 shadow-sm">
@@ -408,6 +533,10 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
                 </Button>
                 <div className="ml-auto flex items-center gap-3 text-[11px] text-slate-500">
                   <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block h-2 w-2 rounded-full bg-sky-500" aria-hidden />
+                    мои записи
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
                     <span className="inline-block h-2 w-2 rounded-full bg-violet-500" aria-hidden />
                     варианты
                   </span>
@@ -430,7 +559,8 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
                   const cell = byDay.get(key)
                   const offersN = cell?.offers.length ?? 0
                   const answersN = cell?.answers.length ?? 0
-                  const has = offersN + answersN > 0
+                  const notesN = cell?.notes.length ?? 0
+                  const has = offersN + answersN + notesN > 0
                   const isToday = key === todayKey
                   const isSel = key === selectedDay && !showAll
                   return (
@@ -438,7 +568,7 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
                       key={key}
                       type="button"
                       onClick={() => selectDay(key)}
-                      aria-label={`${d.getDate()} ${MONTHS_RU[d.getMonth()]}${has ? ` — сохранений: ${offersN + answersN}` : ''}`}
+                      aria-label={`${d.getDate()} ${MONTHS_RU[d.getMonth()]}${has ? ` — сохранений: ${offersN + answersN + notesN}` : ''}`}
                       aria-pressed={isSel}
                       className={`flex min-h-[44px] flex-col items-center justify-center rounded-lg border text-sm transition-colors ${
                         isSel
@@ -454,9 +584,10 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
                       </span>
                       {has && (
                         <span className="mt-1 flex items-center gap-1" aria-hidden>
+                          {notesN > 0 && <span className="inline-block h-1.5 w-1.5 rounded-full bg-sky-500" />}
                           {offersN > 0 && <span className="inline-block h-1.5 w-1.5 rounded-full bg-violet-500" />}
                           {answersN > 0 && <span className="inline-block h-1.5 w-1.5 rounded-full bg-zinc-600" />}
-                          <span className="text-[10px] leading-none">{offersN + answersN}</span>
+                          <span className="text-[10px] leading-none">{offersN + answersN + notesN}</span>
                         </span>
                       )}
                     </button>
@@ -472,24 +603,70 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
               <h3 className="text-sm font-semibold text-slate-900">{listTitle}</h3>
               {!showAll && (
                 <Badge variant="outline" className="border-slate-300 font-normal text-slate-500">
-                  {dayOffers.length + dayAnswers.length} шт.
+                  {dayOffers.length + dayAnswers.length + dayNotes.length} шт.
                 </Badge>
               )}
               <Button
                 variant={showAll ? 'default' : 'outline'}
                 size="sm"
-                className="ml-auto h-9"
+                className="h-9"
                 onClick={() => setShowAll((v) => !v)}
               >
                 {showAll ? 'Показать выбранный день' : 'Показать все сохранения'}
               </Button>
+              <Button size="sm" className="ml-auto h-9" onClick={openNoteForm}>
+                <NotebookPen aria-hidden className="mr-1 h-3.5 w-3.5" />
+                Записать
+              </Button>
             </div>
 
-            {!showAll && dayOffers.length === 0 && dayAnswers.length === 0 && (
+            {/* ——— форма своей записи: контакт, договорённость, напоминание ——— */}
+            {noteFormOpen && (
+              <Card className="border-sky-200 shadow-sm">
+                <CardContent className="space-y-2.5 p-4">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <NotebookPen className="h-4 w-4 text-sky-600" aria-hidden />
+                    {noteFormId ? 'Поправить запись' : 'Новая запись'}
+                    <span className="ml-auto text-[11px] font-normal text-slate-400">{fmtDayLong(dayKey(new Date()))}</span>
+                  </div>
+                  <Input
+                    value={noteFormTitle}
+                    onChange={(e) => setNoteFormTitle(e.target.value)}
+                    maxLength={300}
+                    placeholder="Заголовок — с чего начинается запись: «Позвонить Гущину по арматуре»"
+                    aria-label="Заголовок записи"
+                    className="h-9"
+                  />
+                  <textarea
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition-colors focus:border-sky-400"
+                    rows={4}
+                    maxLength={20000}
+                    placeholder="Текст записи: контакт, договорились, спросить, что важно не забыть…"
+                    value={noteFormBody}
+                    onChange={(e) => setNoteFormBody(e.target.value)}
+                    aria-label="Текст записи"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" className="h-9" disabled={busy === (noteFormId ?? 'user-note')} onClick={() => void saveMyNote()}>
+                      {busy === (noteFormId ?? 'user-note')
+                        ? <Loader2 aria-hidden className="mr-1 h-3.5 w-3.5 animate-spin" />
+                        : <NotebookPen aria-hidden className="mr-1 h-3.5 w-3.5" />}
+                      {noteFormId ? 'Сохранить правку' : 'Записать'}
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-9 text-slate-500" onClick={() => setNoteFormOpen(false)}>
+                      <X aria-hidden className="mr-1 h-3.5 w-3.5" />
+                      Отмена
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {!showAll && dayOffers.length === 0 && dayAnswers.length === 0 && dayNotes.length === 0 && (
               <EmptyState
                 icon={<CalendarDays className="h-10 w-10" aria-hidden />}
-                title="В этот день ничего не сохраняли"
-                hint="Дни с сохранениями помечены точками. В чате ИИ-помощника нажмите «В избранное» у ответа — он появится здесь в этот день."
+                title="В этот день ничего нет"
+                hint="Нажмите «Записать» — своя карточка появится в этот день. Или в чате ИИ-помощника сохраните ответ кнопкой «В избранное»; дни с сохранениями помечены точками."
               />
             )}
 
@@ -498,7 +675,7 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
                 <EmptyState
                   icon={<Star className="h-10 w-10" aria-hidden />}
                   title="Пока пусто"
-                  hint="В чате ИИ-помощника нажмите «В избранное» у подходящего ответа — он появится здесь в календаре."
+                  hint="Нажмите «Записать» — своя карточка попадёт в календарь. Или сохраните ответ ИИ-помощника кнопкой «В избранное»."
                 />
               ) : (
                 <div className="space-y-5">
@@ -507,16 +684,19 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
                       <div className="flex items-center gap-2 border-b border-slate-200 pb-1">
                         <h4 className="text-sm font-semibold text-slate-700">{fmtDayLong(key)}</h4>
                         <Badge variant="outline" className="border-slate-300 font-normal text-slate-500">
-                          {cell.offers.length + cell.answers.length} шт.
+                          {cell.offers.length + cell.answers.length + cell.notes.length} шт.
                         </Badge>
                       </div>
                       <DayList
                         offers={cell.offers}
                         answers={cell.answers}
+                        notes={cell.notes}
                         busy={busy}
                         onCopy={copy}
                         onRemoveFavorite={(id) => void removeFavorite(id)}
                         onRemoveAnswer={(id) => void removeAnswer(id)}
+                        onRemoveNote={(id) => void removeMyNote(id)}
+                        onEditNote={(n) => openNoteEdit(n)}
                         noteEditId={noteEditId}
                         noteDraft={noteDraft}
                         onNoteDraft={setNoteDraft}
@@ -531,10 +711,13 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
               <DayList
                 offers={dayOffers}
                 answers={dayAnswers}
+                notes={dayNotes}
                 busy={busy}
                 onCopy={copy}
                 onRemoveFavorite={(id) => void removeFavorite(id)}
                 onRemoveAnswer={(id) => void removeAnswer(id)}
+                onRemoveNote={(id) => void removeMyNote(id)}
+                onEditNote={(n) => openNoteEdit(n)}
                 noteEditId={noteEditId}
                 noteDraft={noteDraft}
                 onNoteDraft={setNoteDraft}
@@ -545,8 +728,14 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
           </div>
 
           {kpi.total === 0 && (
-            <div className="flex justify-center">
-              <Button onClick={() => onNavigate('ai')}>Открыть ИИ-помощник</Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={openNoteForm}>
+                <NotebookPen aria-hidden className="mr-1 h-3.5 w-3.5" />
+                Записать в избранное
+              </Button>
+              <Button variant="outline" onClick={() => onNavigate('ai')}>
+                Открыть ИИ-помощник
+              </Button>
             </div>
           )}
         </div>
@@ -555,14 +744,17 @@ export default function FavoritesTab({ onNavigate, liveTick }: TabProps) {
   )
 }
 
-/** содержимое одного дня: карточки вариантов и сохранённых ответов агента */
-function DayList({ offers, answers, busy, onCopy, onRemoveFavorite, onRemoveAnswer, noteEditId, noteDraft, onNoteDraft, onNoteEdit, onSaveNote }: {
+/** содержимое одного дня: свои записи, карточки вариантов и сохранённые ответы агента */
+function DayList({ offers, answers, notes, busy, onCopy, onRemoveFavorite, onRemoveAnswer, onRemoveNote, onEditNote, noteEditId, noteDraft, onNoteDraft, onNoteEdit, onSaveNote }: {
   offers: FavoriteDTO[]
   answers: SavedMessageDTO[]
+  notes: UserNoteDTO[]
   busy: string | null
   onCopy: (text: string, title: string) => void
   onRemoveFavorite: (id: string) => void
   onRemoveAnswer: (id: string) => void
+  onRemoveNote: (id: string) => void
+  onEditNote: (n: UserNoteDTO) => void
   /** заметка человека по варианту: редактирование на месте */
   noteEditId: string | null
   noteDraft: string
@@ -572,6 +764,71 @@ function DayList({ offers, answers, busy, onCopy, onRemoveFavorite, onRemoveAnsw
 }) {
   return (
     <div className="grid gap-3 md:grid-cols-2">
+      {notes.map((n) => (
+        <Card key={n.id} className="border-sky-200 bg-sky-50/40 shadow-sm">
+          <CardContent className="space-y-3 p-4">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-600 text-white">
+                <NotebookPen className="h-4 w-4" aria-hidden />
+              </span>
+              <div className="min-w-0 flex-1 font-semibold leading-snug text-slate-900">{n.title}</div>
+              <div className="shrink-0 text-[11px] text-slate-400">{fmtDate(n.createdAt)}</div>
+            </div>
+
+            {n.body && (
+              <div className="whitespace-pre-wrap break-words rounded-lg border border-sky-100 bg-white px-3 py-2 text-sm text-slate-800">
+                {n.body}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-9"
+                onClick={() => onEditNote(n)}
+              >
+                <PenLine aria-hidden className="mr-1 h-3.5 w-3.5" />
+                Поправить
+              </Button>
+              <Button size="sm" variant="outline" className="h-9" onClick={() => onCopy(userNoteText(n), n.title)}>
+                <Copy aria-hidden className="mr-1 h-3.5 w-3.5" />
+                Скопировать
+              </Button>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto h-9 text-slate-500 hover:text-red-600"
+                    disabled={busy === n.id}
+                  >
+                    {busy === n.id ? (
+                      <Loader2 aria-hidden className="mr-1 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 aria-hidden className="mr-1 h-3.5 w-3.5" />
+                    )}
+                    Убрать
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Убрать запись?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Запись «{n.title}» исчезнет из календаря избранного безвозвратно.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Отмена</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => onRemoveNote(n.id)}>Убрать</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </div>
+          </CardContent>
+        </Card>
+      ))}
+
       {offers.map((f) => {
         const tel = phoneHref(f.contact)
         return (
