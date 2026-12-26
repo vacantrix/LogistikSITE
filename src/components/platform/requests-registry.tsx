@@ -352,7 +352,15 @@ export default function RequestsRegistryTab({ activeCarrierId: _activeCarrierId,
 
   return (
     <div>
-      <SectionHeader eyebrow="Привлечённый транспорт" tone="blue" title="Реестр заявок">
+      <SectionHeader
+        eyebrow="Привлечённый транспорт"
+        tone="blue"
+        title="Реестр заявок"
+        desc={<>Все заявки площадки — от публикации до закрытия, в одном списке.
+          <br />Табы статусов фильтруют мгновенно, счётчики считаются по всей базе, а не по поиску.
+          <br />Поиск — по номеру Z-…, грузу и маршруту; выгрузка в Excel — кнопка справа вверху.
+          <br />Удалённые заявки видит только персонал платформы.</>}
+      >
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
             Заявок: {filtered.length}{filtered.length !== (requests?.length ?? 0) ? ` из ${requests?.length ?? 0}` : ''}

@@ -319,7 +319,15 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
 
   return (
     <div>
-      <SectionHeader eyebrow="Привлечённый транспорт" tone="blue" title="Реестр рейсов">
+      <SectionHeader
+        eyebrow="Привлечённый транспорт"
+        tone="blue"
+        title="Реестр рейсов"
+        desc={<>Исполненные рейсы: одна строка — один рейс, с перевозчиком, экипажем, ставкой и документами.
+          <br />Статусы идут в ногу с «Реестром заявок»: выбор перевозчика → проверка документов → сверка → рейс.
+          <br />Кнопка «Закрыть рейс» финализирует документы и затраты — заявка становится завершённой и уходит в отчёты.
+          <br />Выгрузка реестра в Excel — кнопка справа вверху.</>}
+      >
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
             Рейсов: {filtered.length}{filtered.length !== base.length ? ` из ${base.length}` : ''}

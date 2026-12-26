@@ -23,7 +23,7 @@
  */
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
-  Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FolderOpen,
+  Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FileWarning, FolderOpen,
   Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
   UserCog, UserPen, UserPlus, UserRoundCheck, Users, Waypoints, DatabaseBackup, CalendarRange,
 } from 'lucide-react'
@@ -129,6 +129,12 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // вебхук — и добавленных пользователями): что возили по бирже, с учётом
   // выполнения; те же заказы — панелью истории в «АЭМЗ потоке»
   { key: 'ati-history', label: 'История заказов', roles: ['logist', 'admin'], group: 'funcs' },
+  // — «Доработка документов»: доп. статус агента «документы на доработке» —
+  // все заявки, возвращённые агенту (DOCS_REVIEW), сгруппированы по
+  // перевозчикам: у кого из агентов что висит, с причинами и сроком.
+  // Раздел связан со статусами: заявка приходит из «Проверки документов»
+  // и уходит обратно туда же, когда агент исправляет пакет
+  { key: 'rework', label: 'Доработка документов', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'ai', label: 'ИИ-помощник', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'favorites', label: 'Избранное', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'journal', label: 'Журнал платформы', roles: ['logist', 'admin'], group: 'funcs' },
@@ -182,6 +188,7 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   'driver-app': { Icon: Smartphone, short: 'Водитель' },
   'ati-token': { Icon: KeyRound, short: 'Токен' },
   'ati-history': { Icon: History, short: 'История' },
+  rework: { Icon: FileWarning, short: 'Доработка' },
 }
 
 /** Разделы, доступные выбранной роли. muted — раздел приглушён в навигации
@@ -210,6 +217,7 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   'ati-token': 'Токен ATI.SU', // Токен ATI.SU
   'backups': 'Копии', // Резервные копии
   'ati-history': 'История', // История заказов
+  rework: 'Доработка', // Доработка документов
 }
 
 /** подпись кнопки в ряду шапки: короткая, если есть, иначе полная */
@@ -359,6 +367,9 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   apply: 'section:apply',
   crew: 'section:crew',
   verify: 'section:verify',
+  // «Доработка документов» — та же очередь проверки, развёрнутая по агентам:
+  // раздел живёт на праве «Проверка документов»
+  rework: 'section:verify',
   requests: 'section:requests',
   registry: 'section:registry',
   edo: 'section:edo',

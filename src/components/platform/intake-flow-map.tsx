@@ -43,13 +43,17 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog'
 import { StatusIcon } from '@/components/platform/common'
 import {
-  aggregateFlowPoints, flowRecordsInRange, FLOW_EXTRA_COORDS, FLOW_POINTS,
+  aggregateFlowPoints, flowRecordsInRange, FLOW_EXTRA_COORDS, FLOW_GEO, FLOW_POINTS,
   FLOW_RANGE, isoToRu, type FlowDateRange, type FlowPoint,
 } from '@/lib/intake-flow-map-data'
+import { FLOW_VISITS } from '@/lib/intake-flow-trips'
 import type { IntakeDTO } from '@/lib/types'
-import type { MapArea, ZoneMarker } from '@/components/platform/zone-map-view'
+import type { MapArea, ZoneMarker, ZoneMarkerItem } from '@/components/platform/zone-map-view'
 import { pointInArea } from '@/lib/map-area'
 import { pinSize } from '@/lib/pin-scale'
 import { kmBetween } from '@/lib/kontur/planner'
@@ -160,6 +164,28 @@ function nearFactory(p: { lat: number; lng: number }): boolean {
 }
 /** Заявка пришла из 1С: демо-приём сейчас, API-интеграция потом */
 const is1CSource = (r: IntakeDTO): boolean => r.source === 'demo' || r.source === 'api'
+
+/** Разбор строки выгрузки 1С: «04.09.2026 · Отцепные массы: Боровичи — АЭМЗ»
+ *  → дата / груз / маршрут — для кнопок-рейсов и карточки рейса из истории */
+function parseSample(s: string): { date: string; cargo: string; route: string } {
+  const [d = '', rest = ''] = s.split(' · ')
+  const ci = rest.indexOf(': ')
+  return {
+    date: d,
+    cargo: ci >= 0 ? rest.slice(0, ci) : rest,
+    route: ci >= 0 ? rest.slice(ci + 2) : '',
+  }
+}
+
+/** роль маркера → роль визита в выгрузке 1С (red=0, yellow=1, green=2) */
+const ROLE_VISIT: Record<'red' | 'yellow' | 'green', 0 | 1 | 2> = { red: 0, yellow: 1, green: 2 }
+
+/** Роль визита — подпись и цвет для карточки рейса и кнопок */
+const VISIT_ROLE_META: Record<0 | 1 | 2, { label: string; color: string }> = {
+  0: { label: 'выгрузка металла у заказчика', color: FLOW_RED },
+  1: { label: 'погрузка коммерческим транспортом', color: FLOW_YELLOW },
+  2: { label: 'выгрузка коммерческого транспорта', color: FLOW_GREEN },
+}
 
 /** Строки карточки заявки в подсказке мигающего маркера */
 function requestRows(r: IntakeDTO): string[] {
@@ -385,9 +411,22 @@ export default function IntakeFlowWorkspace({
   // инструмент рисования области и сама область (круг/контур)
   const [drawMode, setDrawMode] = useState<'circle' | 'polygon' | null>(null)
   const [area, setArea] = useState<MapArea | null>(null)
+  // рейс из истории 1С: клик по кнопке рейса в попапе точки (или по кружку
+  // «паутинки») открывает карточку рейса — что показано на карте, связано
+  // с историей: в заказ можно «зайти» прямо с точки
+  const [tripOpen, setTripOpen] = useState<number | null>(null)
+  // наведение вида из карточки рейса: «Показать на карте» — карта едет к точке
+  const [focusView, setFocusView] = useState<{ lat: number; lng: number; ts: number } | null>(null)
 
   const pending = useMemo(() => requests.filter((r) => r.status === 'pending'), [requests])
   const routed = useMemo(() => requests.filter((r) => r.status !== 'pending'), [requests])
+
+  // точки рейса из истории (клик по кнопке в попапе точки): все визиты рейса —
+  // с датой, грузом и ролью каждой точки; из карточки можно показать рейс на карте
+  const tripVisits = useMemo(
+    () => (tripOpen == null ? [] : FLOW_VISITS.filter((v) => v.t === tripOpen)),
+    [tripOpen],
+  )
 
   // закреплённая точка профиля — якорь потока (по умолчанию завод АЭМЗ):
   // значок и заметка на карте, «до точки N км» в карточках заявок. Выбор
@@ -459,6 +498,20 @@ export default function IntakeFlowWorkspace({
       roles.forEach((role) => {
         const dx = Math.round(cursor + role.size / 2)
         cursor += role.size + ROW_GAP
+        // рейсы этой роли точки — КНОПКИ попапа («зайти в заказ из истории»):
+        // клик по рейсу открывает карточку из истории 1С — карта связана
+        // с историей, заказы не просто показываются строками
+        const roleVisits = p.visits.filter((v) => v.r === ROLE_VISIT[role.key as 'red' | 'yellow' | 'green'])
+        const tripItems: ZoneMarkerItem[] = roleVisits.map((v) => {
+          const parts = parseSample(v.s)
+          return {
+            id: `flow-trip-${v.t}`,
+            label: `${parts.date} · ${parts.cargo}`,
+            sub: parts.route || v.s,
+            color: role.color,
+            payload: String(v.t),
+          }
+        })
         out.push({
           id: `flow-${i}-${role.key}`,
           lat: p.lat,
@@ -469,16 +522,20 @@ export default function IntakeFlowWorkspace({
           dx,
           dim: true,
           icon: isFactory && role.key === 'green' ? (anchorIsFactory ? 'АЭ' : '•') : undefined,
+          // попап с кнопками рейсов + поиском: выбор без приближения,
+          // «Раскрыть точки» — кружки-выборы прямо на карте
+          spread: tripItems.length > 0 ? true : undefined,
+          items: tripItems.length > 0 ? tripItems : undefined,
           title: p.label,
           subtitle: `${role.name}: ${role.count} ${pluralRu(role.count, ['рейс', 'рейса', 'рейсов'])}`,
-          rows: p.samples.slice(0, 8),
+          rows: roleVisits.slice(0, 8).map((v) => v.s),
           note: p.approx
             ? 'координаты приблизительные'
             : isFactory && role.key === 'green'
               ? anchorIsFactory
                 ? 'завод АЭМЗ: сюда возвращается коммерческая «обратка», отсюда уходит металл заказчикам'
                 : `закреплённая точка «${anchorLabel}» профиля: сюда возвращается коммерческая «обратка»`
-              : undefined,
+              : 'кнопка — карточка рейса из истории; «Раскрыть точки» — кружки-выборы',
         })
       })
     })
@@ -783,6 +840,12 @@ export default function IntakeFlowWorkspace({
           drawMode={drawMode}
           area={area}
           onAreaChange={handleArea}
+          focusView={focusView}
+          onMarkerClick={(_, payload) => {
+            // кнопка рейса в попапе точки / кружок «паутинки»: карточка рейса
+            const t = Number(payload)
+            if (Number.isFinite(t) && t > 0) setTripOpen(t)
+          }}
         />
 
         {/* подсказка инструмента рисования области */}
@@ -883,6 +946,83 @@ export default function IntakeFlowWorkspace({
         )}
       </div>
       </div>
+
+      {/* ——— рейс из истории 1С: карточка по клику на кнопку рейса в попапе точки ——— */}
+      <Dialog open={tripOpen != null} onOpenChange={(v) => { if (!v) setTripOpen(null) }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Рейс {tripOpen != null ? `№${tripOpen}` : ''} · история рейсов</DialogTitle>
+            <DialogDescription>
+              Карточка рейса из выгрузки 1С — то, чем точка карты связана с историей:
+              с {isoToRu(FLOW_RANGE.from)} по {isoToRu(FLOW_RANGE.to)}.
+            </DialogDescription>
+          </DialogHeader>
+          {tripVisits.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">
+              Рейс в истории не найден
+            </div>
+          ) : (() => {
+            const head = parseSample(tripVisits[0].s)
+            return (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">
+                  <div className="font-semibold leading-snug text-slate-900">{head.cargo}</div>
+                  <div className="mt-0.5 text-slate-600">{head.route || '—'}</div>
+                  <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                    <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    {head.date} · рейс из выгрузки 1С
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Точки рейса</div>
+                  <ul className="space-y-1.5">
+                    {tripVisits.map((v) => {
+                      const meta = VISIT_ROLE_META[v.r]
+                      const geo = FLOW_GEO[v.k]
+                      return (
+                        <li key={`${v.k}-${v.r}`} className="flex items-center gap-2 rounded-md border border-slate-100 bg-white px-2.5 py-1.5">
+                          <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: meta.color }} aria-hidden />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-slate-800">{v.k}</span>
+                            <span className="block truncate text-[11px] text-slate-500">{meta.label}</span>
+                          </span>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 shrink-0 px-2 text-[11px] text-slate-500 hover:text-slate-900"
+                            title="Приблизить карту к точке рейса"
+                            onClick={() => {
+                              if (!geo) return
+                              setFocusView({ lat: geo.lat, lng: geo.lng, ts: Date.now() })
+                              setTripOpen(null)
+                            }}
+                          >
+                            на карте
+                          </Button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              </div>
+            )
+          })()}
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setTripOpen(null)}>Закрыть</Button>
+            <Button
+              onClick={() => {
+                const v = tripVisits[0]
+                const geo = v ? FLOW_GEO[v.k] : undefined
+                if (geo) setFocusView({ lat: geo.lat, lng: geo.lng, ts: Date.now() })
+                setTripOpen(null)
+              }}
+            >
+              <Crosshair className="mr-1 h-4 w-4" aria-hidden />
+              Показать на карте
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
     </div>
   )

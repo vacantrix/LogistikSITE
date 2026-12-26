@@ -291,6 +291,8 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
   const [docTab, setDocTab] = useState<DocType | null>(null)
   const [stateFilter, setStateFilter] = useState<'ALL' | QueueState>('ALL')
   const [q, setQ] = useState('')
+  // строка «На доработке у агента»: показать все номера или последние 5
+  const [needFixAll, setNeedFixAll] = useState(false)
   // цель чипа «На сверке»/«На исправлении» с площадки: подсветить ВСЕ нужные
   // заявки (первую открыть сразу), снять фильтры. Корректировка при смене
   // входа — паттерн «adjust state during render» (как в page.tsx): работает
@@ -607,16 +609,43 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
             </div>
           </div>
 
-          {/* заявки, требующие исправления у агента, — компактная строка вместо крупной плашки */}
+          {/* заявки, требующие исправления у агента, — компактная строка вместо
+              крупной плашки. Показываем последние 5 — остальные по кнопке
+              «Показать все»: без простыни номеров в шапке раздела */}
           {needFix.length > 0 && (
             <NoticeLine tone="warning" className="mb-4">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                 <span className="font-medium text-slate-900">На доработке у агента:</span>
-                {needFix.map((r) => (
-                  <span key={r.id} className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 font-medium">
+                {(needFixAll ? needFix : needFix.slice(0, 5)).map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setSelectedId(r.id)}
+                    title={`Открыть заявку №${r.number} в очереди проверки`}
+                    className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 font-medium transition-colors hover:border-amber-300 hover:bg-amber-50"
+                  >
                     №{r.number}
-                  </span>
+                  </button>
                 ))}
+                {needFix.length > 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setNeedFixAll((v) => !v)}
+                    aria-expanded={needFixAll}
+                    title={needFixAll ? 'Свернуть до последних' : `Показать все заявки на доработке — ${needFix.length}`}
+                    className="rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800 transition-colors hover:bg-amber-100"
+                  >
+                    {needFixAll ? 'Свернуть' : `Показать все — ${needFix.length}`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('rework')}
+                  title="Раздел «Доработка документов»: все агенты и заявки с документами на доработке"
+                  className="rounded-md px-1.5 py-0.5 font-medium text-amber-800 underline decoration-amber-300 underline-offset-2 transition-colors hover:text-amber-900"
+                >
+                  Раздел «Доработка»
+                </button>
               </div>
             </NoticeLine>
           )}

@@ -44,6 +44,7 @@ import FavoritesTab from '@/components/platform/favorites'
 import { AtiTokenTab } from '@/components/platform/ati-token'
 import AtiHistoryTab from '@/components/platform/ati-history'
 import { BackupsTab } from '@/components/platform/backups'
+import ReworkTab from '@/components/platform/rework'
 import { KonturWorkspace } from '@/components/platform/kontur-workspace'
 
 /** Роль интерфейса из пользователя сессии */
@@ -436,6 +437,7 @@ function PlatformView(props: {
           {tab === 'ati-token' && <AtiTokenTab liveTick={liveTick} />}
           {tab === 'backups' && <BackupsTab liveTick={liveTick} />}
           {tab === 'ati-history' && <AtiHistoryTab {...tabProps} />}
+          {tab === 'rework' && <ReworkTab {...tabProps} />}
           {tab === 'driver-app' && <DriverAppTab liveTick={liveTick} />}
         </>
       )}

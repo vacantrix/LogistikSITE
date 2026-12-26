@@ -17,7 +17,7 @@
  * сервер), справа — ветка с сообщениями и редактором. На мобильном — сверление
  * список → ветка с кнопкой «К списку».
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Building2,
@@ -48,10 +48,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 import { api, secureFileUrl } from '@/lib/api'
-import { fmtDateTime } from '@/lib/status'
+import { fmtDateTime, REQUEST_STATUS_META } from '@/lib/status'
 import {
   TICKET_CATEGORY_META, TICKET_STATUS_META,
-  type TicketAttachmentDTO, type TicketCategory, type TicketDTO, type TicketMessageDTO, type TicketStatus, type TicketThreadDTO,
+  type RequestDTO, type TicketAttachmentDTO, type TicketCategory, type TicketDTO, type TicketMessageDTO, type TicketStatus, type TicketThreadDTO,
 } from '@/lib/types'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300'
@@ -427,12 +427,59 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
   // персонал пишет конкретной компании-перевозчику (обращение «на администрацию» невозможно)
   const [carriers, setCarriers] = useState<{ id: string; name: string; inn: string; access: boolean }[] | null>(null)
   const [nCarrierId, setNCarrierId] = useState('')
+  // заявка для обращения (необязательно): список заявок с пометкой участия
+  // выбранного перевозчика — логист сразу видит, где он участвует, а где нет
+  const [nRequestId, setNRequestId] = useState('')
+  const [staffRequests, setStaffRequests] = useState<RequestDTO[] | null>(null)
   const [nSubject, setNSubject] = useState('')
   const [nCategory, setNCategory] = useState<TicketCategory>('other')
   const [nBody, setNBody] = useState('')
   const [nPending, setNPending] = useState<PendingFile[]>([])
   const [nError, setNError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+
+  /** участие перевозчика в заявке: победитель или активная ставка — подпись для
+   *  списка заявок («участвует · ставка 2 950 ₽/т»), null — не участвует */
+  const carrierRoleIn = useCallback((r: RequestDTO, carrierId: string): string | null => {
+    if (r.winnerId === carrierId) return 'исполнитель (выбран)'
+    const bid = r.bids.find((b) => b.carrierId === carrierId && !b.withdrawn)
+    if (bid) return `ставка ${bid.amount.toLocaleString('ru-RU')} ₽/т`
+    if (r.bids.some((b) => b.carrierId === carrierId)) return 'ставка отозвана'
+    return null
+  }, [])
+
+  /** список заявок для выбора: участвующие перевозчиком — сверху, остальные
+   *  приглушены («не участвует») — логист понимает, где перевозчик в игре */
+  const requestOptions = useMemo(() => {
+    if (!isStaffRole) return []
+    const list = (staffRequests ?? []).filter((r) => r.status !== 'DELETED' && r.status !== 'DRAFT')
+    const rows = list.map((r) => {
+      const part = nCarrierId ? carrierRoleIn(r, nCarrierId) : null
+      const status = REQUEST_STATUS_META[r.status]?.short ?? ''
+      return {
+        value: r.id,
+        number: r.number,
+        createdAt: r.createdAt,
+        participates: !!part,
+        label: `${r.number} · ${r.fromPoint} → ${r.toPoint}`,
+        sub: part
+          ? `УЧАСТВУЕТ · ${part} · ${status}`
+          : nCarrierId
+            ? `не участвует · ${status}`
+            : status,
+        muted: !!nCarrierId && !part,
+      }
+    })
+    rows.sort((a, b) => Number(b.participates) - Number(a.participates) || b.createdAt.localeCompare(a.createdAt))
+    return rows.map(({ value, label, sub, muted }) => ({ value, label, sub, muted }))
+  }, [isStaffRole, staffRequests, nCarrierId, carrierRoleIn])
+
+  /** выбор заявки: пустая тема заполняется номером — ответ будет узнаваем */
+  const pickRequest = (id: string) => {
+    setNRequestId(id)
+    const r = (staffRequests ?? []).find((x) => x.id === id)
+    if (r && !nSubject.trim()) setNSubject(`Уточнение по заявке ${r.number}`)
+  }
 
   const filtersRef = useRef<{ status: TicketFilter; q: string }>({ status: 'ALL', q: '' })
   useEffect(() => { filtersRef.current = { status, q } }, [status, q])
@@ -569,18 +616,24 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
   }
 
   /** Создать обращение: первое сообщение — описание проблемы.
-   *  Персонал обязательно указывает перевозчика — чат адресован его компании. */
+   *  Персонал обязательно указывает перевозчика — чат адресован его компании.
+   *  Выбранная заявка попадает в тему и первой строкой сообщения — перевозчик
+   *  сразу видит, о каком рейсе речь. */
   const createTicket = async () => {
     const subject = nSubject.trim()
     const text = nBody.trim()
     if (!subject || !text || creating) return
     if (isStaffRole && !nCarrierId) return
+    // заявка обращения: номер — в тему (если его там нет) и в текст сообщения
+    const req = (staffRequests ?? []).find((r) => r.id === nRequestId)
+    const finalSubject = req && !subject.includes(req.number) ? `${req.number}: ${subject}` : subject
+    const finalBody = req ? `${text}\n\n— по заявке ${req.number} (${req.fromPoint} → ${req.toPoint}, ${req.cargo})` : text
     setCreating(true)
     try {
       const d = await api.createTicket({
-        subject,
+        subject: finalSubject,
         category: nCategory,
-        body: text,
+        body: finalBody,
         ...(isStaffRole ? { targetCarrierId: nCarrierId } : {}),
         attachments: nPending.map((f) => ({ fileName: f.fileName, dataUri: f.dataUri })),
       })
@@ -596,6 +649,7 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
       setNError(null)
       setNCategory('other')
       setNCarrierId('')
+      setNRequestId('')
       setOpenId(d.ticket.id)
       await loadList()
     } catch (e) {
@@ -643,6 +697,13 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
                 setNewOpen(true)
                 if (isStaffRole && carriers === null) {
                   void api.supportCarriers().then((d) => setCarriers(d.carriers)).catch(() => setCarriers([]))
+                }
+                // заявки для выбора: свежий список при каждом открытии окна —
+                // участие перевозчика (ставки/победы) меняется постоянно
+                if (isStaffRole) {
+                  void api.listRequests()
+                    .then((d) => setStaffRequests(d.requests.filter((r) => r.status !== 'DELETED' && r.status !== 'DRAFT')))
+                    .catch(() => setStaffRequests([]))
                 }
               }}>
                 <Plus className="h-4 w-4" aria-hidden />
@@ -895,7 +956,7 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
             <DialogTitle>{isStaffRole ? 'Написать перевозчику' : 'Новое обращение'}</DialogTitle>
             <DialogDescription>
               {isStaffRole
-                ? 'Выберите компанию и напишите сообщение — переписка продолжится в этой ветке, перевозчик получит уведомление.'
+                ? 'Выберите компанию и напишите сообщение — переписка продолжится в этой ветке, перевозчик получит уведомление. Можно указать заявку: в списке видно, в каких заявках перевозчик участвует, а в каких нет.'
                 : 'Опишите проблему — логист или администрация ответят в этой ветке. К обращению можно приложить документы и медиа до 10 МБ.'}
             </DialogDescription>
           </DialogHeader>
@@ -918,6 +979,26 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
                     muted: !c.access,
                   }))}
                 />
+              </div>
+            )}
+            {isStaffRole && (
+              <div className="space-y-1.5">
+                <Label htmlFor="ticket-request">Заявка (необязательно)</Label>
+                <SearchSelect
+                  id="ticket-request"
+                  value={nRequestId}
+                  onChange={pickRequest}
+                  placeholder={nCarrierId ? 'Все заявки площадки · участвующие сверху' : 'Сначала выберите перевозчика'}
+                  ariaLabel="Выбор заявки для обращения"
+                  emptyText="Заявки не найдены"
+                  disabled={!nCarrierId}
+                  options={requestOptions}
+                />
+                <p className="text-[11px] leading-snug text-slate-500">
+                  {nCarrierId
+                    ? '«УЧАСТВУЕТ» — у перевозчика ставка или он исполнитель; приглушённые заявки — без него'
+                    : 'Выберите перевозчика — в списке заявок появятся пометки, в каких он участвует'}
+                </p>
               </div>
             )}
             <div className="space-y-1.5">

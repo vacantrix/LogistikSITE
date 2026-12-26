@@ -316,6 +316,7 @@ function clusterPopupHtml(m: ZoneMarker): string {
     `<div style="display:flex;flex-direction:column;gap:3px">${rows}</div>` +
     restNote +
     actions +
+    (m.note ? `<div style="margin-top:5px;font-size:11px;color:#94a3b8">${esc(m.note)}</div>` : '') +
     `<div style="margin-top:5px;font-size:10.5px;color:#94a3b8">кнопка — карточка без приближения; поиск фильтрует список; «Раскрыть» — кружки-выборы с любого зума</div>` +
     `</div>`
   )
@@ -611,6 +612,9 @@ export default function ZoneMapView({
 
   // ——— отрисовка одного маркера (кружок роли, мигающая точка заявки) ———
   const renderPin = useCallback((m: ZoneMarker, map: L.Map, layer: L.LayerGroup) => {
+    // маркер с кнопками-заявками (spread) — в реестре для «Раскрыть точки»
+    // попапа: кнопка находит его по id в clustersRef (как кластеры)
+    if (m.spread) clustersRef.current.set(m.id, m)
     // размер кружка — по числу рейсов (lib/pin-scale); мигающая точка
     // заявки и значок базы/завода — фиксированные, читаются поверх слоя
     const size = m.blink ? 32 : m.pinned ? 38 : m.icon ? Math.max(34, pinSize(m.count)) : pinSize(m.count)
@@ -670,8 +674,11 @@ export default function ZoneMapView({
         ;(pieMarker as L.Marker & { _zid?: string })._zid = m.id // попап переживёт перестройку слоя
         if (m.spread) {
           // КЛАСТЕР: клик — ПОПАП С КНОПКАМИ ЗАЯВОК (выбор без приближения);
-          // внутри — «Раскрыть точки» (кружки-выборы с любого зума) и «Приблизить»
-          pieMarker.bindPopup(clusterPopupHtml(m), { maxWidth: 360 })
+          // внутри — «Раскрыть точки» (кружки-выборы с любого зума) и «Приблизить».
+          // autoPan ВЫКЛЮЧЕН: высокий попап у края экрана автопанил карту →
+          // moveend → перестройка слоя → попап переоткрывался → автопан снова —
+          // карта «колбасилась» вверх-вниз; теперь открытие не двигает карту
+          pieMarker.bindPopup(clusterPopupHtml(m), { maxWidth: 360, autoPan: false })
           return
         }
         if (multi(m)) {
@@ -758,8 +765,9 @@ export default function ZoneMapView({
     ;(marker as L.Marker & { _zid?: string })._zid = m.id // попап переживёт перестройку слоя
     if (m.spread) {
       // КЛАСТЕР (одноцветный): клик — ПОПАП С КНОПКАМИ ЗАЯВОК — выбор
-      // сущности без приближения; «Раскрыть точки» — кружки с любого зума
-      marker.bindPopup(clusterPopupHtml(m), { maxWidth: 360 })
+      // сущности без приближения; «Раскрыть точки» — кружки с любого зума.
+      // autoPan: false — открытие попапа не двигает карту (нет «дёргания»)
+      marker.bindPopup(clusterPopupHtml(m), { maxWidth: 360, autoPan: false })
     } else if (multi(m)) {
       // ВЫБОР ПО ТОЧКЕ: 2+ сущностей в точке — паутинка кружков-выборов
       marker.on('click', () => openSpider(m))
@@ -821,7 +829,14 @@ export default function ZoneMapView({
         curLayer.eachLayer((l) => {
           const mk = l as L.Marker & { _zid?: string }
           if (!opened && reopenZid && mk._zid === reopenZid && mk.getPopup() && curMap.hasLayer(mk)) {
-            try { mk.openPopup(); opened = true } catch { /* снятый маркер — перестройка перегнала нас */ }
+            try {
+              // переоткрытие без автопана: карта уже там, где её оставил человек,
+              // лишний пан после перестройки — источник «дёргания» вида
+              const pop = mk.getPopup()
+              if (pop) (pop.options as { autoPan?: boolean }).autoPan = false
+              mk.openPopup()
+              opened = true
+            } catch { /* снятый маркер — перестройка перегнала нас */ }
           }
         })
         if (opened || !reopenPos) return
@@ -841,7 +856,13 @@ export default function ZoneMapView({
         })
         candidates.sort((a, b) => a.d - b.d)
         if (candidates.length > 0 && curMap.hasLayer(candidates[0].mk)) {
-          try { candidates[0].mk.openPopup(); opened = true } catch { /* снятый маркер — перестройка перегнала нас */ }
+          try {
+            // без автопана: попап кластера открывается на месте, вид не едет
+            const pop = candidates[0].mk.getPopup()
+            if (pop) (pop.options as { autoPan?: boolean }).autoPan = false
+            candidates[0].mk.openPopup()
+            opened = true
+          } catch { /* снятый маркер — перестройка перегнала нас */ }
         }
         // ПРОКРУТКА СПИСКА ЖИВЁТ: после переоткрытия возвращаем позицию
         // прокрутки, которую застал popupclose (кластер тот же — список тот же)

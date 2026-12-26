@@ -26,6 +26,17 @@ import { FLOW_GEO, FLOW_RANGE, FLOW_UNRESOLVED, FLOW_VISITS } from '@/lib/intake
 
 export { FLOW_GEO, FLOW_RANGE, FLOW_UNRESOLVED } from '@/lib/intake-flow-trips'
 
+export interface FlowVisitLite {
+  /** номер рейса в выгрузке 1С — у визитов одного рейса общий t */
+  t: number
+  /** дата рейса (ISO) */
+  d: string
+  /** роль: 0 — заказчик (red), 1 — погрузка (yellow), 2 — выгрузка (green) */
+  r: 0 | 1 | 2
+  /** строка карточки: дата · груз: погрузка → выгрузка */
+  s: string
+}
+
 export interface FlowPoint {
   /** подпись на карте («Краснодар», «х. Ленина») */
   label: string
@@ -41,6 +52,9 @@ export interface FlowPoint {
   green: number
   /** строки карточки маркера: дата · груз · погрузка → выгрузка */
   samples: string[]
+  /** визиты точки (с номерами рейсов): клик по рейсу в попапе открывает
+   *  карточку рейса из истории — карта связана с историей рейсов */
+  visits: FlowVisitLite[]
 }
 
 /** Диапазон календаря: ISO-даты (YYYY-MM-DD) или null = край не ограничен */
@@ -72,13 +86,14 @@ export function aggregateFlowPoints(from?: string | null, to?: string | null): F
     let p = agg.get(v.k)
     if (!p) {
       const g = FLOW_GEO[v.k]
-      p = { label: v.k, lat: g.lat, lng: g.lng, ...(g.approx ? { approx: true } : {}), red: 0, yellow: 0, green: 0, samples: [] }
+      p = { label: v.k, lat: g.lat, lng: g.lng, ...(g.approx ? { approx: true } : {}), red: 0, yellow: 0, green: 0, samples: [], visits: [] }
       agg.set(v.k, p)
     }
     if (v.r === 0) p.red += 1
     else if (v.r === 1) p.yellow += 1
     else p.green += 1
     if (p.samples.length < 40) p.samples.push(v.s)
+    if (p.visits.length < 120) p.visits.push({ t: v.t, d: v.d, r: v.r, s: v.s })
   }
   return [...agg.values()].sort((a, b) => (b.red + b.yellow + b.green) - (a.red + a.yellow + a.green))
 }
