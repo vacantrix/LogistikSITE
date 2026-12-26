@@ -50,7 +50,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 import {
-  EmptyState, ErrorBlock, LoadingBlock, SectionHeader, useLiveTab, type TabProps,
+  EmptyState, ErrorBlock, InfoTip, LoadingBlock, SectionHeader, useLiveTab, type TabProps,
 } from '@/components/platform/common'
 import { UnifiedTrack } from '@/components/platform/unified-track'
 import { UnifiedSpine } from '@/components/platform/unified-spine'
@@ -1027,6 +1027,13 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
       ) : (
         <>
           {/* ——— плитки-СЛОИ ленты: клик — вкл/выкл слой ——— */}
+          <div className="flex items-center gap-1.5 px-1">
+            <span className="text-[11px] text-slate-400">Плитки — слои ленты: клик включает и выключает</span>
+            <InfoTip label="Как работают слои">
+              <span className="block">Клик по плитке выключает слой ленты (погасшая плитка — слой скрыт) и возвращает его обратно.</span>
+              <span className="block">«Всего» — включает все слои разом. Счётчики на плитках показывают, сколько заказов в каждом слое сейчас.</span>
+            </InfoTip>
+          </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             <StatTile icon={Inbox} tone="violet" value={byContour.queue} label="Очередь"
               on={layers.has('queue')} onClick={() => toggleLayer('queue')}
@@ -1046,10 +1053,6 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
               on active={allOn} onClick={enableAllLayers}
               title="Все заказы всех слоёв. Клик — включить все слои ленты" />
           </div>
-          <p className="px-1 text-[11px] leading-relaxed text-slate-400">
-            Плитки — слои ленты: клик выключает слой и возвращает его снова (погашенная плитка — слой скрыт),
-            «Всего» — включает все слои разом.
-          </p>
 
           {/* ——— быстрый поиск + фильтры по статусам ——— */}
           <Card className="border-slate-200 shadow-sm">

@@ -23,7 +23,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { SectionHeader, useLiveTab } from '@/components/platform/common'
+import { InfoTip, SectionHeader, useLiveTab } from '@/components/platform/common'
 import { useToast } from '@/hooks/use-toast'
 import { authFetch } from '@/lib/kontur/session-token'
 import {
@@ -123,6 +123,41 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
     }
   }
 
+  // ——— снять снимок и сразу забрать файл на компьютер ———
+  // две кнопки («снять» + «скачать») слиты в одну: администратору в бою
+  // важно ОДНО действие — «я застрахован и файл у меня», а не два клика
+  const snapshotAndDownload = async () => {
+    setReport(null)
+    setBusy('create')
+    try {
+      const res = await authFetch('/api/backups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'create' }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+      if (json?.backups) setBackups(json.backups as BackupFile[])
+      const name = (json?.snapshot as { name?: string } | undefined)?.name
+      if (!name) throw new Error('Снимок создан, но имя не получено — скачайте его из списка ниже')
+      // тот же файл, что лёг на сервер — скачиваем без второго запроса состояния
+      const res2 = await authFetch(`/api/backups?download=${encodeURIComponent(name)}`)
+      if (!res2.ok) throw new Error(`Скачивание не удалось (HTTP ${res2.status}) — файл остался на сервере`)
+      const blob = await res2.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = name
+      a.click()
+      URL.revokeObjectURL(url)
+      toast({ title: 'Снимок снят и скачан', description: name })
+    } catch (e) {
+      toast({ title: 'Не получилось', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy('')
+    }
+  }
+
   // ——— восстановление из локального снимка / загруженного файла ———
   const doRestore = async () => {
     if (!confirm) return
@@ -188,13 +223,18 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
     )
   }
 
-  // самый свежий снимок — кандидат на «скачать на компьютер» из шапки раздела
+  // самый свежий снимок — строка «последний: …» у объединённой кнопки
   const latest = backups && backups.length > 0 ? backups[0] : null
 
   return (
     <div className="space-y-4">
       <SectionHeader eyebrow="Функции платформы" tone="blue" title="Резервные копии"
-        desc="Система восстановления: снимок всей базы — скачать на компьютер или оставить на сервере; после сбоя загрузить обратно и продолжить работу без потерь. Перед каждым восстановлением платформа сама снимает страховочную копию текущего состояния."
+        desc={(
+          <div className="space-y-1.5 font-normal">
+            <span className="block">Ваша страховка на случай сбоя сервера. Одна кнопка ниже снимает полную копию базы и сразу скачивает файл на этот компьютер — храните его вне сервера.</span>
+            <span className="block">После сбоя загрузите файл обратно — работа продолжится без потерь: заявки, документы, справочники и журнал. Перед любым восстановлением платформа сама страхует текущее состояние, так что ошибочный откат можно отменить.</span>
+          </div>
+        )}
       >
         <span
           className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-500"
@@ -213,6 +253,10 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
           <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
             <DatabaseBackup className="h-4 w-4 text-violet-500" aria-hidden />
             База платформы
+            <InfoTip label="Что делает кнопка">
+              <span className="block">Кнопка снимает консистентную копию всей базы и сразу скачивает файл .db на этот компьютер.</span>
+              <span className="block">Файл храните где угодно — NAS, флешка, облако. После сбоя он полностью восстанавливает платформу: заявки, документы, справочники и журнал.</span>
+            </InfoTip>
             {info && (
               <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-px text-[10px] font-bold ${info.integrity === 'ok' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
                 <span className={`h-2 w-2 rounded-full ${info.integrity === 'ok' ? 'bg-emerald-500' : 'bg-red-500'}`} aria-hidden />
@@ -233,31 +277,18 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
             <Button
               size="sm" className="h-9"
               disabled={busy === 'create'}
-              title="Создать консистентную копию всей базы (VACUUM INTO) — файл появится в списке ниже"
-              onClick={async () => { setReport(null); await act({ action: 'create' }, 'create', 'Снимок базы создан') }}
+              title="Снять полную копию базы и сразу скачать файл на компьютер"
+              onClick={() => void snapshotAndDownload()}
             >
               {busy === 'create' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <HardDriveDownload className="mr-1 h-3.5 w-3.5" aria-hidden />}
-              Снять снимок сейчас
+              {busy === 'create' ? 'Снимаем базу…' : 'Снять снимок и скачать'}
             </Button>
             {latest && (
-              <Button
-                size="sm" variant="outline" className="h-9"
-                disabled={busy === `download-${latest.name}`}
-                title={`Скачать на компьютер самый свежий снимок: ${latest.name} (${fmtSize(latest.sizeBytes)})`}
-                onClick={() => void download(latest.name)}
-              >
-                {busy === `download-${latest.name}` ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <Download className="mr-1 h-3.5 w-3.5" aria-hidden />}
-                Скачать снимок на компьютер
-              </Button>
+              <span className="text-xs text-slate-500">
+                последний: <span className="font-mono">{latest.name}</span> · {fmtSize(latest.sizeBytes)}
+              </span>
             )}
           </div>
-
-          <p className="text-xs leading-relaxed text-slate-600">
-            Консистентная копия всей базы. Скачанный файл храните где угодно — после сбоя он
-            полностью восстанавливает платформу: заявки, документы, справочники и журнал.
-            Перед каждым восстановлением платформа сама снимает страховочную копию текущего
-            состояния, поэтому ошибочное восстановление можно откатить назад.
-          </p>
         </CardContent>
       </Card>
 
@@ -267,6 +298,10 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
           <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
             <RefreshCw className="h-4 w-4 text-sky-500" aria-hidden />
             Автоматические копии
+            <InfoTip label="Как работает автосъём">
+              <span className="block">Платформа сама снимает копии по расписанию и хранит на сервере последние N — старые удаляет ротация, любые виды.</span>
+              <span className="block">На сервере копии остаются, пока не сработает ротация — внешний файл надёжнее. Перед крупными изменениями снимите копию кнопкой выше.</span>
+            </InfoTip>
             <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-px text-[10px] font-bold ${settings?.autoEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
               <span className={`h-2 w-2 rounded-full ${settings?.autoEnabled ? 'bg-emerald-500' : 'bg-slate-400'}`} aria-hidden />
               {settings?.autoEnabled ? 'работают' : 'выключены'}
@@ -316,12 +351,11 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
           <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
             <Upload className="h-4 w-4 text-amber-500" aria-hidden />
             Восстановить из файла
+            <InfoTip label="Что произойдёт при загрузке">
+              <span className="block">Загрузите файл, который скачивали раньше (имя вида <span className="font-mono">aemz-20261225-041500-manual.db</span>).</span>
+              <span className="block">Платформа проверит файл, сама снимет страховочную копию текущего состояния и заменит данные в одной транзакции — без перезапуска сервера. Ошиблись — откат по страховочной копии.</span>
+            </InfoTip>
           </div>
-          <p className="text-xs leading-relaxed text-slate-600">
-            Выберите файл снимка (например, <span className="font-mono">aemz-20261225-041500-manual.db</span>),
-            скачанный ранее. Платформа проверит его целостность, снимет страховочную копию текущего
-            состояния и заменит все данные на данные снимка — в одной транзакции, без перезапуска сервера.
-          </p>
           <div className="flex flex-wrap items-center gap-2">
             <input
               ref={fileRef} type="file" accept=".db" className="hidden"
@@ -357,10 +391,14 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
           <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
             <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden />
             Снимки на сервере
+            <InfoTip label="Как читать список">
+              <span className="block">Ручные — сняты кнопкой выше, авто — по расписанию, страховочные — перед восстановлением.</span>
+              <span className="block">Серверные копии живут до ротации: важное скачивайте на компьютер.</span>
+            </InfoTip>
             <span className="text-xs font-normal text-slate-500">{backups?.length ?? 0} шт.</span>
           </div>
           {!loading && backups?.length === 0 && (
-            <p className="text-xs text-slate-500">Снимков ещё нет — нажмите «Снять снимок сейчас» или включите авто-копии.</p>
+            <p className="text-xs text-slate-500">Снимков ещё нет — снимите первым или включите автокопии.</p>
           )}
           <div className="space-y-1.5">
             {(backups ?? []).map((b) => (
@@ -415,10 +453,8 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
               База восстановлена
             </div>
             <div className="text-xs leading-relaxed text-slate-700">
-              Таблиц восстановлено: <b>{report.tablesRestored}</b> · строк перенесено: <b>{report.rowsRestored}</b> ·
-              время: <b>{(report.tookMs / 1000).toFixed(1)} с</b>.
-              Страховочная копия прежнего состояния: <span className="font-mono">{report.safetySnapshot}</span> —
-              если что-то не так, «Восстановить» по ней вернёт всё назад.
+              Таблиц: <b>{report.tablesRestored}</b> · строк: <b>{report.rowsRestored}</b> · время: <b>{(report.tookMs / 1000).toFixed(1)} с</b>.
+              Откат: <span className="font-mono">{report.safetySnapshot}</span> — «Восстановить» по ней вернёт всё назад.
             </div>
             {report.warnings.length > 0 && (
               <ul className="list-disc space-y-1 pl-4 text-xs text-amber-700">
@@ -438,9 +474,8 @@ export function BackupsTab({ liveTick }: { liveTick: number }) {
               <div className="space-y-2 text-sm text-slate-600">
                 <span className="block font-mono text-xs">{confirm?.name}</span>
                 <span>
-                  Все текущие данные платформы (заявки, документы, справочники, журнал) будут заменены
-                  состоянием снимка. Перед заменой платформа автоматически снимет страховочную
-                  копию текущего состояния — восстановление можно отменить.
+                  Текущие данные будут заменены состоянием снимка. Страховочная копия текущего
+                  состояния снимется автоматически — восстановление можно отменить.
                 </span>
               </div>
             </AlertDialogDescription>

@@ -274,12 +274,14 @@ export function InfoTip({ children, label = 'Подробнее', className = ''
           type="button"
           tabIndex={-1}
           aria-label={label}
-          className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full align-middle text-slate-400 transition-colors hover:text-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${className}`}
+          // «капля»: при наведении мягкий ореол и лёгкий рост — палец тянется
+          // к значку раньше, чем пузырь начинает «вытекать»
+          className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full align-middle text-slate-400 transition-all duration-200 hover:scale-110 hover:text-sky-600 hover:ring-[5px] hover:ring-sky-100 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${className}`}
         >
           <Info className="h-4 w-4" aria-hidden />
         </button>
       </TooltipTrigger>
-      <TooltipContent side="bottom" className="max-w-sm text-left text-xs font-normal normal-case leading-snug tracking-normal">
+      <TooltipContent side="bottom" className="max-w-sm text-left text-xs font-normal normal-case leading-relaxed tracking-normal">
         {children}
       </TooltipContent>
     </Tooltip>
@@ -291,7 +293,7 @@ export function WithTip({ tip, children }: { tip: ReactNode; children: ReactNode
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="top" className="max-w-xs text-left text-xs font-normal leading-snug">{tip}</TooltipContent>
+      <TooltipContent side="top" className="max-w-xs text-left text-xs font-normal leading-relaxed">{tip}</TooltipContent>
     </Tooltip>
   )
 }
@@ -435,7 +437,7 @@ export function AttentionChip({ dot, icon: Figure, shape = 'circle', label, coun
           {label}
           {count != null ? <> — {count}</> : null}
         </span>
-        {title && <span className="font-normal text-slate-400">{title}</span>}
+        {title && <span className="font-normal text-zinc-400">{title}</span>}
       </span>
     </TooltipContent>
   )

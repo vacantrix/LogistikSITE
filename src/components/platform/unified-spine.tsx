@@ -98,7 +98,7 @@ function ReserveZone() {
       </TooltipTrigger>
       <TooltipContent className="max-w-56">
         <p className="font-semibold">Резерв 21–29 · планирование</p>
-        <p className="mt-0.5 text-xs text-slate-500">
+        <p className="mt-0.5 text-xs text-zinc-400">
           Зона «Распределение и поиск» закреплена за модулем планирования: когда модуль вернётся,
           он встанет между 20 и ветками без перенумерации справочника
         </p>

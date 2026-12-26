@@ -783,11 +783,13 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
   const req = <span className="text-red-500" aria-hidden>*</span>
   return (
     <div className="mx-auto max-w-2xl space-y-5">
-      <div className="flex items-start gap-2.5 rounded-lg border border-violet-100 bg-violet-50/50 px-3 py-2.5 text-xs leading-relaxed text-violet-900">
-        <Undo2 className="mt-0.5 h-4 w-4 shrink-0 text-violet-500" aria-hidden />
-        Машина выгрузилась вдали от завода и должна вернуться? Введите согласованный
-        обратный груз с биржи — он появится точкой на карте и карточкой в разделе ATI.SU,
-        а водителя можно выбрать сразу: список отсортирован по планированию.
+      <div className="flex items-center gap-1.5 rounded-lg border border-violet-100 bg-violet-50/50 px-3 py-2 text-xs text-violet-900">
+        <Undo2 className="h-4 w-4 shrink-0 text-violet-500" aria-hidden />
+        Обратный груз — машина не идёт домой пустой
+        <InfoTip label="Зачем вводить обратный груз">
+          <span className="block">Машина выгрузилась вдали от завода и должна вернуться? Введите согласованный обратный груз с биржи.</span>
+          <span className="block">Он появится точкой на карте и карточкой в разделе ATI.SU, а водителя можно выбрать сразу — список отсортирован по планированию.</span>
+        </InfoTip>
       </div>
       <section aria-label="Груз с биржи" className="space-y-3">
         <SectionTitle n={1} text="Груз с биржи" />

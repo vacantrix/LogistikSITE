@@ -254,3 +254,41 @@
 @media (prefers-reduced-motion: reduce) {
   .intake-card-drop { animation: none; }
 }
+
+/* ——— Подсказки платформы: пузырь «вытекает» из точки вызова ———
+   Тёмное стекло, волосяная рамка и мягкая тень; появление — как капля,
+   которая вытекает из значка: растёт из точки (origin ставит Radix у
+   стрелки), слегка перелетает и оседает. Закрытие — быстрая усадка. */
+@keyframes tooltip-flow-out {
+  0%   { opacity: 0; transform: scale(0.64) translate(var(--tip-from-x, 0), var(--tip-from-y, 7px)); filter: blur(5px); }
+  55%  { opacity: 1; transform: scale(1.035) translate(0, 0);                                   filter: blur(0);   }
+  100% { opacity: 1; transform: scale(1)      translate(0, 0);                                   filter: blur(0);   }
+}
+@keyframes tooltip-flow-in {
+  from { opacity: 1; transform: scale(1)     translate(0, 0); }
+  to   { opacity: 0; transform: scale(0.92);                   }
+}
+/* направление «вытекания» — от триггера в сторону пузыря */
+[data-slot="tooltip-content"] {
+  --tip-from-x: 0;
+  --tip-from-y: 7px;
+  animation: tooltip-flow-out 0.28s cubic-bezier(0.22, 0.98, 0.34, 1.12) both;
+  will-change: transform, opacity, filter;
+}
+[data-slot="tooltip-content"][data-state="closed"] {
+  animation: tooltip-flow-in 0.11s ease-in both;
+}
+[data-slot="tooltip-content"][data-side="top"]    { --tip-from-x: 0;   --tip-from-y:  7px; }
+[data-slot="tooltip-content"][data-side="bottom"] { --tip-from-x: 0;   --tip-from-y: -7px; }
+[data-slot="tooltip-content"][data-side="left"]   { --tip-from-x: 7px; --tip-from-y:  0;   }
+[data-slot="tooltip-content"][data-side="right"]  { --tip-from-x: -7px; --tip-from-y:  0;  }
+/* волосяная рамка наконечника — только по внешним граням ромба
+   (внутренние сливаются с пузырём, потому их нет) */
+[data-slot="tooltip-content"] [data-tooltip-arrow] { border-style: solid; border-width: 0; }
+[data-slot="tooltip-content"][data-side="bottom"] [data-tooltip-arrow] { border-left-width: 1px; border-top-width: 1px; }
+[data-slot="tooltip-content"][data-side="top"]    [data-tooltip-arrow] { border-right-width: 1px; border-bottom-width: 1px; }
+[data-slot="tooltip-content"][data-side="left"]   [data-tooltip-arrow] { border-right-width: 1px; border-top-width: 1px; }
+[data-slot="tooltip-content"][data-side="right"]  [data-tooltip-arrow] { border-left-width: 1px; border-bottom-width: 1px; }
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="tooltip-content"] { animation: none; }
+}

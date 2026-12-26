@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { SectionHeader, useLiveTab } from '@/components/platform/common'
+import { InfoTip, SectionHeader, useLiveTab } from '@/components/platform/common'
 import { useToast } from '@/hooks/use-toast'
 import { fmtDateTime } from '@/lib/kontur/client-types'
 import { authFetch } from '@/lib/kontur/session-token'
@@ -249,6 +249,10 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
           <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
             <KeyRound className="h-4 w-4 text-amber-500" aria-hidden />
             Токен доступа к бирже
+            <InfoTip label="Где взять данные приложения">
+              <span className="block">Данные приложения выдаются в кабинете ATI.SU: <b>ati.su → «Мои токены»</b> → «Создать временный токен» (приложение api-panda-portal).</span>
+              <span className="block">Скопируйте имя, app_id, токен и срок действия — вставьте в поля ниже. При сбросе полномочий просто вставьте свежие данные и нажмите кнопку: платформа сама проверит ключ и начнёт забирать заказы и грузы.</span>
+            </InfoTip>
             {token?.configured ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2 py-px text-[10px] font-bold text-emerald-700">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />
@@ -260,13 +264,6 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
               </span>
             )}
           </div>
-
-          <p className="text-xs leading-relaxed text-slate-600">
-            Данные приложения выдаются в кабинете ATI.SU: <b>ati.su → «Мои токены»</b> → «Создать временный токен»
-            (приложение api-panda-portal) — скопируйте имя, app_id, токен (app_secret) и срок действия
-            и вставьте сюда. При сбросе полномочий просто вставьте свежие данные и нажмите кнопку —
-            платформа сама проверит ключ, включит каналы и начнёт забирать заказы и грузы.
-          </p>
 
           {token?.configured && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
@@ -418,6 +415,10 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
           <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
             <Zap className="h-4 w-4 text-slate-400" aria-hidden />
             Автоприём заказов
+            <InfoTip label="Что делает автоприём">
+              <span className="block">Заказы, по которым вы заключились как перевозчик, платформа забирает сама и показывает в реестре заказов ATI.SU.</span>
+              <span className="block">Руками вносить ничего не нужно; скорость — съём каждые N секунд, мгновенно — вебхуком.</span>
+            </InfoTip>
             {st && (
               <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-px text-[10px] font-bold ${st.enabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
                 <span className={`h-2 w-2 rounded-full ${st.enabled ? 'bg-emerald-500' : 'bg-slate-400'}`} aria-hidden />
@@ -434,11 +435,6 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
               />
             </div>
           </div>
-
-          <p className="text-xs leading-relaxed text-slate-600">
-            Заказы биржи, по которым вы заключились как перевозчик, платформа забирает сама и показывает
-            в реестре заказов ATI.SU — руками вносить ничего не нужно.
-          </p>
 
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor="ati-auto-interval" className="text-xs text-slate-500">съём каждые</label>
