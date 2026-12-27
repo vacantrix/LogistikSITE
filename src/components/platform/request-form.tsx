@@ -23,11 +23,13 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { InfoTip } from '@/components/platform/common'
+import { PartySelect } from '@/components/platform/party-select'
 import { PointSelect } from '@/components/platform/point-autocomplete'
 import { SearchSelect } from '@/components/platform/search-select'
 import { useToast } from '@/hooks/use-toast'
 import { api } from '@/lib/api'
 import { fileToCompressedDataUri } from '@/lib/demo-media'
+import { isValidInn } from '@/lib/parties/inn'
 import type { CargoTypeDTO, RequestDTO, RequestMode } from '@/lib/types'
 
 /** Ключ автосохранения новой заявки в localStorage: случайно закрытое окно не теряет данные */
@@ -145,9 +147,11 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
   const rateNum = Number(form.startRate.replace(/\s/g, '').replace(',', '.'))
   const rateOk = form.startRate.trim() !== '' && Number.isFinite(rateNum) && rateNum > 0
   const baseOk = form.cargoTypeId !== '' && form.fromPoint !== '' && form.toPoint !== ''
-  // ИНН адресата: если указан — 10 цифр (организация) или 12 (ИП)
+  // ИНН адресата: если указан — 10 цифр (организация) или 12 (ИП) + контрольная сумма ФНС;
+  // длина без суммы не проходит — опечатка ловится ещё до отправки формы
   const innClean = form.consigneeInn.replace(/\s/g, '')
-  const innOk = innClean === '' || /^\d{10}(\d{2})?$/.test(innClean)
+  const innLenOk = innClean === '' || /^\d{10}(\d{2})?$/.test(innClean)
+  const innOk = innClean === '' || isValidInn(innClean)
   // выгрузка не раньше погрузки
   const unloadOk = !form.unloadDate || !form.loadDate || form.unloadDate >= form.loadDate
   const canDraft = baseOk && innOk && unloadOk && (form.startRate.trim() === '' || rateOk)
@@ -328,14 +332,26 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
               <div className="space-y-1.5">
                 <Label htmlFor="rf-cons" className="flex items-center gap-1.5">
                   Адресат — кто примет груз
-                  <InfoTip label="Кто и что это">Организация или ФИО человека на выгрузке — попадёт в карточку заявки, перевозчик увидит, кому сдаёт груз.</InfoTip>
+                  <InfoTip label="Кто и что это">Организация или ФИО человека на выгрузке — попадёт в карточку заявки, перевозчик увидит, кому сдаёт груз. Название или ИНН можно начать вводить — подставим реквизиты организации из справочника DaData.</InfoTip>
                 </Label>
-                <Input id="rf-cons" placeholder="ООО «СтройМеталл» или Иванов И. И." value={form.consigneeName} onChange={(e) => set('consigneeName', e.target.value)} />
+                <PartySelect
+                  id="rf-cons"
+                  value={form.consigneeName}
+                  onChange={(v) => set('consigneeName', v)}
+                  onPick={(p) => {
+                    // карточка организации выбрана из подсказок: ИНН подставляется рядом,
+                    // наименование уже в поле — остаётся вручную дозаполнить контакт
+                    set('consigneeInn', p.inn)
+                  }}
+                  placeholder="ООО «СтройМеталл», Иванов И. И. — или ИНН"
+                  ariaLabel="Грузополучатель: организация или ФИО"
+                />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="rf-inn">ИНН адресата</Label>
-                <Input id="rf-inn" inputMode="numeric" placeholder="2311000000" value={form.consigneeInn} onChange={(e) => set('consigneeInn', e.target.value)} />
-                {!innOk && <p className="text-xs text-red-600">ИНН — 10 цифр для организации или 12 для ИП</p>}
+                <Input id="rf-inn" inputMode="numeric" placeholder="2311000007" value={form.consigneeInn} onChange={(e) => set('consigneeInn', e.target.value)} />
+                {!innLenOk && <p className="text-xs text-red-600">ИНН — 10 цифр для организации или 12 для ИП</p>}
+                {innLenOk && !innOk && <p className="text-xs text-red-600">Контрольная сумма ИНН не сходится — проверьте цифры</p>}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="rf-contact">Контактное лицо на выгрузке</Label>

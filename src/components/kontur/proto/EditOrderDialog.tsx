@@ -22,6 +22,7 @@ import { Button } from '@/components/kontur/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/kontur/ui/dialog'
 import { Input } from '@/components/kontur/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/kontur/ui/select'
+import { PartySelect } from '@/components/platform/party-select'
 import { useToast } from '@/hooks/use-toast'
 import { authFetch } from '@/lib/kontur/session-token'
 import { ACK_LABELS, TRIP_STATUS_LABELS } from '@/lib/kontur/constants'
@@ -189,10 +190,18 @@ export function EditOrderDialog({ open, order, state, onOpenChange, onDone }: {
           {/* ——— поля заказа ——— */}
           <SpreadSection title="Заказ — поля" icon={ClipboardList} span={2}>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <label className="space-y-1">
+              <div className="space-y-1">
                 <span className="text-xs text-slate-500">Заказчик</span>
-                <Input value={f.customer} onChange={(e) => setF({ ...f, customer: e.target.value })} className="h-9" />
-              </label>
+                <PartySelect
+                  id="eod-customer"
+                  value={f.customer}
+                  onChange={(customer) => setF({ ...f, customer })}
+                  onPick={() => { /* наименование уже в поле — заказу реквизиты не нужны */ }}
+                  placeholder="Абинский ЭМЗ — или ИНН"
+                  ariaLabel="Заказчик заказа"
+                  inputClassName="h-9"
+                />
+              </div>
               <label className="space-y-1">
                 <span className="text-xs text-slate-500">Груз</span>
                 <Input value={f.product} onChange={(e) => setF({ ...f, product: e.target.value })} className="h-9" />

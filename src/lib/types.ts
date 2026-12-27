@@ -1204,3 +1204,35 @@ export interface ArchiveEntryDetailDTO {
   manage: boolean
   access: ArchiveAccessDTO[]
 }
+
+// ——— Контрагенты РФ (DaData «Подсказки»): поиск и выбор организации/ИП ———
+
+/** Адрес для титула ЭТрН, разложенный по полям формата ФНС (из адреса DaData) */
+export interface PartyDeliveryDTO {
+  zip: string
+  region: string
+  city: string
+  street: string
+  building: string
+}
+
+/** Карточка контрагента (ЮЛ или ИП) из подсказок DaData / кэша платформы */
+export interface PartyDTO {
+  /** id записи в кэше платформы — после выбора (POST /api/parties/select) */
+  id?: string
+  inn: string
+  kpp: string
+  ogrn: string
+  /** LEGAL=юр. лицо | INDIVIDUAL=ИП | '' — не сообщили */
+  type: 'LEGAL' | 'INDIVIDUAL' | ''
+  shortName: string
+  fullName: string
+  /** юридический адрес */
+  address: string
+  /** ACTIVE=действует | LIQUIDATING=ликвидируется | LIQUIDATED=ликвидирована | '' */
+  status: 'ACTIVE' | 'LIQUIDATING' | 'LIQUIDATED' | ''
+  delivery: PartyDeliveryDTO
+  /** карточка отдалась из кэша платформы, без запроса к DaData */
+  cached?: boolean
+}
+

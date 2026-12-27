@@ -1,6 +1,6 @@
 /** Клиентский слой запросов к API платформы */
 import type {
-  AccessDataDTO, AccessUserInput, AdminDbTableDTO, AdminDbTableData, AdminUserDTO, ArchiveEntryDTO, ArchiveEntryDetailDTO, ArchiveKind, CargoTypeDTO, CarrierDTO, DiadocInfoDTO, DirectoryPhotoDTO, DriverAppStatusDTO, DriverDTO, DriverIntakeSaved, DriverVerifyItemDTO, DriverVerifyResultItemDTO, EdoPackageDTO, EventFeedItem, FileNodeDTO, FileReadDTO, IntakeDTO, IntakeDocVerdict, IntakeResult, NnLimitsDTO, NnStatusDTO, NnSettingsDTO, NnTestResultDTO, NnUpstreamDTO, OcrFieldDTO, OcrTemplateDTO, NotificationDTO, PlatformLogDTO, ProfileDTO, RequestDTO, ReportSummary, SessionUserDTO, SettingsDTO, TechLogDTO, TicketDTO, TicketThreadDTO, TrailerDTO, TruckDTO, VehicleIntakeResult,
+  AccessDataDTO, AccessUserInput, AdminDbTableDTO, AdminDbTableData, AdminUserDTO, ArchiveEntryDTO, ArchiveEntryDetailDTO, ArchiveKind, CargoTypeDTO, CarrierDTO, DiadocInfoDTO, DirectoryPhotoDTO, DriverAppStatusDTO, DriverDTO, DriverIntakeSaved, DriverVerifyItemDTO, DriverVerifyResultItemDTO, EdoPackageDTO, EventFeedItem, FileNodeDTO, FileReadDTO, IntakeDTO, IntakeDocVerdict, IntakeResult, NnLimitsDTO, NnStatusDTO, NnSettingsDTO, NnTestResultDTO, NnUpstreamDTO, OcrFieldDTO, OcrTemplateDTO, NotificationDTO, PartyDTO, PlatformLogDTO, ProfileDTO, RequestDTO, ReportSummary, SessionUserDTO, SettingsDTO, TechLogDTO, TicketDTO, TicketThreadDTO, TrailerDTO, TruckDTO, VehicleIntakeResult,
 } from '@/lib/types'
 import type { ReportId, ReportPreview, ReportSettings } from '@/lib/reports/catalog'
 import type { EtrnT1Input } from '@/lib/diadoc/waybill'
@@ -248,6 +248,15 @@ export const api = {
   /** Подсказки адресов России для точек заявки: DaData (ФИАС), без ключа — карта OSM */
   suggestAddress: (q: string) =>
     fetch('/api/suggest', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'address' as const, q }) })).then(json<{ items: Suggestion[]; unavailable?: boolean }>).then((d) => ({ items: d.items ?? [] })),
+
+  /** Поиск контрагентов РФ (ЮЛ и ИП) по ИНН, ОГРН и названию: DaData «Подсказки» + кэш платформы */
+  partyLookup: (query: string) =>
+    fetch(`/api/parties/lookup?query=${encodeURIComponent(query)}`, withAuth({ cache: 'no-store' }))
+      .then(json<{ items: PartyDTO[]; fresh?: boolean; dadata?: boolean }>),
+
+  /** Сохранить выбранную карточку контрагента (или ИНН+КПП) в справочник — ответ с внутренним id */
+  partySelect: (body: { party: PartyDTO } | { inn: string; kpp?: string }) =>
+    fetch('/api/parties/select', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).then(json<{ party: PartyDTO }>),
 
   /** Мгновенная нейропроверка одного документа при загрузке (соответствие вида + качество + поля), фоновая задача */
   checkDocument: (body: { type: string; fileName: string; dataUri: string }, onQueue?: (q: OcrQueueInfo | null) => void) =>

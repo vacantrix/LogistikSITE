@@ -46,6 +46,7 @@ import {
 } from '@/components/platform/common'
 import { DocumentPreviewModal, ZoomableThumb } from '@/components/platform/document-preview'
 import { IoButtons } from '@/components/platform/io-buttons'
+import { PartySelect } from '@/components/platform/party-select'
 import { useCan } from '@/components/platform/perms'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -1248,15 +1249,17 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
               </div>
             )}
 
-            {/* наёмный водитель: кто именно нанимает (контрагент) */}
+            {/* наёмный водитель: кто именно нанимает (контрагент) — можно выбрать из справочника организаций */}
             {dialogKind === 'driver' && (form.ownershipType ?? 'OWNED') !== 'OWNED' && (
               <div className="space-y-1.5">
                 <Label htmlFor="add-ownerName">Контрагент (ИП / ООО «Название»)</Label>
-                <Input
+                <PartySelect
                   id="add-ownerName"
-                  placeholder="ИП Смирнов О.В. или ООО «ТрансЛогистик»"
                   value={form.ownerName ?? ''}
-                  onChange={(e) => setForm((f) => ({ ...f, ownerName: e.target.value }))}
+                  onChange={(v) => setForm((f) => ({ ...f, ownerName: v }))}
+                  onPick={() => { /* наименование уже в поле — контрагенту хватает названия */ }}
+                  placeholder="ИП Смирнов О.В. или ООО «ТрансЛогистик» — или ИНН"
+                  ariaLabel="Контрагент наёмного водителя"
                 />
               </div>
             )}
@@ -1277,12 +1280,25 @@ function AttractedDirectories({ activeCarrierId, role, onNavigate, liveTick }: T
             {dialogKind && FORM_FIELDS[dialogKind].map((field) => (
               <div key={field.key} className="space-y-1.5">
                 <Label htmlFor={`add-${field.key}`}>{field.label}</Label>
-                <Input
-                  id={`add-${field.key}`}
-                  placeholder={field.placeholder}
-                  value={form[field.key] ?? ''}
-                  onChange={(e) => setForm((f) => ({ ...f, [field.key]: e.target.value }))}
-                />
+                {/* собственник — организация: подсказки DaData (название или ИНН),
+                    остальные поля справочника — обычный ввод */}
+                {field.key === 'owner' ? (
+                  <PartySelect
+                    id={`add-${field.key}`}
+                    value={form[field.key] ?? ''}
+                    onChange={(v) => setForm((f) => ({ ...f, [field.key]: v }))}
+                    onPick={() => { /* наименование уже в поле — реквизиты не требуются */ }}
+                    placeholder={field.placeholder}
+                    ariaLabel={field.label}
+                  />
+                ) : (
+                  <Input
+                    id={`add-${field.key}`}
+                    placeholder={field.placeholder}
+                    value={form[field.key] ?? ''}
+                    onChange={(e) => setForm((f) => ({ ...f, [field.key]: e.target.value }))}
+                  />
+                )}
               </div>
             ))}
           </div>

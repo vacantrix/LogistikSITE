@@ -18,11 +18,12 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { InfoTip, NoticeLine, StatusDot } from '@/components/platform/common'
+import { PartySelect } from '@/components/platform/party-select'
 import { useToast } from '@/hooks/use-toast'
 import { api } from '@/lib/api'
 import { etrnStageLabel, etrnTitlesDone } from '@/lib/diadoc/stages'
 import type { EtrnT1Input, EtrnVehicle } from '@/lib/diadoc/waybill'
-import type { DiadocInfoDTO, EdoDocDTO } from '@/lib/types'
+import type { DiadocInfoDTO, EdoDocDTO, PartyDTO } from '@/lib/types'
 
 /** ТипВлад по формату ФНС */
 const OWNERSHIP: [string, string][] = [
@@ -97,6 +98,27 @@ function Select({ label, value, onChange, options }: { label: string; value: str
         {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
     </label>
+  )
+}
+
+/** Поле «Наименование» грузополучателя с подсказками организаций РФ (DaData):
+ *  выбор карточки подставляет ИНН, КПП и раскладывает адрес доставки по полям */
+function FParty({ label, value, onChange, onPick, hint, placeholder }: {
+  label: string
+  value: string
+  onChange: (v: string) => void
+  onPick: (party: PartyDTO) => void
+  hint?: string
+  placeholder?: string
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="flex items-center gap-1 text-[11px] font-medium text-slate-600">
+        {label}
+        {hint && <InfoTip label={label} className="h-4 w-4">{hint}</InfoTip>}
+      </span>
+      <PartySelect id="etrn-cons-name" value={value} onChange={onChange} onPick={onPick} placeholder={placeholder} ariaLabel="Наименование грузополучателя" />
+    </div>
   )
 }
 
@@ -198,7 +220,24 @@ export function EtrnSendDialog({ open, onOpenChange, target, diadoc, onSent }: {
             <Section title="Грузополучатель">
               <F label="ИНН" value={v.consignee.inn} onChange={set('consignee.inn')} mono hint="по ИНН найдём ящик в Диадоке" />
               <F label="КПП" value={v.consignee.kpp} onChange={set('consignee.kpp')} mono hint="если у ИНН несколько ящиков" />
-              <F label="Наименование" value={v.consignee.name} onChange={set('consignee.name')} hint="для себя: в накладную идёт из Диадока" />
+              <FParty
+                label="Наименование"
+                value={v.consignee.name}
+                onChange={set('consignee.name')}
+                hint="введите название или ИНН — реквизиты и адрес подставятся из справочника DaData (в накладную наименование идёт из Диадока)"
+                placeholder="ООО «СтройМеталл» или ИНН"
+                onPick={(p) => {
+                  // карточка выбрана: ИНН/КПП и адрес доставки — по полям титула,
+                  // наименование уже подставлено в поле (onChange)
+                  set('consignee.inn')(p.inn)
+                  set('consignee.kpp')(p.kpp)
+                  if (p.delivery.zip) set('delivery.zip')(p.delivery.zip)
+                  if (p.delivery.region) set('delivery.region')(p.delivery.region)
+                  if (p.delivery.city) set('delivery.city')(p.delivery.city)
+                  if (p.delivery.street) set('delivery.street')(p.delivery.street)
+                  if (p.delivery.building) set('delivery.building')(p.delivery.building)
+                }}
+              />
               <F label="Телефон" value={v.consignee.phone} onChange={set('consignee.phone')} />
               <F label="Индекс" value={v.delivery.zip} onChange={set('delivery.zip')} mono />
               <F label="Код региона" value={v.delivery.region} onChange={set('delivery.region')} mono hint="23 — Краснодарский край" />

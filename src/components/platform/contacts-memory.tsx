@@ -42,6 +42,7 @@ import {
   type TabProps,
 } from '@/components/platform/common'
 import { IoButtons } from '@/components/platform/io-buttons'
+import { PartySelect } from '@/components/platform/party-select'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -988,12 +989,13 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="contact-company">Компания</Label>
-              <Input
+              <PartySelect
                 id="contact-company"
-                className="h-11"
                 value={contactForm.company}
-                onChange={(e) => setContactForm((f) => ({ ...f, company: e.target.value }))}
-                placeholder="Организация"
+                onChange={(v) => setContactForm((f) => ({ ...f, company: v }))}
+                onPick={() => { /* наименование уже в поле — компании в контактах хватает названия */ }}
+                placeholder="Организация — или ИНН"
+                ariaLabel="Компания контакта"
               />
             </div>
             <div className="grid gap-1.5 sm:col-span-2">

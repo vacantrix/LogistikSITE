@@ -19,7 +19,8 @@
     "diadoc:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/diadoc-check.mjs",
     "ws": "node --env-file-if-exists=.env --env-file-if-exists=.env.local mini-services/ws-service/index.ts",
     "test:money": "bash tests/money/setup-db.sh && bun test tests/money/auction.test.ts",
-    "test:money:e2e": "bun tests/money/e2e-stand.ts"
+    "test:money:e2e": "bun tests/money/e2e-stand.ts",
+    "test:parties": "bash tests/parties/setup-db.sh && bun test tests/parties/parties.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.11.1",

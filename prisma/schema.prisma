@@ -716,6 +716,46 @@ model MemoryDeal {
   @@index([status])
 }
 
+// ============ Контрагенты РФ (ЮЛ и ИП): кэш данных DaData «Подсказки» ============
+
+/**
+ * Карточка контрагента (юр. лица или ИП), найденная через DaData и сохранённая
+ * в базу платформы. Кэш живёт 30 дней (fetchedAt) — свежие карточки отдаются
+ * без запроса к DaData, просроченные обновляются findById и сохраняются обратно.
+ * Выбор компании в заявках/ЭТрН/справочниках (кроме зарегистрированных на
+ * площадке перевозчиков) подставляет реквизиты отсюда автоматически.
+ */
+model Party {
+  id        String   @id @default(cuid())
+  /** ИНН: 10 цифр — юр. лицо, 12 — ИП (контрольная сумма проверяется до запроса) */
+  inn       String
+  /** КПП: у ИП и головной организации без филиалов — пустая строка */
+  kpp       String   @default("")
+  /** ОГРН (13 цифр) или ОГРНИП (15 цифр); пусто — не сообщили */
+  ogrn      String   @default("")
+  /** LEGAL=юр. лицо | INDIVIDUAL=ИП; пусто — не сообщили */
+  type      String   @default("")
+  /** краткое наименование с ОПФ (name.short_with_opf) — показывается в списках */
+  shortName String   @default("")
+  /** полное наименование с ОПФ (name.full_with_opf) */
+  fullName  String   @default("")
+  /** юридический адрес (address.unrestricted_value) */
+  address   String   @default("")
+  /** ACTIVE=действует | LIQUIDATING=ликвидируется | LIQUIDATED=ликвидирована */
+  status    String   @default("")
+  /** JSON карточки DaData как пришла (адрес по полям, ОПФ, руководитель…) */
+  rawPayload String  @default("")
+  /** когда обновили из DaData — карточка свежая 30 дней */
+  fetchedAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /** (inn, COALESCE(kpp,'')) — ИП без КПП одним рядом на ИНН, филиалы — своими КПП */
+  @@unique([inn, kpp])
+  @@index([ogrn])
+  @@index([shortName])
+}
+
 // ============ ИИ-помощник: собственный список нейросети и её журнал ============
 
 /**

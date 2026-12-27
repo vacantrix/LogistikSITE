@@ -38,7 +38,9 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { InfoTip, Pill, type TabKey, type TabProps } from '@/components/platform/common'
+import { PartySelect } from '@/components/platform/party-select'
 import { useCan } from '@/components/platform/perms'
+import { isValidInn } from '@/lib/parties/inn'
 import { PointSelect } from '@/components/platform/point-autocomplete'
 import { SearchSelect } from '@/components/platform/search-select'
 import { DriverPhoto } from '@/components/platform/driver-photo'
@@ -434,9 +436,10 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
   }, [prefill?.cargo])
 
   const effectiveCargoId = cargoTypeId || guessId || ''
-  // ИНН адресата: если указан — 10 цифр (организация) или 12 (ИП)
+  // ИНН адресата: если указан — 10 цифр (организация) или 12 (ИП) + контрольная сумма ФНС
   const innClean = consigneeInn.replace(/\s/g, '')
-  const innOk = innClean === '' || /^\d{10}(\d{2})?$/.test(innClean)
+  const innLenOk = innClean === '' || /^\d{10}(\d{2})?$/.test(innClean)
+  const innOk = innClean === '' || isValidInn(innClean)
   // выгрузка не раньше погрузки (сравнение ISO-дат — ГГГГ-ММ-ДД)
   const unloadOk = !unloadDate || !loadDate || unloadDate >= loadDate
   const valid = effectiveCargoId !== '' && fromPoint.trim() !== '' && toPoint.trim() !== '' && Number(tonnage) > 0 && innOk && unloadOk
@@ -497,7 +500,14 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="iw-att-customer">Заказчик</Label>
-            <Input id="iw-att-customer" value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="Абинский ЭМЗ" />
+            <PartySelect
+              id="iw-att-customer"
+              value={customer}
+              onChange={setCustomer}
+              onPick={() => { /* название уже в поле — заказчику реквизиты не нужны */ }}
+              placeholder="Абинский ЭМЗ — или ИНН, подставим название"
+              ariaLabel="Заказчик перевозки"
+            />
           </div>
           <div className="space-y-1.5">
             <Label>Груз — из справочника {req}</Label>
@@ -581,17 +591,25 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
           <div className="space-y-1.5">
             <Label htmlFor="iw-att-cons" className="flex items-center gap-1.5">
               Адресат — кто примет груз
-              <InfoTip label="Кто и что это">Организация или ФИО человека на выгрузке. Попадёт в карточку заявки — перевозчик увидит, кому сдаёт груз.</InfoTip>
+              <InfoTip label="Кто и что это">Организация или ФИО человека на выгрузке. Попадёт в карточку заявки — перевозчик увидит, кому сдаёт груз. Название или ИНН можно начать вводить — реквизиты организации подставим из справочника DaData.</InfoTip>
             </Label>
-            <Input id="iw-att-cons" value={consigneeName} onChange={(e) => setConsigneeName(e.target.value)} placeholder="ООО «СтройМеталл» или Иванов И. И." />
+            <PartySelect
+              id="iw-att-cons"
+              value={consigneeName}
+              onChange={setConsigneeName}
+              onPick={(p) => setConsigneeInn(p.inn)}
+              placeholder="ООО «СтройМеталл», Иванов И. И. — или ИНН"
+              ariaLabel="Грузополучатель: организация или ФИО"
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="iw-att-inn" className="flex items-center gap-1.5">
               ИНН адресата
               <InfoTip label="Зачем ИНН">Для документов на выгрузке: 10 цифр — организация, 12 — ИП.</InfoTip>
             </Label>
-            <Input id="iw-att-inn" value={consigneeInn} onChange={(e) => setConsigneeInn(e.target.value)} inputMode="numeric" placeholder="2311000000" />
-            {!innOk && <p className="text-[11px] text-red-600">ИНН — 10 цифр для организации или 12 для ИП</p>}
+            <Input id="iw-att-inn" value={consigneeInn} onChange={(e) => setConsigneeInn(e.target.value)} inputMode="numeric" placeholder="2311000007" />
+            {!innLenOk && <p className="text-[11px] text-red-600">ИНН — 10 цифр для организации или 12 для ИП</p>}
+            {innLenOk && !innOk && <p className="text-[11px] text-red-600">Контрольная сумма ИНН не сходится — проверьте цифры</p>}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="iw-att-contact">Контактное лицо на выгрузке</Label>
@@ -825,7 +843,14 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="iw-ati-firm">Фирма на бирже {req}</Label>
-            <Input id="iw-ati-firm" value={carrierFirm} onChange={(e) => setCarrierFirm(e.target.value)} placeholder="ООО «Полимер Юг»" />
+            <PartySelect
+              id="iw-ati-firm"
+              value={carrierFirm}
+              onChange={setCarrierFirm}
+              onPick={() => { /* название фирмы уже в поле — этого достаточно для сделки */ }}
+              placeholder="ООО «Полимер Юг» — или ИНН"
+              ariaLabel="Фирма грузовладельца на бирже"
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="iw-ati-contact">Контакт</Label>
@@ -952,7 +977,14 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="iw-own-customer">Заказчик {req}</Label>
-            <Input id="iw-own-customer" value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="Абинский ЭМЗ" />
+            <PartySelect
+              id="iw-own-customer"
+              value={customer}
+              onChange={setCustomer}
+              onPick={() => { /* название уже в поле — заказу собственного парка реквизиты не нужны */ }}
+              placeholder="Абинский ЭМЗ — или ИНН, подставим название"
+              ariaLabel="Заказчик перевозки от завода"
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="iw-own-cargo">Груз {req}</Label>
