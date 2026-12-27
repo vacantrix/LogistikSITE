@@ -7,8 +7,9 @@
  *  — перевозчик создаёт обращение в поддержку (тема, категория, описание, вложения)
  *    и получает консультацию логиста или администрации прямо в ветке;
  *  — логист и администрация видят все обращения, отвечают в них и закрывают решённые,
- *    а могут и НАПИСАТЬ ПЕРЕВОЗЧИКУ первыми — выбирают компанию, и дальше это обычный
- *    чат двух сторон. Обращение «на администрацию» из персонала невозможно ни в UI,
+ *    а могут и НАПИСАТЬ ПЕРЕВОЗЧИКУ первыми — выбирают компанию и заявку
+ *    (обязательно: сторонам сразу ясно, по какой заявке разговор), и дальше это
+ *    обычный чат двух сторон. Обращение «на администрацию» из персонала невозможно ни в UI,
  *    ни на сервере.
  *
  * Вложения — документы и медиа (фото, PDF, офисные форматы) суммарно до 10 МБ на
@@ -427,7 +428,7 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
   // персонал пишет конкретной компании-перевозчику (обращение «на администрацию» невозможно)
   const [carriers, setCarriers] = useState<{ id: string; name: string; inn: string; access: boolean }[] | null>(null)
   const [nCarrierId, setNCarrierId] = useState('')
-  // заявка для обращения (необязательно): список заявок с пометкой участия
+  // заявка для обращения (обязательна): список заявок с пометкой участия
   // выбранного перевозчика — логист сразу видит, где он участвует, а где нет
   const [nRequestId, setNRequestId] = useState('')
   const [staffRequests, setStaffRequests] = useState<RequestDTO[] | null>(null)
@@ -616,14 +617,14 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
   }
 
   /** Создать обращение: первое сообщение — описание проблемы.
-   *  Персонал обязательно указывает перевозчика — чат адресован его компании.
-   *  Выбранная заявка попадает в тему и первой строкой сообщения — перевозчик
-   *  сразу видит, о каком рейсе речь. */
+   *  Персонал обязательно указывает перевозчика И заявку — чат адресован
+   *  компании перевозчика, а заявка даёт сторонам понимание, о каком рейсе
+   *  речь. Заявка попадает в тему и первой строкой сообщения. */
   const createTicket = async () => {
     const subject = nSubject.trim()
     const text = nBody.trim()
     if (!subject || !text || creating) return
-    if (isStaffRole && !nCarrierId) return
+    if (isStaffRole && (!nCarrierId || !nRequestId)) return
     // заявка обращения: номер — в тему (если его там нет) и в текст сообщения
     const req = (staffRequests ?? []).find((r) => r.id === nRequestId)
     const finalSubject = req && !subject.includes(req.number) ? `${req.number}: ${subject}` : subject
@@ -793,7 +794,7 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
                         {tk.messagesCount}
                       </span>
                       {tk.sizeTotal > 0 && (
-                        <span className="flex items-center gap-1" title={`Вес вложений обращения — ${fmtSize(tk.sizeTotal)}`}>
+                        <span className="flex items-center gap-1" title={`Вес вложений обращения — ${fmtSize(tk.sizeTotal)}`">
                           <Paperclip className="h-3.5 w-3.5 shrink-0" aria-hidden />
                           {fmtSize(tk.sizeTotal)}
                         </span>
@@ -956,7 +957,7 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
             <DialogTitle>{isStaffRole ? 'Написать перевозчику' : 'Новое обращение'}</DialogTitle>
             <DialogDescription>
               {isStaffRole
-                ? 'Выберите компанию и напишите сообщение — переписка продолжится в этой ветке, перевозчик получит уведомление. Можно указать заявку: в списке видно, в каких заявках перевозчик участвует, а в каких нет.'
+                ? 'Выберите компанию и заявку, напишите сообщение — переписка продолжится в этой ветке, перевозчик получит уведомление. Заявка обязательна: в списке сразу видно, в каких заявках перевозчик участвует, а в каких нет.'
                 : 'Опишите проблему — логист или администрация ответят в этой ветке. К обращению можно приложить документы и медиа до 10 МБ.'}
             </DialogDescription>
           </DialogHeader>
@@ -983,7 +984,7 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
             )}
             {isStaffRole && (
               <div className="space-y-1.5">
-                <Label htmlFor="ticket-request">Заявка (необязательно)</Label>
+                <Label htmlFor="ticket-request">Заявка</Label>
                 <SearchSelect
                   id="ticket-request"
                   value={nRequestId}
@@ -996,7 +997,7 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
                 />
                 <p className="text-[11px] leading-snug text-slate-500">
                   {nCarrierId
-                    ? '«УЧАСТВУЕТ» — у перевозчика ставка или он исполнитель; приглушённые заявки — без него'
+                    ? 'Обязательно: по заявке перевозчик поймёт, о чём речь. «УЧАСТВУЕТ» — ставка или исполнитель; приглушённые заявки — без него'
                     : 'Выберите перевозчика — в списке заявок появятся пометки, в каких он участвует'}
                 </p>
               </div>
@@ -1060,7 +1061,7 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
             <Button
               className="h-11"
               onClick={() => void createTicket()}
-              disabled={creating || !nSubject.trim() || !nBody.trim() || (isStaffRole && !nCarrierId)}
+              disabled={creating || !nSubject.trim() || !nBody.trim() || (isStaffRole && (!nCarrierId || !nRequestId))}
             >
               {creating
                 ? <>
