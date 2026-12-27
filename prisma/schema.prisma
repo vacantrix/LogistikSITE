@@ -938,6 +938,17 @@ model AiRight {
   @@index([mode])
 }
 
+/** Настройки нейросети ИИ-помощника, редактируемые администратором в разделе
+ *  «Облачная LLM»: переопределения частей системного промпта поверх значений
+ *  по умолчанию из кода. Ключи: prompt.persona (роль и задачи нейросети),
+ *  prompt.style (стиль ответа). Нет строки — действует значение из кода. */
+model AiSetting {
+  key       String   @id // prompt.persona | prompt.style
+  value     String
+  updatedBy String // login администратора
+  updatedAt DateTime @updatedAt
+}
+
 // ============ Archive: архив платформы (снимки удалённого) ============
 
 /**

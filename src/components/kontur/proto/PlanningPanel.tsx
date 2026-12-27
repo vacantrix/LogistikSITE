@@ -3,8 +3,12 @@
 /**
  * «ПЛАНИРОВАНИЕ» — срез-лист собственного транспорта (замена Excel-планировщика).
  *
- * Как в рабочей таблице диспетчера (фото заказчика), но живёт внутри платформы
- * и синхронизирована со всеми её статусами:
+ * Главный сценарий — ПОИСК ОБРАТНЫХ РЕЙСОВ ПОД ВОДИТЕЛЕЙ (не под заявки):
+ * сверху лента «Водителям нужна обратка» — составы, освобождающиеся на
+ * выгрузке без обратного плеча; кнопка «Найти обратку» открывает поиск
+ * грузов вокруг точки выгрузки, найденный груз сразу закрепляется
+ * «Обраткой к рейсу» (заявка берётся с площадки и продолжает согласование).
+ * Кроме того, как в рабочей таблице диспетчера (фото заказчика):
  *  — ЛЕНТА ПО ДАТАМ: строки-рейсы по дню погрузки, полосы дней как в
  *    «Статусах заказов» (сегодня синяя, завтра изумрудная, просрочка красная);
  *  — СТРОКА = ПЛЕЧО рейса: даты погрузки/выгрузки, клиент, продукт,
@@ -19,7 +23,8 @@
  *    контейнеровоз) + поиск по госномеру/марке/водителю/клиенту;
  *  — ОЧЕРЕДЬ К ПЛАНУ: заказы без рейса и сделки ATI.SU без состава;
  *  — «Найти обратку»: гиперссылка точки выгрузки → грузы в радиусе от точки
- *    (внутренние площадки ATI.SU) + переход на биржу + заявка в поток.
+ *    (внутренние площадки ATI.SU) + «Обраткой к рейсу» — груз сразу в план
+ *    водителя, без круга «сначала заявка, потом состав».
  *
  * Данные — общий /api/state рабочего пространства (пульс 30 с + шина):
  * раздел только отражает план, статусы двигает исполнение (водитель/логист).
@@ -35,7 +40,7 @@ import { Input } from '@/components/ui/input'
 import { EmptyState, KpiTile } from '@/components/platform/common'
 import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
 import { STATUS_LABELS, TRIP_STATUS_LABELS } from '@/lib/kontur/constants'
-import { buildPlan } from '@/lib/kontur/planner'
+import { buildPlan, fmtWhen } from '@/lib/kontur/planner'
 import { UNIFIED_STATUSES, unifiedCodeOfLeg } from '@/lib/unified-codes'
 import type { AtiDealDto, Leg, PlanningRadiusLoad, StateResponse, Trip } from '@/lib/kontur/client-types'
 import { CallButton } from './CallButton'
@@ -175,7 +180,13 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
   const [queueOpen, setQueueOpen] = useState(true)
 
   // модалы
-  const [radiusTarget, setRadiusTarget] = useState<{ point: string; kind: 'unload' | 'load'; tripId: string | null } | null>(null)
+  const [radiusTarget, setRadiusTarget] = useState<{
+    point: string
+    kind: 'unload' | 'load'
+    tripId: string | null
+    /** водитель рейса — для кнопки «Обраткой к рейсу» (сценарий «под водителя») */
+    trip: { driverName: string; vehicleLabel: string } | null
+  } | null>(null)
   const [rowDialog, setRowDialog] = useState<{ mode: 'create' } | { mode: 'edit'; leg: Leg; customer: string; comment: string } | null>(null)
   const [planDeal, setPlanDeal] = useState<AtiDealDto | null>(null)
   const [intakePrefill, setIntakePrefill] = useState<IntakeLoadPrefill | null>(null)
@@ -198,6 +209,38 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
   }, [plan])
 
   const ordersById = useMemo(() => new Map(state.orders.map((o) => [o.id, o])), [state.orders])
+
+  // ——— составы, которым нужна обратка — драйверная очередь раздела ———
+  // сценарий «под водителя»: диспетчер ищет обратные рейсы водителям, а не
+  // заявкам — отсюда один клик до поиска грузов вокруг точки выгрузки
+  const awaitingDrivers = useMemo(() => {
+    const seen = new Set<string>()
+    const out: {
+      tripId: string
+      driverName: string
+      phone: string | null
+      vehicleLabel: string
+      vehicleType: string
+      freesAt: number | null
+      freesPoint: string | null
+    }[] = []
+    for (const r of plan.rows) {
+      if (!r.awaitingBackhaul || !r.tripId || seen.has(r.tripId)) continue
+      seen.add(r.tripId)
+      const trip = state.trips.find((t) => t.id === r.tripId) ?? null
+      out.push({
+        tripId: r.tripId,
+        driverName: r.driverName,
+        phone: r.phone,
+        vehicleLabel: r.vehicleLabel,
+        vehicleType: vehicleTypeOf(trip),
+        freesAt: r.freesAt,
+        freesPoint: freesByTrip.get(r.tripId)?.point ?? null,
+      })
+    }
+    out.sort((a, b) => (a.freesAt ?? Infinity) - (b.freesAt ?? Infinity))
+    return out
+  }, [plan.rows, state.trips, freesByTrip])
 
   // ——— строки ленты: плечи всех живых рейсов ———
   const rows = useMemo<PlanRow[]>(() => {
@@ -355,7 +398,7 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
           label="Ждут обратку"
           value={kpi.awaiting}
           dot="bg-violet-500"
-          hint="Составы на выгрузке без обратного плеча — кликните точку выгрузки и ищите груз в радиусе +100 км"
+          hint="Составы на выгрузке без обратного плеча — лента «Водителям нужна обратка» сверху: ищите груз под водителя, кнопка «Найти обратку»"
         />
         <KpiTile
           label="Очередь к плану"
@@ -443,6 +486,74 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
           </div>
         </CardContent>
       </Card>
+
+      {/* ——— ВОДИТЕЛЯМ НУЖНА ОБРАТКА — драйверная очередь раздела ———
+          главный сценарий: ищем обратные рейсы под водителей (не под заявки):
+          состав без обратного плеча — отсюда в один клик открывается поиск
+          грузов вокруг точки выгрузки этого водителя */}
+      {awaitingDrivers.length > 0 && (
+        <Card className="border-violet-200 bg-violet-50/40 shadow-sm">
+          <CardContent className="p-3.5">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <Radar className="h-4 w-4 text-violet-600" aria-hidden />
+              <span className="text-sm font-bold text-slate-800">Водителям нужна обратка</span>
+              <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-700">
+                {awaitingDrivers.length} {plural(awaitingDrivers.length, ['состав', 'состава', 'составов'])}
+              </span>
+              <span className="ml-auto truncate text-xs text-slate-400">
+                освободятся на выгрузке без обратного плеча — ищите груз под водителя
+              </span>
+            </div>
+            <div className="mt-2.5 space-y-1.5">
+              {awaitingDrivers.map((d) => {
+                const freesPoint = d.freesPoint ?? state.basePoint ?? ''
+                const freed = d.freesAt != null && d.freesAt <= nowTick
+                return (
+                  <div
+                    key={d.tripId}
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-violet-200/70 bg-white px-3 py-2 transition-colors hover:border-violet-300"
+                  >
+                    <div className="min-w-0 flex-1 basis-56">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-semibold text-slate-900" title={d.driverName}>{d.driverName}</span>
+                        {d.phone && <CallButton phone={d.phone} name={d.driverName} withLabel={false} className="h-5 w-5 p-0" />}
+                      </div>
+                      <div className="truncate text-xs text-slate-500" title={`${d.vehicleLabel} · ${d.vehicleType}`}>
+                        {d.vehicleLabel} · {d.vehicleType}
+                      </div>
+                    </div>
+                    <div className="min-w-0 basis-64 text-xs text-slate-600">
+                      {freed ? (
+                        <span className="font-semibold text-violet-700">
+                          свободен · ждёт обратку{freesPoint ? ` в ${freesPoint}` : ''}
+                        </span>
+                      ) : (
+                        <span>
+                          освободится <b>{fmtWhen(d.freesAt, nowTick)}</b>
+                          {freesPoint ? ` · ${freesPoint}` : ''}
+                        </span>
+                      )}
+                    </div>
+                    <Button
+                      size="sm"
+                      className="h-7 text-[11px]"
+                      onClick={() => setRadiusTarget({
+                        point: freesPoint,
+                        kind: 'unload',
+                        tripId: d.tripId,
+                        trip: { driverName: d.driverName, vehicleLabel: d.vehicleLabel },
+                      })}
+                      title={`Грузы в радиусе +100 км от ${freesPoint}: найденный груз закрепится обратным плечом за рейсом ${d.driverName}`}
+                    >
+                      <Radar className="mr-1 h-3 w-3" aria-hidden />Найти обратку
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* ——— очередь к плану: заказы без рейса + заявки ATI.SU без состава ——— */}
       {queue.length > 0 && (
@@ -550,7 +661,15 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
                   <PlanLine
                     key={r.key}
                     row={r}
-                    onPointClick={(point, kind) => setRadiusTarget({ point, kind, tripId: r.trip.id })}
+                    onPointClick={(point, kind) => setRadiusTarget({
+                      point,
+                      kind,
+                      tripId: r.trip.id,
+                      trip: {
+                        driverName: r.trip.driver?.fullName ?? '',
+                        vehicleLabel: r.trip.vehicle ? `${r.trip.vehicle.brand} · ${r.trip.vehicle.plate}` : '—',
+                      },
+                    })}
                     onEdit={() => setRowDialog({ mode: 'edit', leg: r.leg, customer: r.customer, comment: r.comment })}
                     onOpenTrip={onOpenTrip}
                   />
@@ -568,7 +687,7 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
         <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" aria-hidden />в пути (55–75)</span>
         <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-teal-600" aria-hidden />выгружен (80+)</span>
         <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3 text-violet-500" aria-hidden />клик по точке — грузы в радиусе +100 км</span>
-        <span className="inline-flex items-center gap-1"><Radar className="h-3 w-3 text-violet-500" aria-hidden />«найти обратку» — от точки выгрузки</span>
+        <span className="inline-flex items-center gap-1"><Radar className="h-3 w-3 text-violet-500" aria-hidden />«найти обратку» — от точки выгрузки, «Обраткой к рейсу» — груз сразу в план водителя</span>
         <span className="inline-flex items-center gap-1 text-emerald-700"><Truck className="h-3 w-3" aria-hidden />марка ТС, госномера и прицеп — из справочника платформы</span>
       </div>
 
@@ -577,6 +696,7 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
         point={radiusTarget?.point ?? null}
         kind={radiusTarget?.kind ?? 'unload'}
         tripId={radiusTarget?.tripId ?? null}
+        trip={radiusTarget?.trip ?? null}
         onClose={() => setRadiusTarget(null)}
         onChanged={onChanged}
         onCreateIntake={(load, searchPoint, radiusKm) => {

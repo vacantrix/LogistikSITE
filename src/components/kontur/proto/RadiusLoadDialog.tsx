@@ -1,13 +1,17 @@
 'use client'
 
 /**
- * «Обратный груз из точки» — модал поиска грузов вокруг точки маршрута
- * (гиперссылка на точке погрузки/выгрузки в разделе «Планирование»).
+ * «Обратный груз из точки» — модал поиска обратки ПОД ВОДИТЕЛЯ вокруг точки
+ * маршрута (гиперссылка на точке погрузки/выгрузки в разделе «Планирование»).
  *
  * Логист видит, что состав скоро освободится на выгрузке → кликает точку →
  * платформа ищет грузы закрытых площадок ATI.SU (бесплатный кэш), у которых
  * ПОГРУЗКА в радиусе (по умолчанию +100 км — как в реальной работе диспетчера:
- * подъезд порожняком до 100 км ещё выгоден). Дальше три пути:
+ * подъезд порожняком до 100 км ещё выгоден). Дальше пути:
+ *  — «Обраткой к рейсу» — ГЛАВНАЯ КНОПКА (сценарий «под водителя», а не
+ *    «под заявку»): найденный груз сразу становится обратным плечом рейса
+ *    этого водителя — заявка берётся с площадки автоматически и продолжает
+ *    согласование параллельно; водитель получает уведомление;
  *  — «Взять в заявки» — груз площадки уходит в заявку биржи (AtiDeal) со всеми
  *    данными: фирма, контакты, груз — платформа подтянет их сама;
  *  — «Создать заявку в поток» — черновик заявки «АЭМЗ потока» с автозаполнением;
@@ -38,15 +42,17 @@ const plural = (n: number, forms: [string, string, string]): string => {
   return forms[2]
 }
 
-export function RadiusLoadDialog({ point, kind, tripId, onClose, onChanged, onCreateIntake }: {
+export function RadiusLoadDialog({ point, kind, tripId, trip, onClose, onChanged, onCreateIntake }: {
   /** точка маршрута, вокруг которой ищем грузы */
   point: string | null
   /** откуда открыли: выгрузка — поиск обратки, погрузка — «кто едет туда же» */
   kind: 'unload' | 'load'
   /** рейс, для которого ищем обратку (подсказка в шапке) */
   tripId?: string | null
+  /** водитель рейса — для кнопки «Обраткой к рейсу» (главный сценарий «под водителя») */
+  trip?: { driverName: string; vehicleLabel: string } | null
   onClose: () => void
-  /** перечитать общий state после «Взять в заявки» */
+  /** перечитать общий state после «Взять в заявки» / «Обраткой к рейсу» */
   onChanged: () => void
   /** создать заявку «АЭМЗ потока» с автозаполнением из найденного груза */
   onCreateIntake: (load: PlanningRadiusLoad, searchPoint: string, radiusKm: number) => void
@@ -58,6 +64,7 @@ export function RadiusLoadDialog({ point, kind, tripId, onClose, onChanged, onCr
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busyLoadId, setBusyLoadId] = useState<string | null>(null)
+  const [busyAttachId, setBusyAttachId] = useState<string | null>(null)
   const [q, setQ] = useState('')
 
   const open = !!point
@@ -120,6 +127,30 @@ export function RadiusLoadDialog({ point, kind, tripId, onClose, onChanged, onCr
     }
   }
 
+  // ——— главный сценарий «под водителя»: груз сразу обратным плечом к рейсу ———
+  // заявка берётся с площадки автоматически и продолжает согласование
+  // параллельно; рейс снимается с «ждёт обратку», водитель получает уведомление
+  async function attachToTrip(l: PlanningRadiusLoad) {
+    if (!tripId) return
+    setBusyAttachId(l.loadId)
+    try {
+      const res = await authFetch('/api/planning', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'backhaul', loadId: l.loadId, tripId }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`)
+      toast({ title: 'Обратка закреплена за рейсом', description: json?.message })
+      await search(radiusKm)
+      onChanged()
+    } catch (e) {
+      toast({ title: 'Не удалось закрепить обратку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusyAttachId(null)
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent fullscreen>
@@ -131,6 +162,15 @@ export function RadiusLoadDialog({ point, kind, tripId, onClose, onChanged, onCr
               <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
               {point}
             </span>
+            {trip && (
+              <span
+                className="inline-flex min-w-0 items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-800"
+                title={`Груз закрепится обратным плечом за текущим рейсом водителя ${trip.driverName} · ${trip.vehicleLabel}`}
+              >
+                <Truck className="h-3 w-3 shrink-0" aria-hidden />
+                обратка для {trip.driverName}
+              </span>
+            )}
             {data?.center?.lat != null && (
               <span className="font-mono text-[10px] font-normal text-slate-400">
                 {data.center.lat.toFixed(2)}, {data.center.lng?.toFixed(2)}
@@ -214,9 +254,10 @@ export function RadiusLoadDialog({ point, kind, tripId, onClose, onChanged, onCr
                       key={l.loadId}
                       load={l}
                       busy={busyLoadId === l.loadId}
-                      busyOther={busyLoadId != null && busyLoadId !== l.loadId}
+                      busyOther={(busyLoadId != null && busyLoadId !== l.loadId) || busyAttachId != null}
                       onClaim={() => void claim(l)}
                       onCreateIntake={() => onCreateIntake(l, point ?? '', radiusKm)}
+                      onAttach={tripId ? { driverName: trip?.driverName ?? null, busy: busyAttachId === l.loadId, onAttach: () => void attachToTrip(l) } : null}
                     />
                   ))}
                 </div>
@@ -257,13 +298,16 @@ export function RadiusLoadDialog({ point, kind, tripId, onClose, onChanged, onCr
   )
 }
 
-/** карточка найденного груза: маршрут, груз, ставка + расстояние от точки */
-function LoadCard({ load, busy, busyOther, onClaim, onCreateIntake }: {
+/** карточка найденного груза: маршрут, груз, ставка + расстояние от точки.
+ *  onAttach — контекст водителя: груз можно сразу закрепить обратным плечом
+ *  за его рейсом (главная кнопка сценария «под водителя») */
+function LoadCard({ load, busy, busyOther, onClaim, onCreateIntake, onAttach }: {
   load: PlanningRadiusLoad
   busy: boolean
   busyOther: boolean
   onClaim: () => void
   onCreateIntake: () => void
+  onAttach: { driverName: string | null; busy: boolean; onAttach: () => void } | null
 }) {
   return (
     <div className={`rounded-lg border px-3 py-2.5 transition-colors ${load.claimed ? 'border-slate-200 bg-slate-50/70' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
@@ -308,11 +352,20 @@ function LoadCard({ load, busy, busyOther, onClaim, onCreateIntake }: {
             </span>
           ) : (
             <>
-              <Button size="sm" className="h-8 text-[11px]" disabled={busy || busyOther} onClick={onClaim} title="Взять груз в заявки: платформа создаст заявку со всеми данными грузовладельца">
-                {busy ? <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden /> : <Repeat2 className="mr-1 h-3 w-3" aria-hidden />}
+              {onAttach && (
+                <Button
+                  size="sm" className="h-8 text-[11px]" disabled={busy || busyOther}
+                  onClick={onAttach.onAttach}
+                  title={`Груз станет обратным плечом рейса водителя${onAttach.driverName ? ` ${onAttach.driverName}` : ''}: заявка возьмётся с площадки и продолжит согласование, водитель получит уведомление`}
+                >
+                  {onAttach.busy ? <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden /> : <Repeat2 className="mr-1 h-3 w-3" aria-hidden />}
+                  Обраткой к рейсу
+                </Button>
+              )}
+              <Button size="sm" variant="outline" className="h-8 text-[11px]" disabled={busy || busyOther} onClick={onClaim} title="Взять груз в заявки: платформа создаст заявку со всеми данными грузовладельца">
                 Взять в заявки
               </Button>
-              <Button size="sm" variant="outline" className="h-8 text-[11px]" disabled={busy || busyOther} onClick={onCreateIntake} title="Завести заявку в «АЭМЗ поток» с автозаполнением из этого груза">
+              <Button size="sm" variant="ghost" className="h-8 text-[11px]" disabled={busy || busyOther} onClick={onCreateIntake} title="Завести заявку в «АЭМЗ поток» с автозаполнением из этого груза">
                 <Plus className="mr-1 h-3 w-3" aria-hidden />В поток
               </Button>
             </>

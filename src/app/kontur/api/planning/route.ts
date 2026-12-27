@@ -1,8 +1,13 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
+import { notifyLive } from '@/lib/notify'
 import { getSessionUser, shortName } from '@/lib/kontur/auth'
 import { denyUnless, konturAllowedAny, OWN_SECTION_KEYS } from '@/lib/kontur/access'
+import { parseDealDate } from '@/lib/kontur/planner'
+import { pushNoteToDriverApp } from '@/lib/kontur/driver-bridge'
+import { logDealEvent } from '@/lib/kontur/atisu/deal-events'
+import { claimBoardLoad } from '@/lib/kontur/atisu/boards'
 import { cityGeo, haversineKm, type LatLng } from '@/lib/kontur/geo'
 
 export const dynamic = 'force-dynamic'
@@ -26,6 +31,12 @@ export const dynamic = 'force-dynamic'
  *   рейсов», «Реестр», мониторинг) — единая модель Trip/Leg/Order.
  * POST action=save — правка плановых полей плеча: даты, ставка, груз,
  *   контакт менеджера-контрагента (правая колонка срез-листа Excel).
+ * POST action=backhaul — ОБРАТНЫЙ РЕЙС ПОД ВОДИТЕЛЯ (главный сценарий раздела:
+ *   ищем обратку не под заявку, а под состав, освобождающийся на выгрузке).
+ *   Найденный груз площадки сразу встаёт обратным плечом к рейсу водителя
+ *   {loadId, tripId}: заявка берётся с площадки автоматически и продолжает
+ *   согласование (дозвон → договорились → документы) параллельно с планом;
+ *   рейс снимается с «ждёт обратку», водитель получает уведомление.
  */
 
 /** Город из строки точки: «Абинск (АЭМЗ)» → «Абинск» */
@@ -136,8 +147,14 @@ export async function POST(req: Request) {
   }
   const action = String(body.action ?? '')
   const withComposition = action === 'create' && !!body.vehicleId && !!body.driverId
-  const denied = await denyUnless(user, action === 'create' ? 'own:assign' : 'own:process')
+  // обратка — назначение груза ATI.SU на собственный состав (как в заявках);
+  // остальные действия раздела — обработка заказов
+  const denied = await denyUnless(
+    user,
+    action === 'create' ? 'own:assign' : action === 'backhaul' ? 'own:atisu' : 'own:process',
+  )
   if (denied) return denied
+  const actor = shortName(user.fullName)
 
   // ——— создание строки плана: заказ + (состав → рейс с плечом) ———
   if (action === 'create') {
@@ -303,6 +320,121 @@ export async function POST(req: Request) {
       comment: body.comment ?? null,
     })
     return NextResponse.json({ ok: true, editable: notStarted })
+  }
+
+  // ——— ОБРАТНЫЙ РЕЙС ПОД ВОДИТЕЛЯ: груз площадки → обратное плечо рейса ———
+  // Драйверный сценарий раздела: диспетчер ищет обратку не под заявку, а под
+  // состав, освобождающийся на выгрузке. Найденный груз сразу встаёт в план
+  // водителя — без круга «сначала заявка, потом состав». Заявка берётся с
+  // площадки автоматически (изоляция профилей соблюдается) и продолжает
+  // согласование параллельно; снятие/отмена заявки каскадно снимет и плечо.
+  if (action === 'backhaul') {
+    const loadId = String(body.loadId ?? '').trim()
+    const tripId = String(body.tripId ?? '').trim()
+    if (!loadId || !tripId) {
+      return NextResponse.json({ error: { code: 'VALIDATION', message: 'Укажите груз и рейс водителя' } }, { status: 400 })
+    }
+
+    const trip = await db.trip.findUnique({ where: { id: tripId } })
+    if (!trip || (trip.status !== 'active' && trip.status !== 'draft')) {
+      return NextResponse.json({ error: { code: 'CONFLICT', message: 'Рейс водителя не найден или уже завершён' } }, { status: 409 })
+    }
+    const driver = await db.driver.findUnique({ where: { id: trip.driverId } })
+    if (!driver || driver.status !== 'active') {
+      return NextResponse.json({ error: { code: 'VALIDATION', message: 'За рейсом нет действующего водителя' } }, { status: 400 })
+    }
+    const vehicle = await db.vehicle.findUnique({ where: { id: trip.vehicleId } })
+
+    // груз площадки → заявка (первое действие закрепляет её за логистом)
+    let dealId: string
+    try {
+      ({ dealId } = await claimBoardLoad(loadId, { id: user.id, fullName: actor }))
+    } catch (e) {
+      return NextResponse.json(
+        { error: { code: 'CONFLICT', message: e instanceof Error ? e.message : String(e) } },
+        { status: 409 },
+      )
+    }
+    const deal = await db.atiDeal.findUnique({ where: { id: dealId } })
+    if (!deal) {
+      return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заявка по грузу не найдена' } }, { status: 404 })
+    }
+    const alreadyPlanned = await db.leg.findFirst({
+      where: { dealId: deal.id, status: { notIn: ['completed', 'cancelled'] } },
+    })
+    if (alreadyPlanned) {
+      return NextResponse.json({ error: { code: 'CONFLICT', message: 'Груз уже в плане — сначала снимите его с состава' } }, { status: 409 })
+    }
+    if (deal.weightT != null && vehicle?.capacityT != null && vehicle.capacityT < deal.weightT) {
+      return NextResponse.json(
+        { error: { code: 'VALIDATION', message: `Ёмкость ${Math.round(vehicle.capacityT)} т меньше веса груза ${deal.weightT} т — подберите другой груз` } },
+        { status: 400 },
+      )
+    }
+
+    const maxSeq = await db.leg.findFirst({ where: { tripId: trip.id }, orderBy: { seq: 'desc' } })
+    const leg = await db.leg.create({
+      data: {
+        tripId: trip.id,
+        seq: (maxSeq?.seq ?? 0) + 1,
+        type: 'return',
+        cargoSource: 'ati',
+        dealId: deal.id,
+        loadPoint: deal.from,
+        unloadPoint: deal.to,
+        loadDatePlan: parseDealDate(deal.loadDateFrom),
+        cargoDesc: deal.cargo,
+        weightT: deal.weightT,
+        rate: deal.rate,
+        kmPlan: deal.km,
+        status: 'assigned',
+        statusSource: 'driver',
+      },
+    })
+    await db.statusEvent.create({ data: { legId: leg.id, status: 'assigned', actorRole: 'system', result: 'applied' } })
+    await db.tripEvent.create({
+      data: {
+        tripId: trip.id,
+        type: 'leg_appended',
+        actorId: actor,
+        payload: JSON.stringify({ dealId: deal.id, legId: leg.id, source: 'ati', return: true, via: 'planning-backhaul' }),
+      },
+    })
+    await logDealEvent(deal.id, {
+      kind: 'plan',
+      userName: actor,
+      comment: `Обратное плечо из «Планирования»: ${driver.fullName} — ${deal.from} → ${deal.to} (заявка продолжает согласование)`,
+    })
+    // обратка запланирована — рейс больше не «ждёт обратный маршрут»
+    if (trip.waitingReturn) {
+      await db.trip.update({ where: { id: trip.id }, data: { waitingReturn: false } })
+    }
+    await audit({
+      actorRole: user.role === 'admin' ? 'admin' : 'logist',
+      actorName: actor,
+      object: 'ati_deal',
+      objectId: deal.id,
+      field: 'planned',
+      became: `обратное плечо ${leg.seq} к рейсу ${trip.id.slice(0, 8)} · ${driver.fullName}`,
+      comment: `Обратка водителю из «Планирования»: груз ${deal.from} → ${deal.to}`,
+    })
+    // уведомление водителю: появился обратный маршрут
+    const note = await pushNoteToDriverApp(
+      driver.id,
+      `Появился обратный маршрут: ${deal.from} → ${deal.to} · ${deal.cargo}${deal.rate != null ? ` · ${deal.rate.toLocaleString('ru-RU')} ₽` : ''}`,
+      'return',
+    )
+    notifyLive({ type: 'ATI_DEAL_PLANNED' })
+    return NextResponse.json({
+      ok: true,
+      tripId: trip.id,
+      legId: leg.id,
+      dealId: deal.id,
+      driverNotified: note.sent,
+      message: `Обратка ${deal.from} → ${deal.to} закреплена за рейсом ${driver.fullName}. ${
+        note.sent ? 'Водитель получил уведомление о появлении обратного маршрута.' : 'Водитель увидит обратку в ленте заказов приложения.'
+      } Заявка взята с площадки и продолжает согласование.`,
+    })
   }
 
   return NextResponse.json({ error: { code: 'VALIDATION', message: 'Неизвестное действие' } }, { status: 400 })

@@ -5,7 +5,7 @@ import { db } from '@/lib/db'
 import { plog } from '@/lib/platform-log'
 import {
   aiChatComplete, aiChatStreamComplete, aiLog, aiRightMode,
-  buildRestrictedContext, buildSystemPrompt, getAiRights,
+  buildRestrictedContext, buildSystemPrompt, getAiRights, getAiPromptSettings,
   type EngineMessage,
 } from '@/lib/ai/core'
 import { extractAiTools } from '@/lib/ai/tools'
@@ -203,8 +203,8 @@ export async function POST(req: Request) {
             meta: { sessionId: session.id, model: modelKey, files: files.length, historyMessages: history.length },
           })
 
-          const ctx = await buildRestrictedContext(rights)
-          const system = buildSystemPrompt(ctx, rights)
+          const [ctx, promptSettings] = await Promise.all([buildRestrictedContext(rights), getAiPromptSettings()])
+          const system = buildSystemPrompt(ctx, rights, promptSettings)
           const contactsMode = aiRightMode(rights, 'contacts-read')
           const ownCount = ctx.ownList ? ctx.ownList.split('\n').length : 0
           step(`контекст собран · контакты: ${

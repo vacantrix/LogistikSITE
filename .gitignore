@@ -149,3 +149,4 @@ scripts/set-ati-token.js
 ati.env
 tests/money/tmp/
 tests/parties/tmp/
+tests/ai-prompt/tmp/

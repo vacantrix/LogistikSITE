@@ -82,6 +82,7 @@ export const AI_ACTION_LABELS: Record<string, string> = {
   chat_stream_fallback: 'Поток не пошёл — отвечено обычным вызовом',
   chat_history_clear: 'Чат очищен (новый чат)',
   rights_update: 'Права ИИ изменены администратором',
+  prompt_update: 'Системный промпт ИИ изменён администратором',
   search_start: 'Поиск начат',
   search_done: 'Разбор готов',
   search_error: 'Ошибка поиска',
