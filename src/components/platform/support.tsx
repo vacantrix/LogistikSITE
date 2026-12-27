@@ -794,7 +794,7 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
                         {tk.messagesCount}
                       </span>
                       {tk.sizeTotal > 0 && (
-                        <span className="flex items-center gap-1" title={`Вес вложений обращения — ${fmtSize(tk.sizeTotal)}`">
+                        <span className="flex items-center gap-1" title={`Вес вложений обращения — ${fmtSize(tk.sizeTotal)}`}>
                           <Paperclip className="h-3.5 w-3.5 shrink-0" aria-hidden />
                           {fmtSize(tk.sizeTotal)}
                         </span>
