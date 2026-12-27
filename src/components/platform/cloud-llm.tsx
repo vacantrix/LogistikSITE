@@ -5,22 +5,29 @@
  * НАСТРОЙКИ НЕЙРОСЕТИ ИИ-помощника и состояние облачного движка. Рядом с
  * PaddleOCR (локальное распознавание документов на серверах АЭМЗ) обе
  * нейросети платформы настраиваются в одном меню функций. Здесь:
- *   1) состояние облачного движка: настроены ли ключи, модель, область доступа;
+ *   1) ключ API — поле и кнопка «Подтвердить»: платформа проверяет ключ
+ *      живым запросом к GigaChat и подхватывает его сразу, без перезапуска —
+ *      после подтверждения нейросеть работает в чате. Здесь же маска
+ *      действующего ключа и его источник (база или .env.local);
  *   2) системный промпт — редактор «персоны» (роль и задачи) и стиля ответа:
  *      промпт у ИИ-помощника ОДИН на всю платформу (отдельных промптов под
  *      разделы нет — harness собирается из кода + этих настроек); жёсткие
  *      блоки (права, конфиденциальность, инструменты записи) зашиты в код;
- *   3) «Что может нейросеть» — ГАЛОЧКИ ПО БЛОКАМ: включено/выключено каждое
- *      право, для частичных — глубина чтения («частично»/«полностью»). Правка
- *      действует сразу для следующих вопросов (промпт и контекст собираются
- *      по новой матрице), смена фиксируется в журнале нейросети.
+ *   3) «Что может нейросеть» — ГАЛОЧКИ ПО ПУНКТАМ: каждое право — отдельная
+ *      строка со своей галочкой (что видно нейросети, что нет), для пунктов
+ *      с глубиной чтения — переключатель «частично/полностью». Правка
+ *      действует сразу для следующих вопросов.
  *
- * Права «Заявки, рейсы, ЭДО, Диадок» и «Персональные данные» зашиты в платформу
- * и не редактируются (безопасность). Доступ к самому ИИ-помощнику выдаётся
- * правом «ИИ-помощник» в «Профилях и доступах» — офис логистов.
+ * Пояснения к блокам — значки подсказок (i) при наведении, а не приписки.
+ * Права «Заявки, рейсы, ЭДО, Диадок» и «Персональные данные» зашиты в
+ * платформу и не редактируются (безопасность). Доступ к самому ИИ-помощнику
+ * выдаётся правом «ИИ-помощник» в «Профилях и доступах».
  */
 import { useCallback, useEffect, useState } from 'react'
-import { Bot, CloudCog, Eye, FileText, KeyRound, Lock, PenLine, RotateCcw, Save, ShieldCheck } from 'lucide-react'
+import {
+  Bot, CircleCheck, CloudCog, Eye, EyeOff, Info, KeyRound, Lock,
+  RotateCcw, Save, ShieldCheck, Trash2,
+} from 'lucide-react'
 import {
   ErrorBlock, LoadingBlock, NoticeLine, SectionHeader, StatusDot, useLiveTab, type TabProps,
 } from '@/components/platform/common'
@@ -28,9 +35,11 @@ import { aiFetch } from '@/components/platform/ai-shared'
 import { AI_RIGHT_MODE_LABELS, type AiRight, type AiRightMode } from '@/lib/ai/rights'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useToast } from '@/hooks/use-toast'
 
 /** Настройки системного промпта из /api/ai/prompt */
@@ -42,32 +51,72 @@ interface PromptInfo {
   editable: boolean
 }
 
-/** Права с режимом частичного чтения: галочка + глубина «частично/полностью» */
-const PARTIAL_RIGHTS = new Set(['contacts-read', 'platform-read'])
+/** Состояние движка из /api/ai/rights и /api/ai/engine */
+interface EngineInfo {
+  configured: boolean
+  model: string
+  scope: string
+  keySource: 'db' | 'env' | null
+  keyMasked: string | null
+}
 
-/** Блоки матрицы прав — галочки «что может нейросеть» сгруппированы по смыслу */
+/** Права с глубиной чтения: галочка + переключатель «частично/полностью» */
+const PARTIAL_RIGHTS = new Set(['platform-bids', 'platform-carriers'])
+
+/** Пункты матрицы прав — каждая галочка управляет своим пунктом отдельно */
 const RIGHT_BLOCKS: { title: string; hint: string; keys: string[] }[] = [
   {
-    title: 'Память и контакты',
-    hint: 'Список разборов, журнал действий нейросети, запись и чтение карточек перевозчиков',
-    keys: ['own-list', 'own-log', 'carriers-write', 'contacts-read', 'contacts-write'],
+    title: 'Память контактов',
+    hint: 'Что из памяти контактов видит нейросеть: карточки, телефоны и почта, история сделок — каждое отдельно',
+    keys: ['contacts-basic', 'contacts-channels', 'contacts-deals'],
   },
   {
-    title: 'Биржа и данные платформы',
-    hint: 'Витрина ATI.SU и данные платформы: справочник перевозчиков, заявки, ставки, сводки',
-    keys: ['ati-read', 'platform-read'],
+    title: 'Данные платформы',
+    hint: 'Данные платформы: сводные показатели, доходы, справочник, заявки, ставки и служебные детали — каждое отдельно',
+    keys: ['platform-summary', 'platform-revenue', 'platform-carriers', 'platform-requests', 'platform-bids', 'platform-details'],
   },
   {
-    title: 'Безопасность платформы — зашито',
-    hint: 'Заявки, рейсы, ЭДО, Диадок и персональные данные людей: недоступны нейросети всегда',
+    title: 'Контекст диалога',
+    hint: 'Что нейросеть помнит и читает в чате: история переписки, прикреплённые файлы, свой список разборов, свой журнал',
+    keys: ['own-history', 'files-read', 'own-list', 'own-log'],
+  },
+  {
+    title: 'Действия',
+    hint: 'Что нейросеть может делать: записывать новых перевозчиков; правка и удаление чужих записей закрыта по умолчанию',
+    keys: ['carriers-write', 'contacts-write'],
+  },
+  {
+    title: 'Зашито в платформу',
+    hint: 'Изменения платформы и персональные данные людей недоступны нейросети всегда — не редактируется',
     keys: ['platform-write', 'personal'],
   },
 ]
 
+/** Значок подсказки (i): пояснение при наведении — вместо приписек под блоками */
+function Hint({ text, label = 'Подсказка' }: { text: string; label?: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          className="inline-flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+        >
+          <Info className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="max-w-80">
+        <p className="text-xs leading-relaxed">{text}</p>
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
 /** Плитка состояния движка — единая анатомия плиток платформы */
-function EngineTile({ Icon, label, children }: {
+function EngineTile({ Icon, label, hint, children }: {
   Icon: typeof CloudCog
   label: string
+  hint?: string
   children: React.ReactNode
 }) {
   return (
@@ -75,6 +124,7 @@ function EngineTile({ Icon, label, children }: {
       <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
         <Icon className="h-3.5 w-3.5 text-slate-400" aria-hidden />
         <span className="truncate">{label}</span>
+        {hint && <Hint text={hint} label={`Подсказка: ${label}`} />}
       </div>
       <div className="mt-1 min-w-0 truncate text-sm font-bold text-slate-900">{children}</div>
     </div>
@@ -102,6 +152,7 @@ function PromptField({ id, label, hint, value, defaultValue, maxLength, disabled
         ) : dirty ? (
           <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-700">изменён</Badge>
         ) : null}
+        <Hint text={hint} label={`Подсказка: ${label}`} />
         <span className="ml-auto font-mono text-[10px] text-slate-400">
           {value.length} / {maxLength}
         </span>
@@ -116,12 +167,11 @@ function PromptField({ id, label, hint, value, defaultValue, maxLength, disabled
         className="min-h-24 text-xs leading-relaxed"
         aria-label={label}
       />
-      <p className="text-[11px] leading-snug text-slate-500">{hint}</p>
     </div>
   )
 }
 
-/** Строка права: галочка «что может нейросеть» + для частичных — глубина чтения */
+/** Строка права: галочка пункта + для частичных — глубина чтения */
 function RightRow({ right, locked, editable, saving, onMode }: {
   right: AiRight
   locked: boolean
@@ -139,13 +189,13 @@ function RightRow({ right, locked, editable, saving, onMode }: {
         disabled={locked || !editable || saving}
         onCheckedChange={(v) => onMode(v === true ? (partial ? 'read-partial' : 'write') : 'denied')}
         className="mt-0.5"
-        aria-label={`${enabled ? 'Запретить' : 'Разрешить'}: ${right.title}`}
+        aria-label={`${enabled ? 'Скрыть' : 'Показать'}: ${right.title}`}
       />
       <div className="min-w-0 flex-1">
         <label
           htmlFor={`right-${right.key}`}
           className="cursor-pointer text-sm font-semibold text-slate-900"
-          title={locked ? 'Право зашито в платформу и не редактируется' : enabled ? 'Снимите галочку, чтобы запретить' : 'Поставьте галочку, чтобы разрешить'}
+          title={locked ? 'Право зашито в платформу и не редактируется' : enabled ? 'Снимите галочку, чтобы скрыть от нейросети' : 'Поставьте галочку, чтобы показать нейросети'}
         >
           {right.title}
         </label>
@@ -169,7 +219,7 @@ function RightRow({ right, locked, editable, saving, onMode }: {
                 className={`h-7 px-2.5 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                   right.mode === m ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'
                 }`}
-                title={m === 'read-partial' ? 'Частичное чтение — скрытые поля не передаются модели' : 'Полное чтение — модель видит все данные права'}
+                title={m === 'read-partial' ? 'Частично — скрытые поля не передаются модели' : 'Полностью — модель видит все данные пункта'}
               >
                 {m === 'read-partial' ? 'частично' : 'полностью'}
               </button>
@@ -186,22 +236,29 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
   const [rights, setRights] = useState<AiRight[] | null>(null)
   const [lockedRights, setLockedRights] = useState<string[]>([])
   const [rightsEditable, setRightsEditable] = useState(false)
-  const [engine, setEngine] = useState<{ configured: boolean; model: string; scope: string } | null>(null)
+  const [engine, setEngine] = useState<EngineInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [savingKey, setSavingKey] = useState<string | null>(null)
 
+  // ключ API: поле + «Подтвердить» — платформа проверяет и подхватывает сразу
+  const [keyDraft, setKeyDraft] = useState('')
+  const [keyVisible, setKeyVisible] = useState(false)
+  const [keyBusy, setKeyBusy] = useState(false)
+  const [keyFormOpen, setKeyFormOpen] = useState(false)
+
   // системный промпт: действующие значения + черновик редактора
   const [prompt, setPrompt] = useState<PromptInfo | null>(null)
+  const [promptError, setPromptError] = useState<string | null>(null)
   const [personaDraft, setPersonaDraft] = useState<string | null>(null)
   const [styleDraft, setStyleDraft] = useState<string | null>(null)
   const [savingPrompt, setSavingPrompt] = useState(false)
 
   const load = useCallback(async () => {
-    setError(null)
     try {
       const res = await aiFetch('/api/ai/rights')
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      setError(null)
       setRights(json.rights as AiRight[])
       setLockedRights(Array.isArray(json.locked) ? (json.locked as string[]) : [])
       setRightsEditable(json.editable === true)
@@ -217,13 +274,20 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
       const res = await aiFetch('/api/ai/prompt')
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      setPromptError(null)
       setPrompt(json as PromptInfo)
-    } catch {
-      // промпт не критичен для матрицы — просто не показываем редактор
+    } catch (e) {
+      // ошибка загрузки промпта — показываем честно, с повтором (не «вечная загрузка»)
+      setPromptError(e instanceof Error ? e.message : String(e))
     }
   }, [])
 
-  useEffect(() => { void load(); void loadPrompt() }, [load, loadPrompt])
+  // стартовая загрузка — отложенным тиком, чтобы setState не срабатывал синхронно
+  // в теле эффекта (каскадные рендеры); дальше — live-события и интервал
+  useEffect(() => {
+    const t = window.setTimeout(() => { void load(); void loadPrompt() }, 0)
+    return () => window.clearTimeout(t)
+  }, [load, loadPrompt])
 
   // живое окно: матрица прав, промпт и состояние движка обновляются сами — общий
   // «пульс» платформы и страховочный интервал; переключатели не сбрасываются
@@ -237,13 +301,51 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
       if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
       setRights(json.rights as AiRight[])
       toast({
-        title: mode === 'denied' ? 'Право выключено' : 'Право включено',
-        description: `«${right.title}» → ${AI_RIGHT_MODE_LABELS[mode]}. Матрица действует для следующих вопросов.`,
+        title: mode === 'denied' ? 'Пункт скрыт от нейросети' : 'Пункт открыт нейросети',
+        description: `«${right.title}» → ${AI_RIGHT_MODE_LABELS[mode]}. Действует для следующих вопросов.`,
       })
     } catch (e) {
       toast({ title: 'Право не сохранено', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
     } finally {
       setSavingKey(null)
+    }
+  }, [toast])
+
+  const confirmKey = useCallback(async () => {
+    const key = keyDraft.trim()
+    if (!key) return
+    setKeyBusy(true)
+    try {
+      const res = await aiFetch('/api/ai/engine', { method: 'PUT', body: JSON.stringify({ key }) })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      setEngine(json.engine ?? null)
+      setKeyDraft('')
+      setKeyFormOpen(false)
+      await load()
+      toast({
+        title: 'Ключ подтверждён',
+        description: 'Нейросеть работает в чате — можно задавать вопросы.',
+      })
+    } catch (e) {
+      toast({ title: 'Ключ не подтверждён', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setKeyBusy(false)
+    }
+  }, [keyDraft, load, toast])
+
+  const removeKey = useCallback(async () => {
+    setKeyBusy(true)
+    try {
+      const res = await aiFetch('/api/ai/engine', { method: 'DELETE' })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      setEngine(json.engine ?? null)
+      toast({ title: 'Ключ удалён', description: json?.message ?? 'Движок переключился по настройкам .env.local' })
+    } catch (e) {
+      toast({ title: 'Не удалось удалить ключ', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setKeyBusy(false)
     }
   }, [toast])
 
@@ -283,7 +385,7 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
         title="Облачная LLM"
         eyebrow="Функции платформы"
         tone="amber"
-        desc="Настройки нейросети ИИ-помощника: системный промпт, права «что может» и состояние облачного движка GigaChat (Сбер). Локальное распознавание документов — в разделе «PaddleOCR»."
+        desc="Настройки нейросети ИИ-помощника: ключ API, системный промпт, права «что может» и состояние облачного движка GigaChat (Сбер). Локальное распознавание документов — в разделе «PaddleOCR»."
       >
         <span
           className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-500"
@@ -296,46 +398,113 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
 
       {error && !rights && <ErrorBlock message={error} onRetry={() => void load()} />}
 
-      {/* ——— 1. Движок ——— */}
+      {/* ——— 1. Движок и ключ API ——— */}
       <Card className="border-slate-200 shadow-sm">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base text-slate-900">
             <CloudCog className="h-5 w-5 text-emerald-600" aria-hidden />
             Облачный движок
+            <Hint
+              label="Подсказка: облачный движок"
+              text="ИИ-помощник логистов работает в облаке — единственный движок GigaChat (Сбер), без скрытых переключений: сбой движка показывается человеку честной ошибкой."
+            />
           </CardTitle>
-          <CardDescription>
-            ИИ-помощник логистов работает в облаке — единственный движок GigaChat (Сбер),
-            без скрытых переключений: сбой движка показывается человеку честной ошибкой
-          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
             <EngineTile Icon={CloudCog} label="Движок">
               GigaChat (Сбер)
             </EngineTile>
-            <EngineTile Icon={ShieldCheck} label="Область доступа">
+            <EngineTile Icon={KeyRound} label="Область доступа">
               <span className="font-mono text-[13px]">{engine?.scope ?? '—'}</span>
             </EngineTile>
-            <EngineTile Icon={Eye} label="Модель по умолчанию">
+            <EngineTile
+              Icon={ShieldCheck}
+              label="Модель по умолчанию"
+              hint="Уровень модели для конкретного вопроса логист выбирает в чате рядом с кнопкой отправки; здесь показан уровень по умолчанию (GIGACHAT_MODEL)."
+            >
               <span className="font-mono text-[13px]">{engine?.model ?? '—'}</span>
             </EngineTile>
-            <EngineTile Icon={KeyRound} label="Ключи GIGACHAT">
+            <EngineTile
+              Icon={KeyRound}
+              label="Ключи GIGACHAT"
+              hint="Ключ берётся из базы (подтверждён в этом разделе) или из пары GIGACHAT_CLIENT_ID / GIGACHAT_CLIENT_SECRET в .env.local; секрет не показывается — только маска."
+            >
               <StatusDot dot={engine?.configured ? 'bg-emerald-500' : 'bg-red-500'}>
                 {engine == null ? '—' : engine.configured ? 'настроены' : 'не заполнены'}
               </StatusDot>
             </EngineTile>
           </div>
 
-          {engine && !engine.configured && (
-            <NoticeLine tone="warning">
-              Ключи GigaChat не заполнены: задайте GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local —
-              без них ИИ-помощник отвечает ошибкой (резервный движок отключён и не подменяет облако молча).
-            </NoticeLine>
+          {/* поле для ключа + «Подтвердить» — платформа подхватывает сразу */}
+          {engine !== null && engine.configured ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2.5">
+              <CircleCheck className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+              <span className="text-sm text-slate-700">
+                Ключ действует{engine.keySource === 'db' ? ' (подтверждён в этом разделе)' : ' (из .env.local)'}
+                {engine.keyMasked && (
+                  <span className="ml-2 font-mono text-xs text-slate-500">{engine.keyMasked}</span>
+                )}
+              </span>
+              <div className="ml-auto flex items-center gap-2">
+                <Button size="sm" variant="outline" disabled={keyBusy} onClick={() => setKeyFormOpen((v) => !v)}>
+                  <RotateCcw className="mr-1 h-3.5 w-3.5" aria-hidden />Заменить ключ
+                </Button>
+                {engine.keySource === 'db' && (
+                  <Button size="sm" variant="outline" disabled={keyBusy} onClick={() => void removeKey()}>
+                    <Trash2 className="mr-1 h-3.5 w-3.5" aria-hidden />Удалить
+                  </Button>
+                )}
+              </div>
+            </div>
+          ) : (
+            engine !== null && !engine.configured && (
+              <NoticeLine tone="warning">
+                Нейросеть в чате не работает: ключ API не задан. Вставьте ключ ниже и подтвердите —
+                платформа подхватит его сразу, без перезапуска.
+              </NoticeLine>
+            )
           )}
-          <p className="text-xs text-muted-foreground">
-            Уровень модели для конкретного вопроса логист выбирает в чате рядом с кнопкой отправки;
-            здесь показан уровень по умолчанию (GIGACHAT_MODEL).
-          </p>
+
+          {((engine !== null && !engine.configured) || keyFormOpen) && (
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="gigachat-key" className="text-xs font-semibold text-slate-700">Ключ API GigaChat</label>
+                <Hint
+                  label="Подсказка: формат ключа"
+                  text="Вставьте «ClientID:ClientSecret» из личного кабинета GigaChat или одиночный API-ключ. Платформа проверит ключ живым запросом и начнёт использовать его сразу после подтверждения."
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-60 flex-1">
+                  <Input
+                    id="gigachat-key"
+                    type={keyVisible ? 'text' : 'password'}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={keyDraft}
+                    onChange={(e) => setKeyDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') void confirmKey() }}
+                    placeholder="ClientID:ClientSecret или API-ключ"
+                    className="pr-10 font-mono text-xs"
+                    aria-label="Ключ API GigaChat"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setKeyVisible((v) => !v)}
+                    className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-slate-400 transition-colors hover:text-slate-600"
+                    aria-label={keyVisible ? 'Скрыть ключ' : 'Показать ключ'}
+                  >
+                    {keyVisible ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+                  </button>
+                </div>
+                <Button size="sm" disabled={keyBusy || keyDraft.trim().length < 8} onClick={() => void confirmKey()}>
+                  <ShieldCheck className="mr-1 h-3.5 w-3.5" aria-hidden />
+                  {keyBusy ? 'Проверяем ключ…' : 'Подтвердить'}
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -345,22 +514,29 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
           <CardTitle className="flex items-center gap-2 text-base text-slate-900">
             <Bot className="h-5 w-5 text-emerald-600" aria-hidden />
             Системный промпт
+            <Hint
+              label="Подсказка: системный промпт"
+              text="Промпт у ИИ-помощника один на всю платформу — отдельных промптов под разделы нет. Администратор редактирует «персону» (роль и задачи) и «стиль ответа»; они применяются к следующим вопросам сразу. Пустое поле = стандартное значение из кода."
+            />
+            <Hint
+              label="Подсказка: что зашито"
+              text="Всегда зашито в платформу (не редактируется): жёсткие права — по действующей матрице ниже; конфиденциальность и персональные данные; инструменты записи (ai-contact / ai-best / ai-card / ai-report / ai-links); каталог разделов платформы для ссылок."
+            />
           </CardTitle>
-          <CardDescription>
-            Промпт у ИИ-помощника один на всю платформу — отдельных промптов под разделы нет.
-            Администратор редактирует «персону» (роль и задачи) и «стиль ответа» — они применяются
-            к следующим вопросам сразу. Пустое поле = стандартное значение из кода.
-          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {prompt === null ? (
-            <LoadingBlock label="Загружаем настройки промпта…" />
+            promptError ? (
+              <ErrorBlock message={promptError} onRetry={() => void loadPrompt()} />
+            ) : (
+              <LoadingBlock label="Загружаем настройки промпта…" />
+            )
           ) : (
             <>
               <PromptField
                 id="prompt-persona"
                 label="Роль и задачи (персона)"
-                hint="Кем нейросеть себя считает и чем помогает: первое, что она читает в каждом вопросе"
+                hint="Кем нейросеть себя считает и чем помогает: первое, что она читает в каждом вопросе."
                 value={persona}
                 defaultValue={prompt.defaults.persona}
                 maxLength={prompt.maxLength}
@@ -370,7 +546,7 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
               <PromptField
                 id="prompt-style"
                 label="Стиль ответа"
-                hint="Как нейросеть отвечает: язык, длина, структура, честность оценок и предпочтение виджетов"
+                hint="Как нейросеть отвечает: язык, длина, структура, честность оценок и предпочтение виджетов."
                 value={style}
                 defaultValue={prompt.defaults.style}
                 maxLength={prompt.maxLength}
@@ -395,108 +571,65 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
                       Отменить правку
                     </Button>
                   )}
-                  <span className="text-[11px] text-slate-400">
-                    смена фиксируется в журнале нейросети; действует для следующих вопросов
-                  </span>
+                  <Hint
+                    label="Подсказка: сохранение промпта"
+                    text="Смена фиксируется в журнале нейросети и действует для следующих вопросов."
+                  />
                 </div>
               ) : (
                 <NoticeLine tone="info">
                   Редактирование промпта — только администрация. Текущие настройки видны всем, у кого есть ИИ-помощник.
                 </NoticeLine>
               )}
-
-              {/* что не редактируется — зашито в код платформы */}
-              <div className="flex flex-wrap items-start gap-x-4 gap-y-1.5 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 text-[11px] leading-snug text-slate-500">
-                <span className="font-medium text-slate-600">Всегда зашито в платформу (не редактируется):</span>
-                <span className="inline-flex items-center gap-1"><ShieldCheck className="h-3 w-3 text-emerald-600" aria-hidden />жёсткие права — по действующей матрице ниже</span>
-                <span className="inline-flex items-center gap-1"><Lock className="h-3 w-3 text-slate-400" aria-hidden />конфиденциальность и персональные данные</span>
-                <span className="inline-flex items-center gap-1"><PenLine className="h-3 w-3 text-slate-400" aria-hidden />инструменты записи (ai-contact / ai-best / ai-card / ai-report / ai-links)</span>
-                <span className="inline-flex items-center gap-1"><FileText className="h-3 w-3 text-slate-400" aria-hidden />каталог разделов платформы для ссылок</span>
-              </div>
             </>
           )}
         </CardContent>
       </Card>
 
-      {/* ——— 3. Что может нейросеть — галочки по блокам ——— */}
+      {/* ——— 3. Что может нейросеть — галочка на каждом пункте ——— */}
       <Card className="mt-6 border-slate-200 shadow-sm">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base text-slate-900">
             <ShieldCheck className="h-5 w-5 text-emerald-600" aria-hidden />
             Что может нейросеть
+            <Hint
+              label="Подсказка: как работают галочки"
+              text="Каждый пункт управляется своей галочкой: включено — данные пункта видны нейросети, выключено — в контексте их нет вовсе. Для пунктов с глубиной («Ставки по заявкам», «Справочник перевозчиков») рядом переключатель «частично/полностью»: частично — скрытые поля не передаются модели. Правки действуют для следующих вопросов сразу."
+            />
+            <Hint
+              label="Подсказка: режимы прав"
+              text="«Разрешено (полностью)» — модель видит все данные пункта; «Разрешено частично» — безопасное подмножество; «Запрещено» — данных этого пункта в контексте нет вовсе."
+            />
           </CardTitle>
-          <CardDescription>
-            Галочка — право включено, без галочки — запрещено; для частичных прав рядом — глубина чтения
-            («частично» = скрытые поля не передаются модели). Режимы применяются к следующим вопросам сразу —
-            сервер собирает промпт и контекст по действующей матрице
-          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">
           {rights === null && !error && <LoadingBlock label="Загружаем матрицу прав…" />}
-          {rights !== null && (
-            <>
-              {RIGHT_BLOCKS.map((block) => {
-                const blockRights = block.keys
-                  .map((k) => rights.find((r) => r.key === k))
-                  .filter((r): r is AiRight => !!r)
-                return (
-                  <div key={block.title}>
-                    <div className="mb-1.5 flex flex-wrap items-baseline gap-2">
-                      <span className="text-xs font-bold uppercase tracking-wide text-slate-500">{block.title}</span>
-                      <span className="text-[11px] text-slate-400">{block.hint}</span>
-                    </div>
-                    <div className="space-y-1.5">
-                      {blockRights.map((r) => (
-                        <RightRow
-                          key={r.key}
-                          right={r}
-                          locked={lockedRights.includes(r.key)}
-                          editable={rightsEditable}
-                          saving={savingKey === r.key}
-                          onMode={(mode) => void changeRight(r, mode)}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )
-              })}
-              <p className="text-[11px] text-muted-foreground">
-                Режимы прав: «Разрешено — только своё» и «Чтение — частично» различаются набором полей, которые
-                сервер передаёт модели; «Запрещено» — данных этого блока в контексте нет вовсе.
-              </p>
-            </>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ——— 4. Кто пользуется ИИ-помощником ——— */}
-      <Card className="mt-6 border-slate-200 shadow-sm">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base text-slate-900">
-            <Eye className="h-5 w-5 text-emerald-600" aria-hidden />
-            Кто пользуется
-          </CardTitle>
-          <CardDescription>Доступ к ИИ-помощнику выдаётся правом «ИИ-помощник» в «Профилях и доступах»</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {[
-              { title: 'Логист АЭМЗ', text: 'Право «ИИ-помощник» — в должностях офиса; вкладка «ИИ-помощник» и «Избранное»' },
-              { title: 'Администрация', text: 'Весь набор прав по должности «Администратор»; настройки нейросети правятся здесь' },
-              { title: 'Перевозчики', text: 'Доступа к ИИ-помощнику нет: право существует только у сотрудников АЭМЗ' },
-            ].map((c) => (
-              <div
-                key={c.title}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 transition-all duration-200 hover:border-slate-300 hover:shadow-md"
-              >
-                <div className="text-[11px] font-medium text-slate-500">{c.title}</div>
-                <div className="mt-1 text-sm text-slate-700">{c.text}</div>
+          {rights !== null && RIGHT_BLOCKS.map((block) => {
+            const blockRights = block.keys
+              .map((k) => rights.find((r) => r.key === k))
+              .filter((r): r is AiRight => !!r)
+            if (blockRights.length === 0) return null
+            return (
+              <div key={block.title}>
+                <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-bold uppercase tracking-wide text-slate-500">{block.title}</span>
+                  <Hint text={block.hint} label={`Подсказка: ${block.title}`} />
+                </div>
+                <div className="space-y-1.5">
+                  {blockRights.map((r) => (
+                    <RightRow
+                      key={r.key}
+                      right={r}
+                      locked={lockedRights.includes(r.key)}
+                      editable={rightsEditable}
+                      saving={savingKey === r.key}
+                      onMode={(mode) => void changeRight(r, mode)}
+                    />
+                  ))}
+                </div>
               </div>
-            ))}
-          </div>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Кому из логистов выдана вкладка — смотрите «Профили и доступы» → «Кто имеет право».
-          </p>
+            )
+          })}
         </CardContent>
       </Card>
     </div>

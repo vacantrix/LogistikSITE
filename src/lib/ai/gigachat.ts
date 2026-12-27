@@ -1,11 +1,17 @@
 // Клиент GigaChat (Сбер) — ТОЛЬКО серверный модуль; единственный ИИ-движок
-// платформы (GLM отключена по требованию владельца). Подключение по личному
-// ключу (scope GIGACHAT_API_PERS). Модель — GIGACHAT_MODEL, по умолчанию
-// GigaChat-2-Max (флагманский уровень; список моделей виден в ЛК Сбера).
+// платформы (GLM отключена по требованию владельца). Подключение:
+//   1) ключ, вставленный администратором в разделе «Облачная LLM»
+//      (AiSetting 'gigachat.authkey') — действует сразу, без перезапуска:
+//      «поле для ключа → Подтвердить → нейросеть работает в чате»;
+//   2) если ключа в базе нет — пара GIGACHAT_CLIENT_ID / GIGACHAT_CLIENT_SECRET
+//      из .env.local (как раньше).
+// Формат ключа: строка «ClientID:ClientSecret» (OAuth ngw), одиночный API-ключ
+// (Bearer прямо в API, без OAuth) или base64(ClientID:ClientSecret) — парсер
+// распознаёт сам. Модель — GIGACHAT_MODEL, по умолчанию GigaChat-2-Max.
 // Особенности:
-//  • авторизация — POST https://ngw.devices.sberbank.ru:9443/api/v2/oauth
-//    (заголовки Authorization: Bearer <base64(ClientID:ClientSecret)> и RqUID;
-//    старый путь /v1/oauth закрыт и отвечает 404);
+//  • авторизация парой — POST https://ngw.devices.sberbank.ru:9443/api/v2/oauth
+//    (заголовки Authorization: Bearer <base64(ClientID:ClientSecret)> и RqUID);
+//    одиночный API-ключ — Bearer <ключ> сразу на API, без обмена на токен;
 //  • токен кэшируется до истечения (не дольше 30 минут), при 401 — разовое
 //    перевыпускание и повтор запроса;
 //  • сертификат Сбера выпущен «Минцифры России» и не входит в стандартный
@@ -15,14 +21,16 @@
 import https from 'node:https'
 import crypto from 'node:crypto'
 import { apiCallLine, logTech } from '@/lib/tech-log'
+import { db } from '@/lib/db'
 import { DEFAULT_GIGA_MODEL } from './models'
 
-const CLIENT_ID = process.env.GIGACHAT_CLIENT_ID ?? ''
-const CLIENT_SECRET = process.env.GIGACHAT_CLIENT_SECRET ?? ''
 const SCOPE = process.env.GIGACHAT_SCOPE ?? 'GIGACHAT_API_PERS'
 const MODEL = process.env.GIGACHAT_MODEL ?? DEFAULT_GIGA_MODEL
 const AUTH_URL = process.env.GIGACHAT_AUTH_URL ?? 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth'
 const BASE_URL = process.env.GIGACHAT_BASE_URL ?? 'https://gigachat.devices.sberbank.ru/api/v1'
+
+/** Ключ в AiSetting — «поле для ключа → Подтвердить» в разделе «Облачная LLM» */
+const AUTHKEY_SETTING = 'gigachat.authkey'
 
 export interface GigaMessage {
   role: 'system' | 'user' | 'assistant'
@@ -35,9 +43,88 @@ export interface GigaResult {
   latencyMs: number
 }
 
-/** Личный ключ задан? Если нет — ИИ работает на резервном движке платформы. */
-export function isGigaChatConfigured(): boolean {
-  return CLIENT_ID.length > 0 && CLIENT_SECRET.length > 0
+// ——— разбор вставленного ключа: пара, одиночный API-ключ или base64-пара ———
+
+export type GigaAuth =
+  | { kind: 'pair'; clientId: string; clientSecret: string }
+  | { kind: 'apikey'; apiKey: string }
+
+/** Распознать формат ключа: «ClientID:ClientSecret», base64(ClientID:ClientSecret)
+ *  или одиночный API-ключ (Bearer без OAuth). null — ключ не распознан. */
+export function parseGigaAuthKey(raw: string): GigaAuth | null {
+  const v = raw.trim()
+  if (v.length < 8) return null
+  if (v.includes(':')) {
+    const idx = v.indexOf(':')
+    const clientId = v.slice(0, idx)
+    const clientSecret = v.slice(idx + 1)
+    if (!clientId || !clientSecret) return null
+    return { kind: 'pair', clientId, clientSecret }
+  }
+  // токен без двоеточия — возможно, base64(ClientID:ClientSecret)
+  if (v.length >= 16 && /^[A-Za-z0-9+/=_-]+$/.test(v)) {
+    try {
+      const decoded = Buffer.from(v, 'base64').toString('utf8')
+      const m = /^([\w-]+):([\w-]+)$/.exec(decoded)
+      if (m) return { kind: 'pair', clientId: m[1], clientSecret: m[2] }
+    } catch {
+      /* не base64 — обычный API-ключ */
+    }
+  }
+  return { kind: 'apikey', apiKey: v }
+}
+
+/** Маска ключа для интерфейса: первые и последние символы, середина скрыта. */
+export function maskGigaKey(raw: string): string {
+  const v = raw.trim()
+  if (v.length <= 10) return '••••••'
+  return `${v.slice(0, 4)}••••••${v.slice(-4)}`
+}
+
+// ——— действующие учётные данные: база → .env.local ———
+
+let authCache: { at: number; auth: GigaAuth | null; source: 'db' | 'env' | null } | null = null
+const AUTH_TTL_MS = 10_000
+
+/** Действующие учётные данные GigaChat: сначала ключ администратора из базы
+ *  (раздел «Облачная LLM»), при отсутствии — пара из .env.local. Кэш 10 с,
+ *  чтобы не ходить в БД на каждый вопрос. */
+export async function getGigaChatAuth(): Promise<{ auth: GigaAuth | null; source: 'db' | 'env' | null }> {
+  if (authCache && Date.now() - authCache.at < AUTH_TTL_MS) {
+    return { auth: authCache.auth, source: authCache.source }
+  }
+  let auth: GigaAuth | null = null
+  let source: 'db' | 'env' | null = null
+  try {
+    const row = await db.aiSetting.findUnique({ where: { key: AUTHKEY_SETTING } })
+    if (row?.value) {
+      auth = parseGigaAuthKey(row.value)
+      if (auth) source = 'db'
+    }
+  } catch {
+    /* БД недоступна — пробуем .env.local */
+  }
+  if (!auth && process.env.GIGACHAT_CLIENT_ID && process.env.GIGACHAT_CLIENT_SECRET) {
+    const parsed = parseGigaAuthKey(`${process.env.GIGACHAT_CLIENT_ID}:${process.env.GIGACHAT_CLIENT_SECRET}`)
+    if (parsed) {
+      auth = parsed
+      source = 'env'
+    }
+  }
+  authCache = { at: Date.now(), auth, source }
+  return { auth, source }
+}
+
+/** Сброс кэша учётных данных — после «Подтвердить»/«Удалить» в разделе настроек. */
+export function invalidateGigaChatAuthCache(): void {
+  authCache = null
+  tokenCache = null
+}
+
+/** Ключ задан (база или .env.local)? Если нет — ИИ-помощник отвечает ошибкой. */
+export async function isGigaChatConfigured(): Promise<boolean> {
+  const { auth } = await getGigaChatAuth()
+  return auth !== null
 }
 
 /** Название модели из настроек (для отображения в интерфейсе). */
@@ -45,9 +132,21 @@ export function gigachatModelName(): string {
   return MODEL
 }
 
-/** Параметры подключения — для диагностики (секреты не раскрываются). */
-export function gigachatConnectionInfo(): { configured: boolean; model: string; scope: string } {
-  return { configured: isGigaChatConfigured(), model: MODEL, scope: SCOPE }
+/** Параметры подключения — для интерфейса раздела «Облачная LLM»:
+ *  откуда взят ключ, как он замаскирован, какая модель и область доступа.
+ *  Секрет не раскрывается никогда — только маска. */
+export async function getGigachatConnectionInfo(): Promise<{
+  configured: boolean
+  model: string
+  scope: string
+  keySource: 'db' | 'env' | null
+  keyMasked: string | null
+}> {
+  const { auth, source } = await getGigaChatAuth()
+  let keyMasked: string | null = null
+  if (auth?.kind === 'apikey') keyMasked = maskGigaKey(auth.apiKey)
+  else if (auth?.kind === 'pair') keyMasked = maskGigaKey(`${auth.clientId}:${auth.clientSecret}`)
+  return { configured: auth !== null, model: MODEL, scope: SCOPE, keySource: source, keyMasked }
 }
 
 function httpsRequest(
@@ -133,7 +232,7 @@ function bodySnippet(body: string): string {
   return body.slice(0, 200)
 }
 
-// ——— токен доступа (кэш) ———
+// ——— токен доступа (кэш; для одиночного API-ключа обмена нет) ———
 
 interface TokenCache {
   token: string
@@ -141,9 +240,12 @@ interface TokenCache {
 }
 let tokenCache: TokenCache | null = null
 
-async function fetchAccessToken(force: boolean): Promise<string> {
+/** Токен для вызовов API: пара проходит OAuth ngw (токен живёт ≤ 30 минут),
+ *  одиночный API-ключ сам является токеном. */
+async function fetchAccessToken(auth: GigaAuth, force: boolean): Promise<string> {
+  if (auth.kind === 'apikey') return auth.apiKey
   if (!force && tokenCache && tokenCache.expiresAt - 60_000 > Date.now()) return tokenCache.token
-  const basic = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64')
+  const basic = Buffer.from(`${auth.clientId}:${auth.clientSecret}`).toString('base64')
   const body = new URLSearchParams({ grant_type: 'client_credentials', scope: SCOPE }).toString()
   const r = await httpsRequest('POST', AUTH_URL, {
     'Content-Type': 'application/x-www-form-urlencoded',
@@ -162,6 +264,29 @@ async function fetchAccessToken(force: boolean): Promise<string> {
   // живём не дольше 30 минут — даже если сервер сообщил большее время жизни токена
   tokenCache = { token: json.access_token, expiresAt: Math.min(expiresAt, Date.now() + 30 * 60_000) }
   return tokenCache.token
+}
+
+/** Проверка ключа при «Подтвердить»: авторизация + лёгкий запрос списка моделей.
+ *  Возвращает ok/ошибку и длительность — интерфейс показывает результат рядом
+ *  с полем, ключ сохраняется только если проверка прошла. */
+export async function gigachatTestConnection(rawKey: string): Promise<{ ok: boolean; error?: string; ms: number }> {
+  const auth = parseGigaAuthKey(rawKey)
+  if (!auth) return { ok: false, error: 'Ключ не распознан: ожидается «ClientID:ClientSecret» или API-ключ', ms: 0 }
+  const t0 = Date.now()
+  try {
+    const token = await fetchAccessToken(auth, true)
+    const r = await httpsRequest('GET', `${BASE_URL}/models`, {
+      Accept: 'application/json',
+      'Rq-Id': crypto.randomUUID(),
+      Authorization: `Bearer ${token}`,
+    }, undefined, 15_000)
+    if (r.status !== 200) {
+      return { ok: false, error: `GigaChat ответил HTTP ${r.status} — ${r.body.slice(0, 160)}`, ms: Date.now() - t0 }
+    }
+    return { ok: true, ms: Date.now() - t0 }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e), ms: Date.now() - t0 }
+  }
 }
 
 export interface GigaChatCallOptions {
@@ -199,12 +324,14 @@ export async function gigachatComplete(messages: GigaMessage[], opts: GigaChatCa
     if (!content.trim()) throw new Error('GigaChat: пустой ответ модели')
     return { content, model: json.model ?? MODEL, latencyMs: Date.now() - t0 }
   }
-  const token = await fetchAccessToken(false)
+  const { auth } = await getGigaChatAuth()
+  if (!auth) throw new Error('GigaChat не настроен: вставьте ключ API в разделе «Облачная LLM» или задайте GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local')
+  const token = await fetchAccessToken(auth, false)
   try {
     return await call(token)
   } catch (e) {
-    if ((e as { code?: string }).code === 'GIGA401') {
-      const fresh = await fetchAccessToken(true)
+    if ((e as { code?: string }).code === 'GIGA401' && auth.kind === 'pair') {
+      const fresh = await fetchAccessToken(auth, true)
       return await call(fresh)
     }
     throw e
@@ -325,12 +452,14 @@ export async function gigachatStreamComplete(
       req.end()
     })
   }
-  const token = await fetchAccessToken(false)
+  const { auth } = await getGigaChatAuth()
+  if (!auth) throw new Error('GigaChat не настроен: вставьте ключ API в разделе «Облачная LLM» или задайте GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local')
+  const token = await fetchAccessToken(auth, false)
   try {
     return await call(token)
   } catch (e) {
-    if ((e as { code?: string }).code === 'GIGA401') {
-      const fresh = await fetchAccessToken(true)
+    if ((e as { code?: string }).code === 'GIGA401' && auth.kind === 'pair') {
+      const fresh = await fetchAccessToken(auth, true)
       return await call(fresh)
     }
     throw e

@@ -10,7 +10,9 @@
 // платформа не подменяет движок молча.
 
 import { db } from '@/lib/db'
-import { AI_RIGHTS, AI_RIGHT_MODE_LABELS, type AiRight, type AiRightMode } from './rights'
+import {
+  AI_LEGACY_RIGHT_EXPANSION, AI_RIGHTS, AI_RIGHT_MODE_LABELS, type AiRight, type AiRightMode,
+} from './rights'
 import { aiNavPromptLines, aiNavFiltersPromptLines } from './nav-catalog'
 import { gigachatComplete, gigachatStreamComplete, isGigaChatConfigured, type GigaMessage } from './gigachat'
 
@@ -19,14 +21,27 @@ import { gigachatComplete, gigachatStreamComplete, isGigaChatConfigured, type Gi
 let rightsCache: { at: number; rights: AiRight[] } | null = null
 const RIGHTS_TTL_MS = 30_000
 
-/** Действующие права ИИ: значения по умолчанию (rights.ts) + переопределения
- *  администратора из БД (AiRight). Администратор правит режимы в разделе «Права»
- *  чата — новая матрица действует для следующих вопросов сразу. */
+/** Действующие права ИИ: гранулярная матрица по умолчанию (rights.ts) +
+ *  переопределения администратора из БД (AiRight). Старые ключи (contacts-read,
+ *  platform-read) разворачиваются в новые пункты по AI_LEGACY_RIGHT_EXPANSION;
+ *  прямые переопределения новых ключей сильнее развёрнутых старых. Новая
+ *  матрица действует для следующих вопросов сразу. */
 export async function getAiRights(): Promise<AiRight[]> {
   if (rightsCache && Date.now() - rightsCache.at < RIGHTS_TTL_MS) return rightsCache.rights
   try {
     const overrides = await db.aiRight.findMany()
-    const byKey = new Map(overrides.map((o) => [o.key, o.mode as AiRightMode]))
+    const byKey = new Map<string, AiRightMode>()
+    for (const o of overrides) {
+      const mode = o.mode as AiRightMode
+      if (!AI_RIGHT_MODE_LABELS[mode]) continue
+      // старый ключ → разворачиваем в новые пункты (новые переопределения ниже перетрут)
+      const legacy = AI_LEGACY_RIGHT_EXPANSION[o.key]?.[mode]
+      if (legacy) {
+        for (const [k, m] of Object.entries(legacy)) byKey.set(k, m)
+        continue
+      }
+      byKey.set(o.key, mode)
+    }
     const rights = AI_RIGHTS.map((r) => (byKey.has(r.key) ? { ...r, mode: byKey.get(r.key) as AiRightMode } : r))
     rightsCache = { at: Date.now(), rights }
     return rights
@@ -148,12 +163,17 @@ const pluralRu = (n: number, one: string, few: string, many: string): string => 
   return `${n} ${m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many}`
 }
 
-/** Память контактов в контексте — по режиму права contacts-read:
- *  denied — контактов нет; read-partial — имена/компании/роли без телефонов и почты;
- *  write — администратор разрешил полное чтение: контакты с телефонами и почтой. */
-async function contactsContext(mode: AiRightMode): Promise<string> {
-  if (mode === 'denied') return 'Память контактов недоступна: право закрыто администратором.'
-  const full = mode === 'write'
+/** Память контактов в контексте — по трём гранулярным правам:
+ *  contacts-basic — карточки (имена, компании, роли, рейтинги);
+ *  contacts-channels — телефоны и почта (по умолчанию выключено);
+ *  contacts-deals — история сделок контакта. */
+async function contactsContext(rights: AiRight[]): Promise<string> {
+  const basic = aiRightMode(rights, 'contacts-basic')
+  if (basic === 'denied') return 'Память контактов недоступна: право закрыто администратором.'
+  const full = aiRightMode(rights, 'contacts-channels') === 'write'
+  const showDeals = aiRightMode(rights, 'contacts-deals') !== 'denied'
+  // сделки подтягиваются всегда (типизация Prisma), но в текст для модели
+  // попадают только при открытом праве contacts-deals
   const contacts = await db.memoryContact.findMany({
     include: { deals: { orderBy: { createdAt: 'desc' }, take: 5 } },
     orderBy: { updatedAt: 'desc' },
@@ -161,11 +181,13 @@ async function contactsContext(mode: AiRightMode): Promise<string> {
   })
   if (contacts.length === 0) return 'Контактов в памяти пока нет.'
   const lines = contacts.map((c) => {
-    const deals = c.deals
-      .map((d) => `${DEAL_STATUS_LABELS[d.status] ?? d.status} — ${DEAL_DIRECTION_LABELS[d.direction] ?? d.direction}${d.route ? `, ${d.route}` : ''}${d.amount != null ? `, ${d.amount} ₽` : ''}`)
-      .join('; ')
+    const deals = showDeals
+      ? c.deals
+          .map((d) => `${DEAL_STATUS_LABELS[d.status] ?? d.status} — ${DEAL_DIRECTION_LABELS[d.direction] ?? d.direction}${d.route ? `, ${d.route}` : ''}${d.amount != null ? `, ${d.amount} ₽` : ''}`)
+          .join('; ')
+      : ''
     const channels = full ? `, тел. ${c.phone || '—'}${c.email ? `, почта ${c.email}` : ''}` : ''
-    return `- ${c.name}${c.company ? `, ${c.company}` : ''} — ${CONTACT_KIND_LABELS[c.kind] ?? c.kind}, рейтинг ${c.rating}/5${channels}${deals ? `, сделки: ${deals}` : ', сделок не было'}`
+    return `- ${c.name}${c.company ? `, ${c.company}` : ''} — ${CONTACT_KIND_LABELS[c.kind] ?? c.kind}, рейтинг ${c.rating}/5${channels}${deals ? `, сделки: ${deals}` : showDeals ? ', сделок не было' : ''}`
   })
   return lines.join('\n')
 }
@@ -179,21 +201,33 @@ async function ownListContext(): Promise<string> {
     .join('\n')
 }
 
-/** Данные платформы в контексте — по праву platform-read:
- *  denied — данные не передаются; read-partial — бизнес-данные (справочник
- *  перевозчиков, заявки, ставки, победители, сводные показатели) без личных
- *  и служебных полей; write — плюс комментарии, создатели и все ставки.
+/** Данные платформы в контексте — по шести гранулярным правам (каждое
+ *  включается/выключается отдельно):
+ *  platform-summary — сводные показатели; platform-revenue — доходы перевозчиков;
+ *  platform-carriers — справочник (частично: без ИНН и договора);
+ *  platform-requests — заявки; platform-bids — ставки (частично: только
+ *  количество); platform-details — комментарии и создатели заявок.
  *  Личные данные людей (телефоны водителей, документы, доступы) не передаются
  *  ни в одном режиме — только бизнес-показатели. */
-async function platformDataContext(mode: AiRightMode): Promise<{ text: string; summary: string }> {
-  if (mode === 'denied') return { text: '', summary: 'закрыты правом' }
-  const full = mode === 'write'
+async function platformDataContext(rights: AiRight[]): Promise<{ text: string; summary: string }> {
+  const on = (key: string): boolean => aiRightMode(rights, key) !== 'denied'
+  const summaryOn = on('platform-summary')
+  const revenueOn = on('platform-revenue')
+  const carriersMode = aiRightMode(rights, 'platform-carriers')
+  const requestsOn = on('platform-requests')
+  const bidsMode = aiRightMode(rights, 'platform-bids')
+  const detailsOn = on('platform-details')
+  if (!summaryOn && !revenueOn && carriersMode === 'denied' && !requestsOn) {
+    return { text: '', summary: 'закрыты правами' }
+  }
   const [carriers, requests] = await Promise.all([
-    db.carrier.findMany({
-      where: { access: true, ownFleet: false },
-      include: { _count: { select: { drivers: true, trucks: true, trailers: true } } },
-      orderBy: { name: 'asc' },
-    }),
+    carriersMode === 'denied'
+      ? Promise.resolve([])
+      : db.carrier.findMany({
+          where: { access: true, ownFleet: false },
+          include: { _count: { select: { drivers: true, trucks: true, trailers: true } } },
+          orderBy: { name: 'asc' },
+        }),
     db.request.findMany({
       where: { status: { notIn: ['DRAFT', 'DELETED'] } },
       include: { bids: { where: { withdrawn: false }, include: { carrier: true } }, winner: true },
@@ -206,7 +240,7 @@ async function platformDataContext(mode: AiRightMode): Promise<{ text: string; s
   }
 
   // сводка по перевозчикам: победы, ставки, объём и доход (лучшая ставка × тоннаж)
-  const byCarrier = new Map(carriers.map((c) => [c.id, { name: c.name, wins: 0, bids: 0, tonnage: 0, revenue: 0 }]))
+  const byCarrier = new Map(carriers.map((c) => [c.id, { name: c.name, wins: 0, bids: 0, tonnage: 0, revenue: 0 }] as [string, { name: string; wins: number; bids: number; tonnage: number; revenue: number }]))
   for (const r of requests) {
     for (const b of r.bids) {
       const agg = byCarrier.get(b.carrierId)
@@ -230,70 +264,94 @@ async function platformDataContext(mode: AiRightMode): Promise<{ text: string; s
   const bidsCount = requests.reduce((s, r) => s + r.bids.length, 0)
 
   const lines: string[] = []
-  lines.push('Сводные показатели (посчитаны сервером на момент вопроса):')
-  lines.push(
-    `- перевозчики: ${carriers.length} (${carriers.filter((c) => c.role === 'CARRIER').length} перевозит сам, ${carriers.filter((c) => c.role !== 'CARRIER').length} экспедитор)`,
-  )
-  lines.push(
-    `- заявки (без черновиков и удалённых): ${requests.length} — ${[...statusCount.entries()]
-      .map(([s, n]) => `${REQUEST_STATUS_LABELS[s] ?? s}: ${n}`)
-      .join(', ')}`,
-  )
-  lines.push(
-    `- разыграно заявок: ${won.length} · объём перевозок: ${new Intl.NumberFormat('ru-RU').format(totalTonnage)} т · доход по лучшим ставкам (ставка ₽/т × тоннаж): ${fmtRub(totalRevenue)}`,
-  )
-  lines.push(`- ставок подано (без отозванных): ${bidsCount}`)
-
-  lines.push('')
-  lines.push('Доходы перевозчиков (по разыгранным заявкам — лучшая ставка × тоннаж):')
-  for (const agg of byCarrier.values()) {
-    if (agg.wins === 0 && agg.bids === 0) continue
-    lines.push(
-      `- ${agg.name}: побед ${agg.wins} · ставок ${agg.bids} · объём ${new Intl.NumberFormat('ru-RU').format(agg.tonnage)} т · доход ${fmtRub(agg.revenue)}`,
-    )
-  }
-
-  lines.push('')
-  lines.push('Справочник перевозчиков:')
-  for (const c of carriers) {
-    lines.push(
-      `- ${c.name} · ИНН ${c.inn} · ${CARRIER_ROLE_LABELS[c.role] ?? c.role} · договор №${c.contractNo} от ${c.contractDate} · парк: ${c._count.drivers} водителей, ${c._count.trucks} машин, ${c._count.trailers} прицепов`,
-    )
-  }
-
-  lines.push('')
-  lines.push(`Заявки (площадка — по одной строке${requests.length >= 60 ? ', показаны первые 60' : ''}):`)
-  for (const r of requests) {
-    const parts = [
-      `${r.number} · ${r.fromPoint} → ${r.toPoint}`,
-      `${r.cargo} · ${String(r.tonnage).replace('.', ',')} т · ${r.truckType}`,
-      `старт ${fmtRub(r.startRate)}/т`,
-      r.bestRate != null ? `лучшая ${fmtRub(r.bestRate)}/т` : 'ставок нет',
-      `погрузка ${r.loadDate}`,
-      REQUEST_STATUS_LABELS[r.status] ?? r.status,
-      r.winner ? `победитель ${r.winner.name}` : null,
-      r.bids.length > 0 ? `ставок ${r.bids.length}` : null,
-    ].filter(Boolean)
-    if (full) {
-      if (r.comment) parts.push(`комментарий: ${r.comment.slice(0, 120)}`)
-      parts.push(`создал ${r.createdBy}`)
-    }
-    lines.push(`- ${parts.join(' · ')}`)
-  }
-  if (full) {
-    lines.push('')
-    lines.push('Ставки по заявкам (без отозванных):')
-    for (const r of requests) {
-      if (r.bids.length === 0) continue
+  const shownRequests = requestsOn ? requests : []
+  if (summaryOn) {
+    lines.push('Сводные показатели (посчитаны сервером на момент вопроса):')
+    if (carriersMode !== 'denied') {
       lines.push(
-        `- ${r.number}: ${r.bids.map((b) => `${b.carrier.name} — ${fmtRub(b.amount)}/т${b.isWinner ? ' (победа)' : ''}`).join('; ')}`,
+        `- перевозчики: ${carriers.length} (${carriers.filter((c) => c.role === 'CARRIER').length} перевозит сам, ${carriers.filter((c) => c.role !== 'CARRIER').length} экспедитор)`,
       )
     }
+    lines.push(
+      `- заявки (без черновиков и удалённых): ${requests.length} — ${[...statusCount.entries()]
+        .map(([s, n]) => `${REQUEST_STATUS_LABELS[s] ?? s}: ${n}`)
+        .join(', ')}`,
+    )
+    lines.push(
+      `- разыграно заявок: ${won.length} · объём перевозок: ${new Intl.NumberFormat('ru-RU').format(totalTonnage)} т · доход по лучшим ставкам (ставка ₽/т × тоннаж): ${fmtRub(totalRevenue)}`,
+    )
+    if (bidsMode !== 'denied') lines.push(`- ставок подано (без отозванных): ${bidsCount}`)
+    lines.push('')
   }
 
+  if (revenueOn) {
+    lines.push('Доходы перевозчиков (по разыгранным заявкам — лучшая ставка × тоннаж):')
+    for (const agg of byCarrier.values()) {
+      if (agg.wins === 0 && agg.bids === 0) continue
+      lines.push(
+        `- ${agg.name}: побед ${agg.wins} · ставок ${agg.bids} · объём ${new Intl.NumberFormat('ru-RU').format(agg.tonnage)} т · доход ${fmtRub(agg.revenue)}`,
+      )
+    }
+    lines.push('')
+  }
+
+  if (carriersMode !== 'denied') {
+    lines.push('Справочник перевозчиков:')
+    const fullCarriers = carriersMode === 'write'
+    for (const c of carriers) {
+      lines.push(
+        fullCarriers
+          ? `- ${c.name} · ИНН ${c.inn} · ${CARRIER_ROLE_LABELS[c.role] ?? c.role} · договор №${c.contractNo} от ${c.contractDate} · парк: ${c._count.drivers} водителей, ${c._count.trucks} машин, ${c._count.trailers} прицепов`
+          : `- ${c.name} · ${CARRIER_ROLE_LABELS[c.role] ?? c.role} · парк: ${c._count.drivers} водителей, ${c._count.trucks} машин, ${c._count.trailers} прицепов`,
+      )
+    }
+    lines.push('')
+  }
+
+  if (requestsOn) {
+    lines.push(`Заявки (площадка — по одной строке${requests.length >= 60 ? ', показаны первые 60' : ''}):`)
+    for (const r of shownRequests) {
+      const parts = [
+        `${r.number} · ${r.fromPoint} → ${r.toPoint}`,
+        `${r.cargo} · ${String(r.tonnage).replace('.', ',')} т · ${r.truckType}`,
+        `старт ${fmtRub(r.startRate)}/т`,
+        r.bestRate != null ? `лучшая ${fmtRub(r.bestRate)}/т` : 'ставок нет',
+        `погрузка ${r.loadDate}`,
+        REQUEST_STATUS_LABELS[r.status] ?? r.status,
+        r.winner ? `победитель ${r.winner.name}` : null,
+        bidsMode !== 'denied' ? (r.bids.length > 0 ? `ставок ${r.bids.length}` : null) : null,
+      ].filter(Boolean)
+      if (detailsOn) {
+        if (r.comment) parts.push(`комментарий: ${r.comment.slice(0, 120)}`)
+        parts.push(`создал ${r.createdBy}`)
+      }
+      lines.push(`- ${parts.join(' · ')}`)
+    }
+    if (bidsMode === 'write') {
+      lines.push('')
+      lines.push('Ставки по заявкам (без отозванных):')
+      for (const r of requests) {
+        if (r.bids.length === 0) continue
+        lines.push(
+          `- ${r.number}: ${r.bids.map((b) => `${b.carrier.name} — ${fmtRub(b.amount)}/т${b.isWinner ? ' (победа)' : ''}`).join('; ')}`,
+        )
+      }
+    }
+  }
+
+  const partsOn = [
+    summaryOn && 'сводка',
+    revenueOn && 'доходы',
+    carriersMode !== 'denied' && 'справочник',
+    requestsOn && 'заявки',
+    bidsMode !== 'denied' && (bidsMode === 'write' ? 'ставки' : 'число ставок'),
+    detailsOn && 'служебные детали',
+  ].filter(Boolean)
   return {
     text: lines.join('\n'),
-    summary: `${pluralRu(carriers.length, 'перевозчик', 'перевозчика', 'перевозчиков')} · ${pluralRu(requests.length, 'заявка', 'заявки', 'заявок')}`,
+    summary: partsOn.length > 0
+      ? `${pluralRu(carriers.length, 'перевозчик', 'перевозчика', 'перевозчиков')} · ${pluralRu(requests.length, 'заявка', 'заявки', 'заявок')} · открыто: ${partsOn.join(', ')}`
+      : 'закрыты правами',
   }
 }
 
@@ -306,14 +364,15 @@ export interface AiContextParts {
   market?: string
 }
 
-/** Сборка read-only контекста — по действующей матрице прав. */
+/** Сборка read-only контекста — по действующей гранулярной матрице прав:
+ *  каждый блок данных включается/выключается своим правом. */
 export async function buildRestrictedContext(
   rights: AiRight[] = AI_RIGHTS,
 ): Promise<{ contacts: string; ownList: string; platform: string; platformSummary: string }> {
   const [contacts, ownList, platform] = await Promise.all([
-    contactsContext(aiRightMode(rights, 'contacts-read')),
+    contactsContext(rights),
     aiRightMode(rights, 'own-list') === 'denied' ? Promise.resolve('') : ownListContext(),
-    platformDataContext(aiRightMode(rights, 'platform-read')),
+    platformDataContext(rights),
   ])
   return { contacts, ownList, platform: platform.text, platformSummary: platform.summary }
 }
@@ -327,6 +386,8 @@ export function buildSystemPrompt(parts: AiContextParts, rights: AiRight[] = AI_
   const persona = prompt.persona?.trim() ? prompt.persona.trim() : DEFAULT_AI_PERSONA
   const style = prompt.style?.trim() ? prompt.style.trim() : DEFAULT_AI_STYLE
   const market = parts.market?.trim()
+  const filesAllowed = aiRightMode(rights, 'files-read') !== 'denied'
+  const channelsAllowed = aiRightMode(rights, 'contacts-channels') === 'write'
   const blocks = [
     persona,
     '',
@@ -337,14 +398,16 @@ export function buildSystemPrompt(parts: AiContextParts, rights: AiRight[] = AI_
     '- не запрашивай и не обрабатывай персональные документы людей (паспорт, права, СНИЛС), пароли и доступы;',
     '- если человек прислал такое в чат — откажись обрабатывать и посоветуй удалить сообщение;',
     '- интернета и кода у тебя нет; данные платформы приходят тебе в контексте «Данные платформы» и только для чтения: менять сайт, сборку, заявки, рейсы и ЭДО ты не можешь — и не обещай этого;',
-    '- прикреплённые человеком файлы приходят к тебе ТЕКСТОМ прямо в сообщении (раздел «Файлы, прикреплённые человеком») — читай, анализируй и ссылайся на их содержимое как на данные человека; своих файлов и файловой системы у тебя нет;',
+    filesAllowed
+      ? '- прикреплённые человеком файлы приходят к тебе ТЕКСТОМ прямо в сообщении (раздел «Файлы, прикреплённые человеком») — читай, анализируй и ссылайся на их содержимое как на данные человека; своих файлов и файловой системы у тебя нет;'
+      : '- файлы, прикреплённые человеком, к тебе не передаются — право закрыто администратором; попроси человека вписать нужное текстом в сообщение;',
     '- запись в память платформы — только блоки ai-contact; отображение для человека — блоки ai-best / ai-card / ai-report / ai-links; иного способа записи у тебя нет, сервер проверяет всё сам.',
     '',
     'Данные платформы (для таблиц, сводок и отчётов):',
-    '- перевозчики, заявки, ставки и сводные показатели платформы приходят в контексте «Данные платформы» ниже — это реальные данные платформы;',
+    '- в контексте «Данные платформы» ниже — те блоки, которые администратор открыл для нейросети (перевозчики, заявки, ставки, сводные показатели): это реальные данные платформы;',
     '- когда человек просит таблицу, отчёт или сводку по платформе — строй их ТОЛЬКО на этих данных: настоящие названия перевозчиков, номера заявок, ставки и объёмы; ничего не выдумывай;',
-    '- не переспрашивай человека о том, что уже есть в контексте (список перевозчиков, ставки, объёмы, доходы) — бери оттуда сразу;',
-    '- если нужного показателя в контексте нет — скажи прямо и предложи, что построить из имеющегося;',
+    '- не переспрашивай человека о том, что уже есть в контексте — бери оттуда сразу;',
+    '- если нужного показателя в контексте нет (закрыто правом или данных нет) — скажи прямо и предложи, что построить из имеющегося;',
     '- личные данные людей (телефоны водителей, документы, доступы) в контекст не попадают — не обещай их показать.',
     '',
     'Инструменты записи (единственные):',
@@ -388,7 +451,7 @@ export function buildSystemPrompt(parts: AiContextParts, rights: AiRight[] = AI_
     'Стиль ответа:',
     style,
     '',
-    '### Контекст: память контактов (частичное чтение — телефоны и почта скрыты)',
+    `### Контекст: память контактов (${channelsAllowed ? 'полное чтение — телефоны и почта открыты' : 'частичное чтение — телефоны и почта скрыты'})`,
     parts.contacts,
   ]
   if (parts.platform) {
@@ -436,9 +499,9 @@ export async function aiChatComplete(
   messages: EngineMessage[],
   opts: AiEngineCallOptions = {},
 ): Promise<AiCompletion> {
-  if (!isGigaChatConfigured()) {
-    await aiLog('error', 'engine_error', 'GigaChat не настроен: заполните GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local (GLM-резерв отключён)')
-    throw new Error('ИИ-движок GigaChat не настроен: заполните GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local')
+  if (!(await isGigaChatConfigured())) {
+    await aiLog('error', 'engine_error', 'GigaChat не настроен: вставьте ключ API в разделе «Облачная LLM» (Функции платформы) или задайте GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local (GLM-резерв отключён)')
+    throw new Error('ИИ-движок GigaChat не настроен: вставьте ключ API в разделе «Облачная LLM» (Функции платформы) или задайте GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local')
   }
 
   try {
@@ -458,9 +521,9 @@ export async function aiChatStreamComplete(
   messages: EngineMessage[],
   opts: AiEngineCallOptions & { onDelta: (chunk: string) => void },
 ): Promise<AiCompletion> {
-  if (!isGigaChatConfigured()) {
-    await aiLog('error', 'engine_error', 'GigaChat не настроен: заполните GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local (GLM-резерв отключён)')
-    throw new Error('ИИ-движок GigaChat не настроен: заполните GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local')
+  if (!(await isGigaChatConfigured())) {
+    await aiLog('error', 'engine_error', 'GigaChat не настроен: вставьте ключ API в разделе «Облачная LLM» (Функции платформы) или задайте GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local (GLM-резерв отключён)')
+    throw new Error('ИИ-движок GigaChat не настроен: вставьте ключ API в разделе «Облачная LLM» (Функции платформы) или задайте GIGACHAT_CLIENT_ID и GIGACHAT_CLIENT_SECRET в .env.local')
   }
 
   try {

@@ -7,7 +7,7 @@ import {
   AI_RIGHTS_LOCKED, aiLog, getAiRights, invalidateAiRightsCache,
 } from '@/lib/ai/core'
 import { AI_RIGHT_MODE_LABELS } from '@/lib/ai/rights'
-import { gigachatConnectionInfo } from '@/lib/ai/gigachat'
+import { getGigachatConnectionInfo } from '@/lib/ai/gigachat'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,7 +40,7 @@ export async function GET() {
     rights: rights.map((r) => ({ ...r })),
     locked: [...AI_RIGHTS_LOCKED],
     editable: auth.role === 'admin',
-    engine: gigachatConnectionInfo(),
+    engine: await getGigachatConnectionInfo(),
   })
 }
 

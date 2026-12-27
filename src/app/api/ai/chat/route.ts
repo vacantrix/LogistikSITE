@@ -130,13 +130,21 @@ export async function POST(req: Request) {
             step(files.map((f) => `файл прочитан · ${f.name} · ${f.text.length} симв`).join(' · '))
           }
 
-          // действующая матрица прав — администратор правит её в разделе «Права»
+          // действующая матрица прав — администратор правит её в разделе «Облачная LLM»
           const rights = await getAiRights()
           const carriersWrite = aiRightMode(rights, 'carriers-write') === 'write'
           const ownListOn = aiRightMode(rights, 'own-list') === 'write'
           const ownLogOn = aiRightMode(rights, 'own-log') === 'write'
+          const historyOn = aiRightMode(rights, 'own-history') !== 'denied'
+          const filesOn = aiRightMode(rights, 'files-read') !== 'denied'
           const log = ownLogOn ? aiLog : null
           step(`права загружены · ${rights.length}`)
+
+          // файлы: право files-read решает, попадает ли текст файла в модель
+          const effFiles = filesOn ? files : []
+          if (files.length > 0 && !filesOn) {
+            step(`файлы закрыты правом · ${files.length} шт. не переданы модели`)
+          }
 
           // чат-диалог, в который пишется переписка: свой sessionId или самый свежий
           // (его создаёт «Новый чат» / первое открытие /api/ai/messages)
@@ -152,20 +160,22 @@ export async function POST(req: Request) {
           if (!session) session = await db.aiChatSession.create({ data: { userId: auth.id } })
 
           // история чата из БД: сервер — источник правды, клиент ничего не пересылает;
-          // контекст модели — только текущий диалог, без других чатов
-          const historyRows = await db.aiChatMessage.findMany({
-            where: { userId: auth.id, sessionId: session.id },
-            orderBy: { createdAt: 'desc' },
-            take: 8,
-          })
+          // контекст модели — только текущий диалог, без других чатов (право own-history)
+          const historyRows = historyOn
+            ? await db.aiChatMessage.findMany({
+                where: { userId: auth.id, sessionId: session.id },
+                orderBy: { createdAt: 'desc' },
+                take: 8,
+              })
+            : []
           const history: EngineMessage[] = historyRows
             .slice()
             .reverse()
             .map((r) => ({ role: r.role === 'assistant' ? 'assistant' : 'user', content: r.content.slice(0, 4_000) }))
 
           const filesBlock =
-            files.length > 0
-              ? `\n\n### Файлы, прикреплённые человеком (прочитай и используй)\n${files
+            effFiles.length > 0
+              ? `\n\n### Файлы, прикреплённые человеком (прочитай и используй)\n${effFiles
                   .map((f) => `--- файл: ${f.name} (${f.size} Б) ---\n${f.text}`)
                   .join('\n\n')}`
               : ''
@@ -194,6 +204,8 @@ export async function POST(req: Request) {
             },
           })
           step(`история чата · ${history.length} сообщ · вопрос записан`)
+          // право own-history выключено — диалог каждый раз с чистого листа
+          if (!historyOn) step('история чата закрыта правом · вопрос разбирается с чистого листа')
 
           await plog({
             type: 'AI_QUERY', source: 'api/ai/chat',
@@ -205,10 +217,10 @@ export async function POST(req: Request) {
 
           const [ctx, promptSettings] = await Promise.all([buildRestrictedContext(rights), getAiPromptSettings()])
           const system = buildSystemPrompt(ctx, rights, promptSettings)
-          const contactsMode = aiRightMode(rights, 'contacts-read')
+          const contactsOn = aiRightMode(rights, 'contacts-basic') !== 'denied'
           const ownCount = ctx.ownList ? ctx.ownList.split('\n').length : 0
           step(`контекст собран · контакты: ${
-            contactsMode === 'denied' ? 'закрыты' : contactsMode === 'write' ? 'полные' : 'частичные'
+            contactsOn ? 'открыты' : 'закрыты'
           } · свой список: ${ownCount} записей · платформа: ${ctx.platformSummary}`)
 
           const messages: EngineMessage[] = [
@@ -219,7 +231,7 @@ export async function POST(req: Request) {
 
           await log?.('info', 'chat_start', `Вопрос (${auth.login}): ${message.slice(0, 300)}`, {
             model: modelKey,
-            files: files.map((f) => f.name),
+            files: effFiles.map((f) => f.name),
             historyMessages: history.length,
           })
 
