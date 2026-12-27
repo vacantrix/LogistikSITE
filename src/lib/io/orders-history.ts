@@ -46,7 +46,7 @@ export const STATE_STYLE: Record<string, StateStyle> = {
   'Отменена (ATI.SU)': { fill: 'F1F5F9', color: '57534E' },
   // заявки платформы до старта рейса
   'Исполнитель выбран': { fill: 'E0F2FE', color: '075985' },
-  'Доработка документов': { fill: 'FEF3C7', color: '92400E' },
+  'Возврат СТС и паспортов': { fill: 'FEF3C7', color: '92400E' },
   'Сверка у логиста': { fill: 'FEF3C7', color: '92400E' },
   'Подтверждён': { fill: 'EDE9FE', color: '5B21B6' },
 }
@@ -244,10 +244,10 @@ export async function collectOrderRows(viewer: { id: string; role: string }): Pr
     const date = key ? keyToDate(key) : '—'
     const code = unifiedCodeOfRequest(r.status)
     const label = UNIFIED_STATUSES[code]?.label ?? r.status
-    // подписи как в интерфейсе платформы: сверка/доработка/выбор/закрыт
+    // подписи как в интерфейсе платформы: сверка/возврат/выбор/закрыт
     const pretty: Record<string, string> = {
       AWARDED: 'Исполнитель выбран',
-      DOCS_REVIEW: 'Доработка документов',
+      DOCS_REVIEW: 'Возврат СТС и паспортов',
       AT_LOGIST: 'Сверка у логиста',
       CONFIRMED: 'Подтверждён',
       CLOSED: 'Закрыт',

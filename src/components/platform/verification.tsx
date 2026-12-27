@@ -641,10 +641,10 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
                 <button
                   type="button"
                   onClick={() => onNavigate('rework')}
-                  title="Раздел «Доработка документов»: все агенты и заявки с документами на доработке"
+                  title="Раздел «Возвраты СТС и паспортов»: все агенты и заявки с документами на доработке"
                   className="rounded-md px-1.5 py-0.5 font-medium text-amber-800 underline decoration-amber-300 underline-offset-2 transition-colors hover:text-amber-900"
                 >
-                  Раздел «Доработка»
+                  Раздел «Возвраты СТС и паспортов»
                 </button>
               </div>
             </NoticeLine>

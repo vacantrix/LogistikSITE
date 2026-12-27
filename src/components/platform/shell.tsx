@@ -129,12 +129,12 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // вебхук — и добавленных пользователями): что возили по бирже, с учётом
   // выполнения; те же заказы — панелью истории в «АЭМЗ потоке»
   { key: 'ati-history', label: 'История заказов', roles: ['logist', 'admin'], group: 'funcs' },
-  // — «Доработка документов»: доп. статус агента «документы на доработке» —
-  // все заявки, возвращённые агенту (DOCS_REVIEW), сгруппированы по
-  // перевозчикам: у кого из агентов что висит, с причинами и сроком.
-  // Раздел связан со статусами: заявка приходит из «Проверки документов»
+  // — «Возвраты СТС и паспортов»: доп. статус агента «документы на доработке» —
+  // все заявки, возвращённые агенту (DOCS_REVIEW) за СТС и паспорта,
+  // сгруппированы по перевозчикам: у кого из агентов что висит, с причинами
+  // и сроком. Раздел связан со статусами: заявка приходит из «Проверки документов»
   // и уходит обратно туда же, когда агент исправляет пакет
-  { key: 'rework', label: 'Доработка документов', roles: ['logist', 'admin'], group: 'funcs' },
+  { key: 'rework', label: 'Возвраты СТС и паспортов', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'ai', label: 'ИИ-помощник', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'favorites', label: 'Избранное', roles: ['logist', 'admin'], group: 'funcs' },
   { key: 'journal', label: 'Журнал платформы', roles: ['logist', 'admin'], group: 'funcs' },
@@ -188,7 +188,7 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   'driver-app': { Icon: Smartphone, short: 'Водитель' },
   'ati-token': { Icon: KeyRound, short: 'Токен' },
   'ati-history': { Icon: History, short: 'История' },
-  rework: { Icon: FileWarning, short: 'Доработка' },
+  rework: { Icon: FileWarning, short: 'Возвраты' },
 }
 
 /** Разделы, доступные выбранной роли. muted — раздел приглушён в навигации
@@ -217,7 +217,7 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   'ati-token': 'Токен ATI.SU', // Токен ATI.SU
   'backups': 'Копии', // Резервные копии
   'ati-history': 'История', // История заказов
-  rework: 'Доработка', // Доработка документов
+  rework: 'Возвраты СТС', // Возвраты СТС и паспортов
 }
 
 /** подпись кнопки в ряду шапки: короткая, если есть, иначе полная */
@@ -367,7 +367,7 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   apply: 'section:apply',
   crew: 'section:crew',
   verify: 'section:verify',
-  // «Доработка документов» — та же очередь проверки, развёрнутая по агентам:
+  // «Возвраты СТС и паспортов» — та же очередь проверки, развёрнутая по агентам:
   // раздел живёт на праве «Проверка документов»
   rework: 'section:verify',
   requests: 'section:requests',
