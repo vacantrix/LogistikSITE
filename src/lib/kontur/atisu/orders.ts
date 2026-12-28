@@ -222,7 +222,16 @@ export async function resolveCityGeos(ids: number[]): Promise<Map<number, CityGe
             .update({ where: { id: f.id }, data: { name: f.name, lat: f.lat, lng: f.lng } })
             .catch(() => { /* строки может не быть — createMany ниже её создаст */ })
         }
-        await db.atiCity.createMany({ data: upserts.filter((f) => f.lat != null && f.lng != null) }).catch(() => { /* гонка с параллельным съёмом — кэш в памяти уже обновлён */ })
+        // параллельный съём (скрипт из консоли против таймера сервера) не должен
+        // терять города: пачка упёрлась в чужие строки — вставляем построчно
+        try {
+          await db.atiCity.createMany({ data: upserts.filter((f) => f.lat != null && f.lng != null) })
+        } catch {
+          for (const f of upserts) {
+            if (f.lat == null || f.lng == null) continue
+            await db.atiCity.create({ data: f }).catch(() => { /* строку вставил параллельный съём — пропускаем */ })
+          }
+        }
       }
     } catch {
       // словарь недоступен — названия останутся «Город N», приём не останавливаем

@@ -445,8 +445,25 @@ async function readBalance(): Promise<number | null> {
 }
 
 /** Съём грузов с закрытых площадок. Бесплатность — со страховкой: баланс
- *  читается до и после; уменьшился — канал отключается сам. */
+ *  читается до и после; уменьшился — канал отключается сам.
+ *
+ * ПАРАЛЛЕЛЬНЫЕ ЗАПУСКИ НЕ ГОНЯЮТСЯ ЗА ОДНИ СТРОКИ: кнопку «Подключить и
+ * запустить», серверный таймер (тик 60 с) и скрипт ati:connect никто не
+ * запрещает запустить одновременно — вызовы в одном процессе объединяются
+ * в один съём (каждый ждёт и получает один и тот же итог), а createMany со
+ * skipDuplicates терпит и параллельный процесс (скрипт из консоли). */
+let boardsSyncInFlight: Promise<BoardsSyncResult> | null = null
+
 export async function runBoardsSync(trigger: 'manual' | 'auto'): Promise<BoardsSyncResult> {
+  if (boardsSyncInFlight) return boardsSyncInFlight
+  const run = runBoardsSyncInner(trigger).finally(() => {
+    boardsSyncInFlight = null
+  })
+  boardsSyncInFlight = run
+  return run
+}
+
+async function runBoardsSyncInner(trigger: 'manual' | 'auto'): Promise<BoardsSyncResult> {
   const res: BoardsSyncResult = {
     ok: false, skipped: false, created: 0, updated: 0, seen: 0, removed: 0,
     balanceBefore: null, balanceAfter: null, charged: false, error: null,
@@ -503,12 +520,26 @@ export async function runBoardsSync(trigger: 'manual' | 'auto'): Promise<BoardsS
       if (!data) continue
       if (!existingIds.has(data.loadId)) {
         toCreate.push({ ...data, seenAt: now })
-        res.created++
       } else {
         toUpdate.push({ loadId: data.loadId, data })
       }
     }
-    if (toCreate.length > 0) await db.atiBoardLoad.createMany({ data: toCreate })
+    // съём не терпит параллельного процесса (скрипт ati:connect из консоли
+    // против таймера сервера): пачка вставок может упереться в чужие строки.
+    // Пробуем createMany, при конфликте вставляем построчно — чужие строки
+    // пропускаются молча, «новыми» считаем только реально вставленные,
+    // счётчик грузов не завышается гонкой
+    if (toCreate.length > 0) {
+      try {
+        const inserted = await db.atiBoardLoad.createMany({ data: toCreate })
+        res.created += inserted.count
+      } catch {
+        for (const row of toCreate) {
+          const okRow = await db.atiBoardLoad.create({ data: row }).then(() => true).catch(() => false)
+          if (okRow) res.created++
+        }
+      }
+    }
     for (const u of toUpdate) {
       await db.atiBoardLoad.update({ where: { loadId: u.loadId }, data: { ...u.data, seenAt: now, removedAt: null } })
       res.updated++

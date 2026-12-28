@@ -21,7 +21,9 @@
     "test:money": "bash tests/money/setup-db.sh && bun test tests/money/auction.test.ts",
     "test:money:e2e": "bun tests/money/e2e-stand.ts",
     "test:parties": "bash tests/parties/setup-db.sh && bun test tests/parties/parties.test.ts",
-    "test:ai-prompt": "bash tests/ai-prompt/setup-db.sh && bun test tests/ai-prompt/ai-prompt.test.ts"
+    "test:ai-prompt": "bash tests/ai-prompt/setup-db.sh && bun test tests/ai-prompt/ai-prompt.test.ts",
+    "ai:connect": "bun scripts/gigachat-connect.ts",
+    "ai:status": "bun scripts/gigachat-connect.ts --status"
   },
   "dependencies": {
     "@prisma/client": "^6.11.1",
