@@ -519,6 +519,10 @@ export async function applyCorrection(legId: string, status: string, comment: st
     became: status,
     comment,
   })
+  // B5.10: корректировка тоже завершает рейс — если логист провёл все плечи
+  // (событий водителя может не быть: телефон, приложение не установлено),
+  // состав освобождается сразу, а не остаётся «занятым» в активном рейсе
+  await recomputeTrip(leg.tripId)
   return { eventId: event.id, was, became: status }
 }
 
@@ -565,6 +569,31 @@ export async function cancelLastCorrection(legId: string, actorName = 'logist') 
     became: restoreStatus,
     comment,
   })
+  // B5.10 в обратную сторону: плечо вернулось в работу — завершённый рейс
+  // снова активен (иначе состав навсегда «занят» отменённой корректировкой)
+  if (leg) {
+    if (['completed', 'cancelled'].includes(restoreStatus)) {
+      await recomputeTrip(leg.tripId)
+    } else {
+      const trip = await db.trip.findUnique({ where: { id: leg.tripId } })
+      if (trip?.status === 'completed') {
+        await db.trip.update({
+          where: { id: leg.tripId },
+          data: { status: 'active', endedAt: null, version: { increment: 1 } },
+        })
+        await audit({
+          actorRole: 'logist',
+          actorName,
+          object: 'trip',
+          objectId: leg.tripId,
+          field: 'status',
+          was: 'completed',
+          became: 'active',
+          comment,
+        })
+      }
+    }
+  }
   return { cancelled: lastCorrection.id, restoreStatus, comment }
 }
 
