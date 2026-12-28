@@ -39,7 +39,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { InfoTip, Pill, type TabKey, type TabProps } from '@/components/platform/common'
 import { PartySelect } from '@/components/platform/party-select'
-import { PhoneInput } from '@/components/platform/phone-input'
+import { PhoneInput, isPhoneComplete } from '@/components/platform/phone-input'
 import { useCan } from '@/components/platform/perms'
 import { isValidInn } from '@/lib/parties/inn'
 import { PointSelect } from '@/components/platform/point-autocomplete'
@@ -457,6 +457,7 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
   const [consigneeInn, setConsigneeInn] = useState(() => prefill?.consigneeInn ?? '')
   const [consigneeContact, setConsigneeContact] = useState(() => prefill?.consigneeContact ?? '')
   const [consigneePhone, setConsigneePhone] = useState(() => prefill?.consigneePhone ?? '')
+  const [consigneeEmail, setConsigneeEmail] = useState(() => prefill?.consigneeEmail ?? '')
   const [rate, setRate] = useState(() => prefill?.rate ?? '')
   const [comment, setComment] = useState(() => prefill?.comment ?? '')
   const [saving, setSaving] = useState(false)
@@ -486,9 +487,13 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
   const innClean = consigneeInn.replace(/\s/g, '')
   const innLenOk = innClean === '' || /^\d{10}(\d{2})?$/.test(innClean)
   const innOk = innClean === '' || isValidInn(innClean)
+  // телефон на выгрузке: фиксированная маска, обязательный параметр карточки компании
+  const phoneNeeded = consigneeName.trim() !== ''
+  const phoneOk = !phoneNeeded || isPhoneComplete(consigneePhone)
+  const emailOk = consigneeEmail.trim() === '' || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(consigneeEmail.trim())
   // выгрузка не раньше погрузки (сравнение ISO-дат — ГГГГ-ММ-ДД)
   const unloadOk = !unloadDate || !loadDate || unloadDate >= loadDate
-  const valid = effectiveCargoId !== '' && fromPoint.trim() !== '' && toPoint.trim() !== '' && Number(tonnage) > 0 && innOk && unloadOk
+  const valid = effectiveCargoId !== '' && fromPoint.trim() !== '' && toPoint.trim() !== '' && Number(tonnage) > 0 && innOk && phoneOk && emailOk && unloadOk
 
   async function submit() {
     setSaving(true)
@@ -508,6 +513,7 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
         consigneeInn: innClean,
         consigneeContact: consigneeContact.trim(),
         consigneePhone: consigneePhone.trim(),
+        consigneeEmail: consigneeEmail.trim(),
         rate: rate.trim() ? Number(String(rate).replace(',', '.')) : undefined,
         comment: comment.trim(),
       })
@@ -662,8 +668,24 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
             <Input id="iw-att-contact" value={consigneeContact} onChange={(e) => setConsigneeContact(e.target.value)} placeholder="Кто встретит машину, должность" />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="iw-att-phone">Контактные номера</Label>
-            <Input id="iw-att-phone" value={consigneePhone} onChange={(e) => setConsigneePhone(e.target.value)} inputMode="tel" placeholder="+7 900 000-00-00, доп. 112" />
+            <Label htmlFor="iw-att-phone" className="flex items-center gap-1.5">
+              Телефон на выгрузке
+              <span className="text-red-500" aria-hidden>*</span>
+              <InfoTip label="Обязательный телефон">Маска заполняется по мере набора: +7 (код) 000-00-00 — полный номер 11 цифр. Карточка компании сохраняется в «Память контактов».</InfoTip>
+            </Label>
+            <PhoneInput
+              id="iw-att-phone"
+              value={consigneePhone}
+              onChange={setConsigneePhone}
+              ariaLabel="Телефон на выгрузке"
+              invalid={phoneNeeded && !phoneOk}
+            />
+            {phoneNeeded && !phoneOk && <p className="text-[11px] text-red-600">Введите номер полностью — маска сама подставит цифры</p>}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-att-email">E-mail на выгрузке</Label>
+            <Input id="iw-att-email" value={consigneeEmail} onChange={(e) => setConsigneeEmail(e.target.value)} inputMode="email" placeholder="sklad@company.ru" />
+            {!emailOk && <p className="text-[11px] text-red-600">Проверьте адрес — кажется, есть опечатка</p>}
           </div>
         </div>
       </section>

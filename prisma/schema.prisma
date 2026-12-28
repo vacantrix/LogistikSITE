@@ -375,6 +375,8 @@ model Request {
   consigneeContact   String         @default("")
   /** контактные телефоны на выгрузке */
   consigneePhone     String         @default("")
+  /** e-mail на выгрузке (грузополучатель/контакт) */
+  consigneeEmail     String         @default("")
   deadline           DateTime?
   winnerId           String?
   winner             Carrier?       @relation("winner", fields: [winnerId], references: [id])

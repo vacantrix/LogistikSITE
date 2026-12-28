@@ -109,6 +109,7 @@ export function toRequestDTO(r: RequestFull, viewer: Viewer): RequestDTO {
     consigneeInn: r.consigneeInn,
     consigneeContact: r.consigneeContact,
     consigneePhone: r.consigneePhone,
+    consigneeEmail: r.consigneeEmail ?? '',
     deadline: r.deadline ? r.deadline.toISOString() : null,
     winnerId: r.winnerId,
     winnerName: seesTrip ? r.winner?.name ?? null : null,

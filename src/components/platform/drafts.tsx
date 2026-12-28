@@ -229,8 +229,8 @@ export default function DraftsTab({ onNavigate, liveTick, navFilters }: TabProps
                           <div>
                             Грузополучатель: <b className="font-semibold text-slate-800">{r.consigneeName}</b>
                             {r.consigneeInn ? ` · ИНН ${r.consigneeInn}` : ''}
-                            {(r.consigneeContact || r.consigneePhone) && (
-                              <> · {[r.consigneeContact, r.consigneePhone].filter(Boolean).join(', ')}</>
+                            {(r.consigneeContact || r.consigneePhone || r.consigneeEmail) && (
+                              <> · {[r.consigneeContact, r.consigneePhone, r.consigneeEmail].filter(Boolean).join(', ')}</>
                             )}
                           </div>
                         )}

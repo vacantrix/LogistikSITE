@@ -153,6 +153,7 @@ async function createRoutedAttracted(auth: SessionUser, body: Record<string, unk
           consigneeInn: party.fields.consigneeInn,
           consigneeContact: party.fields.consigneeContact,
           consigneePhone: party.fields.consigneePhone,
+          consigneeEmail: party.fields.consigneeEmail,
           deadline: null,
           status: 'DRAFT',
           events: {
@@ -170,6 +171,42 @@ async function createRoutedAttracted(auth: SessionUser, body: Record<string, unk
       // ЕДИНАЯ СИСТЕМА СТАТУСОВ: заявка распределена → черновик-поколение в слое
       await bindOrderToIntake('request', request.id, intake.id)
       notifyLive({ type: 'INTAKE_ROUTED', requestId: request.id })
+      // ——— карточка компании → «Память контактов» (как в POST /api/requests) ———
+      const cc = party.fields
+      if (cc.consigneeName && (cc.consigneePhone || cc.consigneeEmail || cc.consigneeContact)) {
+        try {
+          const same = await db.memoryContact.findMany({
+            where: { company: cc.consigneeName, kind: 'shipper' },
+            orderBy: { updatedAt: 'desc' },
+            take: 1,
+          })
+          if (same.length > 0) {
+            await db.memoryContact.update({
+              where: { id: same[0].id },
+              data: {
+                phone: cc.consigneePhone || same[0].phone,
+                email: cc.consigneeEmail || same[0].email,
+                companyInn: cc.consigneeInn || same[0].companyInn,
+              },
+            })
+          } else {
+            await db.memoryContact.create({
+              data: {
+                name: cc.consigneeContact || cc.consigneeName,
+                company: cc.consigneeName,
+                companyInn: cc.consigneeInn,
+                kind: 'shipper',
+                phone: cc.consigneePhone,
+                email: cc.consigneeEmail,
+                source: 'manual',
+                notes: `Грузополучатель по заявке №${request.number}`,
+              },
+            })
+          }
+        } catch (e) {
+          console.warn('[api/intake] memory contact not saved:', e instanceof Error ? e.message : e)
+        }
+      }
       await plog({
         type: 'INTAKE_ROUTED',
         source: 'api/intake',

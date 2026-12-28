@@ -312,6 +312,8 @@ export interface RequestDTO {
   consigneeContact: string
   /** контактные телефоны на выгрузке */
   consigneePhone: string
+  /** e-mail на выгрузке */
+  consigneeEmail: string
   deadline: string | null
   winnerId: string | null
   /** имя победителя: логисту — всегда, перевозчику — только если победил он сам */

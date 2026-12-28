@@ -117,11 +117,11 @@ const EDIT_FIELD_LABEL: Record<string, string> = {
   truckType: 'тип ТС', startRate: 'стартовая ставка', mode: 'вид тендера',
   customer: 'заказчик', unloadDate: 'дата выгрузки', unloadWindow: 'окно выгрузки',
   consigneeName: 'грузополучатель', consigneeInn: 'ИНН грузополучателя',
-  consigneeContact: 'контактное лицо', consigneePhone: 'телефоны на выгрузке',
+  consigneeContact: 'контактное лицо', consigneePhone: 'телефоны на выгрузке', consigneeEmail: 'e-mail на выгрузке',
 }
 
 /** Ключи блока «заказчик + грузополучатель» — правится целиком, если хоть одно поле пришло */
-const PARTY_KEYS = ['customer', 'unloadDate', 'unloadWindow', 'consigneeName', 'consigneeInn', 'consigneeContact', 'consigneePhone'] as const
+const PARTY_KEYS = ['customer', 'unloadDate', 'unloadWindow', 'consigneeName', 'consigneeInn', 'consigneeContact', 'consigneePhone', 'consigneeEmail'] as const
 
 /**
  * POST /api/requests/[id]/action — действия рабочего процесса.

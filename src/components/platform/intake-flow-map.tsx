@@ -720,6 +720,12 @@ export default function IntakeFlowWorkspace({
       setExpandedId(r.id)
       onSelect(r)
       if (pastDim === 1) setPastDim(AUTO_DIM)
+      // карта едет к заявке: клик по карточке = «покажи мне её на карте» —
+      // мигающие точки погрузки/выгрузки не должны остаться за экраном
+      const to = resolvePoint(r.toPoint)
+      const from = is1CSource(r) ? null : resolvePoint(r.fromPoint)
+      const aim = to ?? from
+      if (aim) setFocusView({ lat: aim.lat, lng: aim.lng, ts: Date.now() })
     }
   }
 

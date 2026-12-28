@@ -189,6 +189,7 @@ export async function POST(req: NextRequest) {
           consigneeInn: party.fields.consigneeInn,
           consigneeContact: party.fields.consigneeContact,
           consigneePhone: party.fields.consigneePhone,
+          consigneeEmail: party.fields.consigneeEmail,
           status: isDraft ? 'DRAFT' : 'PUBLISHED',
           events: {
             create: isDraft
@@ -199,6 +200,44 @@ export async function POST(req: NextRequest) {
         include: REQUEST_INCLUDE,
       })
       notifyLive({ type: isDraft ? 'REQUEST_DRAFTED' : 'REQUEST_PUBLISHED', requestId: request.id })
+      // ——— карточка компании → «Память контактов»: грузополучатель с контактами
+      //     остаётся в тетради логиста (дубль по компании — обновляется, не создаётся) ———
+      const cc = party.fields
+      if (cc.consigneeName && (cc.consigneePhone || cc.consigneeEmail || cc.consigneeContact)) {
+        try {
+          const same = await db.memoryContact.findMany({
+            where: { company: cc.consigneeName, kind: 'shipper' },
+            orderBy: { updatedAt: 'desc' },
+            take: 1,
+          })
+          if (same.length > 0) {
+            await db.memoryContact.update({
+              where: { id: same[0].id },
+              data: {
+                phone: cc.consigneePhone || same[0].phone,
+                email: cc.consigneeEmail || same[0].email,
+                companyInn: cc.consigneeInn || same[0].companyInn,
+              },
+            })
+          } else {
+            await db.memoryContact.create({
+              data: {
+                name: cc.consigneeContact || cc.consigneeName,
+                company: cc.consigneeName,
+                companyInn: cc.consigneeInn,
+                kind: 'shipper',
+                phone: cc.consigneePhone,
+                email: cc.consigneeEmail,
+                source: 'manual',
+                notes: `Грузополучатель по заявке №${request.number}`,
+              },
+            })
+          }
+        } catch (e) {
+          // тетрадь не должна ломать сохранение заявки — пишем в консоль и идём дальше
+          console.warn('[api/requests] memory contact not saved:', e instanceof Error ? e.message : e)
+        }
+      }
       // журнал событий платформы (Task 76): опубликована заявка или сохранён черновик
       await plog({
         type: isDraft ? 'REQUEST_DRAFTED' : 'REQUEST_CREATED', source: 'api/requests',

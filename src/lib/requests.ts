@@ -319,6 +319,8 @@ export interface RequestPartyFields {
   consigneeContact: string
   /** контактные телефоны на выгрузке */
   consigneePhone: string
+  /** e-mail на выгрузке */
+  consigneeEmail: string
 }
 
 /** Разбор и проверка полей «заказчик + грузополучатель» из тела запроса.
@@ -329,6 +331,10 @@ export function parsePartyFields(body: Record<string, unknown>): { fields: Reque
   const consigneeName = s(body.consigneeName, 200)
   const consigneeContact = s(body.consigneeContact, 120)
   const consigneePhone = s(body.consigneePhone, 120)
+  const consigneeEmail = s(body.consigneeEmail, 120)
+  if (consigneeEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(consigneeEmail)) {
+    return { error: 'E-mail на выгрузке выглядит опечаткой — проверьте адрес' }
+  }
   let consigneeInn = s(body.consigneeInn, 12).replace(/\s/g, '')
   if (consigneeInn && !/^\d{10}(\d{2})?$/.test(consigneeInn)) {
     return { error: 'ИНН грузополучателя — 10 цифр для организации или 12 для ИП' }
@@ -348,7 +354,7 @@ export function parsePartyFields(body: Record<string, unknown>): { fields: Reque
     if (load && unload && unload < load) return { error: 'Дата выгрузки не может быть раньше даты погрузки' }
   }
   return {
-    fields: { customer, unloadDate, unloadWindow, consigneeName, consigneeInn, consigneeContact, consigneePhone },
+    fields: { customer, unloadDate, unloadWindow, consigneeName, consigneeInn, consigneeContact, consigneePhone, consigneeEmail },
   }
 }
 

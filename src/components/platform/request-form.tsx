@@ -24,6 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { InfoTip } from '@/components/platform/common'
 import { PartySelect } from '@/components/platform/party-select'
+import { PhoneInput, isPhoneComplete } from '@/components/platform/phone-input'
 import { PointSelect } from '@/components/platform/point-autocomplete'
 import { SearchSelect } from '@/components/platform/search-select'
 import { useToast } from '@/hooks/use-toast'
@@ -57,6 +58,7 @@ const EMPTY_FORM = {
   consigneeInn: '',
   consigneeContact: '',
   consigneePhone: '',
+  consigneeEmail: '',
   comment: '',
   tonnage: '20',
   truckType: 'Тент',
@@ -90,6 +92,7 @@ function formFromRequest(r: RequestDTO): FormState {
     consigneeInn: r.consigneeInn ?? '',
     consigneeContact: r.consigneeContact ?? '',
     consigneePhone: r.consigneePhone ?? '',
+    consigneeEmail: r.consigneeEmail ?? '',
     comment: r.comment ?? '',
     tonnage: String(r.tonnage),
     truckType: r.truckType,
@@ -152,11 +155,15 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
   const innClean = form.consigneeInn.replace(/\s/g, '')
   const innLenOk = innClean === '' || /^\d{10}(\d{2})?$/.test(innClean)
   const innOk = innClean === '' || isValidInn(innClean)
+  // телефон на выгрузке: фиксированная маска, обязательный параметр карточки компании
+  const phoneNeeded = form.consigneeName.trim() !== ''
+  const phoneOk = !phoneNeeded || isPhoneComplete(form.consigneePhone)
+  const emailOk = form.consigneeEmail.trim() === '' || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(form.consigneeEmail.trim())
   // выгрузка не раньше погрузки
   const unloadOk = !form.unloadDate || !form.loadDate || form.unloadDate >= form.loadDate
-  const canDraft = baseOk && innOk && unloadOk && (form.startRate.trim() === '' || rateOk)
+  const canDraft = baseOk && innOk && unloadOk && phoneOk && emailOk && (form.startRate.trim() === '' || rateOk)
   // на площадку — только с датой погрузки (сервер тоже не опубликует без неё)
-  const canPublish = baseOk && innOk && unloadOk && rateOk && !!form.loadDate
+  const canPublish = baseOk && innOk && unloadOk && phoneOk && emailOk && rateOk && !!form.loadDate
   // правка заявки на площадке требует ставку, черновик можно сохранить и без неё
   const canSave = editing && (isDraft ? canDraft : canPublish)
 
@@ -194,6 +201,7 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
     consigneeInn: innClean,
     consigneeContact: form.consigneeContact.trim(),
     consigneePhone: form.consigneePhone.trim(),
+    consigneeEmail: form.consigneeEmail.trim(),
     comment: form.comment.trim(),
   })
 
@@ -326,8 +334,23 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
             {sectionTitle(2, 'Заказчик и грузополучатель')}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="rf-customer">Заказчик</Label>
-                <Input id="rf-customer" placeholder="Абинский ЭМЗ" value={form.customer} onChange={(e) => set('customer', e.target.value)} />
+                <Label htmlFor="rf-customer" className="flex items-center gap-1.5">
+                  Заказчик
+                  <InfoTip label="Поиск по DaData">Начните вводить название компании — подскажем организации с ИНН, КПП и адресом; клик подставит реквизиты. Можно оставить свой вариант.</InfoTip>
+                </Label>
+                <PartySelect
+                  id="rf-customer"
+                  value={form.customer}
+                  onChange={(v) => set('customer', v)}
+                  onPick={(p) => {
+                    // выбранная компания сразу подставляется и адресату, если он пуст
+                    if (form.consigneeName.trim() === '') {
+                      setForm((f) => ({ ...f, consigneeName: p.shortName, consigneeInn: p.inn }))
+                    }
+                  }}
+                  placeholder="Абинский ЭМЗ или ИНН"
+                  ariaLabel="Заказчик — поиск по DaData"
+                />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="rf-cons" className="flex items-center gap-1.5">
@@ -341,7 +364,9 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
                   onPick={(p) => {
                     // карточка организации выбрана из подсказок: ИНН подставляется рядом,
                     // наименование уже в поле — остаётся вручную дозаполнить контакт
-                    set('consigneeInn', p.inn)
+                    setForm((f) => ({ ...f, consigneeName: p.shortName, consigneeInn: p.inn }))
+                    // карточка компании сохраняется в «Память контактов»
+                    void api.partySelect({ party: p }).catch(() => { /* карточка в кэше не обязательна */ })
                   }}
                   placeholder="ООО «СтройМеталл», Иванов И. И. — или ИНН"
                   ariaLabel="Грузополучатель: организация или ФИО"
@@ -358,8 +383,26 @@ export function RequestFormDialog({ open, onOpenChange, request, onDone }: {
                 <Input id="rf-contact" placeholder="Кто встретит машину, должность" value={form.consigneeContact} onChange={(e) => set('consigneeContact', e.target.value)} />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="rf-phone">Контактные номера</Label>
-                <Input id="rf-phone" inputMode="tel" placeholder="+7 900 000-00-00, доп. 112" value={form.consigneePhone} onChange={(e) => set('consigneePhone', e.target.value)} />
+                <Label htmlFor="rf-phone" className="flex items-center gap-1.5">
+                  Телефон на выгрузке
+                  <span className="text-red-500" aria-hidden>*</span>
+                  <InfoTip label="Обязательный телефон">Маска заполняется по мере набора: +7 (код) 000-00-00 — полный номер 11 цифр. Карточка компании сохраняется в «Память контактов».</InfoTip>
+                </Label>
+                <PhoneInput
+                  id="rf-phone"
+                  value={form.consigneePhone}
+                  onChange={(v) => set('consigneePhone', v)}
+                  ariaLabel="Телефон на выгрузке"
+                  invalid={phoneNeeded && !phoneOk}
+                />
+                {phoneNeeded && !phoneOk && (
+                  <p className="text-xs text-red-600">Введите номер полностью — маска сама подставит цифры</p>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="rf-email">E-mail на выгрузке</Label>
+                <Input id="rf-email" inputMode="email" placeholder="sklad@company.ru" value={form.consigneeEmail} onChange={(e) => set('consigneeEmail', e.target.value)} />
+                {!emailOk && <p className="text-xs text-red-600">Проверьте адрес — кажется, есть опечатка</p>}
               </div>
             </div>
           </section>

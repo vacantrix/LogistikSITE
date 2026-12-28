@@ -35,6 +35,7 @@ export interface IntakeWizardPrefill {
   consigneeContact?: string
   /** контактные телефоны на выгрузке */
   consigneePhone?: string
+  consigneeEmail?: string
   rate?: string
   comment?: string
 }
@@ -80,6 +81,7 @@ export function prefillFromRequest(r: RequestDTO, sourceLabel: string): IntakeWi
     consigneeInn: r.consigneeInn || '',
     consigneeContact: r.consigneeContact || '',
     consigneePhone: r.consigneePhone || '',
+    consigneeEmail: r.consigneeEmail || '',
     rate: r.startRate > 0 ? String(r.startRate) : '',
     comment: r.comment ?? '',
   }
@@ -111,6 +113,7 @@ export function prefillFromArchiveRecord(record: Record<string, unknown>, source
     consigneeInn: s('consigneeInn'),
     consigneeContact: s('consigneeContact'),
     consigneePhone: s('consigneePhone'),
+    consigneeEmail: s('consigneeEmail'),
     rate: num('startRate'),
     comment: s('comment'),
   }
