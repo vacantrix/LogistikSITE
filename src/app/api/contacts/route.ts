@@ -42,6 +42,7 @@ interface ContactRow {
   id: string
   name: string
   company: string
+  companyInn: string
   kind: string
   phone: string
   email: string
@@ -78,6 +79,7 @@ function toContactDTO(c: ContactRow) {
     id: c.id,
     name: c.name,
     company: c.company,
+    companyInn: c.companyInn ?? '',
     kind: c.kind,
     phone: c.phone,
     email: c.email,
@@ -140,6 +142,14 @@ export async function POST(req: NextRequest) {
   const name = str(body.name, 200)
   if (!name) return NextResponse.json({ error: 'Укажите имя контакта' }, { status: 400 })
 
+  // телефон обязателен: контакт без телефона бесполезен рабочей тетради
+  const phone = str(body.phone, 40)
+  if (!phone) return NextResponse.json({ error: 'Укажите телефон контакта' }, { status: 400 })
+
+  // ИНН компании из DaData: 10 цифр (юр. лицо) или 12 (ИП) — сохраняем в карточку компании
+  const companyInnRaw = str(body.companyInn, 12)
+  const companyInn = /^\d{10}$|^\d{12}$/.test(companyInnRaw) ? companyInnRaw : ''
+
   const kindRaw = str(body.kind)
   const kind = KINDS.includes(kindRaw) ? kindRaw : 'carrier'
   const sourceRaw = str(body.source)
@@ -150,8 +160,9 @@ export async function POST(req: NextRequest) {
       data: {
         name,
         company: str(body.company, 200),
+        companyInn,
         kind,
-        phone: str(body.phone, 40),
+        phone,
         email: str(body.email, 120),
         source,
         atiRef: str(body.atiRef, 100) || null,

@@ -401,6 +401,7 @@ model AtiDeal {
   carrierRating Float?
   contactName   String?
   contactPhone  String?
+  contactEmail  String? // почта контакта грузовладельца — карточка компании в памяти контактов
   stage         String    @default("preliminary") // preliminary / full
   status        String    @default("active") // active / cancelled
   // откуда заявка попала на платформу: manual — логист согласовал руками в витрине;

@@ -24,13 +24,16 @@ import { api, secureFileUrl } from '@/lib/api'
 import type { DirectoryPhotoDTO } from '@/lib/types'
 import { Minus, Plus, Maximize, ZoomIn } from 'lucide-react'
 
-/** Инициалы для заглушки: «Гончаров Виктор Ильич» → «ГИ» */
-function initialsOf(fullName: string): string {
-  const words = fullName.trim().split(/\s+/).filter(Boolean)
-  if (words.length === 0) return '?'
-  const fam = words[0][0] ?? '?'
-  const im = words[1]?.[0] ?? ''
-  return (fam + im).toUpperCase()
+/** Сгенерированные фото водителей (public/drivers) — визуализация карточек,
+ *  пока в «Справочниках» не загружен настоящий документ: каждому водителю
+ *  стабильно достаётся своё фото по хешу id. 3 сгенерированных портрета. */
+const GENERATED_DRIVER_PHOTOS = ['/drivers/driver-1.jpg', '/drivers/driver-2.jpg', '/drivers/driver-3.jpg']
+
+/** Стабильный индекс сгенерированного фото по id водителя (одинаков в каждом месте) */
+function generatedDriverPhoto(driverId: string): string {
+  let h = 0
+  for (let i = 0; i < driverId.length; i++) h = (h * 31 + driverId.charCodeAt(i)) >>> 0
+  return GENERATED_DRIVER_PHOTOS[h % GENERATED_DRIVER_PHOTOS.length]
 }
 
 /** Загруженное фото водителя: страница с фотографией предпочтительнее */
@@ -99,21 +102,49 @@ export function DriverPhoto({
 
   const dim =
     size === 'lg' ? 'h-60 w-44' : size === 'md' ? 'h-24 w-[72px]' : 'h-14 w-[42px]'
-  const initialsCls = size === 'lg' ? 'text-2xl' : size === 'md' ? 'text-xl' : 'text-sm'
 
   if (loading) {
     return <div className={`${dim} shrink-0 animate-pulse rounded-lg bg-slate-100`} aria-label="Загружаем фото водителя" />
   }
 
   if (!photo) {
+    // сгенерированное фото (public/drivers): паспортные снимки для визуализации —
+    // настоящий документ из «Справочников» всегда важнее и заменяет его
+    const src = generatedDriverPhoto(driverId)
     return (
-      <div
-        className={`${dim} flex shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 font-bold text-slate-400 ${initialsCls}`}
-        title="Фото водителя не загружено — загрузите документ в «Справочниках»"
-        aria-label={`Фото водителя ${fullName} не загружено`}
-      >
-        {initialsOf(fullName)}
-      </div>
+      <>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className={`${dim} group relative shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white transition-shadow hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300`}
+          title={`${fullName} — сгенерированное фото (загрузите документ в «Справочниках», чтобы заменить)`}
+          aria-label={`Фото водителя ${fullName}: открыть крупно с приближением`}
+        >
+          {/* <img> — статический ассет Next (public), не API-файл */}
+          <img
+            src={src}
+            alt={`Фото водителя ${fullName}`}
+            className="h-full w-full object-cover"
+          />
+          <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-gradient-to-t from-slate-900/70 to-transparent px-1 pt-2 pb-0.5 text-[8px] font-semibold leading-none text-white opacity-0 transition-opacity group-hover:opacity-100">
+            <ZoomIn className="h-2.5 w-2.5" aria-hidden />
+            увеличить
+          </span>
+        </button>
+
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent className="max-w-2xl border-slate-200 p-0" aria-describedby={undefined}>
+            <DialogTitle className="px-4 pt-4 text-sm font-bold text-slate-800">
+              {fullName}
+              <span className="ml-2 font-normal text-slate-400">сгенерированное фото</span>
+            </DialogTitle>
+            <PhotoZoomViewer
+              src={src}
+              alt={`Фото водителя ${fullName} (сгенерированное)`}
+            />
+          </DialogContent>
+        </Dialog>
+      </>
     )
   }
 

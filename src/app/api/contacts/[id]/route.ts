@@ -41,6 +41,7 @@ interface ContactRow {
   id: string
   name: string
   company: string
+  companyInn: string
   kind: string
   phone: string
   email: string
@@ -77,6 +78,7 @@ function toContactDTO(c: ContactRow) {
     id: c.id,
     name: c.name,
     company: c.company,
+    companyInn: c.companyInn ?? '',
     kind: c.kind,
     phone: c.phone,
     email: c.email,
@@ -115,6 +117,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const data: {
     name?: string
     company?: string
+    companyInn?: string
     kind?: string
     phone?: string
     email?: string
@@ -130,7 +133,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     data.name = name
   }
   if ('company' in body) data.company = str(body.company, 200)
-  if ('phone' in body) data.phone = str(body.phone, 40)
+  if ('companyInn' in body) {
+    const inn = str(body.companyInn, 12)
+    data.companyInn = /^\d{10}$|^\d{12}$/.test(inn) ? inn : ''
+  }
+  if ('phone' in body) {
+    const phone = str(body.phone, 40)
+    if (!phone) return NextResponse.json({ error: 'Укажите телефон контакта' }, { status: 400 })
+    data.phone = phone
+  }
   if ('email' in body) data.email = str(body.email, 120)
   if ('notes' in body) data.notes = str(body.notes, 2000)
   if ('kind' in body) {

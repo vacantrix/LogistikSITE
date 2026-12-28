@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { isStaff, requireUser } from '@/lib/auth'
-import { dadataAddress, dadataApiKey } from '@/lib/dadata'
+import { dadataAddress, getDaDataKey } from '@/lib/dadata'
 import {
   formatAddress, formatPlace, issuerTemplates, placeAt, placeRank, regionFromText,
   type PhotonFeature, type SuggestKind, type Suggestion,
@@ -76,10 +76,12 @@ export async function POST(req: NextRequest) {
   try {
     if (kind === 'address' || kind === 'place') {
       if (q.length < 3) return NextResponse.json({ items: [] })
+      // ключ может прийти и из базы (раздел «Токены и ключи») — спрашиваем один раз
+      const { key: dadataKey } = await getDaDataKey()
       const items = await cached(`${kind}:${q.toLowerCase()}`, async () => {
         if (kind === 'address') {
           // DaData — основной источник (точные российские адреса с домом и индексом)
-          if (dadataApiKey()) {
+          if (dadataKey) {
             const dadata = await dadataAddress(q, 8)
             if (dadata && dadata.items.length > 0) return dadata.items
             // DaData недоступна/ошибка ключа — тихо уходим в OSM, поле остаётся рабочим
@@ -92,7 +94,7 @@ export async function POST(req: NextRequest) {
         const ranked = features.map((f, i) => ({ f, i })).sort((a, b) => placeRank(a.f.properties) - placeRank(b.f.properties) || a.i - b.i)
         return uniq(ranked.map(({ f }) => formatPlace(f)), 8)
       })
-      return NextResponse.json({ items, dadata: dadataApiKey() ? true : false })
+      return NextResponse.json({ items, dadata: !!dadataKey })
     }
 
     if (kind === 'reverse') {

@@ -14,7 +14,7 @@
  * платформа при этом продолжает работать: у полей остаётся ручной ввод.
  */
 import { db } from '@/lib/db'
-import { dadataApiKey } from '@/lib/dadata'
+import { getDaDataKey } from '@/lib/dadata'
 import { tracedFetch } from '@/lib/tech-outgoing'
 import { isValidInn, isValidOgrn } from '@/lib/parties/inn'
 import type { PartyDTO } from '@/lib/types'
@@ -108,7 +108,7 @@ const cardKey = (c: { inn: string; kpp: string }): string => `${c.inn}|${c.kpp}`
 // ——— вызовы DaData ———
 
 async function dadataPost(path: string, body: Record<string, unknown>): Promise<DaPartySuggestion[]> {
-  const key = dadataApiKey()
+  const { key } = await getDaDataKey()
   if (!key) throw new DaDataConfigError()
   let res: Response
   try {
@@ -134,7 +134,7 @@ async function dadataPost(path: string, body: Record<string, unknown>): Promise<
 
 /** Ошибка конфигурации: ключ не задан — платформа работает, поиск контрагентов нет */
 export class DaDataConfigError extends Error {
-  constructor() { super('Ключ DaData не задан: добавьте DADATA_API_KEY в .env сервера') }
+  constructor() { super('Ключ DaData не задан: подтвердите его в разделе «Токены и ключи» или добавьте DADATA_API_KEY в .env сервера') }
 }
 /** DaData ответила отказом или не дождалась — можно повторить позже, кэш не трогаем */
 export class DaDataNetworkError extends Error {

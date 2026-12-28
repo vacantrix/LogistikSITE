@@ -144,7 +144,7 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // вся «функциональная» часть платформы в одном меню
   { key: 'nn', label: 'PaddleOCR', roles: ['admin'], group: 'funcs' },
   { key: 'llm', label: 'Облачная LLM', roles: ['admin'], group: 'funcs' },
-  { key: 'ati-token', label: 'Токен ATI.SU', roles: ['admin'], group: 'funcs' },
+  { key: 'ati-token', label: 'Токены и ключи', roles: ['admin'], group: 'funcs' },
   { key: 'admin-users', label: 'Профили и доступы', roles: ['admin'], group: 'funcs' },
   { key: 'admin-db', label: 'База данных', roles: ['admin'], group: 'funcs' },
   { key: 'backups', label: 'Резервные копии', roles: ['admin'], group: 'funcs' },
@@ -186,7 +186,7 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   'own-atisu': { Icon: Gavel, short: 'ATI.SU' },
   'own-contacts': { Icon: BookUser, short: 'Контакты' },
   'driver-app': { Icon: Smartphone, short: 'Водитель' },
-  'ati-token': { Icon: KeyRound, short: 'Токен' },
+  'ati-token': { Icon: KeyRound, short: 'Ключи' },
   'ati-history': { Icon: History, short: 'История' },
   rework: { Icon: FileWarning, short: 'Возвраты' },
 }
@@ -214,7 +214,7 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   'own-planning': 'Исполнение', // Исполнение рейсов
   'own-atisu': 'ATI.SU', // ATI.SU
   'own-contacts': 'Контакты', // Память контактов
-  'ati-token': 'Токен ATI.SU', // Токен ATI.SU
+  'ati-token': 'Ключи', // Токены и ключи (ATI.SU + DaData)
   'backups': 'Копии', // Резервные копии
   'ati-history': 'История', // История заказов
   rework: 'Возвраты СТС', // Возвраты СТС и паспортов

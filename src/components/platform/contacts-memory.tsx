@@ -43,6 +43,7 @@ import {
 } from '@/components/platform/common'
 import { IoButtons } from '@/components/platform/io-buttons'
 import { PartySelect } from '@/components/platform/party-select'
+import { PhoneInput, isPhoneComplete } from '@/components/platform/phone-input'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -101,6 +102,7 @@ interface ContactDTO {
   id: string
   name: string
   company: string
+  companyInn?: string
   kind: string
   phone: string
   email: string
@@ -262,6 +264,7 @@ const KIND_FILTERS: { value: string; label: string }[] = [
 interface ContactForm {
   name: string
   company: string
+  companyInn: string
   kind: string
   phone: string
   email: string
@@ -283,6 +286,7 @@ interface DealForm {
 const EMPTY_CONTACT: ContactForm = {
   name: '',
   company: '',
+  companyInn: '',
   kind: 'carrier',
   phone: '',
   email: '',
@@ -469,7 +473,12 @@ function ContactCard({ contact, expanded, onToggle, onEdit, onAddDeal, onEditDea
                 className={`ml-auto h-4 w-4 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`}
               />
             </div>
-            {contact.company && <div className="mt-0.5 truncate text-sm text-slate-500">{contact.company}</div>}
+            {contact.company && (
+              <div className="mt-0.5 truncate text-sm text-slate-500">
+                {contact.company}
+                {contact.companyInn ? <span className="ml-1 font-mono text-xs text-slate-400" title="ИНН организации — реквизит из DaData, сохранён в карточке компании">· ИНН {contact.companyInn}</span> : null}
+              </div>
+            )}
           </div>
           <div className="flex shrink-0 gap-1">
             <Button
@@ -730,6 +739,7 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
         ? {
             name: edit.name,
             company: edit.company,
+            companyInn: edit.companyInn ?? '',
             kind: edit.kind,
             phone: edit.phone,
             email: edit.email,
@@ -765,9 +775,15 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
       toast({ title: 'Укажите имя контакта', variant: 'destructive' })
       return
     }
+    // телефон обязателен и должен быть набран полностью (11 цифр в маске)
+    const phone = contactForm.phone.trim()
+    if (!isPhoneComplete(phone)) {
+      toast({ title: 'Телефон обязателен', description: 'Наберите номер полностью по маске: +7 (900) 000-00-00', variant: 'destructive' })
+      return
+    }
     setSaving(true)
     try {
-      const payload = { ...contactForm, name, atiRef: contactForm.atiRef.trim() || null }
+      const payload = { ...contactForm, name, phone, companyInn: contactForm.companyInn.trim(), atiRef: contactForm.atiRef.trim() || null }
       if (contactDialog.edit) {
         await apiFetch(`/api/contacts/${contactDialog.edit.id}`, { method: 'PATCH', body: JSON.stringify(payload) })
       } else {
@@ -993,10 +1009,15 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
                 id="contact-company"
                 value={contactForm.company}
                 onChange={(v) => setContactForm((f) => ({ ...f, company: v }))}
-                onPick={() => { /* наименование уже в поле — компании в контактах хватает названия */ }}
-                placeholder="Организация — или ИНН"
+                onPick={(p) => setContactForm((f) => ({ ...f, companyInn: p.inn || f.companyInn }))}
+                placeholder="Организация — или ИНН (поиск по DaData)"
                 ariaLabel="Компания контакта"
               />
+              {contactForm.companyInn && (
+                <p className="font-mono text-[11px] text-slate-500" title="ИНН организации — реквизит из DaData, сохраняется в карточке компании контакта">
+                  ИНН {contactForm.companyInn}
+                </p>
+              )}
             </div>
             <div className="grid gap-1.5 sm:col-span-2">
               <Label>Тип</Label>
@@ -1010,15 +1031,20 @@ export default function ContactsMemoryTab({ liveTick, onNavigate }: TabProps) {
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-1.5">
-                <Label htmlFor="contact-phone">Телефон</Label>
-                <Input
+                <Label htmlFor="contact-phone" className="flex items-center gap-1">
+                  Телефон <span className="text-red-500" aria-hidden>*</span>
+                </Label>
+                <PhoneInput
                   id="contact-phone"
                   className="h-11"
-                  inputMode="tel"
                   value={contactForm.phone}
-                  onChange={(e) => setContactForm((f) => ({ ...f, phone: e.target.value }))}
-                  placeholder="+7 900 000-00-00"
+                  onChange={(v) => setContactForm((f) => ({ ...f, phone: v }))}
+                  ariaLabel="Телефон контакта"
+                  invalid={contactForm.phone !== '' && !isPhoneComplete(contactForm.phone)}
                 />
+                {contactForm.phone !== '' && !isPhoneComplete(contactForm.phone) && (
+                  <p className="text-[11px] text-red-600">Наберите номер полностью — маска заполняется по длине</p>
+                )}
               </div>
               <div className="grid gap-1.5">
                 <Label htmlFor="contact-email">Почта</Label>

@@ -681,6 +681,7 @@ model MemoryContact {
   id        String        @id @default(cuid())
   name      String // ФИО контактного лица
   company   String        @default("") // организация (перевозчик/грузовладелец)
+  companyInn String       @default("") // ИНН организации из DaData — карточка компании в памяти контактов
   kind      String        @default("carrier") // carrier=перевозчик | shipper=грузовладелец | driver=водитель | other
   phone     String        @default("")
   email     String        @default("")

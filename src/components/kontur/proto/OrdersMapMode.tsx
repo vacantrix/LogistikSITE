@@ -1569,7 +1569,12 @@ function AtiCardOverlay(props: {
                       <Phone className="h-3 w-3" aria-hidden />{d.contactPhone}
                     </a>
                   )}
-                  {d.contactName && !d.contactPhone && <span className="text-slate-400">телефон не указан в заявке</span>}
+                  {d.contactEmail && (
+                    <a className="inline-flex items-center gap-1 font-mono text-violet-700 hover:underline" href={`mailto:${d.contactEmail}`} title="Написать контакту по заявке">
+                      <Mail className="h-3 w-3" aria-hidden />{d.contactEmail}
+                    </a>
+                  )}
+                  {d.contactName && !d.contactPhone && !d.contactEmail && <span className="text-slate-400">телефон не указан в заявке</span>}
                 </div>
               </div>
             )}

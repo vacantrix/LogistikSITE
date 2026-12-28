@@ -19,9 +19,6 @@ import { Button } from '@/components/kontur/ui/button'
 import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/kontur/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/kontur/ui/select'
-import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from '@/components/kontur/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useToast } from '@/hooks/use-toast'
@@ -547,7 +544,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
 
   // ——— чип «Требует внимания» → к строкам-проблемам (все сразу) ———
   const [hlOrderIds, setHlOrderIds] = useState<string[] | null>(null)
-  const orderRowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map())
+  const orderRowRefs = useRef<Map<string, HTMLElement>>(new Map())
 
   // ——— фильтры реестра ———
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
@@ -888,173 +885,164 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
         />
       ) : (
       <>
-      <Card className="rounded-xl border-slate-200 shadow-sm">
-        <CardContent className="p-0">
-          <div className={`max-h-[62vh] overflow-auto ${THIN_SCROLL}`}>
-            <Table>
-              <TableHeader className="sticky top-0 z-10 bg-white shadow-[0_1px_0_0_#e2e8f0]">
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-[130px]">Заказ</TableHead>
-                  <TableHead>Заказчик</TableHead>
-                  <TableHead className="max-w-[240px]">Продукция</TableHead>
-                  <TableHead>Маршрут</TableHead>
-                  <TableHead className="whitespace-nowrap">Погрузка</TableHead>
-                  <TableHead className="whitespace-nowrap">Ставка</TableHead>
-                  <TableHead>Рейс (состав)</TableHead>
-                  <TableHead>Статус</TableHead>
-                  <TableHead className="w-[150px]" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {orders.map((o) => {
-                  const link = tripByOrder.get(o.id)
-                  const d = orderDisplayStatus(o, link)
-                  const uc = unifiedCodeOfOrder(o, link)
-                  const umeta = UNIFIED_STATUSES[uc]
-                  const hl = hlOrderIds !== null && hlOrderIds.includes(o.id)
-                  // ——— СИНХРОНИЗАЦИЯ С КАРТОЙ (директива «синхронизируй их»):
-                  //  заказ выбран на карте — строка реестра подсвечена бирюзовым
-                  //  (цвет слоя заказов АЭМЗ) и прокручивается к себе ———
-                  const selHl = mapSel?.kind === 'aemz' && mapSel.id === o.id
-                  return (
-                    <TableRow
-                      key={o.id}
-                      data-order={o.number}
-                      tabIndex={0}
-                      aria-label={`Открыть карточку заказа ${o.number}`}
-                      ref={(el) => {
-                        if (el) orderRowRefs.current.set(o.id, el)
-                        else orderRowRefs.current.delete(o.id)
-                      }}
-                      className={`cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none ${hl ? 'attention-flash' : ''} ${selHl ? 'bg-teal-50/80' : ''}`}
-                      onClick={() => setOpenCardId(o.id)}
-                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenCardId(o.id) } }}
-                    >
-                      <TableCell className={selHl ? 'border-l-[3px] border-l-teal-400' : ''}>
-                        {/* заказ — ОДНОЙ строкой: номер · внешний идентификатор в title */}
-                        <div className="font-mono text-xs font-semibold text-slate-900" title={`Документ: ${o.externalId}`}>
-                          {o.number}
-                          <span className="ml-1.5 font-normal text-[10px] text-slate-400">{o.externalId}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-slate-800">{o.customer}</TableCell>
-                      <TableCell className="max-w-[240px]">
-                        <div className="truncate text-sm text-slate-700" title={o.product}>{o.product}</div>
-                      </TableCell>
-                      <TableCell>
-                        {/* маршрут — ОДНОЙ строкой: погрузка → выгрузка */}
-                        <div className="flex items-center gap-1 text-xs text-slate-700">
-                          <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-                          <span className="max-w-[140px] truncate" title={`Погрузка: ${o.loadPoint}`}>{o.loadPoint}</span>
-                          <span className="shrink-0 text-slate-400" aria-hidden>→</span>
-                          <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-                          <span className="max-w-[140px] truncate" title={`Выгрузка: ${o.unloadPoint}`}>{o.unloadPoint}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-slate-700">
-                        <div className="flex items-center gap-1.5">
-                          <CalendarDays className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                          {fmtDate(o.loadDatePlan)}
-                        </div>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-slate-800">
-                        {parseExtra(o.extra)?.purpose === 'internal' ? (
-                          <span className="text-xs text-amber-700" title="Груз для предприятия — перевозка без выручки">хозяйственная</span>
-                        ) : (
-                          <span className="inline-flex items-baseline gap-1.5">
-                            {o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽` : '—'}
-                            {o.kp && <span className="font-mono text-[10px] text-slate-400" title={`Спецификация/КП: ${o.kp}`}>{o.kp}</span>}
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {link ? (
-                          /* состав — ОДНОЙ строкой: водитель · тягач (прицеп) */
-                          <div className="truncate text-xs text-slate-800" title={`${link.trip.driver?.fullName ?? '—'} · ${link.trip.vehicle?.brand ?? ''} (${link.trip.vehicle?.plate ?? '—'})${link.trip.trailer ? ` · прицеп ${link.trip.trailer.plate}` : ''}`}>
-                            <span className="font-medium">{link.trip.driver?.fullName}</span>
-                            <span className="text-slate-500"> · {link.trip.vehicle?.plate}{link.trip.trailer ? ` · ${link.trip.trailer.plate}` : ''}</span>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-slate-400">— не назначен</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {/* статус — ЕДИНАЯ СИСТЕМА: код-чип + слово справочника,
-                            живая деталь рейса рядом (не второй строкой) */}
-                        <div className="flex items-center gap-1.5">
-                          <UnifiedCodeBadge
-                            code={uc}
-                            title={`${uc} · ${umeta?.label ?? ''} — единый статус заказа. ${umeta?.tip ?? ''}`}
-                          />
-                          <span className="text-xs text-slate-700" title={umeta?.tip ?? ''}>
-                            {umeta?.short ?? uc}
-                          </span>
-                          {d === 'planned' && link && link.trip.ackStatus === 'pending' && (
-                            <span className="text-xs leading-tight text-amber-600" title="Водитель ещё не подтвердил назначение в приложении">подтв.</span>
-                          )}
-                          {d === 'in_trip' && link && (
-                            <span className="text-xs leading-tight text-slate-500" title={`Стадия плеча: ${STATUS_LABELS[link.leg.status] ?? link.leg.status}`}>
-                              {STATUS_LABELS[link.leg.status] ?? link.leg.status}
-                            </span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-end gap-1">
-                          {/* ——— «НА КАРТЕ» (директива «список — зеркальная форма
-                              карты, синхронизируй их»): заказ АЭМЗ — тоже сущность
-                              карты: показать его на карте раздела (плашка заказа,
-                              дуга-закладка, наведение вида) ——— */}
-                          {onOpenOnMap && (
-                            <Button
-                              size="icon" variant="ghost"
-                              className="h-8 w-8 text-slate-500 hover:bg-teal-50 hover:text-teal-700"
-                              onClick={() => onOpenOnMap({ kind: 'aemz', id: o.id })}
-                              aria-label={`Показать заказ ${o.number} на карте`}
-                              title="Показать на карте раздела: плашка заказа, дуга-закладка и наведение вида на город погрузки — синхронизация списка и карты"
-                            >
-                              <MapIcon className="h-4 w-4" aria-hidden />
-                            </Button>
-                          )}
-                          {d === 'new' && (
-                            <Button
-                              size="icon" variant="ghost"
-                              className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
-                              onClick={() => openPlan(o)}
-                              aria-label={`Назначить состав на заказ ${o.number}`}
-                              title="Назначить состав"
-                            >
-                              <Truck className="h-4 w-4" aria-hidden />
-                            </Button>
-                          )}
-                          {d !== 'new' && link && (
-                            <Button
-                              size="icon" variant="ghost"
-                              className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
-                              onClick={() => setTripViewId(link.trip.id)}
-                              aria-label={`Карточка рейса заказа ${o.number}`}
-                              title="Карточка рейса"
-                            >
-                              <Eye className="h-4 w-4" aria-hidden />
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-                {orders.length === 0 && (
-                  <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={9} className="py-10 text-center text-sm font-medium text-slate-600">
-                      Заказов по фильтру нет
-                    </TableCell>
-                  </TableRow>
+      {/* ——— СПИСОЧНАЯ ФОРМА — карточками, как черновики привлечённого
+          транспорта: каждая карточка читается сверху вниз (номер → статус →
+          маршрут → заказчик/груз → состав → действия), а не строкой таблицы */}
+
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+        {orders.map((o) => {
+          const link = tripByOrder.get(o.id)
+          const d = orderDisplayStatus(o, link)
+          const uc = unifiedCodeOfOrder(o, link)
+          const umeta = UNIFIED_STATUSES[uc]
+          const hl = hlOrderIds !== null && hlOrderIds.includes(o.id)
+          // ——— СИНХРОНИЗАЦИЯ С КАРТОЙ (директива «синхронизируй их»):
+          //  заказ выбран на карте — карточка подсвечена бирюзовым (цвет слоя
+          //  заказов АЭМЗ) и прокручивается к себе ———
+          const selHl = mapSel?.kind === 'aemz' && mapSel.id === o.id
+          const internal = parseExtra(o.extra)?.purpose === 'internal'
+          return (
+            <div
+              key={o.id}
+              data-order={o.number}
+              tabIndex={0}
+              aria-label={`Открыть карточку заказа ${o.number}`}
+              ref={(el) => {
+                if (el) orderRowRefs.current.set(o.id, el)
+                else orderRowRefs.current.delete(o.id)
+              }}
+              className={`group cursor-pointer rounded-xl border bg-white p-4 shadow-sm outline-none transition-all hover:border-slate-300 hover:shadow-md focus-visible:ring-2 focus-visible:ring-blue-200 ${
+                selHl ? 'border-teal-400 ring-2 ring-teal-100' : 'border-slate-200'
+              } ${hl ? 'attention-flash' : ''}`}
+              onClick={() => setOpenCardId(o.id)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenCardId(o.id) } }}
+            >
+              {/* шапка карточки: номер · единый статус · дата погрузки */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-sm font-semibold text-slate-900" title={`Документ: ${o.externalId}`}>
+                  {o.number}
+                  <span className="ml-1.5 font-normal text-[10px] text-slate-400">{o.externalId}</span>
+                </span>
+                <UnifiedCodeBadge
+                  code={uc}
+                  title={`${uc} · ${umeta?.label ?? ''} — единый статус заказа. ${umeta?.tip ?? ''}`}
+                />
+                <span className="text-xs text-slate-700" title={umeta?.tip ?? ''}>
+                  {umeta?.short ?? uc}
+                </span>
+                {d === 'planned' && link && link.trip.ackStatus === 'pending' && (
+                  <span className="text-xs leading-tight text-amber-600" title="Водитель ещё не подтвердил назначение в приложении">подтв.</span>
                 )}
-              </TableBody>
-            </Table>
+                {d === 'in_trip' && link && (
+                  <span className="truncate text-xs leading-tight text-slate-500" title={`Стадия плеча: ${STATUS_LABELS[link.leg.status] ?? link.leg.status}`}>
+                    {STATUS_LABELS[link.leg.status] ?? link.leg.status}
+                  </span>
+                )}
+                <span className="ml-auto inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-500">
+                  <CalendarDays className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                  {fmtDate(o.loadDatePlan)}
+                </span>
+              </div>
+
+              {/* маршрут — погрузка → выгрузка, крупно */}
+              <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-2.5 py-2 text-sm text-slate-800">
+                <Warehouse className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+                <span className="min-w-0 truncate font-medium" title={`Погрузка: ${o.loadPoint}`}>{o.loadPoint}</span>
+                <span className="shrink-0 text-slate-400" aria-hidden>→</span>
+                <MapPin className="h-4 w-4 shrink-0 text-teal-600" aria-hidden />
+                <span className="min-w-0 flex-1 truncate font-medium" title={`Выгрузка: ${o.unloadPoint}`}>{o.unloadPoint}</span>
+              </div>
+
+              {/* заказчик · груз · состав · ставка */}
+              <div className="mt-2.5 grid grid-cols-1 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-2">
+                <div className="truncate text-slate-700">
+                  <span className="text-xs text-slate-400">Заказчик: </span>
+                  <b className="font-semibold text-slate-800" title={o.customer}>{o.customer}</b>
+                </div>
+                <div className="flex items-start gap-1.5 text-slate-700">
+                  <Truck className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+                  <span className="min-w-0 truncate" title={o.product}>{o.product}</span>
+                </div>
+                <div className="sm:col-span-2">
+                  {link ? (
+                    <div
+                      className="flex min-w-0 items-center gap-2 rounded-lg border border-slate-100 px-2 py-1.5"
+                      title={`${link.trip.driver?.fullName ?? '—'} · ${link.trip.vehicle?.brand ?? ''} (${link.trip.vehicle?.plate ?? '—'})${link.trip.trailer ? ` · прицеп ${link.trip.trailer.plate}` : ''}`}
+                    >
+                      <DriverPhoto driverId={link.trip.driver?.id ?? null} fullName={link.trip.driver?.fullName ?? '—'} size="sm" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-slate-800">{link.trip.driver?.fullName ?? '—'}</span>
+                        <span className="block truncate text-xs text-slate-500">
+                          {link.trip.vehicle?.plate ?? '—'}{link.trip.trailer ? ` · ${link.trip.trailer.plate}` : ''}
+                        </span>
+                      </span>
+                      <Button
+                        size="sm" variant="outline" className="h-8 shrink-0"
+                        onClick={(e) => { e.stopPropagation(); setTripViewId(link.trip.id) }}
+                        aria-label={`Карточка рейса заказа ${o.number}`}
+                        title="Карточка рейса — исполнение по плечам"
+                      >
+                        <Eye className="mr-1 h-3.5 w-3.5" aria-hidden />
+                        Рейс
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 rounded-lg border border-dashed border-slate-200 px-2 py-1.5 text-xs text-slate-500">
+                      <UserX className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                      состав не назначен — заказ ждёт в очереди «к плану»
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-baseline gap-1.5 text-slate-800">
+                  {internal ? (
+                    <span className="text-xs text-amber-700" title="Груз для предприятия — перевозка без выручки">хозяйственная</span>
+                  ) : (
+                    <>
+                      <span className="text-xs text-slate-400">Ставка:</span>
+                      <b>{o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽` : '—'}</b>
+                      {o.kp && <span className="font-mono text-[10px] text-slate-400" title={`Спецификация/КП: ${o.kp}`}>{o.kp}</span>}
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* действия карточки */}
+              <div className="mt-3 flex items-center gap-1.5 border-t border-slate-100 pt-2.5">
+                {onOpenOnMap && (
+                  <Button
+                    size="sm" variant="ghost"
+                    className="h-8 text-slate-500 hover:bg-teal-50 hover:text-teal-700"
+                    onClick={(e) => { e.stopPropagation(); onOpenOnMap({ kind: 'aemz', id: o.id }) }}
+                    aria-label={`Показать заказ ${o.number} на карте`}
+                    title="Показать на карте раздела: плашка заказа, дуга-закладка и наведение вида на город погрузки — синхронизация списка и карты"
+                  >
+                    <MapIcon className="mr-1 h-3.5 w-3.5" aria-hidden />
+                    На карте
+                  </Button>
+                )}
+                {d === 'new' && (
+                  <Button
+                    size="sm"
+                    className="h-8"
+                    onClick={(e) => { e.stopPropagation(); openPlan(o) }}
+                    aria-label={`Назначить состав на заказ ${o.number}`}
+                    title="Назначить состав из собственного парка"
+                  >
+                    <Truck className="mr-1 h-3.5 w-3.5" aria-hidden />
+                    Назначить состав
+                  </Button>
+                )}
+                <span className="ml-auto text-[11px] text-slate-300 group-hover:text-slate-400" aria-hidden>клик — карточка заказа</span>
+              </div>
+            </div>
+          )
+        })}
+        {orders.length === 0 && (
+          <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-white px-4 py-10 text-center text-sm font-medium text-slate-600">
+            Заказов по фильтру нет
           </div>
-        </CardContent>
-      </Card>
+        )}
+      </div>
 
       {/* ——— ЗЕРКАЛО КАРТЫ (директива «раздел список пусть отражает в
           списочной форме раздел карты»): заявки биржи + грузы площадок

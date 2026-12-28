@@ -415,6 +415,7 @@ async function createRoutedAtisu(auth: SessionUser, body: Record<string, unknown
   }
   const contactName = str(body.contactName, 120) || null
   const contactPhone = str(body.contactPhone, 60) || null
+  const contactEmail = str(body.contactEmail, 120) || null
   const comment = str(body.comment, 1000) || null
 
   // loadId — уникальный «номер груза»: ручные сделки получают префикс MAN-
@@ -432,7 +433,7 @@ async function createRoutedAtisu(auth: SessionUser, body: Record<string, unknown
       loadDateTo: null,
       rate, perKm: null, payment: null, ndsPct: null,
       carrierFirm, carrierRating: null,
-      contactName, contactPhone,
+      contactName, contactPhone, contactEmail,
       stage: 'full',
       status: 'active',
       source: 'manual',

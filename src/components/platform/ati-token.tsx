@@ -15,17 +15,19 @@ import {
 } from 'lucide-react'
 
 // ---------------------------------------------------------------------------
-// Раздел «Функции» → «Токен ATI.SU»: ключ доступа к официальному API биржи и
-// канал автоприёма заказов. Всё в одном месте, чтобы раздел «ATI.SU» оставался
-// чистым реестром заказов.
+// Раздел «Функции» → «Токены и ключи»: ключи внешних сервисов платформы.
+// Оба интеграционных ключа в одном месте — чтобы рабочие разделы оставались
+// чистыми реестрами:
 //
-// Токен: приоритет у переменной окружения ATISU_TOKEN; сохранённый здесь токен
-// действует, когда переменная не задана. Сам секрет наружу не отдаётся —
-// только маска и срок действия.
+// 1) Токен ATI.SU — приоритет у переменной окружения ATISU_TOKEN; сохранённый
+//    здесь токен действует, когда переменная не задана. Сам секрет наружу не
+//    отдаётся — только маска и срок действия. Канал автоприёма: съём заказов
+//    перевозчика из ATI.SU API (интервал — от 5 с) и вебхук биржи «orders».
 //
-// Канал автоприёма: съём заказов перевозчика из ATI.SU API (интервал — от 5 с)
-// и вебхук биржи «orders» (мгновенно: как только грузовладелец принял встречное
-// предложение, заказ появляется на платформе сам).
+// 2) Ключ DaData «Подсказки» — поиск контрагентов по названию (с показом ИНН)
+//    и подсказки адресов России (ФИАС). Приоритет у ENV (DADATA_API_KEY);
+//    подтверждённый ключ сохраняется в базу и подхватывается сразу, без
+//    перезапуска сервера. Бесплатный тариф — 10 000 запросов в день.
 // ---------------------------------------------------------------------------
 
 type TokenInfo = {
@@ -39,6 +41,14 @@ type TokenInfo = {
   appName: string | null
   appId: string | null
   firmName: string | null
+}
+
+/** состояние ключа DaData — /api/dadata/key */
+type DadataInfo = {
+  configured: boolean
+  source: 'env' | 'db' | null
+  keyMasked: string | null
+  envPriority: boolean
 }
 
 /** состояние канала площадок (грузы) — приходит вместе с токеном */
@@ -105,6 +115,9 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
   const [state, setState] = useState<SyncState | null>(null)
   const [boards, setBoards] = useState<BoardsState | null>(null)
   const [auto, setAuto] = useState<AutoState | null>(null)
+  const [dadata, setDadata] = useState<DadataInfo | null>(null)
+  const [dadataKey, setDadataKey] = useState('')
+  const [showDadataKey, setShowDadataKey] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
   // форма подключения: ВСЕ данные приложения из кабинета ATI.SU
@@ -117,9 +130,10 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
 
   const load = useCallback(async () => {
     try {
-      const [tokenRes, autoRes] = await Promise.all([
+      const [tokenRes, autoRes, dadataRes] = await Promise.all([
         authFetch('/api/atisu/token'),
         authFetch('/api/atisu/orders-auto'),
+        authFetch('/api/dadata/key'),
       ])
       const tokenJson = await tokenRes.json().catch(() => null)
       const autoJson = await autoRes.json().catch(() => null)
@@ -129,6 +143,10 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
         if (tokenJson.boards) setBoards(tokenJson.boards as BoardsState)
       }
       if (autoRes.ok && autoJson) setAuto(autoJson as AutoState)
+      if (dadataRes.ok) {
+        const dj = await dadataRes.json().catch(() => null)
+        if (dj) setDadata(dj as DadataInfo)
+      }
     } catch {
       /* тихо: следующее обновление повторит */
     } finally {
@@ -218,6 +236,47 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
     }
   }, [toast, load])
 
+  // ——— DADATA: подтвердить ключ живой проверкой / отозвать ———
+  const confirmDadata = useCallback(async () => {
+    setBusy('dadata-save')
+    try {
+      const res = await authFetch('/api/dadata/key', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: dadataKey.trim() }),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      setDadata(json.dadata as DadataInfo)
+      setDadataKey('')
+      toast({
+        title: 'Ключ DaData подтверждён',
+        description: json.test?.firm
+          ? `Живая проверка нашла организацию «${json.test.firm}» — поиск компаний по названию с ИНН работает`
+          : json.message,
+      })
+    } catch (e) {
+      toast({ title: 'Ключ не подтверждён', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy('')
+    }
+  }, [dadataKey, toast])
+
+  const clearDadata = useCallback(async () => {
+    setBusy('dadata-clear')
+    try {
+      const res = await authFetch('/api/dadata/key', { method: 'DELETE' })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      setDadata(json.dadata as DadataInfo)
+      toast({ title: 'Ключ DaData отозван', description: json.message })
+    } catch (e) {
+      toast({ title: 'Не удалось отозвать ключ', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy('')
+    }
+  }, [toast])
+
   const st = state
   const tokenFromEnv = token?.source === 'env'
   const tokenSaved = token?.source === 'db'
@@ -227,8 +286,8 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
       <SectionHeader
         eyebrow="Функции платформы"
         tone="amber"
-        title="Токен ATI.SU"
-        desc="Ключ доступа к официальному API ATI.SU и канал автоприёма: заказы, по которым грузовладелец принял встречное предложение АЭМЗ, приходят на платформу сами — вебхуком мгновенно, съёмом из API каждые 5 секунд."
+        title="Токены и ключи"
+        desc="Ключи внешних сервисов: токен ATI.SU с каналом автоприёма заказов (вебхук + съём каждые 5 секунд) и ключ DaData — поиск контрагентов по названию с ИНН и подсказки адресов. Каждый ключ проверяется живым запросом и подхватывается сразу, без перезапуска сервера."
       >
         {/* карточка живёт сама: события платформы и опрос каждые 15 секунд —
             кнопка «Обновить» не нужна, при догрузке мигает «обновляем…» */}
@@ -579,6 +638,99 @@ export function AtiTokenTab({ liveTick }: { liveTick: number }) {
             POST /kontur/api/atisu/orders-webhook — заказ становится заявкой сразу. Реестр заказов обновляется
             сам, без обновления страницы.
           </p>
+        </CardContent>
+      </Card>
+
+      {/* ==================== Ключ DaData ==================== */}
+      <Card className="rounded-xl border-slate-200 shadow-sm">
+        <CardContent className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-900">
+            <KeyRound className="h-4 w-4 text-sky-500" aria-hidden />
+            Ключ DaData — компании и адреса
+            <InfoTip label="Зачем ключ DaData">
+              <span className="block"><b>Поиск контрагентов по названию</b>: начните вводить организацию в любом поле выбора компании — под полем появятся карточки из DaData с ИНН, КПП, адресом и статусом. Реквизиты подставляются автоматически.</span>
+              <span className="block"><b>Подсказки адресов</b> (ФИАС): точные адреса с домом и индексом в полях «Точка А/Б» и адресах регистрации. Без ключа адреса ищутся через геокодер OSM — поле остаётся рабочим.</span>
+              <span className="block">Ключ — профиль dadata.ru → «Интеграции» → API-ключ. Бесплатный тариф: 10 000 запросов в день.</span>
+            </InfoTip>
+            {dadata?.configured ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2 py-px text-[10px] font-bold text-emerald-700">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />
+                {dadata.source === 'env' ? 'задан в окружении' : 'подтверждён'}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2 py-px text-[10px] font-bold text-slate-600">
+                не задан — компании ищутся только по кэшу
+              </span>
+            )}
+          </div>
+
+          {dadata?.configured && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+              <span className="font-mono">{dadata.keyMasked}</span>
+              <span className="text-slate-500">
+                источник: {dadata.source === 'env' ? '.env сервера (DADATA_API_KEY) — приоритет' : 'база платформы (подтверждён с этой страницы)'}
+              </span>
+            </div>
+          )}
+
+          {dadata?.envPriority && (
+            <div className="rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-2 text-xs leading-relaxed text-sky-800">
+              Сейчас действует <b>DADATA_API_KEY из настроек сервера</b> (.env) — он имеет приоритет.
+              Ключ, подтверждённый ниже, начнёт действовать, когда переменную уберут.
+            </div>
+          )}
+
+          {/* Форма: вставка ключа + живая проверка + сохранение */}
+          <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="dadata-key" className="text-xs text-slate-600">
+                {dadata?.source === 'db' ? 'Новый ключ (замена подтверждённого)' : 'API-ключ DaData'}
+              </Label>
+              <div className="relative">
+                <Input
+                  id="dadata-key"
+                  type={showDadataKey ? 'text' : 'password'}
+                  value={dadataKey}
+                  onChange={(e) => setDadataKey(e.target.value)}
+                  placeholder="API-ключ из профиля dadata.ru → «Интеграции»"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="h-9 pr-9 font-mono text-xs"
+                />
+                <button
+                  type="button"
+                  aria-label={showDadataKey ? 'Скрыть ключ' : 'Показать ключ'}
+                  onClick={() => setShowDadataKey((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 transition-colors hover:text-slate-700"
+                >
+                  {showDadataKey ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm" className="h-9"
+                onClick={() => void confirmDadata()}
+                disabled={busy === 'dadata-save' || dadataKey.trim().length < 16}
+                title="Проверить ключ живым запросом к DaData (поиск организации по названию) и сохранить — подсказки заработают сразу"
+              >
+                {busy === 'dadata-save' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Zap className="mr-1 h-3.5 w-3.5" />}
+                Подтвердить
+              </Button>
+              {dadata?.source === 'db' && (
+                <Button size="sm" variant="outline" className="h-9" onClick={() => void clearDadata()} disabled={busy === 'dadata-clear'}>
+                  {busy === 'dadata-clear' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1 h-3.5 w-3.5" />}
+                  Отозвать
+                </Button>
+              )}
+              <span className="text-[11px] text-slate-400">Ключ хранится в базе платформы и не показывается целиком</span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-500">
+              После подтверждения поиск компаний по названию заработает во всех полях выбора организации:
+              заказчик, грузополучатель, контрагент, фирма на бирже, компания в «Памяти контактов» — с показом
+              ИНН, КПП и адреса из DaData. Подсказки адресов тоже станут точнее (ФИАС вместо OSM).
+            </p>
+          </div>
         </CardContent>
       </Card>
     </div>

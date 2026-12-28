@@ -39,6 +39,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { InfoTip, Pill, type TabKey, type TabProps } from '@/components/platform/common'
 import { PartySelect } from '@/components/platform/party-select'
+import { PhoneInput } from '@/components/platform/phone-input'
 import { useCan } from '@/components/platform/perms'
 import { isValidInn } from '@/lib/parties/inn'
 import { PointSelect } from '@/components/platform/point-autocomplete'
@@ -296,7 +297,7 @@ function PrefillBanner({ label }: { label?: string }) {
 }
 
 /** Список водителей по планированию: номер приоритета, фото, машина, когда освободится */
-function CandidatesList({ candidates, busyKey, onPick, note }: {
+export function CandidatesList({ candidates, busyKey, onPick, note }: {
   candidates: DealCandidate[]
   busyKey: string | null
   onPick: (c: DealCandidate) => void
@@ -304,68 +305,113 @@ function CandidatesList({ candidates, busyKey, onPick, note }: {
 }) {
   if (candidates.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-slate-200 px-4 py-4 text-sm text-slate-500">
-        Подходящего состава нет: свободных водителей под вес груза не осталось, а рейсы в работе
-        не успевают к окну погрузки. Создайте без назначения — состав подберут позже.
+      <div className="flex items-start gap-2.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-4 text-sm text-slate-500">
+        <Truck className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+        <span className="leading-relaxed">
+          Подходящего состава нет: свободных водителей под вес груза не осталось, а рейсы в работе
+          не успевают к окну погрузки. Создайте без назначения — состав подберут позже.
+        </span>
       </div>
     )
   }
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2">
       {note && <div className="text-[11px] leading-relaxed text-slate-400">{note}</div>}
-      {candidates.map((c, i) => (
-        <div
-          key={`${c.kind}-${c.driverId}`}
-          className="rounded-lg border border-slate-200 px-3 py-2 transition-colors hover:border-slate-300"
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-800 text-[11px] font-bold text-white"
-              title={`Приоритет по планированию: ${i + 1}`}
-              aria-label={`Кандидат ${i + 1} по планированию`}
-            >
-              {i + 1}
-            </span>
-            <div className="flex min-w-0 flex-1 basis-64 items-start gap-2.5">
-              <DriverPhoto driverId={c.driverId} fullName={c.driverName} size="sm" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-semibold text-slate-900">{c.driverName}</div>
-                <div className="truncate text-xs text-slate-500">
-                  {c.vehicleLabel}{c.trailerPlate ? ` + ${c.trailerPlate}` : ''}
+      {candidates.map((c, i) => {
+        const busy = busyKey !== null
+        const mine = busyKey === `${c.kind}-${c.driverId}`
+        return (
+          <div
+            key={`${c.kind}-${c.driverId}`}
+            className={`group rounded-xl border bg-white p-3 shadow-sm transition-all hover:border-emerald-300 hover:shadow-md ${
+              mine ? 'border-emerald-300 ring-2 ring-emerald-100' : 'border-slate-200'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:flex-nowrap">
+              {/* место в очереди планирования */}
+              <span
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-xs font-bold text-white shadow-sm"
+                title={`Приоритет по планированию: ${i + 1}`}
+                aria-label={`Кандидат ${i + 1} по планированию`}
+              >
+                {i + 1}
+              </span>
+
+              {/* фото водителя — паспортный блок */}
+              <DriverPhoto driverId={c.driverId} fullName={c.driverName} size="md" />
+
+              {/* ФИО + состав */}
+              <div className="min-w-0 flex-1 basis-48">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="truncate text-sm font-semibold text-slate-900">{c.driverName}</span>
+                  {c.kind === 'trip' ? (
+                    <span className="rounded-full bg-amber-50 px-1.5 py-px text-[10px] font-semibold text-amber-700" title="Заказ добавится плечом к текущему рейсу этого состава — водитель повезёт его после выгрузки">
+                      плечом к рейсу
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-semibold text-emerald-700" title="Создастся новый рейс с этим составом">
+                      новый рейс
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                  <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                  <span className="truncate" title={`${c.vehicleLabel}${c.trailerPlate ? ` + ${c.trailerPlate}` : ''}`}>
+                    {c.vehicleLabel}{c.trailerPlate ? <span className="text-slate-400"> + {c.trailerPlate}</span> : null}
+                  </span>
                 </div>
               </div>
+
+              {/* когда готов к погрузке */}
+              <div className="shrink-0 rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-xs">
+                {c.kind === 'trip' ? (
+                  <>
+                    <div className="flex items-center gap-1.5 font-medium text-slate-700">
+                      <CalendarDays className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
+                      освободится {fmtWhen(c.freesAt, Date.now())}
+                    </div>
+                    <div className="mt-0.5 max-w-56 truncate text-[11px] text-slate-400" title={`${c.freesPoint ?? '—'} → погрузка${c.deadheadKm != null ? ` · ${c.deadheadKm} км порожняка` : ''}`}>
+                      {c.freesPoint ?? '—'} → погрузка{c.deadheadKm != null ? ` · ${c.deadheadKm} км порожняка` : ''}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-1.5 font-medium text-slate-700">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />
+                      свободен сейчас
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-400">
+                      {c.deadheadKm != null ? `с базы АЭМЗ · ${c.deadheadKm} км до погрузки` : 'выезд с базы АЭМЗ'}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <Button
+                size="sm"
+                className="h-9 shrink-0 shadow-sm"
+                disabled={busy}
+                onClick={() => onPick(c)}
+                title={c.kind === 'composition' ? 'Создать заказ и назначить рейс — водитель получит уведомление в приложении' : 'Добавить заказ плечом к текущему рейсу этого состава'}
+              >
+                {mine ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <Truck className="mr-1 h-3.5 w-3.5" aria-hidden />}
+                Назначить
+              </Button>
             </div>
-            <div className="min-w-0 flex-1 basis-56 text-xs text-slate-600">
-              {c.kind === 'trip' ? (
-                <>
-                  <div className="truncate">
-                    <CalendarDays className="mr-1 inline h-3 w-3 text-emerald-600" aria-hidden />
-                    освободится {fmtWhen(c.freesAt, Date.now())}
-                  </div>
-                  <div className="truncate text-[11px] text-slate-400">
-                    {c.freesPoint ?? '—'} → погрузка{c.deadheadKm != null ? ` · ${c.deadheadKm} км порожняка` : ''}
-                  </div>
-                </>
-              ) : (
-                <div className="truncate text-[11px] text-slate-500">
-                  {c.deadheadKm != null ? `с базы АЭМЗ · ${c.deadheadKm} км до погрузки` : 'выезд с базы АЭМЗ'}
-                </div>
-              )}
-            </div>
-            <Button size="sm" disabled={busyKey !== null} onClick={() => onPick(c)}>
-              {busyKey === `${c.kind}-${c.driverId}` ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <Truck className="mr-1 h-3.5 w-3.5" aria-hidden />}
-              Назначить
-            </Button>
+
+            {/* почему этот кандидат: плюсы и предупреждения планирования */}
+            {c.reasons.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1 border-t border-slate-100 pt-2">
+                {c.reasons.map((reason, j) => (
+                  <Pill key={j} className={reason.kind === 'plus' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}>
+                    {reason.kind === 'plus' ? '+' : '!'} {reason.text}
+                  </Pill>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="mt-1.5 flex flex-wrap gap-1">
-            {c.reasons.map((reason, j) => (
-              <Pill key={j} className={reason.kind === 'plus' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}>
-                {reason.text}
-              </Pill>
-            ))}
-          </div>
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
@@ -653,6 +699,7 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
   const [carrierFirm, setCarrierFirm] = useState('')
   const [contactName, setContactName] = useState('')
   const [contactPhone, setContactPhone] = useState('')
+  const [contactEmail, setContactEmail] = useState('')
   const [comment, setComment] = useState('')
   const [saving, setSaving] = useState(false)
   const [deal, setDeal] = useState<AtiDealDto | null>(null)
@@ -689,7 +736,7 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
         weightT: weightT ? Number(String(weightT).replace(',', '.')) : 0,
         rate: rate.trim() ? Number(String(rate).replace(',', '.')) : undefined,
         loadDate: loadDate ? isoToRuDate(loadDate) : '',
-        carrierFirm, contactName, contactPhone, comment,
+        carrierFirm, contactName, contactPhone, contactEmail, comment,
       })
       setDeal(d.deal ?? null)
       setDriversOpen(true)
@@ -858,7 +905,24 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="iw-ati-phone">Телефон</Label>
-            <Input id="iw-ati-phone" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} placeholder="+7…" />
+            <PhoneInput
+              id="iw-ati-phone"
+              value={contactPhone}
+              onChange={setContactPhone}
+              ariaLabel="Телефон контакта грузовладельца"
+              placeholder="+7 (900) 000-00-00"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-ati-email">Почта</Label>
+            <Input
+              id="iw-ati-email"
+              type="email"
+              inputMode="email"
+              value={contactEmail}
+              onChange={(e) => setContactEmail(e.target.value)}
+              placeholder="name@company.ru"
+            />
           </div>
         </div>
         <div className="space-y-1.5">

@@ -27,12 +27,11 @@ import {
   ArrowRight, CalendarDays, Copy, Factory, FilePen, Inbox, Loader2, Pencil, Plus, Radar, Truck,
 } from 'lucide-react'
 import {
-  AttentionChip, ErrorBlock, LoadingBlock, Pill, SectionHeader, useLiveTab, type TabKey, type TabProps,
+  AttentionChip, ErrorBlock, LoadingBlock, SectionHeader, useLiveTab, type TabKey, type TabProps,
 } from '@/components/platform/common'
 import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from '@/components/kontur/proto/card-spread'
-import { DriverPhoto } from '@/components/platform/driver-photo'
 import { useCan } from '@/components/platform/perms'
-import { IntakeCreateWizard } from '@/components/platform/intake-create-wizard'
+import { IntakeCreateWizard, CandidatesList } from '@/components/platform/intake-create-wizard'
 import { takeIntakeWizardPrefill } from '@/lib/intake-wizard'
 import { PointSelect } from '@/components/platform/point-autocomplete'
 import IntakeFlowWorkspace from '@/components/platform/intake-flow-map'
@@ -48,7 +47,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 import { api, getSessionToken } from '@/lib/api'
 import { authFetch } from '@/lib/kontur/session-token'
-import { dealCandidates, fmtWhen } from '@/lib/kontur/planner'
+import { dealCandidates } from '@/lib/kontur/planner'
 import type { AtiDealDto, StateResponse } from '@/lib/kontur/client-types'
 import type { PermKey } from '@/lib/perm-catalog'
 import type { CargoTypeDTO, IntakeDTO } from '@/lib/types'
@@ -983,30 +982,62 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
             <span className="font-mono text-xs font-normal text-slate-400">заявка №{target.number}</span>
           </DialogTitle>
           <DialogDescription>
-            Создаётся заказ в «Заказах» собственного парка: {target.fromPoint} → {target.toPoint} · {target.cargo}.
-            Можно сразу назначить состав — по возвратам парка к окну погрузки заявки.
+            Создаётся заказ в «Заказах» собственного парка. Состав — по возвратам парка к окну
+            погрузки: карточки кандидатов справа отсортированы по планированию.
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto p-5">
-        {/* Раскладка «по экрану»: слева — заявка и блок водителя, справа —
-            кандидаты с фото и «без назначения» */}
+        {/* Раскладка «по экрану»: слева — заявка и «без назначения»,
+            справа — кандидаты с фото (единый список с мастером приёма) */}
         <SpreadBody
           aside={
             <div className="space-y-3">
-              <SpreadSection title={`Заявка №${target.number}`} icon={Inbox}>
-                <div className="text-xs leading-relaxed text-slate-600">
-                  {target.fromPoint} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {target.toPoint}
-                  <div className="mt-1">{target.cargo}{target.tonnage > 0 ? ` · ${target.tonnage} т` : ''}{target.truckType ? ` · ${target.truckType}` : ''}</div>
-                  <div className="mt-1 text-slate-400">погрузка {target.loadDate || '—'}{target.loadWindow ? ` · ${target.loadWindow}` : ''}</div>
+              <div className="rounded-lg border border-slate-200 bg-white p-3">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  <Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">Заявка №{target.number}</span>
                 </div>
-              </SpreadSection>
+                {/* маршрут — крупно, сверху: глаз сразу видит направление */}
+                <div className="text-sm font-semibold leading-snug text-slate-900">
+                  <span className="block truncate" title={target.fromPoint}>{target.fromPoint}</span>
+                  <span className="my-0.5 flex items-center gap-1.5 text-slate-400" aria-hidden>
+                    <span className="h-px flex-1 bg-slate-200" />
+                    <ArrowRight className="h-3 w-3" />
+                  </span>
+                  <span className="block truncate" title={target.toPoint}>{target.toPoint}</span>
+                </div>
+                {/* груз, тоннаж, окно — компактными строками */}
+                <div className="mt-2 space-y-1 border-t border-slate-100 pt-2 text-xs text-slate-600">
+                  <div className="truncate">{target.cargo}{target.tonnage > 0 ? ` · ${target.tonnage} т` : ''}{target.truckType ? ` · ${target.truckType}` : ''}</div>
+                  {target.loadDate && (
+                    <div className="flex items-center gap-1.5 text-slate-500">
+                      <CalendarDays className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                      погрузка {target.loadDate}{target.loadWindow ? ` · ${target.loadWindow}` : ''}
+                    </div>
+                  )}
+                  {target.customer && <div className="truncate text-slate-500">заказчик: {target.customer}</div>}
+                </div>
+              </div>
+
               <DriverPanel
                 driverId={null}
                 fullName="Водитель не назначен"
                 emptyTitle="Водитель не назначен"
-                emptyNote="Назначьте кандидата из списка справа — фото появится в карточке заказа и рейса"
+                emptyNote="Нажмите «Назначить» на карточке кандидата — фото водителя появится в заказе и рейсе"
               />
+
+              {/* без назначения — тоже заметная карточка действия */}
+              <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/60 p-3">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">Без назначения</div>
+                <div className="mt-1 text-xs leading-relaxed text-slate-500">
+                  Заказ появится в «Заказах» со статусом «новый» — состав назначите там,
+                  когда решите, кого из парка отправить.
+                </div>
+                <Button variant="outline" size="sm" className="mt-2 h-9 w-full" disabled={busy} onClick={() => onConfirm(target, {})}>
+                  Создать заказ без состава
+                </Button>
+              </div>
             </div>
           }
         >
@@ -1019,92 +1050,30 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
             </div>
           </SpreadSection>
         ) : (
-          <>
-            <SpreadSection title="Состав к окну погрузки" icon={Truck} span={3}>
-            <div className="space-y-1.5">
-              {state === null && !stateDenied && (
-                <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-3 text-sm text-slate-400">
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Загружаем план парка…
-                </div>
-              )}
-              {stateDenied && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                  Данные парка недоступны: нет доступа к разделам собственного транспорта.
-                </div>
-              )}
-              {candidates.length === 0 && state !== null && (
-                <div className="rounded-lg border border-dashed border-slate-200 px-4 py-4 text-sm text-slate-500">
-                  Подходящего состава нет: свободных водителей под тоннаж груза не осталось,
-                  а рейсы в работе не успевают к окну погрузки. Создайте заказ без назначения —
-                  состав подберут в «Заказах», когда парк освободится.
-                </div>
-              )}
-              {candidates.map((c) => (
-                <div key={`${c.kind}-${c.driverId}`} className="rounded-lg border border-slate-200 px-3 py-2 transition-colors hover:border-slate-300">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <div className="flex min-w-0 flex-1 basis-64 items-start gap-2.5">
-                      <DriverPhoto driverId={c.driverId} fullName={c.driverName} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-semibold text-slate-900">{c.driverName}</div>
-                        <div className="truncate text-xs text-slate-500">
-                          {c.vehicleLabel}{c.trailerPlate ? ` + ${c.trailerPlate}` : ''}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="min-w-0 flex-1 basis-56 text-xs text-slate-600">
-                      {c.kind === 'trip' ? (
-                        <>
-                          <div className="truncate">
-                            <CalendarDays className="mr-1 inline h-3 w-3 text-emerald-600" aria-hidden />
-                            освободится {fmtWhen(c.freesAt, nowTick)}
-                          </div>
-                          <div className="truncate text-[11px] text-slate-400">
-                            {c.freesPoint ?? '—'} → погрузка заявки{c.deadheadKm != null ? ` · ${c.deadheadKm} км порожняка` : ''}
-                          </div>
-                        </>
-                      ) : (
-                        <div className="truncate text-[11px] text-slate-500">
-                          {c.deadheadKm != null ? `с базы АЭМЗ · ${c.deadheadKm} км до погрузки` : 'выезд с базы АЭМЗ'}
-                        </div>
-                      )}
-                    </div>
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => onConfirm(target, {
-                        driverId: c.driverId,
-                        vehicleId: c.vehicleId,
-                        ...(c.kind === 'trip' ? { tripId: c.tripId ?? undefined } : {}),
-                      })}
-                      title={c.kind === 'composition' ? 'Создать заказ и назначить рейс — водитель получит уведомление в приложении' : 'Добавить заказ плечом к текущему рейсу этого состава'}
-                    >
-                      {busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Plus className="mr-1 h-3.5 w-3.5" aria-hidden />}
-                      {c.kind === 'composition' ? 'Назначить' : 'Плечом к рейсу'}
-                    </Button>
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap gap-1">
-                    {c.reasons.map((reason, i) => (
-                      <Pill key={i} className={reason.kind === 'plus' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}>
-                        {reason.text}
-                      </Pill>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-            </SpreadSection>
-
-            <SpreadSection title="Без назначения" span={3}>
-              <div className="text-sm font-medium text-slate-800">Создать заказ без состава</div>
-              <div className="text-xs leading-relaxed text-slate-500">
-                Заказ появится в «Заказах» со статусом «новый» — состав назначите там,
-                когда решите, кого из парка отправить по заявке.
+          <SpreadSection title="Состав к окну погрузки" icon={Truck} span={3}>
+            {state === null && !stateDenied && (
+              <div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-3 text-sm text-slate-400">
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Загружаем план парка…
               </div>
-              <Button size="sm" variant="outline" className="mt-1" disabled={busy} onClick={() => onConfirm(target, {})}>
-                Создать заказ без назначения
-              </Button>
-            </SpreadSection>
-          </>
+            )}
+            {stateDenied && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                Данные парка недоступны: нет доступа к разделам собственного транспорта.
+              </div>
+            )}
+            {state !== null && (
+              <CandidatesList
+                candidates={candidates}
+                busyKey={busy ? 'busy' : null}
+                onPick={(c) => onConfirm(target, {
+                  driverId: c.driverId,
+                  vehicleId: c.vehicleId,
+                  ...(c.kind === 'trip' ? { tripId: c.tripId ?? undefined } : {}),
+                })}
+                note="Порядок по планированию: первыми — те, кто успевает к окну погрузки с меньшим порожняком. «Плечом к рейсу» — водитель повезёт груз после выгрузки текущего заказа."
+              />
+            )}
+          </SpreadSection>
         )}
         </SpreadMain>
         </SpreadBody>

@@ -48,6 +48,8 @@ export function PartySelect({ id, value, onChange, onPick, placeholder, ariaLabe
   const [open, setOpen] = useState(false)
   const [items, setItems] = useState<PartyDTO[]>([])
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'badinn'>('idle')
+  /** DaData не отвечала (нет ключа/квоты) — поиск по названию работает только по кэшу */
+  const [noDadata, setNoDadata] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   // порядковый номер запроса: ответ устаревшего запроса не перезаписывает свежий
@@ -80,6 +82,7 @@ export function PartySelect({ id, value, onChange, onPick, placeholder, ariaLabe
         const d = await api.partyLookup(q)
         if (seq !== reqSeq.current) return
         setItems(d.items ?? [])
+        setNoDadata(d.dadata === false)
         setState('ready')
       } catch (e) {
         if (seq !== reqSeq.current) return
@@ -188,6 +191,12 @@ export function PartySelect({ id, value, onChange, onPick, placeholder, ariaLabe
             )}
             {state === 'ready' && items.length === 0 && !isDigits(value.trim()) && (
               <div className="px-3 py-2.5 text-sm text-slate-500">Ничего не нашлось — можно вписать название руками</div>
+            )}
+            {state === 'ready' && noDadata && !isDigits(value.trim()) && (
+              <div className="border-t border-slate-100 px-3 py-2 text-[11px] leading-relaxed text-amber-700">
+                DaData не подключена — по названию ищем только по кэшу платформы.
+                Ключ подключается в «Функциях» → «Токены и ключи» или переменной DADATA_API_KEY.
+              </div>
             )}
             {isDigits(value.trim()) && !isFullInn(value.trim()) && !isFullOgrn(value.trim()) && state !== 'loading' && (
               <div className="px-3 py-2.5 text-xs text-slate-500">

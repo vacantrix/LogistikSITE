@@ -243,6 +243,7 @@ export type AtiDealDto = {
   carrierRating: number | null
   contactName: string | null
   contactPhone: string | null
+  contactEmail?: string | null
   stage: 'preliminary' | 'full'
   status: 'active' | 'cancelled'
   /** линейная стадия работы по заявке (директива «не терять недозвоны

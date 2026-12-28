@@ -57,6 +57,7 @@ import type { MapArea, ZoneMarker, ZoneMarkerItem } from '@/components/platform/
 import { pointInArea } from '@/lib/map-area'
 import { pinSize } from '@/lib/pin-scale'
 import { kmBetween } from '@/lib/kontur/planner'
+import { resolveGeoPoint } from '@/lib/geo-point'
 
 /** Карта Leaflet работает только в браузере — без SSR (как «Карта заказов») */
 const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'), {
@@ -81,6 +82,32 @@ const ROLE_HINT = {
   yellow: 'погрузка коммерческих',
   green: 'выгрузка коммерческих',
 } as const
+
+// ——— СЛОЙ ЗАЯВОК ПОТОКА: визуальное различие по источнику и судьбе заявки ———
+// директива диспетчерской: заявки видны на карте СРАЗУ (не только при выборе
+// карточки) и различаются: сами добавили / пришли по API / уже взяли в работу.
+// Цвета не совпадают с ролями слоя 1С (slate/sky/teal) и с синим выбором.
+const REQ_MANUAL_COLOR = '#6366f1' // индиго — заявка добавлена вручную (сами)
+const REQ_API_COLOR = '#8b5cf6' // фиолетовый — заявка пришла по API (автоприём)
+const REQ_DEMO_COLOR = '#64748b' // серо-синий — демо-приём из 1С (проверка канала)
+const REQ_TAKEN_COLOR = '#059669' // изумрудный — заявку взяли в работу (привлечённый/собственный)
+
+/** Цвет маркера заявки: судьба (взяли) важнее источника */
+function reqColor(r: IntakeDTO): string {
+  if (r.status === 'attracted' || r.status === 'own') return REQ_TAKEN_COLOR
+  if (r.source === 'manual') return REQ_MANUAL_COLOR
+  if (r.source === 'api') return REQ_API_COLOR
+  return REQ_DEMO_COLOR
+}
+
+/** Подпись судьбы заявки для маркера и легенды */
+function reqKindLabel(r: IntakeDTO): string {
+  if (r.status === 'attracted') return 'взяли — привлечённый транспорт'
+  if (r.status === 'own') return 'взяли — собственный парк'
+  if (r.source === 'manual') return 'добавили сами'
+  if (r.source === 'api') return 'пришла по API'
+  return 'демо из 1С'
+}
 const ROLE_COLOR: Record<keyof typeof ROLE_HINT, string> = {
   red: FLOW_RED, yellow: FLOW_YELLOW, green: FLOW_GREEN,
 }
@@ -133,7 +160,11 @@ function norm(v: string): string {
 const POINT_INDEX = new Map<string, FlowPoint>()
 for (const p of FLOW_POINTS) POINT_INDEX.set(norm(p.label), p)
 
-/** Точка заявки (from/to): координаты из слоя или дополнительного словаря */
+/** Точка заявки (from/to): координаты из слоя или дополнительного словаря.
+ *  Адрес произвольной формы «г Краснодар, ул. Строителей, 12» ищется по ВСЕМ
+ *  сегментам (город может быть и первым сегментом — адрес пишется от региона
+ *  к улице) и в общем справочнике платформы (CITY_POINTS + точки маршрутов):
+ *  без этого ручные заявки с адресом выгрузки не находили точку на карте. */
 function resolvePoint(name: string): { lat: number; lng: number; point?: FlowPoint } | null {
   const n = norm(name)
   if (POINT_INDEX.has(n)) {
@@ -141,15 +172,21 @@ function resolvePoint(name: string): { lat: number; lng: number; point?: FlowPoi
     return { lat: p.lat, lng: p.lng, point: p }
   }
   if (FLOW_EXTRA_COORDS[n]) return FLOW_EXTRA_COORDS[n]
-  // последний сегмент адреса: «Краснодарский край, Динский р-н, Динск» → «Динск»
-  const last = n.split(',').map((s) => s.trim()).filter(Boolean).pop()
-  if (last) {
-    if (POINT_INDEX.has(last)) {
-      const p = POINT_INDEX.get(last)!
+  // сегменты адреса: «Краснодар, ул. Строителей» → «Краснодар», «ул. Строителей»;
+  // «Краснодарский край, Динской р-н, Динск» → последний сегмент «Динск»
+  const segments = n.split(',').map((s) => s.trim()).filter(Boolean)
+  for (const seg of [segments[0], segments[segments.length - 1]]) {
+    if (!seg) continue
+    if (POINT_INDEX.has(seg)) {
+      const p = POINT_INDEX.get(seg)!
       return { lat: p.lat, lng: p.lng, point: p }
     }
-    if (FLOW_EXTRA_COORDS[last]) return FLOW_EXTRA_COORDS[last]
+    if (FLOW_EXTRA_COORDS[seg]) return FLOW_EXTRA_COORDS[seg]
   }
+  // общий справочник платформы: города и точки, которых нет в выгрузке 1С
+  // (Москва и другие центры выгрузок) — по ним строятся точки заказов и карт
+  const geo = resolveGeoPoint(name)
+  if (geo) return { lat: geo.lat, lng: geo.lng }
   return null
 }
 
@@ -400,6 +437,8 @@ export default function IntakeFlowWorkspace({
 }: IntakeFlowWorkspaceProps) {
   // фильтры «наших точек»: какие цвета показываются на карте
   const [show, setShow] = useState({ red: true, yellow: true, green: true })
+  // слой заявок потока: заявки на карте всегда (не только при выборе карточки)
+  const [showRequests, setShowRequests] = useState(true)
   // яркость слоя прошлых заказов (выгрузка 1С) — ползунок справа
   const [pastDim, setPastDim] = useState(1)
   // легенда в правой колонке сворачивается и разворачивается
@@ -540,6 +579,69 @@ export default function IntakeFlowWorkspace({
       })
     })
 
+    // ——— СЛОЙ ЗАЯВОК ПОТОКА (директива «заявки на карте сразу, различать по
+    // источнику»): каждая заявка — ЗНАЧОК «З» в точке выгрузки (крепится к
+    // карте, виден с любого зума, слоем выше кружков 1С): индиго — добавили
+    // сами, фиолетовый — пришли по API, изумруд — взяли в работу. Несколько
+    // заявок в одном городе — один значок с числом и кнопками выбора ———
+    if (showRequests && requests.length > 0) {
+      const byCity = new Map<string, { lat: number; lng: number; label: string; items: { r: IntakeDTO; color: string }[] }>()
+      for (const r of requests) {
+        const to = resolvePoint(r.toPoint)
+        if (!to) continue
+        if (area && !pointInArea(to.lat, to.lng, area)) continue
+        const key = `${to.lat.toFixed(3)},${to.lng.toFixed(3)}`
+        const cell = byCity.get(key) ?? { lat: to.lat, lng: to.lng, label: r.toPoint, items: [] }
+        cell.items.push({ r, color: reqColor(r) })
+        byCity.set(key, cell)
+      }
+      for (const [key, cell] of byCity) {
+        const single = cell.items.length === 1
+        const r0 = cell.items[0].r
+        // секторы по цветам: в одном городе заявки разной судьбы НЕ смешиваются
+        // в один цвет — кружок делится на секторы (индиго/фиолетовый/изумруд),
+        // каждый со своим числом; один цвет — обычный кружок (или значок «З»)
+        const byColor = new Map<string, { color: string; count: number }>()
+        for (const { color } of cell.items) {
+          const cur = byColor.get(color) ?? { color, count: 0 }
+          cur.count += 1
+          byColor.set(color, cur)
+        }
+        const sectors = [...byColor.values()]
+        out.push({
+          id: `reqs-${key}`,
+          lat: cell.lat,
+          lng: cell.lng,
+          label: cell.label,
+          color: cell.items[0].color,
+          count: cell.items.length,
+          icon: single ? 'З' : undefined,
+          pinned: true,
+          ...(single
+            ? { payload: `req:${r0.id}` }
+            : {
+                sectors: sectors.length >= 2 ? sectors : undefined,
+                spread: true,
+                items: cell.items.map(({ r, color }) => ({
+                  id: `req-item-${r.id}`,
+                  label: `№${r.number} · ${r.cargo}`,
+                  sub: `${r.fromPoint} → ${r.toPoint} · ${reqKindLabel(r)}`,
+                  color,
+                  payload: `req:${r.id}`,
+                })),
+              }),
+          title: single ? `Заявка №${r0.number} · ${r0.fromPoint} → ${r0.toPoint}` : `Заявки потока · ${cell.items.length}`,
+          subtitle: single
+            ? reqKindLabel(r0)
+            : `в этом городе ${cell.items.length} ${pluralRu(cell.items.length, ['заявка', 'заявки', 'заявок'])} — клик по кнопке откроет карточку`,
+          rows: single ? requestRows(r0) : cell.items.slice(0, 8).map(({ r }) => `№${r.number} · ${reqKindLabel(r)} · ${r.fromPoint} → ${r.toPoint}`),
+          note: single
+            ? 'клик — раскрыть карточку заявки: она мигает синими точками (погрузка и выгрузка)'
+            : 'цвет кнопки — судьба заявки: индиго — сами добавили, фиолетовый — по API, изумруд — взяли в работу',
+        })
+      }
+    }
+
     // мигающие точки выбранной заявки — обе СИНИЕ (цвет выбора карточки,
     // не цвет роли слоя): заявка из 1С грузится на заводе АЭМЗ — погрузка
     // уже на карте значком «АЭ», подсвечивается ОДНА точка (выгрузка);
@@ -585,7 +687,7 @@ export default function IntakeFlowWorkspace({
       }
     }
     return out
-  }, [show.red, show.yellow, show.green, selected, points, area, anchorLabel, anchorIsFactory])
+  }, [show.red, show.yellow, show.green, showRequests, requests, selected, points, area, anchorLabel, anchorIsFactory])
 
   // точки выбранной заявки, которых не нашли на карте. Заявки из 1С
   // грузятся на заводе — точка погрузки на карте не нужна, ищем выгрузку;
@@ -761,6 +863,28 @@ export default function IntakeFlowWorkspace({
 
           <span className="h-5 w-px bg-slate-200" aria-hidden />
 
+          {/* слой заявок потока: значки «З» по точкам выгрузки */}
+          <div className="flex items-center gap-1" role="group" aria-label="Слой заявок потока">
+            <Button
+              variant="ghost" size="sm"
+              className={`h-6 gap-1.5 px-1.5 ${showRequests ? '' : 'opacity-40'}`}
+              onClick={() => setShowRequests((v) => !v)}
+              aria-pressed={showRequests}
+              aria-label={`${showRequests ? 'Скрыть' : 'Показать'} заявки потока`}
+              title={`${showRequests ? 'Скрыть' : 'Показать'} заявки потока · ${requests.length} ${pluralRu(requests.length, ['заявка', 'заявки', 'заявок'])}: индиго — сами добавили, фиолетовый — по API, изумруд — взяли в работу`}
+            >
+              <Inbox className="h-3.5 w-3.5" aria-hidden />
+              <span className="flex items-center gap-0.5" aria-hidden>
+                <span className="h-2 w-2 rounded-full" style={{ background: REQ_MANUAL_COLOR }} />
+                <span className="h-2 w-2 rounded-full" style={{ background: REQ_API_COLOR }} />
+                <span className="h-2 w-2 rounded-full" style={{ background: REQ_TAKEN_COLOR }} />
+              </span>
+              <span className="font-mono text-[11px] text-slate-500">{requests.length}</span>
+            </Button>
+          </div>
+
+          <span className="h-5 w-px bg-slate-200" aria-hidden />
+
           {/* область на карте */}
           <div className="flex items-center gap-1" role="group" aria-label="Область на карте">
             <Button
@@ -842,6 +966,17 @@ export default function IntakeFlowWorkspace({
           onAreaChange={handleArea}
           focusView={focusView}
           onMarkerClick={(_, payload) => {
+            // заявка потока (значок «З» / кнопка кластера заявок): выбрать её —
+            // карточка раскроется, точки заявки замигают синим
+            if (typeof payload === 'string' && payload.startsWith('req:')) {
+              const r = requests.find((x) => x.id === payload.slice(4))
+              if (r) {
+                setExpandedId(r.id)
+                onSelect(r)
+                if (pastDim === 1) setPastDim(AUTO_DIM)
+              }
+              return
+            }
             // кнопка рейса в попапе точки / кружок «паутинки»: карточка рейса
             const t = Number(payload)
             if (Number.isFinite(t) && t > 0) setTripOpen(t)
@@ -940,6 +1075,19 @@ export default function IntakeFlowWorkspace({
               <span className="flex items-center gap-2">
                 <span className="intake-pin-blink h-3 w-3 shrink-0 rounded-full border-2 border-white" style={{ background: FLOW_SELECT }} aria-hidden />
                 точки выбранной заявки — мигают синим (яркость 15%)
+              </span>
+              <span className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Заявки потока — значки «З»</span>
+              <span className="flex items-center gap-2">
+                <span className="h-3 w-3 shrink-0 rounded-full border-2 border-white" style={{ background: REQ_MANUAL_COLOR }} aria-hidden />
+                сами добавили
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="h-3 w-3 shrink-0 rounded-full border-2 border-white" style={{ background: REQ_API_COLOR }} aria-hidden />
+                пришли по API
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="h-3 w-3 shrink-0 rounded-full border-2 border-white" style={{ background: REQ_TAKEN_COLOR }} aria-hidden />
+                взяли в работу
               </span>
             </div>
           </div>
