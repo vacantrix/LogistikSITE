@@ -27,7 +27,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeft, ArrowRight, CalendarDays, CircleCheck, Copy, Factory, Inbox, Loader2, Truck, Undo2,
+  ArrowLeft, ArrowRight, CalendarDays, CircleCheck, Copy, Factory, Inbox, Loader2, Search, Truck, Undo2, X,
 } from 'lucide-react'
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
@@ -296,13 +296,34 @@ function PrefillBanner({ label }: { label?: string }) {
   )
 }
 
-/** Список водителей по планированию: номер приоритета, фото, машина, когда освободится */
+/** Список водителей по планированию — СВОБОДНАЯ СЕТКА 2×2 (слева две карточки,
+ *  справа две, дальше список продолжается прокруткой вниз), строка поиска
+ *  сверху: ФИО, машина, госномер, точка освобождения. Карточка просторная:
+ *  приоритет планирования, фото, машина, когда освободится, «Назначить». */
+const pluralDrivers = (n: number): string => {
+  const a = Math.abs(n) % 100
+  const b = a % 10
+  if (a > 10 && a < 20) return 'кандидатов'
+  if (b > 1 && b < 5) return 'кандидата'
+  if (b === 1) return 'кандидат'
+  return 'кандидатов'
+}
+
 export function CandidatesList({ candidates, busyKey, onPick, note }: {
   candidates: DealCandidate[]
   busyKey: string | null
   onPick: (c: DealCandidate) => void
   note?: string
 }) {
+  const [q, setQ] = useState('')
+  const query = q.trim().toLowerCase()
+  const visible = useMemo(() => {
+    if (!query) return candidates
+    const has = (s: string | null | undefined) => s != null && s.toLowerCase().includes(query)
+    return candidates.filter((c) =>
+      has(c.driverName) || has(c.vehicleLabel) || has(c.trailerPlate) || has(c.freesPoint))
+  }, [candidates, query])
+
   if (candidates.length === 0) {
     return (
       <div className="flex items-start gap-2.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-4 text-sm text-slate-500">
@@ -314,111 +335,167 @@ export function CandidatesList({ candidates, busyKey, onPick, note }: {
       </div>
     )
   }
+
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
+      {/* строка поиска по списку: имя, машина, госномер, точка освобождения */}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative min-w-52 flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Поиск: ФИО, машина, госномер…"
+            aria-label="Поиск кандидата: ФИО, машина, госномер, точка освобождения"
+            className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-8 text-sm outline-none transition-colors placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+          />
+          {q && (
+            <button
+              type="button"
+              onClick={() => setQ('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 transition-colors hover:text-slate-700"
+              aria-label="Очистить поиск"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          )}
+        </label>
+        <span className="whitespace-nowrap text-xs text-slate-400">
+          {query
+            ? `найдено ${visible.length} из ${candidates.length}`
+            : `${candidates.length} ${pluralDrivers(candidates.length)} по планированию`}
+        </span>
+      </div>
+
       {note && <div className="text-[11px] leading-relaxed text-slate-400">{note}</div>}
-      {candidates.map((c, i) => {
-        const busy = busyKey !== null
-        const mine = busyKey === `${c.kind}-${c.driverId}`
-        return (
-          <div
-            key={`${c.kind}-${c.driverId}`}
-            className={`group rounded-xl border bg-white p-3 shadow-sm transition-all hover:border-emerald-300 hover:shadow-md ${
-              mine ? 'border-emerald-300 ring-2 ring-emerald-100' : 'border-slate-200'
-            }`}
-          >
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:flex-nowrap">
-              {/* место в очереди планирования */}
-              <span
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-xs font-bold text-white shadow-sm"
-                title={`Приоритет по планированию: ${i + 1}`}
-                aria-label={`Кандидат ${i + 1} по планированию`}
-              >
-                {i + 1}
-              </span>
 
-              {/* фото водителя — паспортный блок */}
-              <DriverPhoto driverId={c.driverId} fullName={c.driverName} size="md" />
-
-              {/* ФИО + состав */}
-              <div className="min-w-0 flex-1 basis-48">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="truncate text-sm font-semibold text-slate-900">{c.driverName}</span>
-                  {c.kind === 'trip' ? (
-                    <span className="rounded-full bg-amber-50 px-1.5 py-px text-[10px] font-semibold text-amber-700" title="Заказ добавится плечом к текущему рейсу этого состава — водитель повезёт его после выгрузки">
-                      плечом к рейсу
-                    </span>
-                  ) : (
-                    <span className="rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-semibold text-emerald-700" title="Создастся новый рейс с этим составом">
-                      новый рейс
-                    </span>
-                  )}
-                </div>
-                <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                  <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-                  <span className="truncate" title={`${c.vehicleLabel}${c.trailerPlate ? ` + ${c.trailerPlate}` : ''}`}>
-                    {c.vehicleLabel}{c.trailerPlate ? <span className="text-slate-400"> + {c.trailerPlate}</span> : null}
-                  </span>
-                </div>
-              </div>
-
-              {/* когда готов к погрузке */}
-              <div className="shrink-0 rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-xs">
-                {c.kind === 'trip' ? (
-                  <>
-                    <div className="flex items-center gap-1.5 font-medium text-slate-700">
-                      <CalendarDays className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
-                      освободится {fmtWhen(c.freesAt, Date.now())}
-                    </div>
-                    <div className="mt-0.5 max-w-56 truncate text-[11px] text-slate-400" title={`${c.freesPoint ?? '—'} → погрузка${c.deadheadKm != null ? ` · ${c.deadheadKm} км порожняка` : ''}`}>
-                      {c.freesPoint ?? '—'} → погрузка{c.deadheadKm != null ? ` · ${c.deadheadKm} км порожняка` : ''}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="flex items-center gap-1.5 font-medium text-slate-700">
-                      <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />
-                      свободен сейчас
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-slate-400">
-                      {c.deadheadKm != null ? `с базы АЭМЗ · ${c.deadheadKm} км до погрузки` : 'выезд с базы АЭМЗ'}
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <Button
-                size="sm"
-                className="h-9 shrink-0 shadow-sm"
-                disabled={busy}
-                onClick={() => onPick(c)}
-                title={c.kind === 'composition' ? 'Создать заказ и назначить рейс — водитель получит уведомление в приложении' : 'Добавить заказ плечом к текущему рейсу этого состава'}
-              >
-                {mine ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <Truck className="mr-1 h-3.5 w-3.5" aria-hidden />}
-                Назначить
-              </Button>
+      {/* сетка 2×2: слева две карточки, справа две — список продолжается
+          вниз, дальше карточки появляются прокруткой этого блока */}
+      <div className="max-h-[26rem] overflow-y-auto pr-1 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {visible.length === 0 ? (
+            <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-6 text-center text-sm text-slate-400">
+              По запросу ничего не нашлось — проверьте написание или очистите поиск
             </div>
-
-            {/* почему этот кандидат: плюсы и предупреждения планирования */}
-            {c.reasons.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1 border-t border-slate-100 pt-2">
-                {c.reasons.map((reason, j) => (
-                  <Pill key={j} className={reason.kind === 'plus' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}>
-                    {reason.kind === 'plus' ? '+' : '!'} {reason.text}
-                  </Pill>
-                ))}
-              </div>
-            )}
-          </div>
-        )
-      })}
+          ) : (
+            visible.map((c, i) => (
+              <DriverCandidateCard
+                key={`${c.kind}-${c.driverId}`}
+                c={c}
+                n={i + 1}
+                busy={busyKey !== null}
+                mine={busyKey === `${c.kind}-${c.driverId}`}
+                onPick={() => onPick(c)}
+              />
+            ))
+          )}
+        </div>
+      </div>
     </div>
   )
 }
 
-function SuccessPanel({ title, text, children }: { title: string; text: string; children?: React.ReactNode }) {
+/** Одна карточка кандидата: свободная вертикальная раскладка — приоритет,
+ *  фото, ФИО и машина сверху, когда освободится — плашкой, причины — чипами,
+ *  «Назначить» — широкой кнопкой внизу */
+function DriverCandidateCard({ c, n, busy, mine, onPick }: {
+  c: DealCandidate
+  n: number
+  busy: boolean
+  mine: boolean
+  onPick: () => void
+}) {
   return (
-    <div className="mx-auto max-w-xl space-y-4 py-6 text-center animate-in fade-in duration-300">
+    <div
+      className={`group flex h-full flex-col rounded-xl border bg-white p-4 shadow-sm transition-all hover:border-emerald-300 hover:shadow-md ${
+        mine ? 'border-emerald-300 ring-2 ring-emerald-100' : 'border-slate-200'
+      }`}
+    >
+      {/* шапка: приоритет планирования · фото · ФИО и машина */}
+      <div className="flex items-start gap-3">
+        <span
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-xs font-bold text-white shadow-sm"
+          title={n === 1 ? 'Первый по планированию — его нужно загрузить раньше всех' : `Приоритет по планированию: ${n}`}
+          aria-label={`Кандидат ${n} по планированию`}
+        >
+          {n}
+        </span>
+        <DriverPhoto driverId={c.driverId} fullName={c.driverName} size="md" />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-sm font-semibold leading-tight text-slate-900">{c.driverName}</span>
+            {c.kind === 'trip' ? (
+              <span className="rounded-full bg-amber-50 px-1.5 py-px text-[10px] font-semibold text-amber-700" title="Заказ добавится плечом к текущему рейсу этого состава — водитель повезёт его после выгрузки">
+                плечом к рейсу
+              </span>
+            ) : (
+              <span className="rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-semibold text-emerald-700" title="Создастся новый рейс с этим составом">
+                новый рейс
+              </span>
+            )}
+          </div>
+          <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+            <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+            <span className="truncate" title={`${c.vehicleLabel}${c.trailerPlate ? ` + ${c.trailerPlate}` : ''}`}>
+              {c.vehicleLabel}{c.trailerPlate ? <span className="text-slate-400"> + {c.trailerPlate}</span> : null}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* когда готов к погрузке */}
+      <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
+        {c.kind === 'trip' ? (
+          <>
+            <div className="flex items-center gap-1.5 font-medium text-slate-700">
+              <CalendarDays className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
+              освободится {fmtWhen(c.freesAt, Date.now())}
+            </div>
+            <div className="mt-0.5 truncate text-[11px] text-slate-400" title={`${c.freesPoint ?? '—'} → погрузка груза${c.deadheadKm != null ? ` · ${c.deadheadKm} км порожняка` : ''}`}>
+              {c.freesPoint ?? '—'} → погрузка груза{c.deadheadKm != null ? ` · ${c.deadheadKm} км порожняка` : ''}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-1.5 font-medium text-slate-700">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-hidden />
+              свободен сейчас
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-400">
+              {c.deadheadKm != null ? `с базы АЭМЗ · ${c.deadheadKm} км до погрузки` : 'выезд с базы АЭМЗ'}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* почему этот кандидат: плюсы и предупреждения планирования */}
+      {c.reasons.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-1">
+          {c.reasons.map((reason, j) => (
+            <Pill key={j} className={reason.kind === 'plus' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}>
+              {reason.kind === 'plus' ? '+' : '!'} {reason.text}
+            </Pill>
+          ))}
+        </div>
+      )}
+
+      <Button
+        size="sm"
+        className="mt-3 h-9 w-full shrink-0 shadow-sm"
+        disabled={busy}
+        onClick={onPick}
+        title={c.kind === 'composition' ? 'Создать заказ и назначить рейс — водитель получит уведомление в приложении' : 'Добавить заказ плечом к текущему рейсу этого состава'}
+      >
+        {mine ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <Truck className="mr-1 h-3.5 w-3.5" aria-hidden />}
+        Назначить
+      </Button>
+    </div>
+  )
+}
+
+function SuccessPanel({ title, text, wide, children }: { title: string; text: string; wide?: boolean; children?: React.ReactNode }) {
+  return (
+    <div className={`${wide ? 'mx-auto max-w-4xl' : 'mx-auto max-w-xl'} space-y-4 py-6 text-center animate-in fade-in duration-300`}>
       <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 ring-4 ring-emerald-50/60">
         <CircleCheck className="h-7 w-7 text-emerald-600" aria-hidden />
       </div>
@@ -800,6 +877,7 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
   if (deal) {
     return (
       <SuccessPanel
+        wide
         title="Обратный груз на карте ATI.SU"
         text={`Заявка «${deal.from} → ${deal.to} · ${deal.cargo}» создана: точка появилась на карте и карточка — в разделе ATI.SU. Осталось выбрать водителя — машина вернётся с грузом, а не порожняком.`}
       >

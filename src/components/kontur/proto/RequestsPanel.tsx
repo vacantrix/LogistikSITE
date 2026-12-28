@@ -901,6 +901,9 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
           //  заказов АЭМЗ) и прокручивается к себе ———
           const selHl = mapSel?.kind === 'aemz' && mapSel.id === o.id
           const internal = parseExtra(o.extra)?.purpose === 'internal'
+          // заказ добавлен логистом через «Создать заявку» / АЭМЗ поток —
+          // КРАСНАЯ кромка карточки (на карте такие же точки красные)
+          const fromIntake = o.source === 'intake'
           return (
             <div
               key={o.id}
@@ -911,8 +914,12 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                 if (el) orderRowRefs.current.set(o.id, el)
                 else orderRowRefs.current.delete(o.id)
               }}
-              className={`group cursor-pointer rounded-xl border bg-white p-4 shadow-sm outline-none transition-all hover:border-slate-300 hover:shadow-md focus-visible:ring-2 focus-visible:ring-blue-200 ${
-                selHl ? 'border-teal-400 ring-2 ring-teal-100' : 'border-slate-200'
+              className={`group cursor-pointer rounded-xl border bg-white p-4 shadow-sm outline-none transition-all hover:shadow-md focus-visible:ring-2 focus-visible:ring-blue-200 ${
+                selHl
+                  ? 'border-teal-400 ring-2 ring-teal-100'
+                  : fromIntake
+                    ? 'border-red-200 border-l-4 border-l-red-500 hover:border-red-400'
+                    : 'border-slate-200 hover:border-slate-300'
               } ${hl ? 'attention-flash' : ''}`}
               onClick={() => setOpenCardId(o.id)}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenCardId(o.id) } }}
@@ -923,6 +930,14 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                   {o.number}
                   <span className="ml-1.5 font-normal text-[10px] text-slate-400">{o.externalId}</span>
                 </span>
+                {fromIntake && (
+                  <span
+                    className="rounded-full bg-red-50 px-1.5 py-px text-[10px] font-semibold text-red-700"
+                    title="Заказ добавлен логистом через «Создать заявку» / АЭМЗ поток — на карте такие точки красные"
+                  >
+                    АЭМЗ поток
+                  </span>
+                )}
                 <UnifiedCodeBadge
                   code={uc}
                   title={`${uc} · ${umeta?.label ?? ''} — единый статус заказа. ${umeta?.tip ?? ''}`}

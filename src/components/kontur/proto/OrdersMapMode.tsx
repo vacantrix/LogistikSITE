@@ -138,6 +138,7 @@ const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'),
 const C_LOAD = '#2563eb' // погрузка (не завод) — синий
 const C_BASE = '#059669' // база АЭМЗ — зелёный
 const C_UNLOAD = '#0d9488' // выгрузка заказов АЭМЗ — бирюзовый (слой «Заказы»)
+export const C_INTAKE = '#dc2626' // заказ из «Создать заявку» / АЭМЗ потока (добавил логист) — КРАСНЫЙ
 export const C_ATI = '#8b5cf6' // ЕДИНЫЙ фиолетовый цвет категории «ATI.su»: заявки
 // биржи (любыми способами — по API или руками) и грузы площадок — точки
 // ОДНОГО цвета (директива «обнови цвета точек ати су на фиолетовый»);
@@ -2203,25 +2204,28 @@ export function OrdersMapMode({
    *  «паутинка» выбора на карте (кружок у каждого заказа), один заказ —
    *  плашка выбранного заказа (мигающие точки, яркая дуга, Яндекс.Карты) */
   const cities = useMemo(() => {
-    type CityOrders = { agg: CityAgg; n: number; samples: string[]; ids: string[]; orders: StateResponse['orders'] }
+    type CityOrders = { agg: CityAgg; n: number; samples: string[]; ids: string[]; orders: StateResponse['orders']; intakeN: number }
     const loadBy = new Map<string, CityOrders>()
     const unloadBy = new Map<string, CityOrders>()
     const miss: string[] = []
     for (const o of aemzOrders) {
+      const fromIntake = o.source === 'intake'
       const l = geoOf.loads.get(o.id)
       if (l) {
-        const cur = loadBy.get(l.key) ?? { agg: l, n: 0, samples: [] as string[], ids: [] as string[], orders: [] as StateResponse['orders'] }
+        const cur = loadBy.get(l.key) ?? { agg: l, n: 0, samples: [] as string[], ids: [] as string[], orders: [] as StateResponse['orders'], intakeN: 0 }
         cur.n += 1
-        if (cur.samples.length < 8) cur.samples.push(o.number)
+        cur.intakeN += fromIntake ? 1 : 0
+        if (cur.samples.length < 8) cur.samples.push(fromIntake ? `${o.number} · из «Создать заявку»` : o.number)
         cur.ids.push(o.id)
         cur.orders.push(o)
         loadBy.set(l.key, cur)
       } else if (o.loadPoint) miss.push(`погрузка: ${o.loadPoint}`)
       const u = geoOf.unloads.get(o.id)
       if (u) {
-        const cur = unloadBy.get(u.key) ?? { agg: u, n: 0, samples: [] as string[], ids: [] as string[], orders: [] as StateResponse['orders'] }
+        const cur = unloadBy.get(u.key) ?? { agg: u, n: 0, samples: [] as string[], ids: [] as string[], orders: [] as StateResponse['orders'], intakeN: 0 }
         cur.n += 1
-        if (cur.samples.length < 8) cur.samples.push(o.number)
+        cur.intakeN += fromIntake ? 1 : 0
+        if (cur.samples.length < 8) cur.samples.push(fromIntake ? `${o.number} · из «Создать заявку»` : o.number)
         cur.ids.push(o.id)
         cur.orders.push(o)
         unloadBy.set(u.key, cur)
@@ -2272,14 +2276,19 @@ export function OrdersMapMode({
 
   /** цвет сущности — ВЫЧИСЛЯЕТСЯ по её роду и состоянию (НЕ хранится в
    *  закладке: устаревшие цвета localStorage больше не красят дуги и «В»):
-   *  заказ АЭМЗ — синий, контакт — циановый, биржа — фиолетовый, а ВЗЯТЫЕ
-   *  с площадки сущности — ИЗУМРУДНЫЕ (подсветка вместо исчезновения) */
+   *  заказ АЭМЗ — синий, заказ из «Создать заявку» — КРАСНЫЙ, контакт —
+   *  циановый, биржа — фиолетовый, а ВЗЯТЫЕ с площадки сущности — ИЗУМРУДНЫЕ
+   *  (подсветка вместо исчезновения) */
   const pinColor = useCallback((p: Pick<SuPin, 'kind' | 'refId'>): string => {
-    if (p.kind === 'aemz') return C_LOAD
+    if (p.kind === 'aemz') {
+      // заказ из «Создать заявку» / АЭМЗ потока — красная дуга закладки
+      const o = aemzOrders.find((row) => row.id === p.refId)
+      return o?.source === 'intake' ? C_INTAKE : C_LOAD
+    }
     if (p.kind === 'contact') return C_CONTACT
     if (p.kind === 'board') return claimedByLoad.has(p.refId) ? C_TAKEN : C_ATI
     return boardDealIds.has(p.refId) ? C_TAKEN : C_ATI
-  }, [claimedByLoad, boardDealIds])
+  }, [claimedByLoad, boardDealIds, aemzOrders])
 
   // ——— грузы площадок ПОСЛЕ КАЛЕНДАРЯ и ФИЛЬТРОВ — ВКЛЮЧАЯ ВЗЯТЫЕ
   // В ЗАЯВКИ (взятые НЕ пропадают: подсвечиваются изумрудным; фильтр
@@ -2475,50 +2484,67 @@ export function OrdersMapMode({
     // — заказы АЭМЗ: погрузка (завод — база) и выгрузка. В городе 2+
     // заказов — клик раскрывает «паутинку» выбора НА КАРТЕ (кружок-заказ) —
     if (show.aemz) {
-      for (const { agg, n, samples, ids, orders } of cities.loadBy.values()) {
+      // заказы из «Создать заявку» (АЭМЗ поток) — КРАСНЫЕ (директива
+      // «отличать цветом то, что добавил логист сам»): город только из
+      // потока — сплошной красный, смешанный — кружок из половинок
+      const intakeLook = (n: number, intakeN: number, regular: string): { color: string; halves?: { color: string; count: number }[] } => {
+        if (intakeN === 0) return { color: regular }
+        if (intakeN === n) return { color: C_INTAKE }
+        return { color: intakeN >= n - intakeN ? C_INTAKE : regular, halves: [{ color: regular, count: n - intakeN }, { color: C_INTAKE, count: intakeN }] }
+      }
+      for (const { agg, n, samples, ids, orders, intakeN } of cities.loadBy.values()) {
         if (!inArea(agg.lat, agg.lng)) continue
         const isBase = agg.lat === BASE_CITY.lat && agg.lng === BASE_CITY.lng
+        // завод (база АЭМЗ) остаётся зелёным: это точка предприятия, а не категория заказа
+        const look = isBase ? { color: C_BASE as string } : intakeLook(n, intakeN, C_LOAD)
         out.push({
           id: `load-${agg.key}`,
           lat: agg.lat, lng: agg.lng, label: agg.label,
-          color: isBase ? C_BASE : C_LOAD,
+          color: look.color,
+          halves: look.halves,
           count: n,
-          icon: isBase ? 'АЭ' : 'П',
+          // кружок-половинки не рисуется вместе со значком: в смешанном городе
+          // «П» уступает место числам половинок (бирюзовое + красное)
+          icon: isBase ? 'АЭ' : look.halves ? undefined : 'П',
           dim: true,
           payload: JSON.stringify({ kind: 'aemz', orderId: ids[0] ?? null }),
           items: orders.slice(0, 16).map((o) => ({
             id: o.id,
             label: o.number,
-            sub: [o.customer, o.loadPoint].filter(Boolean).join(' · '),
+            sub: [o.source === 'intake' ? 'из «Создать заявку»' : 'заказ завода', o.customer, o.loadPoint].filter(Boolean).join(' · '),
+            color: o.source === 'intake' ? C_INTAKE : undefined,
             payload: JSON.stringify({ kind: 'aemz', orderId: o.id }),
           })),
           title: agg.label,
           subtitle: isBase
-            ? `завод АЭМЗ — погрузка · ${n} ${plural(n, ['заказ', 'заказа', 'заказов'])}`
-            : `погрузка · ${n} ${plural(n, ['заказ', 'заказа', 'заказов'])}`,
+            ? `завод АЭМЗ — погрузка · ${n} ${plural(n, ['заказ', 'заказа', 'заказов'])}${intakeN > 0 ? ` (из потока ${intakeN})` : ''}`
+            : `погрузка · ${n} ${plural(n, ['заказ', 'заказа', 'заказов'])}${intakeN > 0 ? ` (из потока ${intakeN})` : ''}`,
           rows: samples,
-          note: 'клик — выбрать заказ города: 2+ заказов — кружки-выборы на карте, затем мигающие точки и дуга направления',
+          note: 'клик — выбрать заказ города: 2+ заказов — кружки-выборы на карте, затем мигающие точки и дуга направления; КРАСНЫЙ — заказ из «Создать заявку» (АЭМЗ поток)',
         })
       }
-      for (const { agg, n, samples, ids, orders } of cities.unloadBy.values()) {
+      for (const { agg, n, samples, ids, orders, intakeN } of cities.unloadBy.values()) {
         if (!inArea(agg.lat, agg.lng)) continue
+        const look = intakeLook(n, intakeN, C_UNLOAD)
         out.push({
           id: `unload-${agg.key}`,
           lat: agg.lat, lng: agg.lng, label: agg.label,
-          color: C_UNLOAD,
+          color: look.color,
+          halves: look.halves,
           count: n,
           dim: true,
           payload: JSON.stringify({ kind: 'aemz', orderId: ids[0] ?? null }),
           items: orders.slice(0, 16).map((o) => ({
             id: o.id,
             label: o.number,
-            sub: [o.customer, o.unloadPoint].filter(Boolean).join(' · '),
+            sub: [o.source === 'intake' ? 'из «Создать заявку»' : 'заказ завода', o.customer, o.unloadPoint].filter(Boolean).join(' · '),
+            color: o.source === 'intake' ? C_INTAKE : undefined,
             payload: JSON.stringify({ kind: 'aemz', orderId: o.id }),
           })),
           title: agg.label,
-          subtitle: `выгрузка у заказчика · ${n} ${plural(n, ['заказ', 'заказа', 'заказов'])}`,
+          subtitle: `выгрузка у заказчика · ${n} ${plural(n, ['заказ', 'заказа', 'заказов'])}${intakeN > 0 ? ` (из потока ${intakeN})` : ''}`,
           rows: samples,
-          note: 'клик — выбрать заказ города: 2+ заказов — кружки-выборы на карте, затем мигающие точки, дуга и Яндекс.Карты',
+          note: 'клик — выбрать заказ города: 2+ заказов — кружки-выборы на карте, затем мигающие точки, дуга и Яндекс.Карты; КРАСНЫЙ — заказ из «Создать заявку» (АЭМЗ поток)',
         })
       }
     }
@@ -2651,8 +2677,10 @@ export function OrdersMapMode({
     }
 
     // мигающие точки выбранного заказа: погрузка («откуда отправляем») —
-    // всегда СИНЯЯ, выгрузка — бирюзовая (яркость не приглушается ползунком)
+    // всегда СИНЯЯ, выгрузка — бирюзовая (заказ завода) или КРАСНАЯ
+    // (заказ из «Создать заявку» / АЭМЗ потока)
     if (selected) {
+      const selIntake = selected.source === 'intake'
       const l = geoOf.loads.get(selected.id)
       const u = geoOf.unloads.get(selected.id)
       if (l) {
@@ -2660,7 +2688,7 @@ export function OrdersMapMode({
           id: 'sel-load', lat: l.lat, lng: l.lng, label: l.label,
           color: C_LOAD, count: 1, blink: true,
           title: selected.loadPoint ?? l.label,
-          subtitle: 'погрузка выбранного заказа',
+          subtitle: `погрузка выбранного заказа${selIntake ? ' · из «Создать заявку»' : ''}`,
           rows: [`заказ ${selected.number}`, selected.customer ?? ''],
           note: 'синяя мигающая точка — «откуда отправляем»: погрузка этого заказа',
         })
@@ -2668,11 +2696,13 @@ export function OrdersMapMode({
       if (u) {
         out.push({
           id: 'sel-unload', lat: u.lat, lng: u.lng, label: u.label,
-          color: C_UNLOAD, count: 1, blink: true,
+          color: selIntake ? C_INTAKE : C_UNLOAD, count: 1, blink: true,
           title: selected.unloadPoint ?? u.label,
-          subtitle: 'выгрузка выбранного заказа',
+          subtitle: `выгрузка выбранного заказа${selIntake ? ' · из «Создать заявку»' : ''}`,
           rows: [`заказ ${selected.number}`, selected.customer ?? ''],
-          note: 'мигающая точка — выгрузка этого заказа: состав поедет сюда',
+          note: selIntake
+            ? 'КРАСНАЯ мигающая точка — выгрузка заказа из «Создать заявку» (АЭМЗ поток): состав поедет сюда'
+            : 'мигающая точка — выгрузка этого заказа: состав поедет сюда',
         })
       }
     }
@@ -3671,6 +3701,7 @@ export function OrdersMapMode({
                     выбор по точке — клик по точке с 2+ сущностями раскрывает кружки-выборы на карте
                   </span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_UNLOAD }} aria-hidden />заказы АЭМЗ — бирюзовые точки выгрузки (размер — по числу заказов)</span>
+                  <span className="flex items-center gap-2" title="Заказы, которые логист добавил сам через «Создать заявку» и АЭМЗ поток — КРАСНЫЕ точки: виден источник работы. Город только с такими заказами — сплошной красный, смешанный — кружок из половинок бирюзового и красного со своими числами"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_INTAKE }} aria-hidden />заказ из «Создать заявку» (АЭМЗ поток) — КРАСНАЯ точка</span>
                   <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_BASE }} aria-hidden />завод АЭМЗ — зелёный значок «АЭ» (погрузка)</span>
                   <span className="flex items-center gap-2" title="ЕДИНАЯ категория ATI.su — точки ФИОЛЕТОВЫЕ: заявки биржи и грузы площадок одним цветом (способ добавления — бейдж в карточке), несколько карточек открываются одновременно"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />ATI.su — заявки биржи и грузы площадок — ФИОЛЕТОВЫЕ (категория — бейдж в карточке)</span>
                   <span className="flex items-center gap-2" title="ВЗЯТЫЕ с площадок ATI.SU заявки/грузы НЕ пропадают с карты (директива «взятая заявка меняет цвет, а не исчезает»): подсвечиваются ИЗУМРУДНЫМ — кружки-выборы у точки, мигающие точки открытой карточки, дуга закладки, бейдж «взята в заявки · ведёт…»"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_TAKEN }} aria-hidden />взята в заявки с площадки — ИЗУМРУДНАЯ подсветка, не пропадает</span>
