@@ -24,7 +24,7 @@ import { RequestsPanel } from '@/components/kontur/proto/RequestsPanel'
 
 export function DistributionPanel({
   state, onChanged, query, liveTick, view = 'map', focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed,
-  focusSu, onFocusSuConsumed, onOpenOnMap, onOpenTrip, mapSel, onSuSelect,
+  focusSu, onFocusSuConsumed, onOpenOnMap, onOpenTrip, mapSel, onSuSelect, mapHiddenLayers,
 }: {
   state: StateResponse
   onChanged: () => void
@@ -55,6 +55,9 @@ export function DistributionPanel({
   mapSel?: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string; ts: number } | null
   /** сущность выбрана на карте — сообщить рабочему разделу (карта → список) */
   onSuSelect?: (sel: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string } | null) => void
+  /** слои карты, скрытые в разделе: «Доставка готовой продукции» — без
+   *  грузов ATI.SU (директива «на карте — элементы только данного раздела») */
+  mapHiddenLayers?: ('aemz' | 'atisu' | 'fleet')[]
 }) {
   // вид (карта/список) приходит сверху: подвкладки раздела — единый
   // переключатель «Карта | Список | Биржа | Контакты» в workspace
@@ -79,6 +82,7 @@ export function DistributionPanel({
         onOpenTrip={onOpenTrip}
         mapSel={mapSel}
         onSuSelect={onSuSelect}
+        mapHiddenLayers={mapHiddenLayers}
       />
     </div>
   )

@@ -1,10 +1,14 @@
 'use client'
 
 /**
- * «ОБРАТНЫЕ РЕЙСЫ» — отдельный раздел собственного транспорта (суть бывшего
- * раздела «Планирование парка»): карточная версия (карточки заказов сеткой
- * 2×2). Карта с фиолетовыми точками грузов биржи — переключатель «Карта |
- * Карточки» в шапке раздела (kontur-workspace).
+ * «ОБРАТНЫЕ РЕЙСЫ ATI.SU» — списочная (карточная) версия объединённого
+ * раздела: КВАДРАТНЫЕ карточки плеч с описанием — при клике карточка чуть
+ * расширяется и открывает МИНИ-КАРТУ плеча (директива пользователя);
+ * «Провести поездку» проводит рейс в пути вручную (приложения водителя
+ * ещё нет — заказы не стопорятся). Заявки ATI.SU (карточки биржи с
+ * пайплайном согласования) — вторым блоком ниже (kontur-workspace).
+ * Карта с фиолетовыми точками грузов биржи — переключатель «Карта | Список»
+ * в шапке раздела.
  *
  * Главный сценарий — ПОИСК ОБРАТНЫХ РЕЙСОВ ПОД ВОДИТЕЛЕЙ (не под заявки):
  * сверху лента «Водителям нужна обратка» — составы, освобождающиеся на
@@ -51,6 +55,8 @@ import { RadiusLoadDialog } from './RadiusLoadDialog'
 import { PlanRowDialog } from './PlanRowDialog'
 import { PlanDealDialog } from './PlanDealDialog'
 import { IntakeQuickDialog, type IntakeLoadPrefill } from '@/components/platform/intake'
+import { SuRouteMiniMap } from './route-mini-map'
+import { ConductTripButton } from './ConductTripButton'
 
 // ——— цвета статусов плеч (лестница): единый справочник 10–97 ———
 const LEG_DOT: Record<string, string> = {
@@ -478,7 +484,7 @@ export function BackhaulPanel({ state, onChanged, nowTick, onOpenTrip, cardGrid 
                 освободятся на выгрузке без обратного плеча — ищите груз под водителя
               </span>
             </div>
-            <div className="mt-2.5 space-y-1.5">
+            <div className="mt-2.5 grid grid-cols-1 gap-1.5 xl:grid-cols-2">
               {awaitingDrivers.map((d) => {
                 const freesPoint = d.freesPoint ?? state.basePoint ?? ''
                 const freed = d.freesAt != null && d.freesAt <= nowTick
@@ -564,8 +570,9 @@ export function BackhaulPanel({ state, onChanged, nowTick, onOpenTrip, cardGrid 
                     {g.rows.length} {plural(g.rows.length, ['рейс', 'рейса', 'рейсов'])}
                   </span>
                 </div>
-                {/* карточная версия — сетка 2×2: план плеч дня карточками заказов
-                    в две колонки (как карточки заказов «Собственного транспорта») */}
+                {/* карточная версия — сетка 2×2: план плеч дня КВАДРАТНЫМИ
+                    карточками (клик чуть расширяет карточку и открывает
+                    мини-карту — директива «списочная форма квадратами») */}
                 <div className={cardGrid ? 'grid grid-cols-1 gap-2 xl:grid-cols-2' : 'space-y-1.5'}>
                   {!collapsed && g.rows.map((r) => (
                     <PlanLine
@@ -582,6 +589,7 @@ export function BackhaulPanel({ state, onChanged, nowTick, onOpenTrip, cardGrid 
                       })}
                       onEdit={() => setRowDialog({ mode: 'edit', leg: r.leg, customer: r.customer, comment: r.comment })}
                       onOpenTrip={onOpenTrip}
+                      onChanged={onChanged}
                     />
                   ))}
                 </div>
@@ -667,24 +675,46 @@ const LEG_ORDER: Record<string, number> = {
   assigned: 0, en_route_to_loading: 1, at_loading: 2, loaded: 3, en_route: 4, at_unloading: 5, unloaded: 6, completed: 7,
 }
 
-/** СТРОКА ПЛАНА — как строка срез-листа Excel: даты, клиент, продукт, точки,
- *  тягач, прицеп, водитель, ставка + справа менеджер; клик по точке — поиск
- *  грузов вокруг неё (радиус +100 км) */
-function PlanLine({ row, onPointClick, onEdit, onOpenTrip }: {
+/** КАРТОЧКА ПЛЕЧА ПЛАНА — квадратная карточка с описанием (директива:
+ *  «списочная форма — квадратами, в которых описание, при клике чуть
+ *  расширяется и открывается мини-карта»): свёрнутая карточка читается
+ *  сверху вниз (статус → клиент → маршрут → состав → дата), КЛИК чуть
+ *  расширяет её и открывает МИНИ-КАРТУ плеча + срез-лист Excel (даты,
+ *  ставки, менеджер) и действия. Рейс в пути — кнопка «Провести поездку»
+ *  прямо на карточке (пока приложения водителя нет, логист проводит
+ *  этапы сам — заказы не стопорятся). Клик по точке — поиск грузов
+ *  вокруг неё (радиус +100 км) */
+function PlanLine({ row, onPointClick, onEdit, onOpenTrip, onChanged }: {
   row: PlanRow
   onPointClick: (point: string, kind: 'load' | 'unload') => void
   onEdit: () => void
   onOpenTrip?: (tripId: string) => void
+  /** перечитать /api/state после «Провести поездку» */
+  onChanged?: () => void
 }) {
   const { leg, trip } = row
+  const [open, setOpen] = useState(false)
   const type = LEG_TYPE_META[leg.type] ?? { label: leg.type, chip: 'bg-slate-100 text-slate-600' }
   const status = leg.status
   const code = unifiedCodeOfLeg(status, trip.status === 'completed')
+  const inTransit = status === 'en_route'
 
   return (
-    <div className={`rounded-lg border border-l-4 border-slate-200 bg-white px-3 py-2.5 transition-colors hover:border-slate-300 ${LEG_BORDER[status] ?? 'border-l-slate-300'} ${row.overdue ? 'bg-red-50/40' : ''}`}>
-      {/* заголовок строки: плечо, статус, источник, рейс + действия */}
-      <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+    <div
+      className={`rounded-lg border border-l-4 border-slate-200 bg-white px-3 py-2.5 transition-all ${open ? 'border-slate-300 shadow-md' : 'hover:border-slate-300 hover:shadow-sm'} ${LEG_BORDER[status] ?? 'border-l-slate-300'} ${row.overdue ? 'bg-red-50/40' : ''} ${open ? 'animate-in fade-in slide-in-from-top-1 duration-200' : ''}`}
+    >
+      {/* ——— ЗАГОЛОВОК (всегда виден): клик чуть расширяет карточку и
+          открывает мини-карту ——— */}
+      <button
+        type="button"
+        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-left"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title={open ? 'Свернуть карточку' : 'Раскрыть: мини-карта плеча, детали и действия'}
+      >
+        <span className="shrink-0 text-slate-400 transition-transform duration-200" aria-hidden>
+          {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+        </span>
         <span className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-[10px] font-semibold ${type.chip}`} title={`Плечо ${leg.seq} · ${type.label}`}>
           {leg.type === 'return' ? <Repeat2 className="h-3 w-3" aria-hidden /> : leg.type === 'empty_return' ? <Undo2 className="h-3 w-3" aria-hidden /> : <Package className="h-3 w-3" aria-hidden />}
           {leg.seq}
@@ -701,30 +731,70 @@ function PlanLine({ row, onPointClick, onEdit, onOpenTrip }: {
           </Pill>
         )}
         {row.overdue && <Pill className="bg-red-50 text-red-700">просрочка</Pill>}
-        <span className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onEdit}
-            className="grid h-6 w-6 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
-            title="Правка плановых полей строки: даты, ставка, груз, менеджер"
-          >
-            <Pencil className="h-3.5 w-3.5" aria-hidden />
-          </button>
-          {onOpenTrip && (
-            <button
-              type="button"
-              onClick={() => onOpenTrip(trip.id)}
-              className="grid h-6 w-6 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
-              title="Карточка рейса в реестре — исполнение, документы, статусы"
-            >
-              <ClipboardList className="h-3.5 w-3.5" aria-hidden />
-            </button>
-          )}
+        {/* клиент — крупно на карточке */}
+        <span className="min-w-0 flex-1 basis-40 truncate text-sm font-semibold text-slate-900" title={row.customer}>{row.customer}</span>
+        <span className="ml-auto shrink-0 font-mono text-xs font-semibold text-slate-500" title={`Погрузка: ${fmtDate(leg.loadDatePlan ?? leg.loadDateFact)}`}>
+          {fmtDate(leg.loadDatePlan ?? leg.loadDateFact)}
+        </span>
+      </button>
+
+      {/* ——— ОПИСАНИЕ (свернуто): маршрут → состав → ставка — читается
+          одним взглядом без раскрытия ——— */}
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+        <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-slate-800">
+          <MapPin className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
+          <span className="truncate font-semibold" title={`Погрузка: ${leg.loadPoint}`}>{leg.loadPoint}</span>
+          <ArrowRight className="h-3 w-3 shrink-0 text-slate-300" aria-hidden />
+          <span className="truncate font-semibold text-violet-800" title={`Выгрузка: ${leg.unloadPoint}`}>{leg.unloadPoint}</span>
+        </span>
+        <span className="inline-flex min-w-0 items-center gap-1" title={trip.vehicle ? `${trip.vehicle.brand} (${trip.vehicle.plate})${trip.driver ? ` · ${trip.driver.fullName}` : ''}` : 'состав не назначен'}>
+          <Truck className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
+          <span className="truncate">{trip.vehicle ? `${trip.vehicle.plate}${trip.driver ? ` · ${trip.driver.fullName}` : ''}` : '—'}</span>
+        </span>
+        <span className="ml-auto shrink-0 font-mono font-bold text-slate-900" title="Ставка плеча">
+          {leg.rate != null ? `${Math.round(leg.rate).toLocaleString('ru-RU')} ₽` : '—'}
         </span>
       </div>
 
-      {/* тело строки — колонки срез-листа Excel + СПРАВА блок менеджера */}
-      <div className="flex flex-wrap gap-x-4 gap-y-2">
+      {/* рейс в пути — кнопка «Провести поездку» прямо на карточке: пока
+          приложения водителя нет, заказы не стопорятся */}
+      {inTransit && (
+        <div className="mt-2">
+          <ConductTripButton legId={leg.id} status={leg.status} onChanged={onChanged} />
+        </div>
+      )}
+
+      {/* ——— РАСКРЫТАЯ ЧАСТЬ: мини-карта плеча + срез-лист Excel + действия ——— */}
+      {open && (
+        <div className="mt-2.5 space-y-2.5 border-t border-slate-100 pt-2.5">
+          {/* мини-карта плеча: погрузка «П» → выгрузка «В» + дуга (как на
+              большой карте раздела, только компактно) */}
+          <div className="overflow-hidden rounded-lg border border-slate-100" title="Маршрут плеча на маленькой карте: погрузка «П» → выгрузка «В», дуга со стрелкой — как на большой карте раздела">
+            <SuRouteMiniMap
+              from={leg.loadPoint}
+              to={leg.unloadPoint}
+              color={leg.type === 'return' ? '#7c3aed' : '#0d9488'}
+              height={110}
+              toTitle={`выгрузка: ${leg.unloadPoint}`}
+            />
+          </div>
+
+          {/* действия раскрытой карточки: провести поездку (все активные
+              статусы), правка, карточка рейса */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <ConductTripButton legId={leg.id} status={leg.status} onChanged={onChanged} />
+            <Button size="sm" variant="outline" className="h-8" onClick={onEdit} title="Правка плановых полей строки: даты, ставка, груз, менеджер">
+              <Pencil className="mr-1 h-3.5 w-3.5" aria-hidden />Правка
+            </Button>
+            {onOpenTrip && (
+              <Button size="sm" variant="outline" className="h-8" onClick={() => onOpenTrip(trip.id)} title="Карточка рейса в реестре — исполнение, документы, статусы">
+                <ClipboardList className="mr-1 h-3.5 w-3.5" aria-hidden />Рейс
+              </Button>
+            )}
+          </div>
+
+          {/* тело строки — колонки срез-листа Excel + СПРАВА блок менеджера */}
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
         {/* даты */}
         <div className="min-w-0 shrink-0 text-xs">
           <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Погрузка</div>
@@ -823,12 +893,14 @@ function PlanLine({ row, onPointClick, onEdit, onOpenTrip }: {
             </button>
           )}
         </div>
-      </div>
+          </div>
 
-      {/* примечание */}
-      {row.comment && (
-        <div className="mt-2 rounded-md bg-amber-50/70 px-2 py-1 text-[11px] leading-snug text-amber-900" title={row.comment}>
-          ПЛ: {row.comment}
+          {/* примечание */}
+          {row.comment && (
+            <div className="rounded-md bg-amber-50/70 px-2 py-1 text-[11px] leading-snug text-amber-900" title={row.comment}>
+              ПЛ: {row.comment}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -82,17 +82,24 @@ function buildQueue(state: StateResponse): QueueRow[] {
 /** ——— ОЧЕРЕДЬ «К ПЛАНУ» — заказы без рейса и заявки ATI.SU без состава ———
  *  единый реестр источников вида «Список»: у каждой строки метка (заказ /
  *  ATI.SU), действия — назначить состав или новый рейс в план */
-export function PlanQueueBlock({ state, onChanged, nowTick, onOpenTrip }: {
+export function PlanQueueBlock({ state, onChanged, nowTick, onOpenTrip, ordersOnly }: {
   state: StateResponse
   onChanged: () => void
   nowTick: number
   onOpenTrip?: (tripId: string) => void
+  /** только заказы без рейса — без заявок ATI.SU (раздел «Доставка готовой
+   *  продукции» показывает лишь своё; заявки биржи живут в «Обратных
+   *  рейсах ATI.SU» — там стадия «ждут водителя») */
+  ordersOnly?: boolean
 }) {
   const [queueOpen, setQueueOpen] = useState(true)
   const [planDeal, setPlanDeal] = useState<AtiDealDto | null>(null)
   const [rowDialog, setRowDialog] = useState<{ mode: 'create' } | null>(null)
 
-  const queue = useMemo(() => buildQueue(state), [state])
+  const queue = useMemo(
+    () => (ordersOnly ? buildQueue(state).filter((r) => r.kind !== 'deal') : buildQueue(state)),
+    [state, ordersOnly],
+  )
   if (queue.length === 0 && !rowDialog && !planDeal) return null
 
   return (
@@ -111,7 +118,7 @@ export function PlanQueueBlock({ state, onChanged, nowTick, onOpenTrip }: {
               {queue.length} {plural(queue.length, ['позиция', 'позиции', 'позиций'])}
             </span>
             <span className="ml-auto truncate text-xs text-slate-400">
-              заказы без рейса и заявки ATI.SU без состава — назначьте состав, строка встанет в работу
+              {ordersOnly ? 'заказы без рейса — назначьте состав, строка встанет в работу' : 'заказы без рейса и заявки ATI.SU без состава — назначьте состав, строка встанет в работу'}
             </span>
           </button>
           {queueOpen && (

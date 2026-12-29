@@ -553,9 +553,9 @@ function ContactCard({ contact, expanded, onToggle, onEdit, onAddDeal, onEditDea
           <div className="mt-1.5 flex flex-wrap gap-0.5">
             <BlockLink
               icon={Gavel}
-              label="ATI.SU"
-              title="Открыть раздел «ATI.SU» — карточки сделок биржи: заказы, по которым грузовладелец принял встречное предложение"
-              onClick={() => onNavigate('own-atisu')}
+              label="Обратные рейсы ATI.SU"
+              title="Открыть раздел «Обратные рейсы ATI.SU» — карточки сделок биржи: заказы, по которым грузовладелец принял встречное предложение"
+              onClick={() => onNavigate('own-backhaul')}
             />
             <BlockLink
               icon={ClipboardList}

@@ -1866,6 +1866,7 @@ export function OrdersMapMode({
   onOpenTrip,
   onSuSelect,
   initialLayers,
+  hiddenLayers,
 }: {
   state: StateResponse
   /** заказы после табов-статусов/поиска/даты — те же, что в реестре */
@@ -1893,10 +1894,14 @@ export function OrdersMapMode({
   onSuSelect?: (sel: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string } | null) => void
   /** стартовое состояние слоёв раздела: каждый раздел теперь сам решает, что
    *  на его карте включено сразу — «Собственный транспорт» (заказы АЭМЗ),
-   *  «Обратные рейсы» (фиолетовые точки биржи + парк), «ATI.SU» (только
-   *  фиолетовые точки биржи). Пользователь переключает слои тумблерами как
-   *  прежде — это лишь старт по умолчанию */
+   *  «Обратные рейсы ATI.SU» (фиолетовые точки биржи + парк). Пользователь
+   *  переключает слои тумблерами как прежде — это лишь старт по умолчанию */
   initialLayers?: Partial<Record<LayerKey, boolean>>
+  /** слои, НЕ относящиеся к разделу (директива «на карте отображаются
+   *  элементы, которые относятся к данному разделу»): слой выключен
+   *  принудительно и его тумблер/календарь скрыты — например, в «Доставке
+   *  готовой продукции» нет грузов ATI.SU, а на карте обраток — заказов АЭМЗ */
+  hiddenLayers?: LayerKey[]
 }) {
   const { toast } = useToast()
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -1910,7 +1915,16 @@ export function OrdersMapMode({
   // СРАЗУ, составы парка — по желанию. Раздел задаёт свой старт слоёв
   // (initialLayers): «Собственный транспорт» — заказы, «Обратные рейсы» —
   // фиолетовые точки + парк, «ATI.SU» — только биржа
-  const [show, setShow] = useState<Record<LayerKey, boolean>>({ aemz: true, atisu: true, fleet: false, ...initialLayers })
+  const [show, setShow] = useState<Record<LayerKey, boolean>>({
+    aemz: true, atisu: true, fleet: false, ...initialLayers,
+    // скрытые слои раздела выключены принудительно и не включаются
+    ...(Object.fromEntries((hiddenLayers ?? []).map((k) => [k, false])) as Partial<Record<LayerKey, boolean>>),
+  })
+  // список слоёв раздела: скрытые не показываются ни тумблером, ни календарём
+  const layerKeys = useMemo(
+    () => (Object.keys(LAYER_LABEL) as LayerKey[]).filter((k) => !(hiddenLayers ?? []).includes(k)),
+    [hiddenLayers],
+  )
   // инструменты карты (как «АЭМЗ поток»): обводка области и яркость слоёв
   const [drawMode, setDrawMode] = useState<'circle' | 'polygon' | null>(null)
   const [area, setArea] = useState<MapArea | null>(null)
@@ -3327,7 +3341,10 @@ export function OrdersMapMode({
             {/* ——— БЫСТРЫЙ ПОИСК ПО КАРТЕ (директива «быстро найти»): ATI № /
                 город / фирма / груз — по всем сущностям ATI.su карты (заявки,
                 грузы площадок, тетрадь); клик по строке — карточка + дуга +
-                наведение вида. Результаты — под полем, до 8 строк ——— */}
+                наведение вида. Результаты — под полем, до 8 строк.
+                В разделах без слоя ATI.SU поиск не показывается: он ищет
+                только сущности биржи ——— */}
+            {!(hiddenLayers ?? []).includes('atisu') && (
             <div className="relative" role="search" aria-label="Быстрый поиск по карте">
               <input
                 value={quickQ}
@@ -3363,12 +3380,14 @@ export function OrdersMapMode({
                 </div>
               )}
             </div>
+            )}
 
             <span className="h-5 w-px bg-slate-200" aria-hidden />
 
-            {/* слои: что отображается на карте */}
+            {/* слои: что отображается на карте (скрытые слои раздела не
+                показываются — на карте только то, что относится к разделу) */}
             <div className="flex items-center gap-1" role="group" aria-label="Слои карты">
-              {(Object.keys(LAYER_LABEL) as LayerKey[]).map((key) => {
+              {layerKeys.map((key) => {
                 const on = show[key]
                 return (
                   <Button
@@ -3397,7 +3416,7 @@ export function OrdersMapMode({
                 составы — дата погрузки текущего плеча. «Все даты» = пусто;
                 кнопка показывает цвет слоя и промежуток ——— */}
             <div className="flex items-center gap-1" role="group" aria-label="Календари отображения точек">
-              {(Object.keys(LAYER_LABEL) as LayerKey[]).map((key) => {
+              {layerKeys.map((key) => {
                 const r = dateBy[key]
                 const hasRange = !!(r.from || r.to)
                 const rangeLabel = r.from && r.to
@@ -3529,17 +3548,21 @@ export function OrdersMapMode({
                 География/Груз/Транспорт/Оплата, комбобоксы, кузова-галочки,
                 стрелочки; «Закрепить» — панель под тулбаром, пока не
                 открепишь) */}
-            <AtiFilterControl
-              value={atiFilter}
-              onChange={setAtiFilter}
-              open={atiFilterOpen}
-              onOpenChange={setAtiFilterOpen}
-              pinned={atiFilterPinned}
-              onPinToggle={() => setAtiFilterPinned((p) => !p)}
-              options={atiFilterOptions}
-              dealsCount={atiAgg.total}
-              loadsCount={boardAgg.total}
-            />
+            {/* фильтры ATI.SU — только в разделах со слоем биржи: в «Доставке
+                готовой продукции» биржи нет, фильтры не показываем */}
+            {!(hiddenLayers ?? []).includes('atisu') && (
+              <AtiFilterControl
+                value={atiFilter}
+                onChange={setAtiFilter}
+                open={atiFilterOpen}
+                onOpenChange={setAtiFilterOpen}
+                pinned={atiFilterPinned}
+                onPinToggle={() => setAtiFilterPinned((p) => !p)}
+                options={atiFilterOptions}
+                dealsCount={atiAgg.total}
+                loadsCount={boardAgg.total}
+              />
+            )}
 
             <span className="h-5 w-px bg-slate-200" aria-hidden />
 
@@ -3632,7 +3655,7 @@ export function OrdersMapMode({
               «закрепляются, пока не открепишь»): панель стоит ПОД тулбаром
               и НЕ закрывается при клике вне — в отличие от popover;
               «Открепить» убирает панель, значения фильтров остаются ——— */}
-          {atiFilterPinned && (
+          {atiFilterPinned && !(hiddenLayers ?? []).includes('atisu') && (
             <div className="rounded-xl border border-violet-200 bg-violet-50/60 px-3 py-2 shadow-sm" role="group" aria-label="Закреплённая панель фильтров ATI.su">
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">

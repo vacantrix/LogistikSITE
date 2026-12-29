@@ -54,6 +54,7 @@ import {
 import { SuRouteMiniMap } from '@/components/kontur/proto/route-mini-map'
 import { C_ATI, C_TAKEN } from '@/components/kontur/proto/OrdersMapMode'
 import { OrgContactHint, fetchOrgContacts, orgKey, type OrgContactDTO } from './org-contact-hint'
+import { ConductTripButton } from './ConductTripButton'
 
 type AtiStatus = {
   configured: boolean
@@ -448,12 +449,13 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
 
   // ——— связка заявок с плечами рейсов: по dealId видно назначение и статус ——
   const plannedByDealId = useMemo(() => {
-    const m = new Map<string, { tripId: string; driverName: string | null; status: string; legType: string }>()
+    const m = new Map<string, { tripId: string; legId: string; driverName: string | null; status: string; legType: string }>()
     for (const trip of state.trips) {
       for (const leg of trip.legs) {
         if (leg.dealId && leg.status !== 'cancelled' && !m.has(leg.dealId)) {
           m.set(leg.dealId, {
             tripId: trip.id,
+            legId: leg.id,
             driverName: trip.driver?.fullName ?? null,
             status: leg.status,
             legType: leg.type,
@@ -931,6 +933,7 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
             onOpenTrip={onOpenTrip}
             planCandidates={candidates.length}
             onPlan={() => setPlanDeal(d)}
+            onConduct={() => { onChanged?.(); void load({ silent: true }) }}
           />
         ))}
         {visibleDeals.length === 0 && !loading && !error && (
@@ -969,12 +972,12 @@ export function AtiSuPanel({ state, onChanged, onOpenTrip, onOpenPlanning, onOpe
 }
 
 // ——— карточка заявки: пайплайн, журнал шагов, «ранее с фирмой», шаги работы ———
-function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoint, onToggle, runDealAction, runCounterAction, onOpenTrip, planCandidates, onPlan, orgContacts }: {
+function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoint, onToggle, runDealAction, runCounterAction, onOpenTrip, planCandidates, onPlan, orgContacts, onConduct }: {
   d: AtiDealDto
   /** все видимые заявки — для блока «ранее с фирмой» (последние 3) */
   deals: AtiDealDto[]
   step: AtiPipelineStep
-  planned: { tripId: string; driverName: string | null; status: string; legType: string } | null
+  planned: { tripId: string; legId: string; driverName: string | null; status: string; legType: string } | null
   me: { id: string; role: 'logist' | 'admin' } | null
   busy: string | null
   flash: boolean
@@ -991,6 +994,8 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
   /** тетрадь контактов — подсказка «Контакт организации» (категория за
    *  организациями по ИНН/КПП, не статус карты) */
   orgContacts: OrgContactDTO[]
+  /** перечитать всё после «Провести поездку» (плечо переведено логистом) */
+  onConduct: () => void
 }) {
   // локальные поля шагов работы: кому звонили, условия, причина отказа
   const [callTo, setCallTo] = useState('')
@@ -1133,6 +1138,11 @@ function DealCard({ d, deals, step, planned, me, busy, flash, expanded, basePoin
                 <Truck className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
                 рейс: {planned.driverName ?? '—'} · {planned.legType === 'return' ? 'обратное плечо' : 'плечо'} {planned.status === 'completed' ? 'выполнено' : 'в работе'}
               </span>
+            )}
+            {/* назначенное плечо в пути — «Провести поездку»: пока приложения
+                водителя нет, логист проводит этапы сам, заказ не стопорится */}
+            {planned && planned.status !== 'completed' && (
+              <ConductTripButton legId={planned.legId} status={planned.status} onChanged={onConduct} className="h-6 text-[11px]" />
             )}
             {d.status === 'cancelled' && d.cancelReason && (
               <span className="text-[10px] text-slate-500" title={d.cancelReason}>причина: {d.cancelReason}</span>

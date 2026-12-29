@@ -922,7 +922,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   const openInSection = (r: Row) => {
     if (r.contour === 'queue') { onNavigate('intake'); return }
     if (r.contour === 'attracted') { onNavigate('requests', { filters: { q: r.number } }); return }
-    if (r.contour === 'atisu') { onNavigate('own-atisu'); return }
+    if (r.contour === 'atisu') { onNavigate('own-backhaul'); return }
     onNavigate('own-requests', { filters: { q: r.number } })
   }
   const OPEN_TITLES: Record<Row['contour'], string> = {

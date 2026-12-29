@@ -8,7 +8,9 @@ generator client {
 
 datasource db {
   provider = "sqlite"
-  url      = "file:../db/custom.db"
+  // путь к базе задаётся окружением (DATABASE_URL) — как у платформы:
+// стенд песочницы и облачный деплой указывают свой файл
+  url      = env("DATABASE_URL")
 }
 
 // V2__trips.sql — рейс

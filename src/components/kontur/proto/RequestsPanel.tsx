@@ -34,6 +34,7 @@ import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
 import { InfoTip, Pill, StatusChip, TripStatusIcon, AckStatusIcon } from './bits'
 import { TripView } from './TripView'
 import { OrdersMapMode, C_ATI, C_TAKEN } from './OrdersMapMode'
+import { ConductTripButton } from './ConductTripButton'
 import { PIPELINE_META, dealPipelineStep, type AtiPipelineStep } from '@/lib/kontur/atisu/pipeline'
 import { atiEntityCode } from '@/lib/kontur/atisu/ati-link'
 import { EditOrderDialog } from './EditOrderDialog'
@@ -44,8 +45,6 @@ import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-sprea
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { BASE_CITY } from '@/lib/zone-map-data'
-import type { AtiBoardLoadDto } from '@/lib/kontur/client-types'
-import { isHumanSource } from './AtiSuPanel'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 
@@ -275,200 +274,8 @@ const suDay = (iso: string | null | undefined): string | null => {
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
 }
 
-/** ——— ЗЕРКАЛО КАРТЫ В СПИСОЧНОЙ ФОРМЕ (директива «раздел список пусть
- *  отражает в списочной форме раздел карты»): заявки биржи ATI.SU + грузы
- *  площадок + контакты тетради — ТЕ ЖЕ сущности, что точками на карте
- *  раздела. Цвет строки — цвет точки на карте (фиолетовая категория / ВЗЯТАЯ
- *  — изумрудная подсветка / контакт — циановая); СТРОКА КЛИКАБЕЛЬНА — клик по
- *  строке открывает сущность на карте раздела (карточка + закладка-дуга +
- *  наведение вида), кнопка «на карте» — то же; СИНХРОНИЗАЦИЯ (директива
- *  «синхронизируй их»): сущность, выбранная на карте, подсвечивается здесь
- *  кольцом — список всегда знает, что выбрано на карте ——— */
-function SuListMirror({ deals, boardLoads, legByDealId, onOpenOnMap, sel }: {
-  deals: StateResponse['deals']
-  boardLoads: AtiBoardLoadDto[]
-  /** связь «заявка → плечо рейса»: линейная стадия «назначен состав» */
-  legByDealId: Map<string, { status: string }>
-  onOpenOnMap: (e: { kind: 'deal' | 'board' | 'contact'; id: string }) => void
-  /** ВЫБРАННОЕ НА КАРТЕ (директива «синхронизируй карту и список»): кольцо
-   *  вокруг строки + прокрутка к ней при смене выбора */
-  sel?: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string; ts: number } | null
-}) {
-  const [q, setQ] = useState('')
-  // ——— строки зеркала: подсветка синхронизации + прокрутка к выбранной
-  //  на карте сущности (кольцо гаснет само, выбор помнится в workspace) ———
-  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
-  const selKey = sel ? `${sel.kind}:${sel.id}` : ''
-  useEffect(() => {
-    if (!selKey) return
-    const el = rowRefs.current.get(selKey)
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }, [selKey, sel?.ts])
-  const rowCls = (kind: 'deal' | 'board' | 'contact', id: string): string =>
-    `${selKey === `${kind}:${id}` ? 'ring-2 ring-violet-300 bg-violet-50/60' : ''}`
-  const ql = q.trim().toLowerCase()
-  const inq = (...hay: (string | number | null | undefined)[]): boolean => {
-    if (!ql) return true
-    return hay.filter((x) => x != null && String(x).length > 0).some((x) => String(x).toLowerCase().includes(ql))
-  }
 
-  // заявки биржи (как на карте — активные); ВЗЯТЫЕ с площадки — изумрудные
-  const suDeals = deals
-    .filter((d) => d.status !== 'cancelled')
-    .filter((d) => inq(d.atiId != null ? `ATI ${d.atiId}` : d.loadId.slice(0, 8), d.from, d.to, d.cargo, d.carrierFirm, d.ownerName))
-    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-    .slice(0, 60)
-  // грузы площадок (все живые — ВКЛЮЧАЯ ВЗЯТЫЕ: не пропадают, как на карте)
-  const claimedByLoad = new Map<string, string>()
-  for (const d of deals) {
-    if (d.status === 'active' && d.loadId) claimedByLoad.set(d.loadId, d.ownerName ?? 'логистом')
-  }
-  const suLoads = boardLoads
-    .filter((l) => inq(l.atiId != null ? `ATI ${l.atiId}` : l.cargoNumber, l.from, l.to, l.cargo, l.boardName))
-    .slice(0, 60)
-  const takenDeals = suDeals.filter((d) => d.source === 'board').length
-
-  return (
-    <Card className="rounded-xl border-slate-200 shadow-sm">
-      <CardContent className="p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="font-semibold text-sm text-slate-800">Карта — в списочной форме</div>
-          <label className="relative ml-auto min-w-52">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Поиск: код, город, фирма, ФИО…"
-              className="h-8 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 text-xs outline-none transition-colors placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-            />
-          </label>
-        </div>
-        <p className="mt-1 text-[11px] text-slate-500" title="Директива: «раздел список пусть отражает в списочной форме раздел карты» — те же сущности, что точками на карте; кнопка строки показывает сущность на карте">
-          Те же сущности, что точками на карте раздела: заявки биржи и грузы площадок (взятые — НЕ пропадают, изумрудные). Кнопка «на карте» открывает карточку сущности, дугу-закладку и наводит вид карты на её город.
-        </p>
-
-        {/* ——— заявки биржи ATI.SU ——— */}
-        <div className="mt-3">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />
-            Заявки биржи ATI.su
-            <span className="font-mono text-slate-400">{suDeals.length}</span>
-            {takenDeals > 0 && (
-              <span className="ml-1 rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-bold normal-case text-emerald-700" title="Заявки, взятые с закрытых площадок: на карте подсвечены изумрудным и не пропадают">
-                взяты с площадки: {takenDeals}
-              </span>
-            )}
-          </div>
-          <div className="mt-1.5 grid gap-1.5">
-            {suDeals.map((d) => {
-              const taken = d.source === 'board' && d.status === 'active'
-              const code = atiEntityCode(d)
-              // линейная стадия работы по заявке — как в «Бирже» (взята →
-              // не дозвонились → … → назначен состав): бейдж в строке зеркала
-              const leg = legByDealId.get(d.id)
-              const step: AtiPipelineStep = dealPipelineStep(d, { planned: !!leg, legCompleted: leg?.status === 'completed' })
-              const pMeta = PIPELINE_META[step]
-              return (
-                <div
-                  key={d.id}
-                  ref={(el) => { if (el) rowRefs.current.set(`deal:${d.id}`, el); else rowRefs.current.delete(`deal:${d.id}`) }}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Показать заявку ${code} на карте раздела`}
-                  className={`flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-violet-200 hover:bg-violet-50/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-300 cursor-pointer ${rowCls('deal', d.id)}`}
-                  onClick={() => onOpenOnMap({ kind: 'deal', id: d.id })}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenOnMap({ kind: 'deal', id: d.id }) } }}
-                  title="Клик по строке — показать заявку на карте раздела: карточка, дуга-закладка и наведение вида на город погрузки (зеркало списка ↔ карта)"
-                >
-                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: taken ? C_TAKEN : C_ATI }} aria-hidden title={taken ? 'ВЗЯТА с площадки — на карте подсвечена изумрудным, не пропадает' : 'Заявка биржи — фиолетовая точка на карте'} />
-                  <span className="w-[92px] shrink-0 font-mono font-semibold text-slate-800">{code}</span>
-                  {taken && (
-                    <span className="rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-bold text-emerald-700" title="Заявка создана взятием груза с закрытой площадки — ведёт логист">взята{d.ownerName ? ` · ${d.ownerName}` : ''}</span>
-                  )}
-                  <span
-                    className={`shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ${d.status === 'cancelled' ? 'bg-slate-100 text-slate-500' : 'bg-slate-100 text-slate-600'}`}
-                    title={`Линейная стадия заявки (как в «Бирже»): ${pMeta.label} — ${pMeta.hint}`}
-                  >
-                    {pMeta.label}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-slate-700" title={`${d.from} → ${d.to}${d.km ? ` · ${Math.round(d.km)} км` : ''}`}>
-                    {d.from} → {d.to}
-                  </span>
-                  <span className="shrink-0 text-slate-500" title="Окно погрузки">{suDay(d.loadDateFrom) ?? '—'}</span>
-                  <span className="w-[86px] shrink-0 text-right tabular-nums text-slate-800" title="Ставка">{d.rate != null ? `${d.rate.toLocaleString('ru-RU')} ₽` : '—'}</span>
-                  <span className="hidden max-w-[180px] shrink-0 truncate text-slate-500 lg:block" title={`Грузовладелец: ${d.carrierFirm ?? '—'}`}>{d.carrierFirm ?? '—'}</span>
-                  <Button
-                    size="sm" variant="ghost" className="h-7 shrink-0 gap-1 px-2 text-[11px] text-slate-500 hover:bg-violet-50 hover:text-violet-700"
-                    onClick={() => onOpenOnMap({ kind: 'deal', id: d.id })}
-                    title="Показать на карте раздела: карточка заявки, дуга-закладка и вид карты наведётся на город погрузки"
-                  >
-                    <MapIcon className="h-3.5 w-3.5" aria-hidden />на карте
-                  </Button>
-                </div>
-              )
-            })}
-            {suDeals.length === 0 && <div className="rounded-lg border border-dashed border-slate-200 px-2.5 py-2 text-xs text-slate-400">заявок по фильтру нет</div>}
-          </div>
-        </div>
-
-        {/* ——— грузы площадок ——— */}
-        <div className="mt-3">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: C_ATI }} aria-hidden />
-            Грузы площадок ATI.su
-            <span className="font-mono text-slate-400">{suLoads.length}</span>
-            <span className="ml-1 font-mono text-[10px] normal-case text-emerald-600" title="Взятые в заявки грузы НЕ пропадают (директива): на карте и в списке — изумрудная подсветка и бейдж «взята»">
-              из них взяты: {suLoads.filter((l) => claimedByLoad.has(l.loadId)).length}
-            </span>
-          </div>
-          <div className="mt-1.5 grid gap-1.5">
-            {suLoads.map((l) => {
-              const who = claimedByLoad.get(l.loadId) ?? null
-              const code = atiEntityCode(l)
-              return (
-                <div
-                  key={l.loadId}
-                  ref={(el) => { if (el) rowRefs.current.set(`board:${l.loadId}`, el); else rowRefs.current.delete(`board:${l.loadId}`) }}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Показать груз ${code} на карте раздела`}
-                  className={`flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-violet-200 hover:bg-violet-50/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-300 cursor-pointer ${rowCls('board', l.loadId)}`}
-                  onClick={() => onOpenOnMap({ kind: 'board', id: l.loadId })}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenOnMap({ kind: 'board', id: l.loadId }) } }}
-                  title="Клик по строке — показать груз на карте раздела: карточка, дуга-закладка и наведение вида на город погрузки (зеркало списка ↔ карта)"
-                >
-                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: who ? C_TAKEN : C_ATI }} aria-hidden title={who ? `ВЗЯТ в заявки (ведёт ${who}) — не пропадает, изумрудная подсветка` : 'Груз площадки — фиолетовая точка на карте, ждёт «Взять в заявки»'} />
-                  <span className="w-[92px] shrink-0 font-mono font-semibold text-slate-800">{code}</span>
-                  {who ? (
-                    <span className="rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-bold text-emerald-700" title="Груз ВЗЯТ в заявки: не пропадает — изумрудная подсветка на карте">взята · ведёт {who}</span>
-                  ) : (
-                    <span className="rounded-full bg-rose-50 px-1.5 py-px text-[10px] font-bold text-rose-700" title="Ещё не взят: на карте — кнопка «Взять в заявки» в карточке">ещё не в заявках</span>
-                  )}
-                  <span className="min-w-0 flex-1 truncate text-slate-700" title={`${l.from} → ${l.to}${l.km ? ` · ${Math.round(l.km)} км` : ''}`}>
-                    {l.from} → {l.to}
-                  </span>
-                  <span className="shrink-0 text-slate-500" title="Окно погрузки">{suDay(l.loadDateFrom) ?? '—'}</span>
-                  <span className="w-[86px] shrink-0 text-right tabular-nums text-slate-800" title="Ставка">{l.rate != null ? `${l.rate.toLocaleString('ru-RU')} ₽` : '—'}</span>
-                  <Button
-                    size="sm" variant="ghost" className="h-7 shrink-0 gap-1 px-2 text-[11px] text-slate-500 hover:bg-violet-50 hover:text-violet-700"
-                    onClick={() => onOpenOnMap({ kind: 'board', id: l.loadId })}
-                    title="Показать на карте раздела: карточка груза, дуга-закладка и вид карты наведётся на город погрузки"
-                  >
-                    <MapIcon className="h-3.5 w-3.5" aria-hidden />на карте
-                  </Button>
-                </div>
-              )
-            })}
-            {suLoads.length === 0 && <div className="rounded-lg border border-dashed border-slate-200 px-2.5 py-2 text-xs text-slate-400">грузов площадок по фильтру нет</div>}
-          </div>
-        </div>
-
-      </CardContent>
-    </Card>
-  )
-}
-
-export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0, focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed, focusSu, onFocusSuConsumed, onOpenOnMap, onOpenTrip, mapSel, onSuSelect }: {
+export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0, focusTrip, onFocusTripConsumed, focusOrders, onFocusOrdersConsumed, focusSu, onFocusSuConsumed, onOpenOnMap, onOpenTrip, mapSel, onSuSelect, mapHiddenLayers }: {
   state: StateResponse
   onChanged: () => void
   query?: string
@@ -501,6 +308,10 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
   /** СИНХРОНИЗАЦИЯ СПИСОК → КАРТА: сущность, выбранная на карте, сообщается
    *  рабочему разделу (карта вызывает при выборе точки/карточки) */
   onSuSelect?: (sel: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string } | null) => void
+  /** слои карты, НЕ относящиеся к разделу (директива «на карте — только
+   *  элементы данного раздела»): в «Доставке готовой продукции» скрыт
+   *  слой ATI.SU — грузы биржи не показываются */
+  mapHiddenLayers?: ('aemz' | 'atisu' | 'fleet')[]
 }) {
   const { toast } = useToast()
   const can = useCan()
@@ -514,27 +325,6 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
   // освобождению составов) — обновляется на каждом рендере живого окна
   const nowMs = Date.now()
 
-  // ——— ДАННЫЕ ЗЕРКАЛА КАРТЫ (вид «Список», директива «список отражает карту»):
-  //  грузы площадок (lite-запрос карты) и тетрадь контактов — те же API, что
-  //  кормят карту; заявки уже в state.deals. Живость — liveTick (пульс/WS) ———
-  //  ГОНКА (фикс «нажал — не получилось»): пульс liveTick может прийти РАНЬШЕ
-  //  ответа (~0,5 с на 400+ грузов), страж alive отменял УЖЕ ПРИШЕДШИЙ ответ —
-  //  и список оставался пустым. Поэтому: (1) дёргаем API не чаще раза в 5 с,
-  //  (2) ответ применяется ВСЕГДА — последний снимок просто выигрывает ———
-  const [suLoads, setSuLoads] = useState<AtiBoardLoadDto[]>([])
-  const suFetchedAt = useRef(0)
-  useEffect(() => {
-    if (mode !== 'list') return
-    const now = Date.now()
-    if (now - suFetchedAt.current < 5_000) return
-    suFetchedAt.current = now
-    authFetch('/kontur/api/atisu/boards?lite=1')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { loads?: AtiBoardLoadDto[] } | null) => {
-        if (j?.loads) setSuLoads(j.loads.filter((l) => !l.removedAt))
-      })
-      .catch(() => {})
-  }, [mode, liveTick])
 
   // ——— drill-down: карточка рейса внутри раздела ———
   const [tripViewId, setTripViewId] = useState<string | null>(null)
@@ -654,19 +444,6 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
 
   // карта заказ → рейс (плечо несёт orderId) — общий словарь с реестром
   const tripByOrder = useMemo(() => tripLinksByOrder(state.trips), [state.trips])
-  // связь «заявка ATI.SU → плечо рейса» — линейная стадия зеркала списка
-  // («назначен состав»/«выполнено» читается по назначенному плечу)
-  const legByDealId = useMemo(() => {
-    const m = new Map<string, { status: string }>()
-    for (const t of state.trips) {
-      for (const leg of t.legs) {
-        if (leg.dealId && leg.status !== 'cancelled' && !m.has(leg.dealId)) {
-          m.set(leg.dealId, { status: leg.status })
-        }
-      }
-    }
-    return m
-  }, [state.trips])
 
   // ——— счётчики сводки — по ЕДИНЫМ КОДАМ статусов 10–97 ———
   const counts = useMemo(() => {
@@ -887,30 +664,33 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
           onChanged={onChanged}
           onOpenTrip={onOpenTrip}
           onSuSelect={onSuSelect}
+          hiddenLayers={mapHiddenLayers}
         />
       ) : (
       <>
-      {/* ——— ЕДИНЫЙ РЕЕСТР ИСТОЧНИКОВ (директива «реестр: заказы, рейсы,
-          заявки ATI.SU — у каждой строки метка источника»): ОЧЕРЕДЬ «К ПЛАНУ»
-          (заказы без рейса + заявки без состава, перенесена из «Планирования
-          парка») и РЕЙСЫ В РАБОТЕ (клик — карточка рейса). Заказы — карточками
-          ниже, заявки и грузы биржи — зеркалом в конце списка ——— */}
+      {/* ——— СПИСОЧНАЯ ФОРМА РАЗДЕЛА (директива: в вывозе готовой продукции —
+          только заказы АЭМЗ и рейсы парка, БЕЗ заявок ATI.SU — они в разделе
+          «Обратные рейсы ATI.SU»): ОЧЕРЕДЬ «К ПЛАНУ» (заказы без рейса) и
+          РЕЙСЫ В РАБОТЕ (клик — карточка рейса). Заказы — широкими карточками
+          в 2 колонки ниже ——— */}
       <PlanQueueBlock
         state={state}
         onChanged={onChanged}
         nowTick={nowMs}
         onOpenTrip={(tripId) => setTripViewId(tripId)}
+        ordersOnly
       />
       <TripsFeedBlock
         state={state}
         onOpenTrip={(tripId) => setTripViewId(tripId)}
       />
 
-      {/* ——— СПИСОЧНАЯ ФОРМА — карточками, как черновики привлечённого
-          транспорта: каждая карточка читается сверху вниз (номер → статус →
-          маршрут → заказчик/груз → состав → действия), а не строкой таблицы */}
+      {/* ——— СПИСОЧНАЯ ФОРМА — широкие карточки заказов в 2 КОЛОНКИ
+          (директива пользователя: «карточки широкие, в 2 ряда — слева и
+          справа, вниз дальше»): каждая карточка читается сверху вниз
+          (номер → статус → маршрут → заказчик/груз → состав → действия) — */}
 
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {orders.map((o) => {
           const link = tripByOrder.get(o.id)
           const d = orderDisplayStatus(o, link)
@@ -957,6 +737,24 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                     title="Заказ добавлен логистом через «Создать заявку» / АЭМЗ поток — на карте такие точки красные"
                   >
                     АЭМЗ поток
+                  </span>
+                )}
+                {/* вид перевозки: два вида работы собственного транспорта —
+                    доставка готовой продукции (от завода до клиента) и
+                    перевозки для завода */}
+                {internal ? (
+                  <span
+                    className="rounded-full bg-amber-50 px-1.5 py-px text-[10px] font-semibold text-amber-700"
+                    title="Перевозка для предприятия АЭМЗ (хозяйственная) — без выручки"
+                  >
+                    Для АЭМЗ
+                  </span>
+                ) : (
+                  <span
+                    className="rounded-full bg-teal-50 px-1.5 py-px text-[10px] font-semibold text-teal-700"
+                    title="Доставка готовой продукции — вывоз с завода АЭМЗ до клиента"
+                  >
+                    Готовая продукция
                   </span>
                 )}
                 <UnifiedCodeBadge
@@ -1043,7 +841,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
               </div>
 
               {/* действия карточки */}
-              <div className="mt-3 flex items-center gap-1.5 border-t border-slate-100 pt-2.5">
+              <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
                 {onOpenOnMap && (
                   <Button
                     size="sm" variant="ghost"
@@ -1068,6 +866,16 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                     Назначить состав
                   </Button>
                 )}
+                {/* «Провести поездку»: заказ в пути (или на другом этапе
+                    исполнения) — пока приложения водителя нет, логист
+                    проводит этапы сам, чтобы заказы не стопорились */}
+                {link && (
+                  <ConductTripButton
+                    legId={link.leg.id}
+                    status={link.leg.status}
+                    onChanged={onChanged}
+                  />
+                )}
                 <span className="ml-auto text-[11px] text-slate-300 group-hover:text-slate-400" aria-hidden>клик — карточка заказа</span>
               </div>
             </div>
@@ -1079,21 +887,6 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
           </div>
         )}
       </div>
-
-      {/* ——— ЗЕРКАЛО КАРТЫ (директива «раздел список пусть отражает в
-          списочной форме раздел карты»): заявки биржи + грузы площадок
-          (взятые НЕ пропадают — изумрудные) — те же сущности, что точками
-          на карте; кнопка «на карте» открывает сущность на карте раздела
-          (карточка + дуга + наведение вида) ——— */}
-      {onOpenOnMap && (
-        <SuListMirror
-          deals={state.deals}
-          boardLoads={suLoads}
-          legByDealId={legByDealId}
-          onOpenOnMap={(e) => onOpenOnMap(e)}
-          sel={mapSel ?? null}
-        />
-      )}
       </>
       )}
 

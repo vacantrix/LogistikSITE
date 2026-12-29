@@ -4,18 +4,20 @@
  * Рабочее пространство собственного транспорта — РАЗДЕЛЬНЫЕ разделы
  * (директива пользователя: «не смешивать собственный транспорт и перевозки»):
  *
- *  — «СОБСТВЕННЫЙ ТРАНСПОРТ» (own-requests): карта и карточки заказов АЭМЗ —
- *    в основном от завода до клиента; заказы ДЛЯ завода заводим в этом же
- *    блоке (мастер «Добавить заявку», кнопки в «АЭМЗ потоке»). Подвкладки:
- *    «Карта» | «Список» (единый реестр источников с очередью «к плану»,
- *    карточки заказов) | «Мониторинг» (машины сейчас).
- *  — «ОБРАТНЫЕ РЕЙСЫ» (own-backhaul): карта с фиолетовыми точками биржи
- *    (грузы-обратки вокруг выгрузок + парк) и карточная версия — карточки
- *    заказов сеткой 2×2. Лента «Водителям нужна обратка», поиск грузов в
- *    радиусе +100 км, «Обраткой к рейсу» — суть бывшего «Планирования парка».
- *  — «ATI.SU» (own-atisu): карта биржи (фиолетовые точки заявок и грузов
- *    площадок) с переключением на карточки заказов, в которых информация —
- *    пайплайн согласования, встречное предложение, журнал дозвонов.
+ *  — «СОБСТВЕННЫЙ ТРАНСПОРТ» → «ДОСТАВКА ГОТОВОЙ ПРОДУКЦИИ» (own-requests):
+ *    перевозки ОТ ЗАВОДА АЭМЗ ДО КЛИЕНТА (вывоз готовой продукции) — карта
+ *    и карточки заказов; заказы ДЛЯ завода заводим в этом же блоке (мастер
+ *    «Добавить заявку», кнопки в «АЭМЗ потоке»). Подвкладки:
+ *    «Карта» | «Список» (карточки заказов сеткой 2×2 + очередь «к плану»)
+ *    | «Мониторинг» (машины сейчас). На карте — ТОЛЬКО заказы этого раздела,
+ *    без грузов ATI.SU.
+ *  — «ОБРАТНЫЕ РЕЙСЫ ATI.SU» (own-backhaul) — ЕДИНЫЙ раздел (бывшие
+ *    «Обратные рейсы» и «ATI.SU» были дубликатами по смыслу и объединены):
+ *    карта с фиолетовыми точками биржи (грузы-обратки вокруг выгрузок +
+ *    парк) и списочная версия — квадратные карточки с описанием, при
+ *    клике чуть расширяются и открывают мини-карту: лента «Водителям нужна
+ *    обратка», план плеч по дням, заявки ATI.SU с пайплайном согласования,
+ *    встречным предложением и журналом дозвонов.
  *  — «ИСПОЛНЕНИЕ РЕЙСОВ» (own-planning): лента рейсов парка по датам.
  *  — «РЕЕСТР РЕЙСОВ И ЗАКАЗОВ» (own-registry): единый список.
  *
@@ -28,7 +30,7 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Camera, CameraOff, Inbox, RotateCcw, Search, UserX,
+  Camera, CameraOff, Gavel, Inbox, RotateCcw, Search, UserX,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/hooks/use-toast'
@@ -52,28 +54,24 @@ import { OrdersMapMode } from '@/components/kontur/proto/OrdersMapMode'
  */
 
 const TITLES: Partial<Record<TabKey, string>> = {
-  'own-requests': 'Собственный транспорт',
-  'own-backhaul': 'Обратные рейсы',
-  'own-atisu': 'ATI.SU',
+  'own-requests': 'Доставка готовой продукции',
+  'own-backhaul': 'Обратные рейсы ATI.SU',
   'own-planning': 'Исполнение рейсов',
   'own-registry': 'Реестр рейсов и заказов',
 }
 
 // Описания разделов — под значком «i» заголовка (постоянных надписей в интерфейсе нет)
 const TITLES_DESC: Partial<Record<TabKey, string>> = {
-  'own-requests': 'Карта и карточки заказов собственного транспорта: в основном от завода АЭМЗ до клиента; заказы для завода заводим в этом же блоке (мастер «Добавить заявку», кнопки в «АЭМЗ потоке», загрузка файлом по шаблону). Подвкладка «Список» — единый реестр источников (заказы, рейсы, заявки ATI.SU — у каждой строки метка) с очередью «к плану» и карточками заказов. Подвкладка «Мониторинг» — машины сейчас: карта парка, трек за период, простои и устройства. Горизонты планирования (просрочка/сегодня/завтра/будущее) и типы машин — фильтры карты.',
-  'own-backhaul': 'Обратные рейсы под водителей: после выгрузки основного груза состав остаётся без обратного плеча — здесь логист ищет ему груз с биржи. Карта — фиолетовые точки грузов ATI.SU вокруг точек выгрузки и парк; карточная версия — карточки заказов сеткой 2×2 (лента «Водителям нужна обратка», план плеч по дням). «Найти обратку» — грузы в радиусе +100 км от выгрузки, найденный груз сразу закрепляется «Обраткой к рейсу».',
-  'own-atisu': 'Работа с биржей ATI.SU: карта заявок и грузов площадок (фиолетовые точки; взятые — изумрудные) с переключением на карточки заказов, в которых вся информация — пайплайн согласования (взята → не дозвонились → связались → договорились → документы → состав), встречное предложение по API, журнал дозвонов и договорённостей, последние заявки фирмы.',
+  'own-requests': 'Доставка готовой продукции — перевозки от завода АЭМЗ до клиента (вывоз готовой продукции): карта с точками погрузки/выгрузки и карточки заказов (широкие, в 2 колонки). Заказы ДЛЯ завода заводим в этом же блоке (мастер «Добавить заявку», кнопки в «АЭМЗ потоке», загрузка файлом по шаблону). На карте — только заказы этого раздела, без грузов ATI.SU. Кнопка «Провести поездку» проводит рейс в пути вручную, пока приложение водителя не подключено. Подвкладка «Мониторинг» — машины сейчас. Горизонты планирования (просрочка/сегодня/завтра/будущее) и типы машин — фильтры карты.',
+  'own-backhaul': 'Обратные рейсы ATI.SU — единый раздел (бывшие «Обратные рейсы» и «ATI.SU»): после выгрузки основного груза состав остаётся без обратного плеча — здесь логист ищет ему груз с биржи. Карта — фиолетовые точки грузов ATI.SU вокруг точек выгрузки и парк. Списочная версия — квадратные карточки с описанием: клик чуть расширяет карточку и открывает мини-карту. «Найти обратку» — грузы в радиусе +100 км от выгрузки, найденный груз закрепляется «Обраткой к рейсу». Заявки ATI.SU — с пайплайном согласования, встречным предложением и журналом дозвонов. Кнопка «Провести поездку» проводит рейс в пути вручную.',
   'own-planning': 'Лента исполнения рейсов собственного транспорта по датам погрузки — как «Статусы заказов», но для рейсов парка: у каждой карточки ромбовая схема исполнения (Подбор экипажа → Экипаж назначен → Задание принято → В пути → Выгружен → Поиск обратной загрузки → Обратная загрузка выполнена → Закрыт — единые коды 30–82 → 95), плечи с лестницей статусов, документы, груз и связанный заказ. Плитки-счётчики и фильтры по стадиям, быстрый поиск, живое обновление.',
-  'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Собственный транспорт». Рабочие действия — в «Собственном транспорте» и «Исполнении рейсов».',
+  'own-registry': 'Единый список: заказы без рейса сверху, ниже — рейсы со своими заказами (чипы с номерами). Клик по строке рейса открывает карточку, по заказу — рабочий раздел «Доставка готовой продукции». Рабочие действия — в «Собственном транспорте» и «Исполнении рейсов».',
 }
 
 /** подвкладка «Собственного транспорта» */
 type OwnSub = 'map' | 'list' | 'monitor'
-/** вид раздела «Обратные рейсы»: карта или карточки */
+/** вид раздела «Обратные рейсы ATI.SU»: карта или список (квадратные карточки) */
 type BackhaulView = 'map' | 'cards'
-/** вид раздела «ATI.SU»: карта или карточки */
-type AtiView = 'map' | 'cards'
 
 /** Переключатель подвкладок раздела: компактные «пилюли» */
 function SubPills({ value, onChange, items, ariaLabel }: {
@@ -154,10 +152,9 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
     } catch { /* приватный режим */ }
     return 'map'
   })
-  // ——— вид «Обратных рейсов»: Карта (фиолетовые точки) | Карточки (2×2) ———
+  // ——— вид «Обратных рейсов ATI.SU»: Карта (фиолетовые точки) | Список
+  // (квадратные карточки: обратки + заявки биржи) ———
   const [backhaulView, setBackhaulView] = useState<BackhaulView>('map')
-  // ——— вид «ATI.SU»: Карта | Карточки ———
-  const [atiView, setAtiView] = useState<AtiView>('map')
 
   // переход от нейросети с фильтрами (ai-links → filters): own-requests — поиск q
   // в рабочем реестре (общий state), own-registry — поиск передаётся панели реестра
@@ -170,27 +167,26 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
     navFilters && navFilters.tab === 'own-registry' ? { q: navFilters.filters.q?.trim() ?? '', ts: navFilters.ts } : null
 
   // гиперссылки с view= (мастер «Добавить заявку», нейросеть, прежние ссылки)
-  // открывают нужный раздел и вид: view=atisu → раздел «ATI.SU» (карточки),
-  // view=backhaul → «Обратные рейсы» (карточки), view=list/monitor/map —
+  // открывают нужный раздел и вид: view=atisu/view=backhaul → раздел
+  // «Обратные рейсы ATI.SU» (список карточек), view=list/monitor/map —
   // подвкладка «Собственного транспорта»
   useEffect(() => {
     if (!navFilters) return
     const v = navFilters.filters.view
     if (!v) return
     if (navFilters.tab === 'own-requests') {
-      if (v === 'atisu') { onNavigate('own-atisu'); return }
-      if (v === 'backhaul') { onNavigate('own-backhaul'); return }
+      if (v === 'atisu' || v === 'backhaul') { onNavigate('own-backhaul'); return }
       if (v === 'list') setOwnSub('list')
       else if (v === 'monitor') setOwnSub('monitor')
       else if (v === 'map') setOwnSub('map')
     }
   }, [navFilters, onNavigate])
 
-  // страховка: прежние прямые заходы own-schedule / own-monitor сюда больше
-  // не приходят (перенаправлены в page.tsx), но если пришли — открываем
-  // «Обратные рейсы» / подвкладку «Мониторинг»
+  // страховка: прежние прямые заходы own-schedule / own-monitor / own-atisu
+  // сюда больше не приходят (перенаправлены в page.tsx), но если пришли —
+  // открываем «Обратные рейсы ATI.SU» / подвкладку «Мониторинг»
   useEffect(() => {
-    if (tab === 'own-schedule') onNavigate('own-backhaul')
+    if (tab === 'own-schedule' || tab === 'own-atisu') onNavigate('own-backhaul')
     else if (tab === 'own-monitor') { setOwnSub('monitor'); onNavigate('own-requests') }
     else if (tab === 'own-contacts') {
       try { localStorage.setItem('aemz.directory.contour', 'contacts') } catch { /* приватный режим */ }
@@ -301,21 +297,17 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
   const attentionTotal = newOrders.length + ackPending.length + docsPending.length + docsLost.length
   const showRequestAttention = can('section:ownRequests')
 
-  const title = TITLES[tab] ?? 'Собственный транспорт'
+  const title = TITLES[tab] ?? 'Доставка готовой продукции'
 
   // ——— пилюли подвкладок каждого раздела ———
   const ownSubItems: { key: OwnSub; label: string; title: string }[] = [
-    { key: 'map', label: 'Карта', title: 'Карта заказов АЭМЗ: точки погрузки/выгрузки с горизонтами планирования и типами машин, статусы — слоями' },
-    { key: 'list', label: 'Список', title: 'Единый реестр источников: заказы (карточки), рейсы в работе, заявки и грузы ATI.SU — у каждой строки метка источника; очередь «к плану» — заказы без рейса и заявки без состава' },
+    { key: 'map', label: 'Карта', title: 'Карта доставки готовой продукции: точки погрузки/выгрузки заказов АЭМЗ с горизонтами планирования и типами машин — БЕЗ грузов ATI.SU (они в разделе «Обратные рейсы ATI.SU»)' },
+    { key: 'list', label: 'Список', title: 'Широкие карточки заказов в 2 колонки: доставка готовой продукции (от АЭМЗ до клиента) и заказы для завода; очередь «к плану» — заказы без рейса. Кнопка «Провести поездку» проводит рейс в пути вручную' },
     { key: 'monitor', label: 'Мониторинг', title: 'Где машины сейчас: онлайн-статусы и карта парка, трек за любой период с отклонениями от плановой линии, контрольные точки, долгие простои, устройства водителей' },
   ]
   const backhaulItems: { key: BackhaulView; label: string; title: string }[] = [
-    { key: 'map', label: 'Карта', title: 'Карта обратных рейсов: фиолетовые точки грузов ATI.SU вокруг выгрузок + парк; поиск грузов в радиусе +100 км от точки выгрузки' },
-    { key: 'cards', label: 'Карточки', title: 'Карточная версия — карточки заказов сеткой 2×2: лента «Водителям нужна обратка» и план плеч по дням' },
-  ]
-  const atiItems: { key: AtiView; label: string; title: string }[] = [
-    { key: 'map', label: 'Карта', title: 'Карта биржи ATI.SU: заявки и грузы площадок — фиолетовые точки (взятые — изумрудные), быстрый поиск по номеру ATI, городу, фирме' },
-    { key: 'cards', label: 'Карточки', title: 'Карточки заказов биржи с полной информацией: пайплайн согласования, встречное предложение, журнал дозвонов, «Ранее с фирмой»' },
+    { key: 'map', label: 'Карта', title: 'Карта обратных рейсов ATI.SU: фиолетовые точки грузов биржи вокруг выгрузок + парк; поиск грузов в радиусе +100 км от точки выгрузки' },
+    { key: 'cards', label: 'Список', title: 'Квадратные карточки с описанием — клик чуть расширяет карточку и открывает мини-карту: лента «Водителям нужна обратка», план плеч по дням и заявки ATI.SU с пайплайном согласования' },
   ]
 
   return (
@@ -421,10 +413,11 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
         </div>
       ) : (
         <>
-          {/* ——— «СОБСТВЕННЫЙ ТРАНСПОРТ»: Карта | Список | Мониторинг ——— */}
+          {/* ——— «СОБСТВЕННЫЙ ТРАНСПОРТ»: Доставка готовой продукции —
+              Карта | Список | Мониторинг ——— */}
           {tab === 'own-requests' && (
             <>
-              <SubPills value={ownSub} onChange={(v) => setOwnSub(v as OwnSub)} items={ownSubItems} ariaLabel="Подвкладки раздела «Собственный транспорт»" />
+              <SubPills value={ownSub} onChange={(v) => setOwnSub(v as OwnSub)} items={ownSubItems} ariaLabel="Подвкладки раздела «Доставка готовой продукции»" />
               {ownSub === 'map' || ownSub === 'list' ? (
                 <DistributionPanel
                   state={state}
@@ -442,6 +435,7 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
                   onOpenTrip={openTripFromMap}
                   mapSel={mapSu}
                   onSuSelect={handleMapSuSelect}
+                  mapHiddenLayers={['atisu']}
                 />
               ) : (
                 <MonitoringPanel
@@ -458,10 +452,12 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
             </>
           )}
 
-          {/* ——— «ОБРАТНЫЕ РЕЙСЫ»: Карта (фиолетовые точки) | Карточки (2×2) ——— */}
+          {/* ——— «ОБРАТНЫЕ РЕЙСЫ ATI.SU» (объединение бывших «Обратных
+              рейсов» и «ATI.SU»): Карта (фиолетовые точки биржи, БЕЗ заказов
+              АЭМЗ) | Список (квадратные карточки: обратки + заявки биржи) ——— */}
           {tab === 'own-backhaul' && (
             <>
-              <SubPills value={backhaulView} onChange={(v) => setBackhaulView(v as BackhaulView)} items={backhaulItems} ariaLabel="Виды раздела «Обратные рейсы»" />
+              <SubPills value={backhaulView} onChange={(v) => setBackhaulView(v as BackhaulView)} items={backhaulItems} ariaLabel="Виды раздела «Обратные рейсы ATI.SU»" />
               {backhaulView === 'map' ? (
                 <OrdersMapMode
                   state={state}
@@ -470,41 +466,38 @@ export function KonturWorkspace({ tab, onNavigate, liveTick, navFilters, tabProp
                   onChanged={onChanged}
                   onOpenTrip={openTripAnywhere}
                   initialLayers={{ aemz: false, atisu: true, fleet: true }}
+                  hiddenLayers={['aemz']}
                 />
               ) : (
-                <BackhaulPanel
-                  state={state}
-                  onChanged={onChanged}
-                  nowTick={nowTick}
-                  onOpenTrip={openTripAnywhere}
-                  cardGrid
-                />
-              )}
-            </>
-          )}
-
-          {/* ——— «ATI.SU»: Карта | Карточки ——— */}
-          {tab === 'own-atisu' && (
-            <>
-              <SubPills value={atiView} onChange={(v) => setAtiView(v as AtiView)} items={atiItems} ariaLabel="Виды раздела «ATI.SU»" />
-              {atiView === 'map' ? (
-                <OrdersMapMode
-                  state={state}
-                  orders={state.orders}
-                  liveTick={liveTick}
-                  onChanged={onChanged}
-                  onOpenTrip={openTripAnywhere}
-                  initialLayers={{ aemz: false, atisu: true, fleet: false }}
-                />
-              ) : (
-                <AtiSuPanel
-                  state={state}
-                  onChanged={onChanged}
-                  onOpenTrip={openTripAnywhere}
-                  onOpenPlanning={() => tabProps.onNavigate('own-planning')}
-                  onOpenExternalBoards={() => setAtiView('map')}
-                  liveTick={tabProps.liveTick}
-                />
+                <div className="space-y-5">
+                  {/* блок 1: обратки — лента «Водителям нужна обратка» + план плеч
+                      по дням (квадратные карточки: клик чуть расширяет и
+                      открывает мини-карту) */}
+                  <BackhaulPanel
+                    state={state}
+                    onChanged={onChanged}
+                    nowTick={nowTick}
+                    onOpenTrip={openTripAnywhere}
+                    cardGrid
+                  />
+                  {/* блок 2: заявки ATI.SU — пайплайн согласования, встречное
+                      предложение, журнал дозвонов (карточки с мини-картой) */}
+                  <div className="border-t border-slate-200 pt-1">
+                    <div className="mb-1 flex items-center gap-2 text-sm font-bold text-slate-800">
+                      <Gavel className="h-4 w-4 text-violet-600" aria-hidden />
+                      Заявки ATI.SU
+                      <span className="font-normal text-xs text-slate-400">согласование грузов биржи — от звонка до рейса</span>
+                    </div>
+                    <AtiSuPanel
+                      state={state}
+                      onChanged={onChanged}
+                      onOpenTrip={openTripAnywhere}
+                      onOpenPlanning={() => tabProps.onNavigate('own-planning')}
+                      onOpenExternalBoards={() => setBackhaulView('map')}
+                      liveTick={tabProps.liveTick}
+                    />
+                  </div>
+                </div>
               )}
             </>
           )}
