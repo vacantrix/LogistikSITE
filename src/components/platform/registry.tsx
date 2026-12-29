@@ -213,7 +213,7 @@ function DocBadges({ r, stacked }: { r: RequestDTO; stacked?: boolean }) {
   )
 }
 
-export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTick }: TabProps) {
+export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTick, navFilters }: TabProps) {
   const { toast } = useToast()
   // права платформы (Task 111): закрытие рейсов — trip:close; нет права — кнопки
   // «Закрыть рейс» не отображаются (сервер проверяет то же самое)
@@ -256,6 +256,14 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
   }, [])
 
   useEffect(() => { void load() }, [load])
+
+  // цель навигации с фильтрами (клик по ПРОЙДЕННОМУ этапу в «Статусах заказов»):
+  // поиск по номеру заявки — сразу в строке поиска реестра
+  useEffect(() => {
+    if (navFilters?.tab !== 'registry') return
+    const nextQ = navFilters.filters.q?.trim()
+    if (nextQ) setQ(nextQ)
+  }, [navFilters])
 
   // real-time (Task 49): событие из шины WS мгновенно догружает реестр рейсов
   useEffect(() => {

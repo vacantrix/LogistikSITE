@@ -922,14 +922,28 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   const openInSection = (r: Row) => {
     if (r.contour === 'queue') { onNavigate('intake'); return }
     if (r.contour === 'attracted') { onNavigate('requests', { filters: { q: r.number } }); return }
-    if (r.contour === 'atisu') { onNavigate('own-requests', { filters: { view: 'atisu' } }); return }
+    if (r.contour === 'atisu') { onNavigate('own-atisu'); return }
     onNavigate('own-requests', { filters: { q: r.number } })
   }
   const OPEN_TITLES: Record<Row['contour'], string> = {
     queue: 'Открыть в «АЭМЗ потоке»',
     attracted: 'Открыть в «Реестре заявок»',
-    atisu: 'Открыть «Распределение и поиск обратных рейсов» — список сделок биржи',
-    own: 'Открыть в «Распределении и поиске обратных рейсов» — реестр заказов парка',
+    atisu: 'Открыть раздел «ATI.SU» — карточки сделок биржи',
+    own: 'Открыть в «Собственном транспорте» — реестр заказов парка',
+  }
+
+  // ——— КЛИК ПО ЭТАПУ ПОЗВОНОЧНИКА (директива: «платформа помогает логисту
+  // и переводит его на этап, который он кликнул по статусу»):
+  //  — ТЕКУЩИЙ этап → актуальный заказ в рабочем разделе контура;
+  //  — ПРОЙДЕННЫЙ этап → реестр, где этот этап отражён и зафиксирован;
+  //  — БУДУЩИЙ этап не кликается (узел не кнопка): заявка ещё не дошла до
+  //    этапа, записи об этом нет — переключиться нельзя
+  const openStage = (r: Row, _code: number, nodeState: 'passed' | 'current') => {
+    if (nodeState === 'current') { openInSection(r); return }
+    // пройденный этап — реестр с фиксацией
+    if (r.contour === 'own') { onNavigate('own-registry', { filters: { q: r.number } }); return }
+    if (r.contour === 'attracted') { onNavigate('registry', { filters: { q: r.number } }); return }
+    openInSection(r)
   }
 
   // ——— рабочий комментарий: сохранить/удалить (пузырь на карточке) ———
@@ -1263,6 +1277,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                             <UnifiedSpine
                               code={r.u?.code ?? (r.contour === 'queue' ? 10 : r.contour === 'own' ? 30 : 40)}
                               track={r.contour === 'queue' ? 'queue' : r.contour === 'own' ? 'own' : 'attracted'}
+                              onNodeClick={(nodeCode, nodeState) => openStage(r, nodeCode, nodeState)}
                             />
                           </div>
                         )}

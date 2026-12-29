@@ -69,22 +69,18 @@ function tabFromLocation(): TabKey | null {
     try { localStorage.setItem('aemz.directory.contour', 'own') } catch { /* приватный режим */ }
     return 'directory'
   }
-  // «Планирование парка» удалено как раздел: его суть — подвкладка «Обратки»
-  // раздела «Распределение и поиск обратных рейсов» (лента «Водителям нужна
-  // обратка», поиск грузов вокруг выгрузки, «Обраткой к рейсу»);
-  // очередь «к плану» — в виде «Список» того же раздела
+  // «Планирование парка» удалено как раздел: его суть — раздел «Обратные
+  // рейсы» (лента «Водителям нужна обратка», поиск грузов вокруг выгрузки,
+  // «Обраткой к рейсу»); очередь «к плану» — в виде «Список» раздела
+  // «Собственный транспорт»
   if (raw === 'own-schedule') {
-    try { localStorage.setItem('aemz.own.sub', 'backhaul') } catch { /* приватный режим */ }
-    return 'own-requests'
+    return 'own-backhaul'
   }
-  // Старые прямые ссылки на бывшие разделы ATI.SU и «Мониторинг» — они
-  // перенесены внутрь «Распределения и поиска обратных рейсов»: открываем
-  // раздел и оставляем подсказку, какую подвкладку показать («ATI.SU»/«Мониторинг»);
+  // Старые прямые ссылки: «Мониторинг» — подвкладка «Собственного транспорта»
+  // (подсказка, какую подвкладку открыть); ATI.SU — снова отдельный раздел;
   // «Память контактов» переехала в «Справочники» (контур контактов)
-  if (raw === 'own-atisu' || raw === 'own-monitor') {
-    try {
-      localStorage.setItem('aemz.own.sub', raw === 'own-atisu' ? 'atisu' : 'monitor')
-    } catch { /* приватный режим */ }
+  if (raw === 'own-monitor') {
+    try { localStorage.setItem('aemz.own.sub', 'monitor') } catch { /* приватный режим */ }
     return 'own-requests'
   }
   if (raw === 'own-contacts') {
@@ -375,13 +371,16 @@ function PlatformView(props: {
   // выставленным поиском/фильтрами (ai-links → filters, инлайн-ссылки #nav:)
   const go = (t: TabKey, opts?: { filters?: Record<string, string> }) => {
     // прежние прямые разделы, которых больше нет в меню: «Планирование парка»
-    // (own-schedule) — подвкладка «Обратки», «Память контактов» (own-contacts)
+    // (own-schedule) — раздел «Обратные рейсы», «Мониторинг» (own-monitor) —
+    // подвкладка «Собственного транспорта», «Память контактов» (own-contacts)
     // — контур контактов «Справочников». Перехват здесь — чтобы внутренние
     // гиперссылки (мастер, нейросеть, избранное) работали без правки их кода
     let target = t
     if (t === 'own-schedule') {
+      target = 'own-backhaul'
+    } else if (t === 'own-monitor') {
       target = 'own-requests'
-      try { localStorage.setItem('aemz.own.sub', 'backhaul') } catch { /* приватный режим */ }
+      try { localStorage.setItem('aemz.own.sub', 'monitor') } catch { /* приватный режим */ }
     } else if (t === 'own-contacts') {
       target = 'directory'
       try { localStorage.setItem('aemz.directory.contour', 'contacts') } catch { /* приватный режим */ }

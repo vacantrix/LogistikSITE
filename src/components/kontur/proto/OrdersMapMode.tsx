@@ -1865,6 +1865,7 @@ export function OrdersMapMode({
   onChanged,
   onOpenTrip,
   onSuSelect,
+  initialLayers,
 }: {
   state: StateResponse
   /** заказы после табов-статусов/поиска/даты — те же, что в реестре */
@@ -1890,6 +1891,12 @@ export function OrdersMapMode({
    *  подсвечивает ту же сущность строкой (кольцо + прокрутка). Выбор живёт
    *  в workspace — переживает переключение подвкладок Карты/Списка */
   onSuSelect?: (sel: { kind: 'aemz' | 'deal' | 'board' | 'contact'; id: string } | null) => void
+  /** стартовое состояние слоёв раздела: каждый раздел теперь сам решает, что
+   *  на его карте включено сразу — «Собственный транспорт» (заказы АЭМЗ),
+   *  «Обратные рейсы» (фиолетовые точки биржи + парк), «ATI.SU» (только
+   *  фиолетовые точки биржи). Пользователь переключает слои тумблерами как
+   *  прежде — это лишь старт по умолчанию */
+  initialLayers?: Partial<Record<LayerKey, boolean>>
 }) {
   const { toast } = useToast()
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -1900,8 +1907,10 @@ export function OrdersMapMode({
   const [showDirs, setShowDirs] = useState(true)
   // что показывать на карте: заказы АЭМЗ и ЕДИНАЯ категория «ATI.su»
   // (заявки биржи + грузы площадок — один слой/чип/календарь) — ВКЛЮЧЕНЫ
-  // СРАЗУ, составы парка — по желанию
-  const [show, setShow] = useState<Record<LayerKey, boolean>>({ aemz: true, atisu: true, fleet: false })
+  // СРАЗУ, составы парка — по желанию. Раздел задаёт свой старт слоёв
+  // (initialLayers): «Собственный транспорт» — заказы, «Обратные рейсы» —
+  // фиолетовые точки + парк, «ATI.SU» — только биржа
+  const [show, setShow] = useState<Record<LayerKey, boolean>>({ aemz: true, atisu: true, fleet: false, ...initialLayers })
   // инструменты карты (как «АЭМЗ поток»): обводка области и яркость слоёв
   const [drawMode, setDrawMode] = useState<'circle' | 'polygon' | null>(null)
   const [area, setArea] = useState<MapArea | null>(null)

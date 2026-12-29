@@ -31,44 +31,69 @@ interface SpineProps {
   code: number
   /** путь карточки: очередь / собственный / привлечённый */
   track: SpineTrack
+  /** КЛИК ПО ЭТАПУ (директива: «платформа переводит логиста на этап, который
+   *  он кликнул по статусу»): текущий этап — актуальный заказ в рабочем
+   *  разделе, пройденный — реестр, где этап отражён и зафиксирован.
+   *  БУДУЩИЙ этап не кликается — заявка ещё не дошла до него, записи нет */
+  onNodeClick?: (code: number, state: 'passed' | 'current') => void
 }
 
 const NODE_W = 62 // ширина слота узла позвоночника
 
 type NodeState = 'passed' | 'current' | 'future' | 'parked' | 'reserved'
 
-function SpineNodeChip({ node, state }: { node: SpineNode; state: NodeState }) {
+function SpineNodeChip({ node, state, onClick }: { node: SpineNode; state: NodeState; onClick?: () => void }) {
   const meta = UNIFIED_STATUSES[node.code]
   const isCurrent = state === 'current'
   const colored = state === 'passed' || isCurrent
+  // кликаются только пройденные и текущие этапы — по будущим записи ещё нет
+  const clickable = !!onClick && (state === 'passed' || state === 'current')
+  const inner = (
+    <>
+      <span
+        className={`flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold shadow-sm ${
+          colored ? `${meta?.dot ?? 'bg-slate-300'} text-white`
+            : state === 'parked' ? 'border-2 border-dashed border-slate-300 bg-white text-slate-400'
+            : state === 'reserved' ? 'border-2 border-dotted border-slate-200 bg-white text-slate-300'
+            : 'bg-slate-200 text-slate-400'
+        } ${isCurrent ? 'animate-pulse ring-4 ring-slate-200' : ''}`}
+        aria-hidden
+      >
+        {node.code}
+      </span>
+      <span
+        className={`text-[9px] leading-tight font-medium ${
+          isCurrent ? 'font-semibold text-slate-900' : colored ? 'text-slate-600' : 'text-slate-400'
+        } ${clickable ? 'underline decoration-dotted underline-offset-2' : ''}`}
+      >
+        {node.label}
+      </span>
+    </>
+  )
+  const label = `${node.code} ${node.label}${isCurrent ? ' — текущий этап' : state === 'passed' ? ' — пройден' : ''}`
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span
-          role="status"
-          aria-label={`${node.code} ${node.label}${isCurrent ? ' — текущий этап' : state === 'passed' ? ' — пройден' : ''}`}
-          className="flex shrink-0 flex-col items-center gap-0.5 rounded-lg text-center"
-          style={{ width: NODE_W }}
-        >
-          <span
-            className={`flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold shadow-sm ${
-              colored ? `${meta?.dot ?? 'bg-slate-300'} text-white`
-                : state === 'parked' ? 'border-2 border-dashed border-slate-300 bg-white text-slate-400'
-                : state === 'reserved' ? 'border-2 border-dotted border-slate-200 bg-white text-slate-300'
-                : 'bg-slate-200 text-slate-400'
-            } ${isCurrent ? 'animate-pulse ring-4 ring-slate-200' : ''}`}
-            aria-hidden
+        {clickable ? (
+          <button
+            type="button"
+            onClick={onClick}
+            aria-label={`${label} — открыть, где этап зафиксирован`}
+            className="flex shrink-0 cursor-pointer flex-col items-center gap-0.5 rounded-lg text-center transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+            style={{ width: NODE_W }}
           >
-            {node.code}
-          </span>
+            {inner}
+          </button>
+        ) : (
           <span
-            className={`text-[9px] leading-tight font-medium ${
-              isCurrent ? 'font-semibold text-slate-900' : colored ? 'text-slate-600' : 'text-slate-400'
-            }`}
+            role="status"
+            aria-label={`${label}${state === 'future' ? ' — заявка ещё не дошла до этапа, записи нет' : ''}`}
+            className="flex shrink-0 flex-col items-center gap-0.5 rounded-lg text-center"
+            style={{ width: NODE_W }}
           >
-            {node.label}
+            {inner}
           </span>
-        </span>
+        )}
       </TooltipTrigger>
       <TooltipContent className="max-w-56">
         <p className="font-semibold">
@@ -76,6 +101,16 @@ function SpineNodeChip({ node, state }: { node: SpineNode; state: NodeState }) {
           {isCurrent ? ' — текущий этап' : state === 'passed' ? ' — пройден' : ''}
         </p>
         <p className="mt-0.5 text-xs text-slate-500">{meta?.tip ?? ''}</p>
+        {clickable && (
+          <p className="mt-1 text-[11px] font-medium text-blue-700">
+            {isCurrent ? 'Клик — открыть актуальный заказ' : 'Клик — открыть в реестре, где этап зафиксирован'}
+          </p>
+        )}
+        {state === 'future' && (
+          <p className="mt-1 text-[11px] font-medium text-slate-400">
+            Заявка ещё не дошла до этапа — записи об этом нет
+          </p>
+        )}
       </TooltipContent>
     </Tooltip>
   )
@@ -107,7 +142,7 @@ function ReserveZone() {
   )
 }
 
-export function UnifiedSpine({ code, track }: SpineProps) {
+export function UnifiedSpine({ code, track, onNodeClick }: SpineProps) {
   const terminal = UNIFIED_TERMINAL.has(code)
   const tearEnd = code === 96
   const draftPark = code === 15
@@ -180,7 +215,13 @@ export function UnifiedSpine({ code, track }: SpineProps) {
             ? <ReserveZone />
             : node === 'park'
               ? <SpineNodeChip node={{ code: 15, label: UNIFIED_STATUSES[15].label, dot: '' }} state={state} />
-              : <SpineNodeChip node={node} state={state} />
+              : <SpineNodeChip
+                  node={node}
+                  state={state}
+                  onClick={onNodeClick && (state === 'passed' || state === 'current')
+                    ? () => onNodeClick(node.code, state === 'current' ? 'current' : 'passed')
+                    : undefined}
+                />
           return (
             <div key={i} className="flex shrink-0 items-start">
               {connector}

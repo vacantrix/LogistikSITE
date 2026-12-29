@@ -1,8 +1,10 @@
 'use client'
 
 /**
- * «ОБРАТКИ» — подвкладка раздела «Распределение и поиск обратных рейсов»
- * (суть бывшего раздела «Планирование парка»).
+ * «ОБРАТНЫЕ РЕЙСЫ» — отдельный раздел собственного транспорта (суть бывшего
+ * раздела «Планирование парка»): карточная версия (карточки заказов сеткой
+ * 2×2). Карта с фиолетовыми точками грузов биржи — переключатель «Карта |
+ * Карточки» в шапке раздела (kontur-workspace).
  *
  * Главный сценарий — ПОИСК ОБРАТНЫХ РЕЙСОВ ПОД ВОДИТЕЛЕЙ (не под заявки):
  * сверху лента «Водителям нужна обратка» — составы, освобождающиеся на
@@ -24,9 +26,7 @@
  *    контейнеровоз) + поиск по госномеру/марке/водителю/клиенту.
  *
  * ОЧЕРЕДЬ «К ПЛАНУ» (заказы без рейса и сделки ATI.SU без состава) живёт
- * в виде «Список» того же раздела — единый реестр источников.
- * Горизонты планирования (просрочка/сегодня/завтра/будущее) и типы машин
- * продублированы фильтрами на «Карте» раздела.
+ * в виде «Список» раздела «Собственный транспорт» — единый реестр источников.
  *
  * Данные — общий /api/state рабочего пространства (пульс 30 с + шина):
  * панель только отражает план, статусы двигает исполнение (водитель/логист).
@@ -161,12 +161,15 @@ export function queueCountOf(state: StateResponse): number {
   return orders + deals
 }
 
-export function BackhaulPanel({ state, onChanged, nowTick, onOpenTrip }: {
+export function BackhaulPanel({ state, onChanged, nowTick, onOpenTrip, cardGrid = false }: {
   state: StateResponse
   /** перечитать /api/state после действий */
   onChanged: () => void
   nowTick: number
   onOpenTrip?: (tripId: string) => void
+  /** карточная версия раздела «Обратные рейсы»: план плеч по дням — карточки
+   *  заказов сеткой 2×2 (две колонки), а не вертикальная лента */
+  cardGrid?: boolean
 }) {
   const [q, setQ] = useState('')
   const [typeFilter, setTypeFilter] = useState<string>('Все')
@@ -561,23 +564,27 @@ export function BackhaulPanel({ state, onChanged, nowTick, onOpenTrip }: {
                     {g.rows.length} {plural(g.rows.length, ['рейс', 'рейса', 'рейсов'])}
                   </span>
                 </div>
-                {!collapsed && g.rows.map((r) => (
-                  <PlanLine
-                    key={r.key}
-                    row={r}
-                    onPointClick={(point, kind) => setRadiusTarget({
-                      point,
-                      kind,
-                      tripId: r.trip.id,
-                      trip: {
-                        driverName: r.trip.driver?.fullName ?? '',
-                        vehicleLabel: r.trip.vehicle ? `${r.trip.vehicle.brand} · ${r.trip.vehicle.plate}` : '—',
-                      },
-                    })}
-                    onEdit={() => setRowDialog({ mode: 'edit', leg: r.leg, customer: r.customer, comment: r.comment })}
-                    onOpenTrip={onOpenTrip}
-                  />
-                ))}
+                {/* карточная версия — сетка 2×2: план плеч дня карточками заказов
+                    в две колонки (как карточки заказов «Собственного транспорта») */}
+                <div className={cardGrid ? 'grid grid-cols-1 gap-2 xl:grid-cols-2' : 'space-y-1.5'}>
+                  {!collapsed && g.rows.map((r) => (
+                    <PlanLine
+                      key={r.key}
+                      row={r}
+                      onPointClick={(point, kind) => setRadiusTarget({
+                        point,
+                        kind,
+                        tripId: r.trip.id,
+                        trip: {
+                          driverName: r.trip.driver?.fullName ?? '',
+                          vehicleLabel: r.trip.vehicle ? `${r.trip.vehicle.brand} · ${r.trip.vehicle.plate}` : '—',
+                        },
+                      })}
+                      onEdit={() => setRowDialog({ mode: 'edit', leg: r.leg, customer: r.customer, comment: r.comment })}
+                      onOpenTrip={onOpenTrip}
+                    />
+                  ))}
+                </div>
               </div>
             )
           })}

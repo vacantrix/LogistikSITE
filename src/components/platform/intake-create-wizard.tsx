@@ -888,13 +888,13 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
               {planned.notified ? ' Водитель получил уведомление в приложении.' : ' Водитель увидит рейс в приложении.'}
             </p>
             <div className="flex flex-wrap justify-center gap-2">
-              <Button size="sm" variant="outline" onClick={() => onNavigate('own-requests', { filters: { view: 'atisu' } })}>
+              <Button size="sm" variant="outline" onClick={() => onNavigate('own-atisu')}>
                 Открыть ATI.SU<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
               </Button>
-              <Button size="sm" variant="outline" onClick={() => onNavigate('own-requests', { filters: { view: 'backhaul' } })}>
+              <Button size="sm" variant="outline" onClick={() => onNavigate('own-backhaul')}>
                 К обраткам<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
               </Button>
-              <Button size="sm" onClick={() => onDone({ text: `Обратный груз ${deal.from} → ${deal.to} назначен ${planned.driverName} — видно в разделе ATI.SU и «Обратках»`, go: 'own-requests', filters: { view: 'atisu' } })}>
+              <Button size="sm" onClick={() => onDone({ text: `Обратный груз ${deal.from} → ${deal.to} назначен ${planned.driverName} — видно в разделах «ATI.SU» и «Обратные рейсы»`, go: 'own-atisu' })}>
                 Готово
               </Button>
             </div>
@@ -935,7 +935,7 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
               </div>
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <Button size="sm" variant="outline" onClick={() => onDone({ text: `Обратный груз ${deal.from} → ${deal.to} создан: карточка и точка на карте — в разделе ATI.SU. Водителя можно назначить позже`, go: 'own-requests', filters: { view: 'atisu' } })}>
+              <Button size="sm" variant="outline" onClick={() => onDone({ text: `Обратный груз ${deal.from} → ${deal.to} создан: карточка и точка на карте — в разделе ATI.SU. Водителя можно назначить позже`, go: 'own-atisu' })}>
                 Назначить позже
               </Button>
             </div>
