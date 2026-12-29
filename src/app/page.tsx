@@ -61,7 +61,7 @@ function tabFromLocation(): TabKey | null {
   const raw = new URLSearchParams(window.location.search).get('tab')
   if (!raw) return null
   // Старые ссылки объединённых разделов: «Занятость» (бывшая) — раздел
-  // «Исполнение рейсов», «Справочники парка» → раздел «Собственный парк» единого справочника
+  // «Исполнение рейсов», «Справочники парка» — контур «Собственный парк» единого справочника
   if (raw === 'own-occupancy') {
     return 'own-planning'
   }
@@ -69,15 +69,27 @@ function tabFromLocation(): TabKey | null {
     try { localStorage.setItem('aemz.directory.contour', 'own') } catch { /* приватный режим */ }
     return 'directory'
   }
-  // Старые прямые ссылки на бывшие разделы ATI.SU, «Память контактов» и
-  // «Мониторинг» — они перенесены внутрь «Распределения и поиска обратных рейсов»:
-  // открываем раздел и оставляем подсказку, какую подвкладку показать
-  // («Биржа»/«Контакты»/«Мониторинг»)
-  if (raw === 'own-atisu' || raw === 'own-contacts' || raw === 'own-monitor') {
+  // «Планирование парка» удалено как раздел: его суть — подвкладка «Обратки»
+  // раздела «Распределение и поиск обратных рейсов» (лента «Водителям нужна
+  // обратка», поиск грузов вокруг выгрузки, «Обраткой к рейсу»);
+  // очередь «к плану» — в виде «Список» того же раздела
+  if (raw === 'own-schedule') {
+    try { localStorage.setItem('aemz.own.sub', 'backhaul') } catch { /* приватный режим */ }
+    return 'own-requests'
+  }
+  // Старые прямые ссылки на бывшие разделы ATI.SU и «Мониторинг» — они
+  // перенесены внутрь «Распределения и поиска обратных рейсов»: открываем
+  // раздел и оставляем подсказку, какую подвкладку показать («ATI.SU»/«Мониторинг»);
+  // «Память контактов» переехала в «Справочники» (контур контактов)
+  if (raw === 'own-atisu' || raw === 'own-monitor') {
     try {
-      localStorage.setItem('aemz.own.sub', raw === 'own-atisu' ? 'atisu' : raw === 'own-monitor' ? 'monitor' : 'contacts')
+      localStorage.setItem('aemz.own.sub', raw === 'own-atisu' ? 'atisu' : 'monitor')
     } catch { /* приватный режим */ }
     return 'own-requests'
+  }
+  if (raw === 'own-contacts') {
+    try { localStorage.setItem('aemz.directory.contour', 'contacts') } catch { /* приватный режим */ }
+    return 'directory'
   }
   return navFor('admin').some((n) => n.key === raw) ? (raw as TabKey) : null
 }
@@ -362,10 +374,22 @@ function PlatformView(props: {
   // переход с фильтрами: нейросеть из чата отправляет человека в раздел с уже
   // выставленным поиском/фильтрами (ai-links → filters, инлайн-ссылки #nav:)
   const go = (t: TabKey, opts?: { filters?: Record<string, string> }) => {
-    if (opts?.filters && Object.keys(opts.filters).length > 0) {
-      setNavFilters({ tab: t, filters: opts.filters, ts: Date.now() })
+    // прежние прямые разделы, которых больше нет в меню: «Планирование парка»
+    // (own-schedule) — подвкладка «Обратки», «Память контактов» (own-contacts)
+    // — контур контактов «Справочников». Перехват здесь — чтобы внутренние
+    // гиперссылки (мастер, нейросеть, избранное) работали без правки их кода
+    let target = t
+    if (t === 'own-schedule') {
+      target = 'own-requests'
+      try { localStorage.setItem('aemz.own.sub', 'backhaul') } catch { /* приватный режим */ }
+    } else if (t === 'own-contacts') {
+      target = 'directory'
+      try { localStorage.setItem('aemz.directory.contour', 'contacts') } catch { /* приватный режим */ }
     }
-    setTab(t)
+    if (opts?.filters && Object.keys(opts.filters).length > 0) {
+      setNavFilters({ tab: target, filters: opts.filters, ts: Date.now() })
+    }
+    setTab(target)
   }
   const tabProps = { activeCarrierId, role: role.kind, onNavigate: go, liveTick, navFilters, userName: user.name }
   // права загрузились, а текущий раздел закрыт — уводим на первый доступный:

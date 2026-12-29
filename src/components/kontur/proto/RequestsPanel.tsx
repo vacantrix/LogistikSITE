@@ -38,6 +38,7 @@ import { PIPELINE_META, dealPipelineStep, type AtiPipelineStep } from '@/lib/kon
 import { atiEntityCode } from '@/lib/kontur/atisu/ati-link'
 import { EditOrderDialog } from './EditOrderDialog'
 import { CallButton } from './CallButton'
+import { PlanQueueBlock, TripsFeedBlock } from './ListRegistry'
 import { DriverPhoto } from '@/components/platform/driver-photo'
 import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
@@ -509,6 +510,10 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
   // (чипы и алерты) возвращает в реестр — вспышку строк видно
   const mode: 'list' | 'map' = view ?? 'list'
 
+  // «сейчас» для очереди «к плану» (кандидаты обратки сортируются по
+  // освобождению составов) — обновляется на каждом рендере живого окна
+  const nowMs = Date.now()
+
   // ——— ДАННЫЕ ЗЕРКАЛА КАРТЫ (вид «Список», директива «список отражает карту»):
   //  грузы площадок (lite-запрос карты) и тетрадь контактов — те же API, что
   //  кормят карту; заявки уже в state.deals. Живость — liveTick (пульс/WS) ———
@@ -885,6 +890,22 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
         />
       ) : (
       <>
+      {/* ——— ЕДИНЫЙ РЕЕСТР ИСТОЧНИКОВ (директива «реестр: заказы, рейсы,
+          заявки ATI.SU — у каждой строки метка источника»): ОЧЕРЕДЬ «К ПЛАНУ»
+          (заказы без рейса + заявки без состава, перенесена из «Планирования
+          парка») и РЕЙСЫ В РАБОТЕ (клик — карточка рейса). Заказы — карточками
+          ниже, заявки и грузы биржи — зеркалом в конце списка ——— */}
+      <PlanQueueBlock
+        state={state}
+        onChanged={onChanged}
+        nowTick={nowMs}
+        onOpenTrip={(tripId) => setTripViewId(tripId)}
+      />
+      <TripsFeedBlock
+        state={state}
+        onOpenTrip={(tripId) => setTripViewId(tripId)}
+      />
+
       {/* ——— СПИСОЧНАЯ ФОРМА — карточками, как черновики привлечённого
           транспорта: каждая карточка читается сверху вниз (номер → статус →
           маршрут → заказчик/груз → состав → действия), а не строкой таблицы */}

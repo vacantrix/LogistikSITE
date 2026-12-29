@@ -1,14 +1,17 @@
 'use client'
 
 /**
- * «Справочники» — ЕДИНЫЙ справочник парка платформы (без вариаций):
+ * «Справочники» — ЕДИНЫЙ справочник платформы (без вариаций):
  *  «Собственный парк АЭМЗ» — водители, тягачи и прицепы завода (данные
  *  диспетчерской, /api/state — живые, как во всём собственном транспорте);
  *  «Привлечённый транспорт» — кадры и техника перевозчиков: логисту — весь
- *  парк, перевозчику — только свой. Оба парка живут в одном разделе с одним
- *  переключателем; выбор запоминается. Раздел видно по правам: справочники
- *  привлечённого транспорта — section:directory, собственный парк —
- *  section:ownDirectory (перевозчику парк АЭМЗ не положен по определению).
+ *  парк, перевозчику — только свой; «Память контактов» — рабочая тетрадь
+ *  логиста (переехала сюда из контура собственного транспорта): с кем
+ *  работали, какие сделки заключались, проверка «катались ли». Все три
+ *  контура живут в одном разделе с одним переключателем; выбор
+ *  запоминается. Раздел видно по правам: справочники привлечённого
+ *  транспорта — section:directory, собственный парк — section:ownDirectory
+ *  (перевозчику парк АЭМЗ не положен по определению), тетрадь — section:contacts.
  *
  * Раздел «Привлечённый транспорт»: ровно три раздела (водители, тягачи, прицепы),
  * каждый открывается на весь экран с табличным списком и фильтрами. На главной
@@ -23,6 +26,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import {
   ArrowLeft,
   ArrowRight,
+  BookUser,
   Building2,
   CalendarClock,
   CheckCircle2,
@@ -44,6 +48,7 @@ import {
 import {
   ErrorBlock, ExpiryBadge, InfoTip, LoadingBlock, SectionHeader, StatusDot, type TabKey, type TabProps,
 } from '@/components/platform/common'
+import ContactsMemoryTab from '@/components/platform/contacts-memory'
 import { DocumentPreviewModal, ZoomableThumb } from '@/components/platform/document-preview'
 import { IoButtons } from '@/components/platform/io-buttons'
 import { PartySelect } from '@/components/platform/party-select'
@@ -279,63 +284,85 @@ function DirFilterBar({ query, onQuery, expiry, onExpiry, withExpiry, count, chi
   )
 }
 
-/** Где запоминается выбранный парк единого справочника */
+/** Где запоминается выбранный контур единого справочника */
 const CONTOUR_KEY = 'aemz.directory.contour'
-type DirectoryContour = 'attracted' | 'own'
+type DirectoryContour = 'attracted' | 'own' | 'contacts'
 
-/** Единый справочник: один экран — оба парка. Переключатель виден,
- *  когда доступны оба; иначе раздел сразу открывает единственный разрешённый. */
+/** Единый справочник: один экран — оба парка и память контактов. Переключатель
+ *  виден, когда доступны хотя бы два контура; иначе раздел сразу открывает
+ *  единственный разрешённый. «Память контактов» (бывшая подвкладка раздела
+ *  «Распределение и поиск обратных рейсов») — рабочая тетрадь: с кем работали
+ *  и какие сделки заключались; прежние ссылки ?tab=own-contacts открывают
+ *  контур напрямую. */
 export default function DirectoriesTab(props: TabProps) {
   const can = useCan()
   const canAttracted = can('section:directory')
   const canOwn = can('section:ownDirectory')
+  const canContacts = can('section:contacts')
   const [contour, setContourState] = useState<DirectoryContour>(() => {
     try {
       const saved = window.localStorage.getItem(CONTOUR_KEY)
-      if (saved === 'own' || saved === 'attracted') return saved
+      if (saved === 'own' || saved === 'attracted' || saved === 'contacts') return saved
     } catch { /* приватный режим — дефолт */ }
     return 'attracted'
   })
-  // права загрузились/изменились: выбранный парк должен оставаться разрешённым.
+  // права загрузились/изменились: выбранный контур должен оставаться разрешённым.
   // Каноничный паттерн «корректировка при смене входа» (до коммита, без эффектов)
-  const [permSnap, setPermSnap] = useState({ attracted: canAttracted, own: canOwn })
-  if (permSnap.attracted !== canAttracted || permSnap.own !== canOwn) {
-    setPermSnap({ attracted: canAttracted, own: canOwn })
-    if (contour === 'own' && !canOwn && canAttracted) setContourState('attracted')
-    else if (contour === 'attracted' && !canAttracted && canOwn) setContourState('own')
+  const [permSnap, setPermSnap] = useState({ attracted: canAttracted, own: canOwn, contacts: canContacts })
+  if (permSnap.attracted !== canAttracted || permSnap.own !== canOwn || permSnap.contacts !== canContacts) {
+    setPermSnap({ attracted: canAttracted, own: canOwn, contacts: canContacts })
+    if (contour === 'own' && !canOwn) setContourState(canAttracted ? 'attracted' : 'contacts')
+    else if (contour === 'contacts' && !canContacts) setContourState(canAttracted ? 'attracted' : 'own')
+    else if (contour === 'attracted' && !canAttracted) setContourState(canOwn ? 'own' : 'contacts')
   }
   const setContour = (c: DirectoryContour) => {
     setContourState(c)
     try { window.localStorage.setItem(CONTOUR_KEY, c) } catch { /* не критично */ }
   }
 
-  const both = canAttracted && canOwn
-  const switcher = both ? (
+  const anySwitcher = (canAttracted ? 1 : 0) + (canOwn ? 1 : 0) + (canContacts ? 1 : 0) > 1
+  const switcher = anySwitcher ? (
     <div className="mb-4 flex flex-wrap items-center gap-2">
-      <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Парк справочника">
-        <button
-          type="button"
-          aria-pressed={contour === 'own'}
-          onClick={() => setContour('own')}
-          title="Водители, тягачи и прицепы собственного парка АЭМЗ — закрепления, ремонты и сроки документов"
-          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors ${contour === 'own' ? 'bg-white font-semibold text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
-        >
-          <Truck className="h-3.5 w-3.5" aria-hidden />Собственный парк АЭМЗ
-        </button>
-        <button
-          type="button"
-          aria-pressed={contour === 'attracted'}
-          onClick={() => setContour('attracted')}
-          title="Водители и техника перевозчиков — привлечённый транспорт"
-          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors ${contour === 'attracted' ? 'bg-white font-semibold text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
-        >
-          <Users className="h-3.5 w-3.5" aria-hidden />Привлечённый транспорт
-        </button>
+      <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Контур справочника">
+        {canOwn && (
+          <button
+            type="button"
+            aria-pressed={contour === 'own'}
+            onClick={() => setContour('own')}
+            title="Водители, тягачи и прицепы собственного парка АЭМЗ — закрепления, ремонты и сроки документов"
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors ${contour === 'own' ? 'bg-white font-semibold text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            <Truck className="h-3.5 w-3.5" aria-hidden />Собственный парк АЭМЗ
+          </button>
+        )}
+        {canAttracted && (
+          <button
+            type="button"
+            aria-pressed={contour === 'attracted'}
+            onClick={() => setContour('attracted')}
+            title="Водители и техника перевозчиков — привлечённый транспорт"
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors ${contour === 'attracted' ? 'bg-white font-semibold text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            <Users className="h-3.5 w-3.5" aria-hidden />Привлечённый транспорт
+          </button>
+        )}
+        {canContacts && (
+          <button
+            type="button"
+            aria-pressed={contour === 'contacts'}
+            onClick={() => setContour('contacts')}
+            title="Рабочая тетрадь: с кем работали и какие сделки заключались — перевозчики, грузовладельцы, менеджеры биржи; проверка «катались ли» по сделкам ATI.SU и заказам парка"
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors ${contour === 'contacts' ? 'bg-white font-semibold text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            <BookUser className="h-3.5 w-3.5" aria-hidden />Память контактов
+          </button>
+        )}
       </div>
       <InfoTip label="Единый справочник">
-        Один справочник на оба парка. Переключение запоминается — в следующий
-        раз раздел откроется на том же выборе. Право «Справочники парка» открывает
-        собственный парк АЭМЗ, «Справочники» — привлечённый транспорт.
+        Один справочник на всю платформу: оба парка и память контактов.
+        Переключение запоминается — в следующий раз раздел откроется на том же
+        выборе. Право «Справочники парка» открывает собственный парк АЭМЗ,
+        «Справочники» — привлечённый транспорт, «Память контактов» — рабочую тетрадь.
       </InfoTip>
     </div>
   ) : null
@@ -345,6 +372,14 @@ export default function DirectoriesTab(props: TabProps) {
       <div>
         {switcher}
         <OwnParkDirectory liveTick={props.liveTick} onNavigate={props.onNavigate} />
+      </div>
+    )
+  }
+  if (contour === 'contacts' && canContacts) {
+    return (
+      <div>
+        {switcher}
+        <ContactsMemoryTab {...props} />
       </div>
     )
   }

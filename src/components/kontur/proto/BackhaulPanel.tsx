@@ -1,14 +1,15 @@
 'use client'
 
 /**
- * «ПЛАНИРОВАНИЕ» — срез-лист собственного транспорта (замена Excel-планировщика).
+ * «ОБРАТКИ» — подвкладка раздела «Распределение и поиск обратных рейсов»
+ * (суть бывшего раздела «Планирование парка»).
  *
  * Главный сценарий — ПОИСК ОБРАТНЫХ РЕЙСОВ ПОД ВОДИТЕЛЕЙ (не под заявки):
  * сверху лента «Водителям нужна обратка» — составы, освобождающиеся на
  * выгрузке без обратного плеча; кнопка «Найти обратку» открывает поиск
  * грузов вокруг точки выгрузки, найденный груз сразу закрепляется
  * «Обраткой к рейсу» (заявка берётся с площадки и продолжает согласование).
- * Кроме того, как в рабочей таблице диспетчера (фото заказчика):
+ * Ниже — рабочая лента диспетчера (как Excel-планировщик):
  *  — ЛЕНТА ПО ДАТАМ: строки-рейсы по дню погрузки, полосы дней как в
  *    «Статусах заказов» (сегодня синяя, завтра изумрудная, просрочка красная);
  *  — СТРОКА = ПЛЕЧО рейса: даты погрузки/выгрузки, клиент, продукт,
@@ -20,19 +21,20 @@
  *  — СПРАВА ДАННЫЕ МЕНЕДЖЕРА-контрагента (с кем заключалась сделка):
  *    имя, телефон-кнопка, почта — из заявки ATI.SU или заполненные логистом;
  *  — РАЗДЕЛЕНИЕ ПО ТИПАМ МАШИН: фильтр-чипы по типу прицепа (тент/реф/борт/
- *    контейнеровоз) + поиск по госномеру/марке/водителю/клиенту;
- *  — ОЧЕРЕДЬ К ПЛАНУ: заказы без рейса и сделки ATI.SU без состава;
- *  — «Найти обратку»: гиперссылка точки выгрузки → грузы в радиусе от точки
- *    (внутренние площадки ATI.SU) + «Обраткой к рейсу» — груз сразу в план
- *    водителя, без круга «сначала заявка, потом состав».
+ *    контейнеровоз) + поиск по госномеру/марке/водителю/клиенту.
+ *
+ * ОЧЕРЕДЬ «К ПЛАНУ» (заказы без рейса и сделки ATI.SU без состава) живёт
+ * в виде «Список» того же раздела — единый реестр источников.
+ * Горизонты планирования (просрочка/сегодня/завтра/будущее) и типы машин
+ * продублированы фильтрами на «Карте» раздела.
  *
  * Данные — общий /api/state рабочего пространства (пульс 30 с + шина):
- * раздел только отражает план, статусы двигает исполнение (водитель/логист).
+ * панель только отражает план, статусы двигает исполнение (водитель/логист).
  */
 import { useMemo, useState } from 'react'
 import {
   AlertTriangle, ArrowRight, Calendar, CalendarClock, CalendarDays, ChevronDown, ChevronRight, ClipboardList,
-  Factory, Inbox, Mail, MapPin, Package, Pencil, Plus, Radar, Repeat2, Search, Truck, Undo2, X, type LucideIcon,
+  Factory, Mail, MapPin, Package, Pencil, Plus, Radar, Repeat2, Search, Truck, Undo2, X, type LucideIcon,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Button } from '@/components/ui/button'
@@ -149,24 +151,17 @@ interface PlanRow {
   freesPoint: string | null
 }
 
-/** очередь к плану: заказ без рейса либо сделка ATI.SU без состава */
-interface QueueRow {
-  key: string
-  kind: 'order' | 'deal'
-  title: string
-  from: string
-  to: string
-  cargo: string
-  weightT: number | null
-  rate: number | null
-  dateMs: number | null
-  managerName: string | null
-  managerPhone: string | null
-  order?: StateResponse['orders'][number]
-  deal?: AtiDealDto
+/** очередь к плану (заказ без рейса либо сделка ATI.SU без состава) —
+ *  единый реестр источников в виде «Список» раздела; здесь — только счётчик */
+export function queueCountOf(state: StateResponse): number {
+  const plannedOrderIds = new Set(state.trips.flatMap((t) => t.legs.map((l) => l.orderId).filter(Boolean)))
+  const plannedDealIds = new Set(state.trips.flatMap((t) => t.legs.map((l) => l.dealId).filter(Boolean)))
+  const orders = state.orders.filter((o) => !plannedOrderIds.has(o.id)).length
+  const deals = state.deals.filter((d) => d.status === 'active' && !plannedDealIds.has(d.id)).length
+  return orders + deals
 }
 
-export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
+export function BackhaulPanel({ state, onChanged, nowTick, onOpenTrip }: {
   state: StateResponse
   /** перечитать /api/state после действий */
   onChanged: () => void
@@ -177,7 +172,6 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
   const [typeFilter, setTypeFilter] = useState<string>('Все')
   const [statusFilter, setStatusFilter] = useState<string | null>(null)
   const [collapsedDays, setCollapsedDays] = useState<Set<string>>(new Set())
-  const [queueOpen, setQueueOpen] = useState(true)
 
   // модалы
   const [radiusTarget, setRadiusTarget] = useState<{
@@ -280,31 +274,8 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
     return out
   }, [state.trips, state.deals, ordersById, freesByTrip, todayKey])
 
-  // ——— очередь к плану ———
-  const queue = useMemo<QueueRow[]>(() => {
-    const plannedOrderIds = new Set(state.trips.flatMap((t) => t.legs.map((l) => l.orderId).filter(Boolean)))
-    const plannedDealIds = new Set(state.trips.flatMap((t) => t.legs.map((l) => l.dealId).filter(Boolean)))
-    const out: QueueRow[] = []
-    for (const o of state.orders) {
-      if (plannedOrderIds.has(o.id)) continue
-      out.push({
-        key: `o-${o.id}`, kind: 'order', title: `заказ №${o.number}`,
-        from: o.loadPoint, to: o.unloadPoint, cargo: o.product,
-        weightT: null, rate: o.tariff ?? null,
-        dateMs: dateMsOf(o.loadDatePlan), managerName: null, managerPhone: null, order: o,
-      })
-    }
-    for (const d of state.deals) {
-      if (d.status !== 'active' || plannedDealIds.has(d.id)) continue
-      out.push({
-        key: `d-${d.id}`, kind: 'deal', title: `${d.cargoNumber ? `груз ${d.cargoNumber}` : 'заявка ATI.SU'} · ${d.carrierFirm}`,
-        from: d.from, to: d.to, cargo: d.cargo,
-        weightT: d.weightT, rate: d.rate,
-        dateMs: null, managerName: d.contactName, managerPhone: d.contactPhone, deal: d,
-      })
-    }
-    return out
-  }, [state.orders, state.deals, state.trips])
+  // ——— очередь к плану: только счётчик для KPI — сам блок в виде «Список» ———
+  const queueCount = useMemo(() => queueCountOf(state), [state])
 
   // ——— фильтры ———
   const typeCounts = useMemo(() => {
@@ -363,10 +334,10 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
       unloadsToday: plan.summary.unloadsToday,
       awaiting: plan.rows.filter((r) => r.awaitingBackhaul).length,
       freeCompositions,
-      queue: queue.length,
+      queue: queueCount,
       overdue: rows.filter((r) => r.overdue).length,
     }
-  }, [state.trips, state.drivers, plan, queue, rows])
+  }, [state.trips, state.drivers, plan, queueCount, rows])
 
   const hasFilters = q.trim() !== '' || typeFilter !== 'Все' || statusFilter != null
   const resetAll = () => { setQ(''); setTypeFilter('Все'); setStatusFilter(null) }
@@ -404,7 +375,7 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
           label="Очередь к плану"
           value={kpi.queue}
           dot="bg-amber-500"
-          hint={`Заказы без рейса и заявки ATI.SU без состава + свободных водителей ${kpi.freeCompositions}`}
+          hint={`Заказы без рейса и заявки ATI.SU без состава — блок «Очередь к плану» в виде «Список» раздела · свободных водителей ${kpi.freeCompositions}`}
         />
       </div>
 
@@ -551,73 +522,6 @@ export function PlanningPanel({ state, onChanged, nowTick, onOpenTrip }: {
                 )
               })}
             </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* ——— очередь к плану: заказы без рейса + заявки ATI.SU без состава ——— */}
-      {queue.length > 0 && (
-        <Card>
-          <CardContent className="p-3.5">
-            <button
-              type="button"
-              onClick={() => setQueueOpen((v) => !v)}
-              className="flex w-full items-center gap-2 text-left"
-            >
-              {queueOpen ? <ChevronDown className="h-4 w-4 text-slate-400" aria-hidden /> : <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden />}
-              <Inbox className="h-4 w-4 text-amber-500" aria-hidden />
-              <span className="text-sm font-bold text-slate-800">Очередь к плану</span>
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
-                {queue.length} {plural(queue.length, ['позиция', 'позиции', 'позиций'])}
-              </span>
-              <span className="ml-auto truncate text-xs text-slate-400">
-                назначите состав — строка встанет в ленту по дате погрузки
-              </span>
-            </button>
-            {queueOpen && (
-              <div className="mt-2.5 space-y-1.5">
-                {queue.map((r) => (
-                  <div key={r.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white px-3 py-2 transition-colors hover:border-slate-300">
-                    <div className="min-w-0 flex-1 basis-64">
-                      <div className="flex items-baseline gap-1.5">
-                        <span className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-semibold ${r.kind === 'deal' ? 'bg-violet-50 text-violet-700' : 'bg-blue-50 text-blue-700'}`}>
-                          {r.kind === 'deal' ? 'ATI.SU' : 'заказ'}
-                        </span>
-                        <span className="truncate text-sm font-semibold text-slate-900" title={r.title}>{r.title}</span>
-                      </div>
-                      <div className="truncate text-xs text-slate-500">
-                        {r.from} <ArrowRight className="inline h-3 w-3 align-[-1px] text-slate-400" aria-hidden /> {r.to}
-                        {' · '}{r.cargo || '—'}{r.weightT != null ? ` · ${r.weightT} т` : ''}
-                        {r.rate != null ? ` · ${r.rate.toLocaleString('ru-RU')} ₽` : ''}
-                      </div>
-                    </div>
-                    {(r.managerName || r.managerPhone) && (
-                      <div className="hidden min-w-0 basis-44 text-xs text-slate-500 md:block">
-                        {r.managerName ?? '—'}{r.managerPhone ? ' · ' : ''}
-                        {r.managerPhone && <span className="font-mono">{r.managerPhone}</span>}
-                      </div>
-                    )}
-                    {r.kind === 'deal' ? (
-                      <Button
-                        size="sm" className="h-7 text-[11px]"
-                        onClick={() => setPlanDeal(r.deal!)}
-                        title="Назначить состав: свободным составом (новый рейс) или плечом к рейсу в работе (обратка)"
-                      >
-                        Назначить состав
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm" variant="outline" className="h-7 text-[11px]"
-                        onClick={() => setRowDialog({ mode: 'create' })}
-                        title="Создать рейс под заказ: выберите клиента/маршрут и состав в диалоге"
-                      >
-                        <Truck className="mr-1 h-3 w-3" aria-hidden />В план
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
           </CardContent>
         </Card>
       )}

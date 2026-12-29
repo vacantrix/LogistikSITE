@@ -891,10 +891,10 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
               <Button size="sm" variant="outline" onClick={() => onNavigate('own-requests', { filters: { view: 'atisu' } })}>
                 Открыть ATI.SU<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
               </Button>
-              <Button size="sm" variant="outline" onClick={() => onNavigate('own-schedule')}>
-                К планированию<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
+              <Button size="sm" variant="outline" onClick={() => onNavigate('own-requests', { filters: { view: 'backhaul' } })}>
+                К обраткам<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
               </Button>
-              <Button size="sm" onClick={() => onDone({ text: `Обратный груз ${deal.from} → ${deal.to} назначен ${planned.driverName} — видно в разделе ATI.SU и «Планировании»`, go: 'own-requests', filters: { view: 'atisu' } })}>
+              <Button size="sm" onClick={() => onDone({ text: `Обратный груз ${deal.from} → ${deal.to} назначен ${planned.driverName} — видно в разделе ATI.SU и «Обратках»`, go: 'own-requests', filters: { view: 'atisu' } })}>
                 Готово
               </Button>
             </div>

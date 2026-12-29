@@ -58,7 +58,6 @@ const TRUCK_TYPES = ['Тент', 'Борт'] as const
 const ROUTED_HINT_LABELS: Partial<Record<TabKey, string>> = {
   drafts: 'Открыть «Черновики заявок»',
   'own-requests': 'Открыть «Распределение и поиск»',
-  'own-schedule': 'К планированию парка',
 }
 
 /** Заявка потока как «сделка» — кандидатoв считает общий движок планирования */
