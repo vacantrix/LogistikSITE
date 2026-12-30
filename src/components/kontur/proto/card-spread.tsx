@@ -196,6 +196,37 @@ export function UnitPanel({
 
 /**
  * Каркас карточки заказа/рейса: СЛЕВА состав (водитель с фото, тягач, прицеп),
+ * В ЦЕНТРЕ ПОЛНАЯ информация о перевозке (стоимость, адреса, стороны, груз,
+ * комментарий водителю — как в транспортной накладной), СПРАВА карта
+ * маршрута в квадратном виде.
+ *
+ * Директива: «Карту поставь правее, между фотографиями и картой должна
+ * располагаться информация о рейсе ПОЛНАЯ». На узких экранах колонки
+ * складываются в одну в том же порядке: фото → информация → карта.
+ */
+export function CrewInfoMapBody({
+  crew,
+  info,
+  map,
+}: {
+  /** левая колонка: панели водителя, тягача и прицепа (фото из базы) */
+  crew: React.ReactNode
+  /** центральная колонка: полная информация о перевозке (секции ТН) */
+  info: React.ReactNode
+  /** правая колонка: квадратная карта маршрута */
+  map: React.ReactNode
+}) {
+  return (
+    <div className="grid w-full items-start gap-4 xl:grid-cols-[344px_minmax(0,1fr)_minmax(320px,400px)]">
+      <div className="min-w-0 space-y-3">{crew}</div>
+      <div className="min-w-0 space-y-3">{info}</div>
+      <div className="min-w-0">{map}</div>
+    </div>
+  )
+}
+
+/**
+ * Каркас карточки заказа/рейса: СЛЕВА состав (водитель с фото, тягач, прицеп),
  * СПРАВА карта маршрута в квадратном виде — директива: «справа пусть будет
  * карта в квадратном виде, слева фото водителя, тягач и прицеп».
  *
@@ -226,4 +257,29 @@ export function SquareMapBox({ children }: { children: React.ReactNode }) {
       <div className="aspect-square w-full">{children}</div>
     </div>
   )
+}
+
+/** Строка-поле полной информации (как в транспортной накладной): серая
+ *  подпись сверху, значение снизу. Пустого значения нет — «—». */
+export function InfoField({ label, children, className }: {
+  label: string
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <div className={className}>
+      <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-400">{label}</dt>
+      <dd className="mt-0.5 break-words text-sm text-slate-800">{children ?? '—'}</dd>
+    </div>
+  )
+}
+
+/** Значение или честное «—» — единая подача для всех полей карточки */
+export function orDash(v: React.ReactNode): React.ReactNode {
+  return v === null || v === undefined || v === '' || v === false ? <span className="text-slate-300">—</span> : v
+}
+
+/** Рубли: 48 000 ₽; null — «—» */
+export function fmtRub(v: number | null | undefined): React.ReactNode {
+  return orDash(v != null ? `${v.toLocaleString('ru-RU')} ₽` : null)
 }

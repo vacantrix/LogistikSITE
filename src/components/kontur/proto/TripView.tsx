@@ -13,13 +13,13 @@ import { LADDER, STATUS_LABELS } from '@/lib/kontur/constants'
 import type { StateResponse, TripDetail } from '@/lib/kontur/client-types'
 import { StatusChip, TripStatusIcon, AckStatusIcon, Pill } from './bits'
 import { CallButton } from './CallButton'
-import { CrewMapBody, DriverPanel, SquareMapBox, UnitPanel } from './card-spread'
+import { CrewInfoMapBody, DriverPanel, InfoField, SquareMapBox, SpreadSection, UnitPanel, fmtRub, orDash } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
 import { CardLogsWindow, buildTripLogEntries } from './card-logs'
 import { UnifiedSpine } from '@/components/platform/unified-spine'
 import { useAtiCities, resolvePointWithAti } from '@/lib/kontur/atisu/geo-resolve'
 import { BASE_CITY } from '@/lib/zone-map-data'
-import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, Wrench, ExternalLink, Loader2, MapPinned, Trash2, Route, Map as MapIcon, Archive, Container, History, ListTree, Tractor } from 'lucide-react'
+import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, Wrench, ExternalLink, Loader2, MapPinned, Trash2, Route, Map as MapIcon, Archive, Container, History, ListTree, MapPin, MessageSquareText, Tractor, Truck } from 'lucide-react'
 import { apiFetch as fetch } from '@/lib/kontur/base-path'
 
 export function TripView({
@@ -63,7 +63,14 @@ export function TripView({
     return <div className="p-8 text-center text-slate-500">Загрузка карточки рейса…</div>
   }
 
-  const { trip, legs, files, audit, driver, vehicle, trailer, trail } = detail
+  const { trip, legs, files, audit, driver, vehicle, trailer, trail, orders, atiDeals } = detail
+
+  /** заказы плечей + сделки ATI: полная информация о перевозке между фото
+   *  состава и квадратной картой (директива «информация о рейсе ПОЛНАЯ») */
+  const orderById = new Map((orders ?? []).map((o) => [o.id, o]))
+  const dealById = new Map((atiDeals ?? []).map((d) => [d.id, d]))
+  /** основной заказ рейса — первый плечо с заказом завода */
+  const mainOrder = legs.map((l) => (l.orderId ? orderById.get(l.orderId) : undefined)).find(Boolean) ?? null
 
   /** восстановление рейса из архива реестра (кнопка в бейдже архива) */
   async function restoreFromArchive() {
@@ -249,6 +256,118 @@ export function TripView({
     if (Number.isNaN(d.getTime())) return iso
     return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })
   }
+
+  /** ——— ПОЛНАЯ ИНФОРМАЦИЯ О ПЕРЕВОЗКЕ (как в ТН и заявке): по каждому плечу —
+   *  адреса и график, груз и вес, стоимость, стороны перевозки, комментарий
+   *  водителю. Плечо без заказа/сделки (порожний возврат) — короткая сводка ——— */
+  function renderLegInfo(leg: TripDetail['legs'][number]) {
+    const order = leg.orderId ? orderById.get(leg.orderId) : undefined
+    const deal = leg.dealId ? dealById.get(leg.dealId) : undefined
+    const kindLabel = leg.type === 'main' ? 'Основное' : leg.type === 'return' ? 'Обратное' : 'Порожний возврат'
+
+    if (order) {
+      return (
+        <SpreadSection title={`Плечо ${leg.seq} · ${kindLabel} · заказ №${order.number}`} icon={Route}>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="rounded-lg border border-blue-100 bg-blue-50/40 p-2.5">
+              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-blue-700">
+                <MapPin className="h-3 w-3" aria-hidden />Погрузка
+              </div>
+              <div className="text-sm font-medium leading-snug text-slate-900">{leg.loadPoint || '—'}</div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {[leg.loadDatePlan ? `план ${fmtDate(leg.loadDatePlan)}` : '', order.loadWindow ? `окно ${order.loadWindow}` : ''].filter(Boolean).join(' · ') || 'срок не указан'}
+              </div>
+            </div>
+            <div className="rounded-lg border border-teal-100 bg-teal-50/40 p-2.5">
+              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-teal-700">
+                <MapPin className="h-3 w-3" aria-hidden />Выгрузка
+              </div>
+              <div className="text-sm font-medium leading-snug text-slate-900">{leg.unloadPoint || '—'}</div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {[leg.unloadDatePlan ? `план ${fmtDate(leg.unloadDatePlan)}` : '', order.unloadWindow ? `окно ${order.unloadWindow}` : ''].filter(Boolean).join(' · ') || 'срок не указан'}
+              </div>
+            </div>
+          </div>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+            <InfoField label="Заказчик">{orDash(order.customer)}</InfoField>
+            <InfoField label="Груз">{orDash(leg.cargoDesc ?? order.product)}</InfoField>
+            <InfoField label="Вес груза">
+              {(leg.weightT ?? order.weightT) != null
+                ? <span className="tabular-nums">{(leg.weightT ?? order.weightT)!.toLocaleString('ru-RU')} т</span>
+                : orDash(null)}
+            </InfoField>
+            <InfoField label="Объём">
+              {order.volumeM3 != null ? <span className="tabular-nums">{order.volumeM3.toLocaleString('ru-RU')} м³</span> : orDash(null)}
+            </InfoField>
+            <InfoField label="Упаковка / грузовые места">{orDash(order.packages)}</InfoField>
+            <InfoField label="Тип ТС (кузов)">{orDash(order.truckType)}</InfoField>
+            <InfoField label="Ставка, ₽/т">
+              {order.rate != null ? <span className="tabular-nums">{order.rate.toLocaleString('ru-RU')} ₽/т</span> : orDash(null)}
+            </InfoField>
+            <InfoField label="Стоимость перевозки">
+              <span className="font-semibold tabular-nums">{fmtRub(order.tariff ?? leg.rate)}</span>
+            </InfoField>
+            <InfoField label="КП">{orDash(order.kp)}</InfoField>
+            <InfoField label="Грузоотправитель">{orDash(order.consignorName)}</InfoField>
+            <InfoField label="Грузополучатель">{orDash(order.consigneeName)}</InfoField>
+            <InfoField label="Контакт на выгрузке">
+              {[order.consigneeContact, order.consigneePhone].filter(Boolean).join(' · ') || '—'}
+            </InfoField>
+          </dl>
+        </SpreadSection>
+      )
+    }
+
+    if (deal) {
+      // плечо обратки ATI.SU: грузовладелец, груз, ставка и условия договорённости
+      return (
+        <SpreadSection title={`Плечо ${leg.seq} · ${kindLabel} · ATI.SU${deal.cargoNumber ? ` · ${deal.cargoNumber}` : ''}`} icon={Undo2}>
+          <div className="text-sm font-medium leading-snug text-slate-900">
+            {deal.from}{deal.fromRegion ? `, ${deal.fromRegion}` : ''} → {deal.to}{deal.toRegion ? `, ${deal.toRegion}` : ''}
+            {deal.km != null ? ` · ${deal.km} км` : ''}
+          </div>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+            <InfoField label="Грузовладелец (контрагент)">{orDash(deal.carrierFirm)}</InfoField>
+            <InfoField label="Груз">{orDash(leg.cargoDesc ?? deal.cargo)}</InfoField>
+            <InfoField label="Вес груза">
+              {(deal.weightT ?? leg.weightT) != null
+                ? <span className="tabular-nums">{(deal.weightT ?? leg.weightT)!.toLocaleString('ru-RU')} т</span>
+                : orDash(null)}
+            </InfoField>
+            <InfoField label="Объём">
+              {deal.volumeM3 != null ? <span className="tabular-nums">{deal.volumeM3.toLocaleString('ru-RU')} м³</span> : orDash(null)}
+            </InfoField>
+            <InfoField label="Ставка">{fmtRub(deal.rate ?? leg.rate)}{deal.perKm != null ? <span className="ml-1 text-xs text-slate-500">({deal.perKm.toLocaleString('ru-RU')} ₽/км)</span> : null}</InfoField>
+            <InfoField label="Оплата">
+              {[deal.payment, deal.ndsPct != null ? `НДС ${deal.ndsPct}%` : ''].filter(Boolean).join(' · ') || '—'}
+            </InfoField>
+            <InfoField label="Контакт грузовладельца">
+              {[deal.contactName, deal.contactPhone].filter(Boolean).join(' · ') || '—'}
+            </InfoField>
+            <InfoField label="Окно погрузки на бирже">
+              {[deal.loadDateFrom, deal.loadDateTo].filter(Boolean).join('–') || '—'}
+            </InfoField>
+            <InfoField label="Стадия">{deal.stage === 'full' ? 'в силе (документы обменяны)' : 'предварительное согласование'}</InfoField>
+          </dl>
+          {deal.comment && (
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 text-sm leading-relaxed text-slate-600">
+              Условия договорённости: {deal.comment}
+            </div>
+          )}
+        </SpreadSection>
+      )
+    }
+
+    // порожний возврат / плечо без заказа: короткая сводка
+    return (
+      <SpreadSection title={`Плечо ${leg.seq} · ${kindLabel}`} icon={Undo2}>
+        <div className="text-sm font-medium leading-snug text-slate-900">{leg.loadPoint || '—'} → {leg.unloadPoint || '—'}</div>
+        <div className="text-xs text-slate-500">
+          {[leg.cargoDesc, leg.kmPlan ? `план ${leg.kmPlan} км` : ''].filter(Boolean).join(' · ') || 'без груза'}
+        </div>
+      </SpreadSection>
+    )
+  }
   return (
     <div className="space-y-4">
       {/* Возврат к реестру заказов (раздел «Заказы» или «Реестр», drill-down) */}
@@ -261,15 +380,23 @@ export function TripView({
       )}
       {/* Карточка рейса: строка заголовка и действий, ниже — ЭКИПАЖ СЛЕВА
           (водитель с фото, тягач и прицеп — фото из «Справочников», связка
-          состава) и КВАДРАТНАЯ КАРТА маршрута справа (директива раскладки) */}
+          состава), В ЦЕНТРЕ ПОЛНАЯ информация о перевозке (как в ТН:
+          адреса, стороны, груз, стоимость, комментарий водителю) и
+          КВАДРАТНАЯ КАРТА маршрута СПРАВА (директива раскладки) */}
       <Card className="border-slate-200 shadow-sm">
         <CardContent className="space-y-4 p-4">
           {/* заголовок: рейс, значки статусов, бейдж архива */}
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-sm font-bold text-slate-900">Рейс {trip.id.slice(0, 8)}</span>
+            {mainOrder && (
+              <span className="font-mono text-sm font-semibold text-slate-600">· заказ №&thinsp;{mainOrder.number}</span>
+            )}
             {/* статусы — ЗНАЧКИ: слово появляется при наведении мыши */}
             <TripStatusIcon status={trip.status} />
             <AckStatusIcon status={trip.ackStatus} />
+            {mainOrder?.truckType && (
+              <Pill className="bg-slate-100 text-slate-600">{mainOrder.truckType}</Pill>
+            )}
             {/* рейс в архиве реестра: бейдж + восстановление */}
             {trip.deletedAt && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">
@@ -300,8 +427,8 @@ export function TripView({
             </Button>
           </div>
 
-          {/* экипаж слева · квадратная карта справа */}
-          <CrewMapBody
+          {/* экипаж с фото слева · полная информация в центре · карта справа */}
+          <CrewInfoMapBody
             crew={
               <>
                 <DriverPanel driverId={driver?.id ?? null} fullName={driver?.fullName ?? 'Водитель не назначен'}>
@@ -362,6 +489,48 @@ export function TripView({
                   ) : null}
                   emptyNote="Назначьте прицеп в разделе «Планирование» — здесь появятся фото из базы"
                 />
+              </>
+            }
+            info={
+              <>
+                {/* ——— РЕЙС: сводка ——— */}
+                <SpreadSection title="Рейс" icon={Truck}>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+                    <InfoField label="Номер рейса">
+                      <span className="font-mono font-semibold">{trip.id.slice(0, 8)}</span>
+                    </InfoField>
+                    <InfoField label="Заказ завода">
+                      {mainOrder ? <span className="font-mono">№&thinsp;{mainOrder.number}</span> : orDash(null)}
+                    </InfoField>
+                    <InfoField label="Внешний номер (1С / АЭМЗ ПОТОК)">
+                      <span className="font-mono">{mainOrder?.externalId ?? '—'}</span>
+                    </InfoField>
+                    <InfoField label="Плечей в рейсе">{legs.length}</InfoField>
+                    <InfoField label="Тип ТС (кузов)">{orDash(mainOrder?.truckType)}</InfoField>
+                    <InfoField label="Перевозчик">
+                      <span title="Собственный парк АЭМЗ">АЭМЗ — собственный парк</span>
+                    </InfoField>
+                    <InfoField label="Создан">{orDash(fmtDate(trip.createdAt))}</InfoField>
+                    {mainOrder?.customer && <InfoField label="Заказчик перевозки">{mainOrder.customer}</InfoField>}
+                  </dl>
+                </SpreadSection>
+
+                {/* ——— ПО ПЛЕЧАМ: полная информация о каждом (заказ / ATI / возврат) ——— */}
+                {legs.map((leg) => (
+                  <div key={leg.id}>{renderLegInfo(leg)}</div>
+                ))}
+
+                {/* ——— КОММЕНТАРИЙ ВОДИТЕЛЮ (как в заявке, увидит в приложении) ——— */}
+                {mainOrder?.driverComment && (
+                  <SpreadSection title="Комментарий — увидит водитель" icon={MessageSquareText}>
+                    <div className="rounded-lg border border-sky-100 bg-sky-50/60 p-2.5 text-sm leading-relaxed text-slate-700">
+                      {mainOrder.driverComment}
+                      <div className="mt-1 text-[11px] text-sky-700">
+                        передаётся в приложение водителя вместе с назначением рейса
+                      </div>
+                    </div>
+                  </SpreadSection>
+                )}
               </>
             }
             map={

@@ -24,6 +24,7 @@
 import { PrismaClient } from '@prisma/client'
 import { PrismaClient as KonturPrisma } from '../src/generated/kontur-client'
 import { snapshotDirectoryKind, snapshotRequest } from '../src/lib/archive'
+import { ORDER_TN_DEMO } from '../src/lib/kontur/order-tn-demo'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
@@ -394,6 +395,10 @@ async function seedOwnPark(): Promise<void> {
         loadPoint: o.from, unloadPoint: o.to,
         loadDatePlan: D(`${o.date}T08:00:00Z`), unloadDatePlan: D(`${o.date}T18:00:00Z`),
         tariff: o.tariff, source: 'intake',
+        // ТН-поля — из единой демо-карты (вес, окна, грузополучатель,
+        // комментарий водителю): карточка заказа полная с первого сида
+        ...ORDER_TN_DEMO[o.number],
+        consignorName: 'Абинский ЭМЗ (завод)',
         status: o.id === 'own-order-6' ? 'ready_to_plan' : 'planned',
       },
     })

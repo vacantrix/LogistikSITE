@@ -4,10 +4,16 @@
  * КАРТОЧКА ЗАЯВКИ (без рейса) — drill-down строки-заявки единого реестра
  * «Исполнения рейсов».
  *
- * Директива раскладки (пакет правок): «слева фото водителя, тягач и прицеп;
- * справа карта в квадратном виде; с тягачом и прицепом тоже связка с фото
- * из базы». У заявки до планирования состава ещё нет — панели состава
- * честно показывают «не назначен», раскладка зеркалит карточку рейса.
+ * Раскладка (директива): СЛЕВА фото состава (водитель, тягач, прицеп —
+ * связка с фото из базы; у заявки до планирования состава ещё нет, панели
+ * честно показывают «не назначен»), В ЦЕНТРЕ — ПОЛНАЯ информация о
+ * перевозке, как в транспортной накладной и заявке (стоимость, адреса,
+ * стороны, груз, вес, тип ТС, комментарий водителю — всё на одной
+ * карточке), СПРАВА — квадратная карта маршрута.
+ *
+ * Поля ТН заполняются мастером «Добавить заявку» (собственный транспорт)
+ * и синхронизированы с ним; адреса по Dadata и грузы ATI.SU подставятся
+ * в карточку автоматически после подключения интеграций.
  *
  * Статусы — позвоночник единой системы (как в «АЭМЗ ПОТОК СТАТУСЫ»),
  * ниже — окно логов: все изменения по заявке, новые записи сверху.
@@ -17,11 +23,14 @@
 import { useMemo } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/kontur/ui/card'
 import { Button } from '@/components/kontur/ui/button'
-import { ArrowLeft, CalendarDays, Container, Hash, History, Inbox, ListTree, MapPin, Package, Route, Tractor } from 'lucide-react'
+import {
+  ArrowLeft, Building2, CalendarDays, Container, Hash, History, Inbox, ListTree,
+  MapPin, MessageSquareText, Package, Route, Tractor, Wallet,
+} from 'lucide-react'
 import type { Order, StateResponse, TrailItem } from '@/lib/kontur/client-types'
 import { UNIFIED_STATUSES } from '@/lib/unified-codes'
 import { UnifiedCodeBadge, UnifiedSpine } from '@/components/platform/unified-spine'
-import { CrewMapBody, DriverPanel, SquareMapBox, UnitPanel } from './card-spread'
+import { CrewInfoMapBody, DriverPanel, InfoField, SquareMapBox, SpreadSection, UnitPanel, fmtRub, orDash } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
 import { useAtiCities, resolvePointWithAti } from '@/lib/kontur/atisu/geo-resolve'
 import { BASE_CITY } from '@/lib/zone-map-data'
@@ -29,7 +38,7 @@ import { CardLogsWindow, buildOrderLogEntries } from './card-logs'
 import { Pill } from './bits'
 
 const fmtDate = (iso?: string | null): string => {
-  if (!iso) return '—'
+  if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })
@@ -41,6 +50,14 @@ const SOURCE_LABELS: Record<string, string> = {
   csv: 'загружена файлом',
   api: 'API',
 }
+
+const PURPOSE_LABELS: Record<string, string> = {
+  commercial: 'Коммерческий рейс — зарабатываем на перевозке',
+  internal: 'Хозяйственная перевозка — без выручки, для предприятия',
+}
+
+/** Перевозчик раздела: собственный парк АЭМЗ (карточка ТН) */
+const CARRIER_LABEL = 'АЭМЗ — собственный парк'
 
 export function OrderView({
   order, state, trail, onBack, onOpenPlanning, backLabel = 'К реестру',
@@ -104,9 +121,10 @@ export function OrderView({
         </div>
       )}
 
-      {/* Карточка заявки: заголовок и действие, ниже — СОСТАВ СЛЕВА (пока
-          «не назначен»: фото появятся после планирования) и КВАДРАТНАЯ КАРТА
-          маршрута справа — та же раскладка, что у карточки рейса */}
+      {/* Карточка заявки: заголовок и действие, ниже — ФОТО СОСТАВА СЛЕВА
+          (пока «не назначен»: фото появятся после планирования), В ЦЕНТРЕ —
+          полная информация о перевозке (ТН + заявка), КВАДРАТНАЯ КАРТА
+          маршрута СПРАВА */}
       <Card className="border-slate-200 shadow-sm">
         <CardContent className="space-y-4 p-4">
           {/* заголовок: заявка, код статуса, источник */}
@@ -114,6 +132,9 @@ export function OrderView({
             <span className="font-mono text-sm font-bold text-slate-900">№&thinsp;{order.number}</span>
             <UnifiedCodeBadge code={currentCode} title={`${currentCode} · ${UNIFIED_STATUSES[currentCode].label}`} />
             <span className="text-sm font-medium text-slate-700">{UNIFIED_STATUSES[currentCode].label}</span>
+            {order.truckType && (
+              <Pill className="bg-slate-100 text-slate-600">{order.truckType}</Pill>
+            )}
           </div>
           <div className="text-xs text-slate-500">{SOURCE_LABELS[order.source] ?? order.source}</div>
 
@@ -124,11 +145,11 @@ export function OrderView({
             </Button>
           </div>
 
-          {/* состав слева · квадратная карта справа */}
-          <CrewMapBody
+          {/* фото состава слева · полная информация в центре · карта справа */}
+          <CrewInfoMapBody
             crew={
               <>
-                <DriverPanel driverId={null} fullName="Водитель не назначен" emptyNote="Назначьте водителя в разделе «Планирование» — после этого здесь появится его фото" >
+                <DriverPanel driverId={null} fullName="Водитель не назначен" emptyNote="Назначьте водителя в разделе «Планирование» — после этого здесь появится его фото">
                   <div />
                 </DriverPanel>
                 <UnitPanel
@@ -149,6 +170,125 @@ export function OrderView({
                   lines={null}
                   emptyNote="После планирования здесь появятся тип, номер и фото из базы"
                 />
+              </>
+            }
+            info={
+              <>
+                {/* ——— ПОЛНАЯ ИНФОРМАЦИЯ О ПЕРЕВОЗКЕ (как в ТН и заявке) ——— */}
+                <SpreadSection title="Заказ и стоимость" icon={Wallet}>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+                    <InfoField label="Номер заявки">
+                      <span className="font-mono font-semibold">№&thinsp;{order.number}</span>
+                    </InfoField>
+                    <InfoField label="Внешний номер (1С / АЭМЗ ПОТОК)">
+                      <span className="font-mono">{order.externalId}</span>
+                    </InfoField>
+                    <InfoField label="Заказчик">{orDash(order.customer)}</InfoField>
+                    <InfoField label="Назначение перевозки">{orDash(PURPOSE_LABELS[order.purpose ?? ''])}</InfoField>
+                    <InfoField label="Ставка, ₽/т">
+                      {order.rate != null
+                        ? <span className="tabular-nums">{order.rate.toLocaleString('ru-RU')} ₽/т</span>
+                        : orDash(null)}
+                    </InfoField>
+                    <InfoField label="Стоимость перевозки">
+                      <span className="font-semibold tabular-nums">{fmtRub(order.tariff)}</span>
+                    </InfoField>
+                    <InfoField label="КП (коммерческое предложение)">{orDash(order.kp)}</InfoField>
+                  </dl>
+                </SpreadSection>
+
+                <SpreadSection title="Маршрут и график" icon={Route}>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="rounded-lg border border-blue-100 bg-blue-50/40 p-2.5">
+                      <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-blue-700">
+                        <MapPin className="h-3 w-3" aria-hidden />Погрузка (точка А)
+                      </div>
+                      <div className="text-sm font-medium leading-snug text-slate-900">{order.loadPoint || '—'}</div>
+                      <div className="mt-0.5 text-xs text-slate-500">
+                        {[
+                          order.loadDatePlan ? `план ${fmtDate(order.loadDatePlan)}` : '',
+                          order.loadWindow ? `окно ${order.loadWindow}` : '',
+                        ].filter(Boolean).join(' · ') || 'срок не указан'}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-teal-100 bg-teal-50/40 p-2.5">
+                      <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-teal-700">
+                        <MapPin className="h-3 w-3" aria-hidden />Выгрузка (точка Б)
+                      </div>
+                      <div className="text-sm font-medium leading-snug text-slate-900">{order.unloadPoint || '—'}</div>
+                      <div className="mt-0.5 text-xs text-slate-500">
+                        {[
+                          order.unloadDatePlan ? `план ${fmtDate(order.unloadDatePlan)}` : '',
+                          order.unloadWindow ? `окно ${order.unloadWindow}` : '',
+                        ].filter(Boolean).join(' · ') || 'срок не указан'}
+                      </div>
+                    </div>
+                  </div>
+                </SpreadSection>
+
+                <SpreadSection title="Груз и транспорт" icon={Package}>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+                    <InfoField label="Груз">{orDash(order.product)}</InfoField>
+                    <InfoField label="Вес груза">
+                      {order.weightT != null
+                        ? <span className="tabular-nums">{order.weightT.toLocaleString('ru-RU')} т</span>
+                        : orDash(null)}
+                    </InfoField>
+                    <InfoField label="Объём">
+                      {order.volumeM3 != null
+                        ? <span className="tabular-nums">{order.volumeM3.toLocaleString('ru-RU')} м³</span>
+                        : orDash(null)}
+                    </InfoField>
+                    <InfoField label="Упаковка / грузовые места">{orDash(order.packages)}</InfoField>
+                    <InfoField label="Тип ТС (кузов)">{orDash(order.truckType)}</InfoField>
+                    <InfoField label="Перевозчик">
+                      <span title="Собственный парк АЭМЗ">{CARRIER_LABEL}</span>
+                    </InfoField>
+                  </dl>
+                </SpreadSection>
+
+                <SpreadSection title="Стороны перевозки (по ТН)" icon={Building2}>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Грузоотправитель</div>
+                      <div className="text-sm font-medium leading-snug text-slate-900">{orDash(order.consignorName)}</div>
+                      <div className="text-xs text-slate-500">{orDash(order.consignorPhone)}</div>
+                    </div>
+                    <div>
+                      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Грузополучатель</div>
+                      <div className="text-sm font-medium leading-snug text-slate-900">{orDash(order.consigneeName)}</div>
+                      <div className="text-xs text-slate-500">
+                        {[
+                          order.consigneeInn ? `ИНН ${order.consigneeInn}` : '',
+                          order.consigneeContact,
+                          order.consigneePhone,
+                          order.consigneeEmail,
+                        ].filter(Boolean).join(' · ') || '—'}
+                      </div>
+                    </div>
+                  </div>
+                </SpreadSection>
+
+                <SpreadSection title="Комментарий — увидит водитель" icon={MessageSquareText}>
+                  {order.driverComment ? (
+                    <div className="rounded-lg border border-sky-100 bg-sky-50/60 p-2.5 text-sm leading-relaxed text-slate-700">
+                      {order.driverComment}
+                      <div className="mt-1 text-[11px] text-sky-700">
+                        комментарий передаётся в приложение водителя при назначении рейса
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-sm text-slate-400">Комментарий не задан — водитель получит только маршрут и груз</div>
+                  )}
+                </SpreadSection>
+
+                <SpreadSection title="Служебное" icon={CalendarDays}>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+                    <InfoField label="Источник">{SOURCE_LABELS[order.source] ?? order.source}</InfoField>
+                    <InfoField label="Создана">{orDash(fmtDate(order.createdAt))}</InfoField>
+                    <InfoField label="Обновлена">{orDash(fmtDate(order.updatedAt))}</InfoField>
+                  </dl>
+                </SpreadSection>
               </>
             }
             map={
@@ -197,77 +337,6 @@ export function OrderView({
         </CardHeader>
         <CardContent>
           <CardLogsWindow entries={logEntries} emptyText="Логов пока нет — записи появятся с первым изменением заявки" />
-        </CardContent>
-      </Card>
-
-      {/* Полная информация о заявке */}
-      <Card className="border-slate-200 shadow-sm">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Route className="h-4 w-4 text-slate-400" aria-hidden />
-            Полная информация о заявке
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <dl className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Номер заявки</dt>
-              <dd className="mt-0.5 font-mono text-sm font-semibold text-slate-900">{order.number}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Внешний номер (1С / АЭМЗ ПОТОК)</dt>
-              <dd className="mt-0.5 font-mono text-sm text-slate-800">{order.externalId}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Заказчик</dt>
-              <dd className="mt-0.5 text-sm text-slate-800">{order.customer}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Груз</dt>
-              <dd className="mt-0.5 text-sm text-slate-800">{order.product}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Погрузка</dt>
-              <dd className="mt-0.5 text-sm text-slate-800">{order.loadPoint}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Выгрузка</dt>
-              <dd className="mt-0.5 text-sm text-slate-800">{order.unloadPoint}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Дата погрузки (план)</dt>
-              <dd className="mt-0.5 text-sm text-slate-800">{fmtDate(order.loadDatePlan)}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Дата выгрузки (план)</dt>
-              <dd className="mt-0.5 text-sm text-slate-800">{fmtDate(order.unloadDatePlan)}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Ставка</dt>
-              <dd className="mt-0.5 text-sm tabular-nums text-slate-800">
-                {order.tariff ? `${order.tariff.toLocaleString('ru-RU')} ₽` : '—'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Создана</dt>
-              <dd className="mt-0.5 text-sm text-slate-800">{fmtDate(order.createdAt)}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Источник</dt>
-              <dd className="mt-0.5 text-sm text-slate-800">{SOURCE_LABELS[order.source] ?? order.source}</dd>
-            </div>
-            {order.kp && (
-              <div>
-                <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">КП</dt>
-                <dd className="mt-0.5 text-sm text-slate-800">{order.kp}</dd>
-              </div>
-            )}
-          </dl>
-          {order.extra && (
-            <div className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-500">
-              <CalendarDays className="mr-1 inline h-3.5 w-3.5" aria-hidden />Дополнительно: {order.extra}
-            </div>
-          )}
         </CardContent>
       </Card>
 

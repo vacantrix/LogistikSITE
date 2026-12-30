@@ -31,6 +31,34 @@ export type Order = {
   source: string; status: string; createdAt: string
   loadDatePlan?: string | null; unloadDatePlan?: string | null
   extra?: string | null; updatedAt?: string | null
+  // ——— Поля транспортной накладной (полная карточка заявки/рейса) ———
+  /** тип ТС (Тент / Борт) — каким авто везём */
+  truckType?: string | null
+  /** вес груза, т */
+  weightT?: number | null
+  /** объём груза, м³ */
+  volumeM3?: number | null
+  /** упаковка / грузовые места */
+  packages?: string | null
+  /** окно погрузки (08:00–12:00) */
+  loadWindow?: string | null
+  /** окно выгрузки */
+  unloadWindow?: string | null
+  /** commercial — коммерческий / internal — хозяйственный */
+  purpose?: string | null
+  /** ставка, ₽/т (tariff — стоимость перевозки целиком) */
+  rate?: number | null
+  /** комментарий, который увидит водитель в приложении */
+  driverComment?: string | null
+  /** грузоотправитель (завод/склад отгрузки) */
+  consignorName?: string | null
+  consignorPhone?: string | null
+  /** грузополучатель (организация или ФИО) */
+  consigneeName?: string | null
+  consigneeInn?: string | null
+  consigneeContact?: string | null
+  consigneePhone?: string | null
+  consigneeEmail?: string | null
 }
 export type Leg = {
   id: string; tripId: string; seq: number; type: string; loadPoint: string; unloadPoint: string
@@ -134,6 +162,10 @@ export type TripDetail = {
   files: FileDto[]; audit: AuditDto[]; driver: Driver | null; vehicle: Vehicle | null; trailer: Trailer | null
   /** хронология статусов — когда и какой статус был принят (единые коды 10–97) */
   trail?: TrailItem[]
+  /** заказы плечей (полная информация о перевозке: стороны, груз, стоимость) */
+  orders?: Order[]
+  /** сделки ATI.SU плечей обратки (грузовладелец, груз, ставка, контакты) */
+  atiDeals?: AtiDealDto[]
 }
 
 // —— Логи статусов реестра (ответ /api/registry-logs) ——

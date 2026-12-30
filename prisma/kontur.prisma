@@ -103,6 +103,26 @@ model Order {
   source           String    @default("manual") // manual/csv/intake (АЭМЗ поток)/api (ATI.SU, резерв)
   extra            String?
   status           String    @default("new") // new/ready_to_plan/planned
+  // ——— ПОЛЯ ТРАНСПОРТНОЙ НАКЛАДНОЙ (полная карточка заявки/рейса: у логиста
+  // вся информация на одном экране — как в ТН и заявке перевозки). Заполняются
+  // мастером «Добавить заявку» (собственный транспорт) и бэкфиллом; NULL —
+  // поля не заполнялись, карточка честно покажет «—» ———
+  truckType        String?   // тип ТС (Тент / Борт) — каким авто везём
+  weightT          Float?    // вес груза, т
+  volumeM3         Float?    // объём груза, м³
+  packages         String?   // упаковка / грузовых мест
+  loadWindow       String?   // окно погрузки (08:00–12:00)
+  unloadWindow     String?   // окно выгрузки
+  purpose          String?   // назначение: commercial (коммерческий) / internal (хозяйственный)
+  rate             Float?    // ставка, ₽/т (tariff — стоимость перевозки целиком)
+  driverComment    String?   // комментарий, который увидит водитель в приложении
+  consignorName    String?   // грузоотправитель (завод/склад отгрузки)
+  consignorPhone   String?   // телефон грузоотправителя
+  consigneeName    String?   // грузополучатель (организация или ФИО)
+  consigneeInn     String?   // ИНН грузополучателя
+  consigneeContact String?   // контактное лицо на выгрузке
+  consigneePhone   String?   // телефон на выгрузке
+  consigneeEmail   String?   // e-mail на выгрузке
   // АРХИВ РЕЕСТРА: удалённые из реестра заявки (deletedAt != null) уходят
   // в архив — рабочие разделы их не показывают, во «вкладке Архив» реестра
   // их можно посмотреть и восстановить

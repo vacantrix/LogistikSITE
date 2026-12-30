@@ -20,6 +20,7 @@
 // зашит в клиенте раздела); назначение — из своего парка.
 import { db, ensureOwnFleetCarrier } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
+import { ORDER_TN_DEMO } from '@/lib/kontur/order-tn-demo'
 import type { Prisma } from '@/generated/kontur-client'
 
 function minutesAgo(min: number): Date {
@@ -189,7 +190,11 @@ export async function seedDemo() {
       loadDatePlan: daysAgo(-5), unloadDatePlan: daysAgo(-4), tariff: 7600, kp: null, status: 'new',
     },
   ]
-  const orders = await Promise.all(ordersData.map((o) => db.order.create({ data: { ...o, source: 'manual' } })))
+  // ТН-поля (вес, окна, упаковка, грузополучатель, комментарий водителю) —
+  // из единой демо-карты, чтобы карточка заказа была полной с первого сида
+  const orders = await Promise.all(
+    ordersData.map((o) => db.order.create({ data: { ...o, ...ORDER_TN_DEMO[o.number], consignorName: 'Абинский ЭМЗ (завод)', source: 'manual' } })),
+  )
   const order = (n: string) => orders.find((o) => o.number === n)!
 
   // --- Устройства B4.23: одно legacy (алерт обновления приложения) ---

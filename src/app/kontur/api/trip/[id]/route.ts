@@ -52,11 +52,22 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     trip.trailerId ? db.trailer.findUnique({ where: { id: trip.trailerId } }) : null,
   ])
 
+  // ЗАКАЗЫ ПЛЕЧЕЙ + СДЕЛКИ ATI.SU: карточка рейса показывает ПОЛНУЮ
+  // информацию о перевозке между фото состава и квадратной картой —
+  // стороны, груз, вес, стоимость, комментарий водителю. Плечо тащит
+  // либо заказ завода (orderId), либо сделку биржи обратки (dealId).
+  const orderIds = [...new Set(legs.map((l) => l.orderId).filter((v): v is string => !!v))]
+  const dealIds = [...new Set(legs.map((l) => l.dealId).filter((v): v is string => !!v))]
+  const [orders, atiDeals] = await Promise.all([
+    orderIds.length > 0 ? db.order.findMany({ where: { id: { in: orderIds } } }) : Promise.resolve([]),
+    dealIds.length > 0 ? db.atiDeal.findMany({ where: { id: { in: dealIds } } }) : Promise.resolve([]),
+  ])
+
   // ХРОНОЛОГИЯ СТАТУСОВ: тот же построитель, что в реестре — карточка и
   // строка реестра показывают один и тот же порядок статусов
   const drivers = await db.driver.findMany()
   const driverNames = new Map(drivers.map((d) => [d.id, d.fullName]))
   const trail = buildTripTrail(trip, legs, tripEvents, statusEvents, driverNames)
 
-  return NextResponse.json({ trip, legs, statusEvents, tripEvents, files, audit, driver, vehicle, trailer, trail })
+  return NextResponse.json({ trip, legs, statusEvents, tripEvents, files, audit, driver, vehicle, trailer, trail, orders, atiDeals })
 }

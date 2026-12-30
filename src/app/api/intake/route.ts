@@ -261,6 +261,18 @@ async function createRoutedOwn(auth: SessionUser, body: Record<string, unknown>)
   const loadWindow = str(body.loadWindow, 40) || '08:00–12:00'
   const comment = str(body.comment, 1000)
   const truckType = str(body.truckType, 40) || 'Тент'
+  if (!TRUCK_TYPES.includes(truckType)) {
+    return NextResponse.json({ error: `Тип ТС — ${TRUCK_TYPES.join(' или ')}` }, { status: 400 })
+  }
+
+  // ——— ПОЛЯ ТРАНСПОРТНОЙ НАКЛАДНОЙ (полная карточка заказа): грузополучатель,
+  // дата/окно выгрузки, объём. Валидация — общая с веткой наёмного транспорта ———
+  const party = parsePartyFields(body)
+  if ('error' in party) return NextResponse.json({ error: party.error }, { status: 400 })
+  const unloadParsed = party.fields.unloadDate !== '—' ? parseRuDate(party.fields.unloadDate) : null
+  const unloadPlan = unloadParsed ? new Date(unloadParsed.getTime() + 9 * 3600_000) : null
+  const volumeRaw = body.volumeM3 == null || body.volumeM3 === '' ? null : Number(body.volumeM3)
+  const volumeM3 = volumeRaw != null && Number.isFinite(volumeRaw) && volumeRaw > 0 ? volumeRaw : null
 
   const driverId = str(body.driverId, 64) || null
   const vehicleId = str(body.vehicleId, 64) || null
@@ -320,20 +332,72 @@ async function createRoutedOwn(auth: SessionUser, body: Record<string, unknown>)
       loadPoint: fromPoint,
       unloadPoint: toPoint,
       loadDatePlan: loadPlan,
-      unloadDatePlan: null,
+      unloadDatePlan: unloadPlan,
       tariff,
       kp: null,
       source: 'intake',
+      // ПОЛЯ ТРАНСПОРТНОЙ НАКЛАДНОЙ: карточка заказа показывает полную
+      // информацию — стоимость, тип ТС, вес/объём, окна, стороны, комментарий
+      // водителю (мастер «Добавить заявку» синхронизирован с этими полями)
+      truckType,
+      weightT: tonnage > 0 ? tonnage : null,
+      volumeM3,
+      loadWindow,
+      unloadWindow: party.fields.unloadWindow || null,
+      purpose,
+      rate,
+      driverComment: comment || null,
+      consignorName: fromPoint.toLowerCase().includes('абинск') ? 'Абинский ЭМЗ (завод)' : null,
+      consigneeName: party.fields.consigneeName || null,
+      consigneeInn: party.fields.consigneeInn || null,
+      consigneeContact: party.fields.consigneeContact || null,
+      consigneePhone: party.fields.consigneePhone || null,
+      consigneeEmail: party.fields.consigneeEmail || null,
       extra: JSON.stringify({
         from: 'Добавить заявку · собственный транспорт',
         purpose,
-        loadWindow,
-        comment,
-        tonnage: tonnage > 0 ? tonnage : undefined,
+        comment: comment || undefined,
       }),
       status: assign ? 'planned' : 'new',
     },
   })
+  // грузополучатель — в «Память контактов» (как в ветке наёмного транспорта):
+  // следующий заказ на этого адресата заполнится в один клик
+  const cc = party.fields
+  if (cc.consigneeName && (cc.consigneePhone || cc.consigneeEmail || cc.consigneeContact)) {
+    try {
+      const same = await db.memoryContact.findMany({
+        where: { company: cc.consigneeName, kind: 'shipper' },
+        orderBy: { updatedAt: 'desc' },
+        take: 1,
+      })
+      if (same.length > 0) {
+        await db.memoryContact.update({
+          where: { id: same[0].id },
+          data: {
+            phone: cc.consigneePhone || same[0].phone,
+            email: cc.consigneeEmail || same[0].email,
+            companyInn: cc.consigneeInn || same[0].companyInn,
+          },
+        })
+      } else {
+        await db.memoryContact.create({
+          data: {
+            name: cc.consigneeContact || cc.consigneeName,
+            company: cc.consigneeName,
+            companyInn: cc.consigneeInn,
+            kind: 'shipper',
+            phone: cc.consigneePhone,
+            email: cc.consigneeEmail,
+            source: 'manual',
+            notes: `Грузополучатель по заказу №${order.number}`,
+          },
+        })
+      }
+    } catch (e) {
+      console.warn('[api/intake] memory contact not saved:', e instanceof Error ? e.message : e)
+    }
+  }
 
   let tripIdOut: string | null = null
   let driverName: string | null = null
@@ -350,7 +414,7 @@ async function createRoutedOwn(auth: SessionUser, body: Record<string, unknown>)
           tripId: trip.id, seq: 1, type: 'main', cargoSource: 'manual',
           loadPoint: order.loadPoint, unloadPoint: order.unloadPoint,
           loadDatePlan: order.loadDatePlan, unloadDatePlan: order.unloadDatePlan,
-          cargoDesc: order.product, rate: order.tariff, orderId: order.id,
+          cargoDesc: order.product, rate: order.tariff, weightT: order.weightT, orderId: order.id,
           status: 'assigned', statusSource: 'driver',
         },
       })
@@ -358,11 +422,12 @@ async function createRoutedOwn(auth: SessionUser, body: Record<string, unknown>)
       await kdb.tripEvent.create({ data: { tripId: trip.id, type: 'assigned' } })
       tripIdOut = trip.id
       driverName = driver?.fullName ?? null
-      const note = await pushNoteToDriverApp(
-        driverId!,
-        `Назначен рейс по заказу №${order.number}: ${order.loadPoint} → ${order.unloadPoint} · ${order.product}`,
-        'info',
-      )
+      // комментарий водителю уходит в приложение вместе с назначением рейса
+      const noteText = `Назначен рейс по заказу №${order.number}: ${order.loadPoint} → ${order.unloadPoint} · ${order.product}`
+        + (order.truckType ? ` · ${order.truckType}` : '')
+        + (order.weightT ? ` · ${order.weightT} т` : '')
+        + (order.driverComment ? ` · ${order.driverComment}` : '')
+      const note = await pushNoteToDriverApp(driverId!, noteText, 'info')
       driverNotified = note.sent
       await audit({
         actorRole: auth.role === 'admin' ? 'admin' : 'logist',
@@ -379,7 +444,7 @@ async function createRoutedOwn(auth: SessionUser, body: Record<string, unknown>)
           tripId: tripId!, seq: (maxSeq?.seq ?? 0) + 1, type: 'main', cargoSource: 'manual',
           loadPoint: order.loadPoint, unloadPoint: order.unloadPoint,
           loadDatePlan: order.loadDatePlan, unloadDatePlan: order.unloadDatePlan,
-          cargoDesc: order.product, rate: order.tariff, orderId: order.id,
+          cargoDesc: order.product, rate: order.tariff, weightT: order.weightT, orderId: order.id,
           status: 'assigned', statusSource: 'driver',
         },
       })
@@ -392,7 +457,8 @@ async function createRoutedOwn(auth: SessionUser, body: Record<string, unknown>)
       if (trip?.driverId) {
         const note = await pushNoteToDriverApp(
           trip.driverId,
-          `К рейсу добавлен заказ №${order.number}: ${order.loadPoint} → ${order.unloadPoint} · ${order.product}`,
+          `К рейсу добавлен заказ №${order.number}: ${order.loadPoint} → ${order.unloadPoint} · ${order.product}`
+            + (order.driverComment ? ` · ${order.driverComment}` : ''),
           'info',
         )
         driverNotified = note.sent

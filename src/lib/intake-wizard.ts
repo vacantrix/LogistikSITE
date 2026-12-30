@@ -27,6 +27,8 @@ export interface IntakeWizardPrefill {
   unloadDate?: string
   /** окно выгрузки */
   unloadWindow?: string
+  /** объём груза, м³ (для ветки собственного транспорта) */
+  volumeM3?: string
   /** грузополучатель (адресат) — организация или ФИО */
   consigneeName?: string
   /** ИНН грузополучателя */

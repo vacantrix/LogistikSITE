@@ -1063,12 +1063,34 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
   const [purpose, setPurpose] = useState<'commercial' | 'internal'>('commercial')
   const [rate, setRate] = useState(() => prefill?.rate ?? '')
   const [comment, setComment] = useState(() => prefill?.comment ?? '')
+  // ——— ТН-поля (синхронизированы с карточкой заказа): тип ТС, выгрузка,
+  // грузополучатель, объём — чтобы логист набирал руками как можно меньше ———
+  const [truckType, setTruckType] = useState<string>(() => (prefill?.truckType && TRUCK_TYPES.includes(prefill.truckType as 'Тент' | 'Борт') ? prefill.truckType : 'Тент'))
+  const [unloadDate, setUnloadDate] = useState(() => ruToIsoDate(prefill?.unloadDate ?? ''))
+  const [unloadWindow, setUnloadWindow] = useState(() => prefill?.unloadWindow ?? '')
+  const [volume, setVolume] = useState('')
+  const [consigneeName, setConsigneeName] = useState(() => prefill?.consigneeName ?? '')
+  const [consigneeInn, setConsigneeInn] = useState(() => prefill?.consigneeInn ?? '')
+  const [consigneeContact, setConsigneeContact] = useState(() => prefill?.consigneeContact ?? '')
+  const [consigneePhone, setConsigneePhone] = useState(() => prefill?.consigneePhone ?? '')
+  const [consigneeEmail, setConsigneeEmail] = useState(() => prefill?.consigneeEmail ?? '')
   const [saving, setSaving] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [done, setDone] = useState<{ number: string; assigned: string | null } | null>(null)
 
+  // ИНН грузополучателя: 10 цифр (организация) или 12 (ИП) + контрольная сумма ФНС
+  const innClean = consigneeInn.replace(/\s/g, '')
+  const innOk = innClean === '' || (isValidInn(innClean) && /^\d{10}(\d{2})?$/.test(innClean))
+  // телефон на выгрузке обязателен, если указан грузополучатель
+  const phoneNeeded = consigneeName.trim() !== ''
+  const phoneOk = !phoneNeeded || isPhoneComplete(consigneePhone)
+  const emailOk = consigneeEmail.trim() === '' || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(consigneeEmail.trim())
+  // выгрузка не раньше погрузки (ISO-даты сравниваются лексикографически)
+  const unloadOk = !unloadDate || !loadDate || unloadDate >= loadDate
+
   const valid = customer.trim() !== '' && cargo.trim() !== '' && fromPoint.trim() !== '' && toPoint.trim() !== ''
     && (purpose === 'internal' || Number(String(rate).replace(',', '.')) > 0)
+    && innOk && phoneOk && emailOk && unloadOk
 
   const dealLike = useMemo(
     () => (valid ? pseudoDeal({
@@ -1092,11 +1114,20 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
         route: 'own',
         customer, cargo,
         tonnage: Number(String(tonnage).replace(',', '.')) || 0,
+        truckType,
         fromPoint, toPoint,
         loadDate: loadDate ? isoToRuDate(loadDate) : '',
         loadWindow: loadWindow.trim() || '08:00–12:00',
+        unloadDate: unloadDate ? isoToRuDate(unloadDate) : '',
+        unloadWindow: unloadWindow.trim(),
         purpose,
         rate: purpose === 'commercial' ? Number(String(rate).replace(',', '.')) : undefined,
+        volumeM3: volume.trim() ? Number(String(volume).replace(',', '.')) : undefined,
+        consigneeName: consigneeName.trim(),
+        consigneeInn: innClean,
+        consigneeContact: consigneeContact.trim(),
+        consigneePhone: consigneePhone.trim(),
+        consigneeEmail: consigneeEmail.trim(),
         comment: comment.trim(),
         ...(crew ? { driverId: crew.driverId, vehicleId: crew.vehicleId, tripId: crew.tripId ?? undefined } : {}),
       })
@@ -1171,11 +1202,86 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
             <Label htmlFor="iw-own-tonnage">Тоннаж, т</Label>
             <Input id="iw-own-tonnage" type="number" min={0} max={200} value={tonnage} onChange={(e) => setTonnage(e.target.value)} />
           </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-volume">Объём, м³</Label>
+            <Input id="iw-own-volume" type="number" min={0} step={0.1} value={volume} onChange={(e) => setVolume(e.target.value)} placeholder="по необходимости" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-truck">Тип ТС</Label>
+            <Select value={truckType} onValueChange={setTruckType}>
+              <SelectTrigger id="iw-own-truck" className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {TRUCK_TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-udate" className="flex items-center gap-1.5">
+              Дата выгрузки
+              <InfoTip label="Когда груз должен быть у получателя">Необязательно, но водителю и логисту важно знать срок.</InfoTip>
+            </Label>
+            <Input id="iw-own-udate" type="date" value={unloadDate} onChange={(e) => setUnloadDate(e.target.value)} />
+            {!unloadOk && <p className="text-[11px] text-red-600">Дата выгрузки раньше даты погрузки</p>}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-uwindow">Окно выгрузки</Label>
+            <Input id="iw-own-uwindow" value={unloadWindow} onChange={(e) => setUnloadWindow(e.target.value)} placeholder="09:00–18:00" />
+          </div>
+        </div>
+      </section>
+
+      {/* ГРУЗОПОЛУЧАТЕЛЬ — как в ветке наёмного транспорта: карточка заказа
+          покажет полную информацию о том, кто и как примет груз */}
+      <section aria-label="Грузополучатель (адресат)" className="space-y-3">
+        <SectionTitle n={2} text="Грузополучатель (адресат)" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-cons" className="flex items-center gap-1.5">
+              Адресат — кто примет груз
+              <InfoTip label="Кто и что это">Организация или ФИО человека на выгрузке. Попадёт в карточку заказа — водитель увидит, кому сдаёт груз. Начните вводить название или ИНН — реквизиты подставим из справочника.</InfoTip>
+            </Label>
+            <PartySelect
+              id="iw-own-cons"
+              value={consigneeName}
+              onChange={setConsigneeName}
+              onPick={(p) => setConsigneeInn(p.inn)}
+              placeholder="ООО «СтройМеталл», Иванов И. И. — или ИНН"
+              ariaLabel="Грузополучатель: организация или ФИО"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-inn">ИНН адресата</Label>
+            <Input id="iw-own-inn" value={consigneeInn} onChange={(e) => setConsigneeInn(e.target.value)} inputMode="numeric" placeholder="2311000007" />
+            {!innOk && <p className="text-[11px] text-red-600">ИНН — 10 цифр для организации или 12 для ИП, контрольная сумма не сходится</p>}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-contact">Контактное лицо на выгрузке</Label>
+            <Input id="iw-own-contact" value={consigneeContact} onChange={(e) => setConsigneeContact(e.target.value)} placeholder="Кто встретит машину, должность" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-phone" className="flex items-center gap-1.5">
+              Телефон на выгрузке
+              <InfoTip label="Обязательный телефон">Маска заполняется по мере набора: +7 (код) 000-00-00 — полный номер 11 цифр.</InfoTip>
+            </Label>
+            <PhoneInput
+              id="iw-own-phone"
+              value={consigneePhone}
+              onChange={setConsigneePhone}
+              ariaLabel="Телефон на выгрузке"
+              invalid={phoneNeeded && !phoneOk}
+            />
+            {phoneNeeded && !phoneOk && <p className="text-[11px] text-red-600">Введите номер полностью — маска сама подставит цифры</p>}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-email">E-mail на выгрузке</Label>
+            <Input id="iw-own-email" value={consigneeEmail} onChange={(e) => setConsigneeEmail(e.target.value)} inputMode="email" placeholder="sklad@company.ru" />
+            {!emailOk && <p className="text-[11px] text-red-600">Проверьте адрес — кажется, есть опечатка</p>}
+          </div>
         </div>
       </section>
 
       <section aria-label="Назначение перевозки" className="space-y-3">
-        <SectionTitle n={2} text="Назначение перевозки" />
+        <SectionTitle n={3} text="Назначение перевозки и комментарий" />
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Тип перевозки">
           <button
             type="button"
@@ -1204,13 +1310,16 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
           </div>
         )}
         <div className="space-y-1.5">
-          <Label htmlFor="iw-own-comment">Комментарий</Label>
-          <Textarea id="iw-own-comment" rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Для чего рейс, контакты на выгрузке…" />
+          <Label htmlFor="iw-own-comment" className="flex items-center gap-1.5">
+            Комментарий водителю
+            <InfoTip label="Что увидит водитель">Текст попадёт в карточку заказа и в приложение водителя вместе с назначением рейса: заезд на склад, пропуск, порядок погрузки…</InfoTip>
+          </Label>
+          <Textarea id="iw-own-comment" rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Заезд с заднего двора, пропуск оформлен на госномер…" />
         </div>
       </section>
 
       <section aria-label="Состав" className="space-y-3">
-        <SectionTitle n={3} text="Состав к окну погрузки" />
+        <SectionTitle n={4} text="Состав к окну погрузки" />
         {stateDenied ? (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
             Данные парка недоступны: нет доступа к разделам собственного транспорта.
