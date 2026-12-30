@@ -54,6 +54,8 @@ export type Trip = {
   id: string; driverId: string; vehicleId: string; trailerId?: string | null
   status: string; ackStatus: string; ackAt?: string | null; createdAt: string
   waitingReturn: boolean; incidentOpen: boolean; version: number
+  /** архив реестра: рейс удалён из реестра (deletedAt) — строка во «вкладке Архив» */
+  deletedAt?: string | null
   driver: Driver | null; vehicle: Vehicle | null; trailer: Trailer | null; legs: Leg[]
 }
 export type Device = {
@@ -130,6 +132,27 @@ export type StateResponse = {
 export type TripDetail = {
   trip: Trip; legs: Leg[]; statusEvents: StatusEventDto[]; tripEvents: TripEventDto[]
   files: FileDto[]; audit: AuditDto[]; driver: Driver | null; vehicle: Vehicle | null; trailer: Trailer | null
+  /** хронология статусов — когда и какой статус был принят (единые коды 10–97) */
+  trail?: TrailItem[]
+}
+
+// —— Логи статусов реестра (ответ /api/registry-logs) ——
+// Пункт хронологии: КОГДА и КАКОЙ статус был принят (единый код 10–97)
+export type TrailItem = {
+  at: string
+  /** единый код справочника; null — служебная заметка (замена состава и др.) */
+  code: number | null
+  label: string
+  actor: string
+  comment?: string | null
+  legSeq?: number | null
+  legType?: string | null
+  /** заменено корректировкой — приглушённый чип */
+  superseded?: boolean
+}
+export type RegistryLogsResponse = {
+  trips: Record<string, TrailItem[]>
+  orders: Record<string, TrailItem[]>
 }
 
 // —— Умный подбор под заявку (ответ /api/match?orderId=…) ——

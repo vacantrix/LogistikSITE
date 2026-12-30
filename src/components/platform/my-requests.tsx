@@ -664,7 +664,7 @@ export default function MyRequestsTab({ activeCarrierId, onNavigate, liveTick }:
         <div className="space-y-4">
           <EmptyState
             title="Заявок нет"
-            hint="Откройте «Площадку заявок» — открытые к отклику рейсы появятся здесь сразу, а после ставки заявка останется в кабинете до итогов торгов"
+            hint="Здесь вы можете следить за своими заявками: откликнитесь на открытые рейсы в «Площадке заявок» — они появятся здесь сразу, а после ставки заявка останется в кабинете до итогов торгов"
           />
           <div className="flex justify-center">
             <Button onClick={() => onNavigate('board')} className="gap-2" aria-label="Перейти к площадке заявок">

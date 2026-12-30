@@ -6,21 +6,26 @@
  * «показывались статусы и при клике открывалась карточка рейса», как у
  * привлечённого транспорта).
  *
- * Рейсы и заказы объединены в один список: строка = рейс (в ней видны его заказы
- * плечами — чипы с номерами) или заказ без рейса (заявка ждёт водителя,
- * тягач и прицеп в разделе «Планирование» — сверху списка как требующий
- * работы). Клик по строке рейса открывает карточку рейса (drill-down),
- * по строке заказа без рейса — раздел «Планирование» (там назначается
- * состав), по чипу заказа рейса — «Доставка готовой продукции» (строка
- * подсвечивается). Реестр отвечает на вопрос «что было и что есть»;
- * рабочие действия — в карточке рейса и «Планировании».
+ * Директивы реестра (пакет правок):
+ *  — ПОЛНЫЙ ПОРЯДОК СТАТУСОВ: каждая строка несёт хронологию (когда и какой
+ *    статус был принят, единые коды 10–97) — компактный трек чипов-гиперссылок;
+ *    клик по чипу И по статусу строки открывает карточку, где та же
+ *    хронология целиком (данные /api/registry-logs);
+ *  — КЛИК ПО ЗАКАЗУ ВСЕГДА ОТКРЫВАЕТ КАРТОЧКУ: строка рейса — карточку рейса
+ *    (мини-карта, водитель с фото, тягач, прицеп, плечи, документы, логи),
+ *    чип заказа в строке — карточку его рейса, строка заявки без рейса —
+ *    карточку заявки (OrderView: тот же каркас, состав «не назначен»);
+ *  — УДАЛЕНИЕ В АРХИВ: рейс или заявку можно удалить (мягкое удаление,
+ *    deletedAt) — строка уходит во вкладку «Архив», откуда восстанавливается.
+ *    Рейс архивируется вместе со своими заказами.
  *
- * Данные — тот же /api/state, что у всех панелей раздела: живое автообновление
- * приходит само (пульс платформы + шина WS через KonturWorkspace).
+ * Данные — /api/state (как у всех панелей раздела) + /api/registry-logs
+ * (хронологии) + /api/registry-archive (архив); живое автообновление —
+ * пульс платформы + шина WS через KonturWorkspace.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Camera, CameraOff, Eye, Inbox, MapPin, Package, RotateCcw, Search, Truck, UserX,
+  Archive, ArchiveRestore, Camera, CameraOff, Eye, Inbox, MapPin, Package, RotateCcw, Search, Trash2, Truck, UserX,
 } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
 import { Card, CardContent } from '@/components/kontur/ui/card'
@@ -30,26 +35,33 @@ import {
 } from '@/components/kontur/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/kontur/ui/dialog'
+import { useToast } from '@/hooks/use-toast'
 import {
   ACK_LABELS, TRIP_STATUS_LABELS, STATUS_LABELS,
 } from '@/lib/kontur/constants'
-import type { Leg, Order, StateResponse, Trip } from '@/lib/kontur/client-types'
+import type { Leg, Order, StateResponse, TrailItem, Trip } from '@/lib/kontur/client-types'
 import { orderDisplayStatus, tripLinksByOrder } from '@/lib/kontur/order-display'
 import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
 import { UNIFIED_STATUSES, unifiedCodeOfOwnOrder, unifiedBackhaulPhase } from '@/lib/unified-codes'
 import { DotWord, Pill } from './bits'
+import { StatusTrail } from './status-trail'
 import { TripView } from './TripView'
+import { OrderView } from './OrderView'
+import { apiFetch as fetch } from '@/lib/kontur/base-path'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 
-// Фильтр единого списка: стадия работы (заявки без рейса считаются работой)
-type RowFilter = 'all' | 'active' | 'done' | 'cancelled'
+// Фильтр единого списка: стадия работы (заявки без рейса считаются работой);
+// «Архив» — удалённые из реестра строки (мягкое удаление, deletedAt)
+type RowFilter = 'all' | 'active' | 'done' | 'cancelled' | 'archive'
 
 const ROW_FILTERS: { value: RowFilter; label: string; hint: string }[] = [
   { value: 'all', label: 'Все', hint: 'Все рейсы и заявки собственного транспорта в одном списке' },
   { value: 'active', label: 'В работе', hint: 'Заявки без состава (ждут «Планирования») и рейсы в работе (активные и черновики)' },
   { value: 'done', label: 'Завершён', hint: 'Завершённые рейсы — их заказы выполнены, документы закрываются в бухгалтерии' },
   { value: 'cancelled', label: 'Отменён', hint: 'Отменённые рейсы' },
+  { value: 'archive', label: 'Архив', hint: 'Удалённые из реестра рейсы и заявки: здесь их можно посмотреть и восстановить' },
 ]
 
 // Точка-и-слово статуса рейса и подтверждения водителя (цвет несёт точка)
@@ -82,27 +94,53 @@ function tripRoute(t: Trip): { from: string; to: string; legs: number } {
   return { from: legs[0]?.loadPoint ?? '—', to: legs[legs.length - 1]?.unloadPoint ?? '—', legs: legs.length }
 }
 
-export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder, initialQuery }: {
+/** цель подтверждения удаления в архив */
+type DeleteTarget = { kind: 'trip' | 'order'; id: string; title: string; warning?: string }
+
+export function RegistryPanel({ state, onChanged, onOpenPlanning, initialQuery }: {
   state: StateResponse
-  /** обновление состояния после действий в карточке рейса (drill-down) */
+  /** обновление состояния после действий в карточке (drill-down) */
   onChanged: () => void
-  /** открыть заказ с рейсом в «Доставке готовой продукции»: поиск по номеру */
-  onOpenOrder: (number: string) => void
-  /** открыть заявку без рейса в разделе «Планирование»: поиск по номеру */
-  onOpenQueueOrder?: (number: string) => void
+  /** переход в раздел «Планирование» (кнопка карточки заявки): поиск по номеру */
+  onOpenPlanning: (number: string) => void
   /** поиск от нейросети (ai-links → filters): применяется по ts */
   initialQuery?: { q: string; ts: number } | null
 }) {
+  const { toast } = useToast()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<RowFilter>('all')
   const [tripViewId, setTripViewId] = useState<string | null>(null)
+  const [orderViewId, setOrderViewId] = useState<string | null>(null)
+  // хронологии статусов: /api/registry-logs (trips + orders)
+  const [logs, setLogs] = useState<{ trips: Record<string, TrailItem[]>; orders: Record<string, TrailItem[]> }>({ trips: {}, orders: {} })
+  // архив: удалённые строки (рейсы с составом + заявки)
+  const [archive, setArchive] = useState<{ trips: Trip[]; orders: Order[] }>({ trips: [], orders: [] })
+  const [confirmDelete, setConfirmDelete] = useState<DeleteTarget | null>(null)
+  const [busy, setBusy] = useState(false)
 
   // поиск от нейросети: применяется при каждом переходе с фильтром (ts растёт)
   useEffect(() => {
     if (!initialQuery?.q || initialQuery.q === query) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- разовый переход нейросети с фильтром, состояние — поиск строки
     setQuery(initialQuery.q)
   }, [initialQuery?.ts])
+
+  // хронологии статусов — тянутся тем же пульсом, что /api/state
+  const loadLogs = useCallback(async () => {
+    try {
+      const res = await fetch('/api/registry-logs')
+      if (res.ok) setLogs(await res.json())
+    } catch { /* хронологии не критичны для списка — покажем без треков */ }
+  }, [])
+  useEffect(() => { void loadLogs() }, [loadLogs, state.trips, state.orders])
+
+  // архив — читается при открытой вкладке «Архив» и после каждого действия
+  const loadArchive = useCallback(async () => {
+    try {
+      const res = await fetch('/api/registry-archive')
+      if (res.ok) setArchive(await res.json())
+    } catch { /* архив недоступен — вкладка покажет пусто */ }
+  }, [])
+  useEffect(() => { if (filter === 'archive') void loadArchive() }, [filter, loadArchive, state.trips, state.orders])
 
   // карта заказ → связанный рейс (плечо несёт orderId): заказы со статусом
   // «Новый» рейса не имеют — они и есть строки-заказы единого реестра
@@ -112,7 +150,18 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder,
   const orderNumberOf = (id: string): string => orderNumberById.get(id) ?? ''
   const orderByLeg = (leg: Leg): Order | undefined => (leg.orderId ? state.orders.find((o) => o.id === leg.orderId) : undefined)
 
-  /** заказы без рейса — строки-заказы (сверху, требуют работы) */
+  /** архивные заявки: у тех, что ехали в архивном рейсе, клик открывает карточку рейса */
+  const archivedTripIdByOrder = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const t of archive.trips) {
+      for (const leg of t.legs) {
+        if (leg.orderId && !map.has(leg.orderId)) map.set(leg.orderId, t.id)
+      }
+    }
+    return map
+  }, [archive.trips])
+
+  /** заказы без рейса — строки-заявки (сверху, требуют работы) */
   const freeOrders = useMemo(() => {
     const list = state.orders.filter((o) => orderDisplayStatus(o, tripByOrder.get(o.id)) === 'new')
     return list
@@ -161,14 +210,98 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder,
       c.set('all', (c.get('all') ?? 0) + 1)
       c.set('active', (c.get('active') ?? 0) + 1)
     }
+    c.set('archive', archive.trips.length + archive.orders.length)
     return c
-  }, [state.trips, state.orders, tripByOrder])
+  }, [state.trips, state.orders, tripByOrder, archive])
 
   const showOrders = filter === 'all' || filter === 'active'
 
-  // ——— карточка рейса: drill-down внутри реестра (как в «Заказах») ———
+  // ——— карточка рейса / карточка заявки: drill-down внутри реестра ———
   if (tripViewId) {
-    return <TripView tripId={tripViewId} state={state} onChanged={onChanged} onBack={() => setTripViewId(null)} backLabel="К реестру" />
+    return <TripView tripId={tripViewId} state={state} onChanged={() => { onChanged(); void loadLogs() }} onBack={() => setTripViewId(null)} backLabel="К реестру" />
+  }
+  const orderView = orderViewId ? state.orders.find((o) => o.id === orderViewId) : null
+  if (orderView) {
+    return (
+      <OrderView
+        order={orderView}
+        state={state}
+        trail={logs.orders[orderView.id]}
+        onBack={() => setOrderViewId(null)}
+        onOpenPlanning={() => onOpenPlanning(orderView.number)}
+        backLabel="К реестру"
+      />
+    )
+  }
+
+  // ——— удаление в архив / восстановление ———
+  async function archiveDelete() {
+    if (!confirmDelete) return
+    setBusy(true)
+    try {
+      const res = await fetch('/api/registry-archive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', kind: confirmDelete.kind, id: confirmDelete.id }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(data?.error?.message ?? `HTTP ${res.status}`)
+      toast({
+        title: confirmDelete.kind === 'trip' ? 'Рейс удалён в архив' : 'Заявка удалена в архив',
+        description: data?.archivedOrders ? `Вместе с рейсом заархивировано заказов: ${data.archivedOrders}. Восстановить — вкладка «Архив»` : 'Восстановить можно во вкладке «Архив»',
+      })
+      setConfirmDelete(null)
+      onChanged()
+      void loadArchive()
+    } catch (e) {
+      toast({ title: 'Удаление не выполнено', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function archiveRestore(kind: 'trip' | 'order', id: string, title: string) {
+    setBusy(true)
+    try {
+      const res = await fetch('/api/registry-archive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'restore', kind, id }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(data?.error?.message ?? `HTTP ${res.status}`)
+      toast({ title: 'Восстановлено', description: `${title} вернулся из архива в реестр` })
+      onChanged()
+      void loadArchive()
+    } catch (e) {
+      toast({ title: 'Восстановление не выполнено', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** спросить подтверждение удаления рейса в архив */
+  function askDeleteTrip(t: Trip) {
+    const route = tripRoute(t)
+    const warning = t.status === 'active'
+      ? 'Рейс ещё в работе: водитель и техника продолжат числиться занятыми. Обычно в архив удаляют завершённые и отменённые рейсы.'
+      : undefined
+    setConfirmDelete({
+      kind: 'trip',
+      id: t.id,
+      title: `Рейс ${route.from} → ${route.to} · ${t.driver?.fullName ?? 'состав не назначен'}`,
+      warning,
+    })
+  }
+
+  /** спросить подтверждение удаления заявки в архив */
+  function askDeleteOrder(o: Order) {
+    setConfirmDelete({
+      kind: 'order',
+      id: o.id,
+      title: `Заявка №${o.number} · ${o.customer}`,
+      warning: 'Заявка ещё без состава (в «Планировании»); после удаления она исчезнет из рабочих разделов.',
+    })
   }
 
   const filtered = filter !== 'all' || query.trim()
@@ -203,7 +336,8 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder,
         <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
           {ROW_FILTERS.map((f) => (
             <TabsTrigger key={f.value} value={f.value} title={f.hint} className="gap-1.5 data-[state=active]:bg-white">
-              {f.value !== 'all' && (
+              {f.value === 'archive' && <Archive className="h-3.5 w-3.5" aria-hidden />}
+              {f.value !== 'all' && f.value !== 'archive' && (
                 <span
                   className={`h-2 w-2 shrink-0 rounded-full ${f.value === 'active' ? 'bg-sky-500' : f.value === 'done' ? 'bg-emerald-600' : 'bg-red-500'}`}
                   aria-hidden
@@ -231,25 +365,178 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder,
                   <TableHead>Заказы · грузы</TableHead>
                   <TableHead className="whitespace-nowrap">Пробег · документы</TableHead>
                   <TableHead>Статус</TableHead>
+                  <TableHead className="min-w-[220px]">Статусы · логи</TableHead>
                   <TableHead className="w-[90px]" />
                 </TableRow>
               </TableHeader>
               <TableBody>
+                {/* ——— ВКЛАДКА «АРХИВ»: удалённые строки — посмотреть и восстановить ——— */}
+                {filter === 'archive' && (
+                  <>
+                    {archive.trips
+                      .filter((t) => !q || [
+                        t.driver?.fullName, t.vehicle?.plate, tripRoute(t).from, tripRoute(t).to,
+                        ...t.legs.flatMap((l) => [l.loadPoint, l.unloadPoint]),
+                      ].filter(Boolean).join(' ').toLowerCase().includes(q))
+                      .map((t) => (
+                        <TableRow key={`at-${t.id}`} className="bg-amber-50/30">
+                          <TableCell className="whitespace-nowrap font-mono text-xs text-slate-500">{fmtDate(t.deletedAt)}</TableCell>
+                          <TableCell>
+                            <Pill className="bg-slate-100 text-slate-600" title="Рейс в архиве реестра — клик открывает карточку">
+                              <Archive className="h-3 w-3" aria-hidden />Рейс
+                            </Pill>
+                          </TableCell>
+                          <TableCell>
+                            <div className="text-xs text-slate-700" title={`${tripRoute(t).from} → ${tripRoute(t).to}`}>
+                              <span className="block max-w-[170px] truncate">{tripRoute(t).from}</span>
+                              <span className="block max-w-[170px] truncate">{tripRoute(t).to}</span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            <div className="text-sm text-slate-800">{t.driver?.fullName ?? <span className="text-slate-400">—</span>}</div>
+                            <div className="font-mono text-xs text-slate-600">{t.vehicle?.plate ?? '—'}{t.trailer ? ` · ${t.trailer.plate}` : ''}</div>
+                          </TableCell>
+                          <TableCell className="text-xs text-slate-500">{TRIP_STATUS_LABELS[t.status] ?? t.status}</TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-slate-400">—</TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1">
+                              <UnifiedCodeBadge code={t.status === 'completed' ? 95 : t.status === 'cancelled' ? 97 : 70} />
+                              <DotWord dot={TRIP_STATUS_META[t.status] ?? 'bg-slate-400'}>{TRIP_STATUS_LABELS[t.status] ?? t.status}</DotWord>
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            <StatusTrail items={logs.trips[t.id] ?? []} compact onOpen={() => setTripViewId(t.id)} />
+                          </TableCell>
+                          <TableCell onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                size="icon" variant="ghost"
+                                className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                                onClick={() => setTripViewId(t.id)}
+                                aria-label="Карточка рейса в архиве"
+                                title="Карточка рейса"
+                              >
+                                <Eye className="h-4 w-4" aria-hidden />
+                              </Button>
+                              <Button
+                                size="icon" variant="ghost"
+                                className="h-8 w-8 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"
+                                onClick={() => void archiveRestore('trip', t.id, `Рейс ${tripRoute(t).from} → ${tripRoute(t).to}`)}
+                                disabled={busy}
+                                aria-label="Восстановить рейс из архива"
+                                title="Вернуть рейс из архива в реестр"
+                              >
+                                <ArchiveRestore className="h-4 w-4" aria-hidden />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    {archive.orders
+                      .filter((o) => !q || [o.number, o.customer, o.loadPoint, o.unloadPoint].filter(Boolean).join(' ').toLowerCase().includes(q))
+                      .map((o) => {
+                        const archivedTrip = archivedTripIdByOrder.get(o.id)
+                        return (
+                          <TableRow key={`ao-${o.id}`} className="bg-amber-50/30">
+                            <TableCell className="whitespace-nowrap font-mono text-xs text-slate-500">{fmtDate(o.updatedAt)}</TableCell>
+                            <TableCell>
+                              <Pill className="bg-slate-100 text-slate-600" title="Заявка в архиве реестра">
+                                <Archive className="h-3 w-3" aria-hidden />Заявка
+                              </Pill>
+                              <div className="mt-0.5 font-mono text-xs font-semibold text-slate-900">{o.number}</div>
+                            </TableCell>
+                            <TableCell>
+                              <div className="text-xs text-slate-700">
+                                <span className="block max-w-[170px] truncate" title={o.loadPoint}>{o.loadPoint}</span>
+                                <span className="block max-w-[170px] truncate" title={o.unloadPoint}>{o.unloadPoint}</span>
+                              </div>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap text-xs text-slate-400">— не назначен</TableCell>
+                            <TableCell>
+                              <div className="truncate text-sm text-slate-700" title={`${o.customer} · ${o.product}`}>{o.customer}</div>
+                              <div className="truncate text-xs text-slate-500" title={o.product}>{o.product}</div>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap text-slate-800">{o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽` : '—'}</TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1">
+                                <UnifiedCodeBadge code={30} />
+                                <DotWord dot={UNIFIED_STATUSES[30].dot}>{UNIFIED_STATUSES[30].label}</DotWord>
+                              </span>
+                            </TableCell>
+                            <TableCell>
+                              <StatusTrail
+                                items={logs.orders[o.id] ?? []}
+                                compact
+                                onOpen={() => (archivedTrip ? setTripViewId(archivedTrip) : undefined)}
+                              />
+                            </TableCell>
+                            <TableCell onClick={(e) => e.stopPropagation()}>
+                              <div className="flex items-center justify-end gap-1">
+                                {archivedTrip ? (
+                                  <Button
+                                    size="icon" variant="ghost"
+                                    className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                                    onClick={() => setTripViewId(archivedTrip)}
+                                    aria-label="Карточка рейса заявки в архиве"
+                                    title="Карточка рейса (заявка ехала этим рейсом)"
+                                  >
+                                    <Eye className="h-4 w-4" aria-hidden />
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    size="icon" variant="ghost"
+                                    className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                                    onClick={() => {
+                                      const live = state.orders.find((x) => x.id === o.id)
+                                      if (live) setOrderViewId(o.id)
+                                      else toast({ title: 'Заявка в архиве', description: 'Карточка доступна для заявок реестра' })
+                                    }}
+                                    aria-label="Карточка заявки"
+                                    title="Карточка заявки"
+                                  >
+                                    <Eye className="h-4 w-4" aria-hidden />
+                                  </Button>
+                                )}
+                                <Button
+                                  size="icon" variant="ghost"
+                                  className="h-8 w-8 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"
+                                  onClick={() => void archiveRestore('order', o.id, `Заявка №${o.number}`)}
+                                  disabled={busy}
+                                  aria-label="Восстановить заявку из архива"
+                                  title="Вернуть заявку из архива в реестр"
+                                >
+                                  <ArchiveRestore className="h-4 w-4" aria-hidden />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })}
+                    {archive.trips.length === 0 && archive.orders.length === 0 && (
+                      <TableRow className="hover:bg-transparent">
+                        <TableCell colSpan={9} className="py-10 text-center text-sm font-medium text-slate-600">
+                          Архив пуст — удалённые из реестра рейсы и заявки появятся здесь
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </>
+                )}
+
                 {/* ——— заказы без рейса: строки-заявки, ждут состава —
-                    (клик — раздел «Планирование», там назначается состав) ——— */}
-                {showOrders && freeOrders.map((o) => (
+                    (клик — карточка заявки; состав назначается в «Планировании») ——— */}
+                {filter !== 'archive' && showOrders && freeOrders.map((o) => (
                   <TableRow
                     key={`order-${o.id}`}
                     tabIndex={0}
-                    aria-label={`Открыть заявку ${o.number} в разделе «Планирование»`}
-                    title="Откроется раздел «Планирование» — назначьте водителя, тягач и прицеп, заявка перейдёт в «Доставку готовой продукции»"
+                    aria-label={`Открыть карточку заявки ${o.number}`}
+                    title="Клик открывает карточку заявки: мини-карта, полная информация, статусы и логи. Назначить состав — кнопкой в карточке"
                     className="cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none"
-                    onClick={() => (onOpenQueueOrder ?? onOpenOrder)(o.number)}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (onOpenQueueOrder ?? onOpenOrder)(o.number) } }}
+                    onClick={() => setOrderViewId(o.id)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOrderViewId(o.id) } }}
                   >
                     <TableCell className="whitespace-nowrap font-mono text-xs text-slate-600">{fmtDate(o.loadDatePlan)}</TableCell>
                     <TableCell>
-                      <Pill className="bg-sky-50 text-sky-700" title="Заявка ещё без рейса — ждёт водителя, тягач и прицеп в разделе «Планирование»">
+                      <Pill className="bg-sky-50 text-sky-700" title="Заявка ещё без рейса — ждёт водителя, тягач и прицеп; назначается в разделе «Планирование»">
                         <Package className="h-3 w-3" aria-hidden />Заявка
                       </Pill>
                       <div className="mt-0.5 font-mono text-xs font-semibold text-slate-900">{o.number}</div>
@@ -273,22 +560,39 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder,
                       {o.tariff ? `${o.tariff.toLocaleString('ru-RU')} ₽` : '—'}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
-                      <span className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); setOrderViewId(o.id) }}
+                        title="Открыть карточку заявки — статусы и логи, полная информация"
+                        className="inline-flex items-center gap-1 rounded-sm underline decoration-dotted decoration-slate-300 underline-offset-4 hover:decoration-slate-500 focus-visible:outline-2 focus-visible:outline-blue-400"
+                      >
                         {/* единая система статусов: 30 — подбор экипажа (заказ без рейса) */}
                         <UnifiedCodeBadge code={30} />
                         <DotWord dot={UNIFIED_STATUSES[30].dot}>{UNIFIED_STATUSES[30].label}</DotWord>
-                      </span>
+                      </button>
+                    </TableCell>
+                    <TableCell>
+                      <StatusTrail items={logs.orders[o.id] ?? []} compact onOpen={() => setOrderViewId(o.id)} />
                     </TableCell>
                     <TableCell onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1">
                         <Button
                           size="icon" variant="ghost"
                           className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
-                          onClick={() => (onOpenQueueOrder ?? onOpenOrder)(o.number)}
-                          aria-label={`Открыть заявку ${o.number} в разделе «Планирование»`}
-                          title="Открыть в «Планировании» — назначьте водителя, тягач и прицеп"
+                          onClick={() => setOrderViewId(o.id)}
+                          aria-label={`Карточка заявки ${o.number}`}
+                          title="Карточка заявки"
                         >
-                          <Inbox className="h-4 w-4" aria-hidden />
+                          <Eye className="h-4 w-4" aria-hidden />
+                        </Button>
+                        <Button
+                          size="icon" variant="ghost"
+                          className="h-8 w-8 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          onClick={() => askDeleteOrder(o)}
+                          aria-label={`Удалить заявку ${o.number} в архив`}
+                          title="Удалить в архив — восстановление во вкладке «Архив»"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden />
                         </Button>
                       </div>
                     </TableCell>
@@ -296,12 +600,23 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder,
                 ))}
 
                 {/* ——— рейсы: заказы едут плечами внутри своего рейса ——— */}
-                {trips.map((t) => {
+                {filter !== 'archive' && trips.map((t) => {
                   const route = tripRoute(t)
                   const km = t.legs.reduce((n, l) => n + (l.kmFact ?? l.kmPlan ?? 0), 0)
                   const docsPending = t.legs.filter((l) => l.docsPending).length
                   const docsLost = t.legs.filter((l) => l.docsLost).length
                   const ack = ACK_META[t.ackStatus] ?? ACK_META.acknowledged
+                  const tripCode = unifiedCodeOfOwnOrder(
+                    'planned', t.status, t.ackStatus,
+                    t.legs.find((l) => l.type === 'main')?.status ?? 'assigned',
+                    t.status === 'completed',
+                    unifiedBackhaulPhase(
+                      t.status,
+                      t.legs.find((l) => l.type === 'main')?.status,
+                      t.waitingReturn,
+                      t.legs.filter((l) => l.type === 'return').map((l) => l.status),
+                    ),
+                  )
                   return (
                     <TableRow
                       key={t.id}
@@ -349,8 +664,8 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder,
                                 key={leg.id}
                                 type="button"
                                 className="rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-medium text-sky-800 transition-colors hover:bg-sky-100 focus-visible:outline-2 focus-visible:outline-sky-400"
-                                title={`${o.customer} · ${o.product}${leg.status !== 'completed' && leg.status !== 'cancelled' ? ` · ${STATUS_LABELS[leg.status] ?? leg.status}` : ''} — откроется в «Доставке готовой продукции», строка подсветится`}
-                                onClick={(e) => { e.stopPropagation(); onOpenOrder(o.number) }}
+                                title={`${o.customer} · ${o.product}${leg.status !== 'completed' && leg.status !== 'cancelled' ? ` · ${STATUS_LABELS[leg.status] ?? leg.status}` : ''} — откроется карточка рейса`}
+                                onClick={(e) => { e.stopPropagation(); setTripViewId(t.id) }}
                               >
                                 №&thinsp;{o.number}
                               </button>
@@ -382,33 +697,28 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder,
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         <div className="flex flex-col items-start gap-0.5">
-                          <span className="flex items-center gap-1">
-                            {/* код единой системы статусов: 3x-я серия собственного парка
-                                (30 подбор → 32 задание отправлено → 33 принято → 50+ исполнение,
-                                81/82 — фазы обратного маршрута по плечам обратки) */}
-                            <UnifiedCodeBadge
-                              code={unifiedCodeOfOwnOrder(
-                                'planned', t.status, t.ackStatus,
-                                t.legs.find((l) => l.type === 'main')?.status ?? 'assigned',
-                                t.status === 'completed',
-                                unifiedBackhaulPhase(
-                                  t.status,
-                                  t.legs.find((l) => l.type === 'main')?.status,
-                                  t.waitingReturn,
-                                  t.legs.filter((l) => l.type === 'return').map((l) => l.status),
-                                ),
-                              )}
-                            />
+                          {/* статус — гиперссылка: клик открывает карточку рейса */}
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setTripViewId(t.id) }}
+                            title="Открыть карточку рейса — хронология статусов, плечи, документы"
+                            className="inline-flex items-center gap-1 rounded-sm underline decoration-dotted decoration-slate-300 underline-offset-4 hover:decoration-slate-500 focus-visible:outline-2 focus-visible:outline-blue-400"
+                          >
+                            {/* код единой системы статусов: 3x-я серия собственного парка */}
+                            <UnifiedCodeBadge code={tripCode} />
                             <DotWord dot={TRIP_STATUS_META[t.status] ?? 'bg-slate-400'} tone={t.status === 'cancelled' ? 'danger' : undefined}>
                               {TRIP_STATUS_LABELS[t.status] ?? t.status}
                             </DotWord>
-                          </span>
+                          </button>
                           {t.status === 'active' && t.ackStatus === 'pending' && (
                             <span className="inline-flex items-center gap-1 text-xs leading-tight text-slate-500">
                               <UserX className="h-3 w-3" aria-hidden />{ACK_LABELS[t.ackStatus]}
                             </span>
                           )}
                         </div>
+                      </TableCell>
+                      <TableCell>
+                        <StatusTrail items={logs.trips[t.id] ?? []} compact onOpen={() => setTripViewId(t.id)} />
                       </TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
@@ -421,22 +731,31 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder,
                           >
                             <Eye className="h-4 w-4" aria-hidden />
                           </Button>
+                          <Button
+                            size="icon" variant="ghost"
+                            className="h-8 w-8 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            onClick={() => askDeleteTrip(t)}
+                            aria-label="Удалить рейс в архив"
+                            title="Удалить в архив — восстановление во вкладке «Архив»"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden />
+                          </Button>
                         </div>
                       </TableCell>
                     </TableRow>
                   )
                 })}
 
-                {showOrders && freeOrders.length === 0 && trips.length === 0 && (
+                {filter !== 'archive' && showOrders && freeOrders.length === 0 && trips.length === 0 && (
                   <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={8} className="py-10 text-center text-sm font-medium text-slate-600">
+                    <TableCell colSpan={9} className="py-10 text-center text-sm font-medium text-slate-600">
                       Рейсов и заказов по фильтру нет
                     </TableCell>
                   </TableRow>
                 )}
-                {!showOrders && trips.length === 0 && (
+                {filter !== 'archive' && !showOrders && trips.length === 0 && (
                   <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={8} className="py-10 text-center text-sm font-medium text-slate-600">
+                    <TableCell colSpan={9} className="py-10 text-center text-sm font-medium text-slate-600">
                       Рейсов по фильтру нет
                     </TableCell>
                   </TableRow>
@@ -446,6 +765,37 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder,
           </div>
         </CardContent>
       </Card>
+
+      {/* Подтверждение удаления в архив */}
+      <Dialog open={confirmDelete !== null} onOpenChange={(open) => { if (!open) setConfirmDelete(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Удалить в архив реестра?</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 text-sm text-slate-700">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 font-medium">{confirmDelete?.title}</div>
+            <p>
+              Строка исчезнет из рабочих разделов (Планирование, Доставка готовой продукции, Исполнение рейсов,
+              мониторинг) и появится во вкладке «Архив» — там её можно посмотреть и восстановить.
+            </p>
+            {confirmDelete?.warning && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-800">
+                <Inbox className="mr-1 inline h-4 w-4" aria-hidden />
+                {confirmDelete.warning}
+              </div>
+            )}
+            {confirmDelete?.kind === 'trip' && (
+              <p className="text-xs text-slate-500">Вместе с рейсом архивируются его заказы (если их не везёт другой рейс).</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmDelete(null)}>Отмена</Button>
+            <Button variant="destructive" onClick={() => void archiveDelete()} disabled={busy}>
+              <Trash2 className="mr-1 h-4 w-4" aria-hidden />Удалить в архив
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

@@ -528,7 +528,7 @@ function RequestsVerifyPanel({ activeCarrierId: _activeCarrierId, onNavigate, li
         eyebrow="Привлечённый транспорт"
         tone="blue"
         title="Проверка документов"
-        desc="Пакеты документов по выигранным рейсам: автопроверка нейросетью уже выполнена — остаётся сверить со сканами и принять решение"
+        desc="Здесь вы можете сверить пакеты документов по выигранным рейсам: автопроверка нейросетью уже выполнена — сверьте со сканами и примите решение."
       >
         <span className="text-sm text-slate-500">В очереди: {atLogistCount}</span>
       </SectionHeader>

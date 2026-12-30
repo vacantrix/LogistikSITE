@@ -16,9 +16,10 @@ import { StatusChip, TimelineItem, TripStatusIcon, AckStatusIcon, DotWord, Pill 
 import { CallButton } from './CallButton'
 import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
+import { StatusTrail, TrailTitle } from './status-trail'
 import { useAtiCities, resolvePointWithAti } from '@/lib/kontur/atisu/geo-resolve'
 import { BASE_CITY } from '@/lib/zone-map-data'
-import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, Wrench, ExternalLink, Loader2, MapPinned, Trash2, Route, Map as MapIcon } from 'lucide-react'
+import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, Wrench, ExternalLink, Loader2, MapPinned, Trash2, Route, Map as MapIcon, Archive, History } from 'lucide-react'
 import { apiFetch as fetch } from '@/lib/kontur/base-path'
 
 export function TripView({
@@ -62,8 +63,25 @@ export function TripView({
     return <div className="p-8 text-center text-slate-500">Загрузка карточки рейса…</div>
   }
 
-  const { trip, legs, statusEvents, tripEvents, files, audit, driver, vehicle, trailer } = detail
+  const { trip, legs, statusEvents, tripEvents, files, audit, driver, vehicle, trailer, trail } = detail
   const eventsByLeg = new Map(legs.map((l) => [l.id, statusEvents.filter((e) => e.legId === l.id)]))
+
+  /** восстановление рейса из архива реестра (кнопка в бейдже архива) */
+  async function restoreFromArchive() {
+    const res = await fetch('/api/registry-archive', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'restore', kind: 'trip', id: trip.id }),
+    })
+    if (res.ok) {
+      toast({ title: 'Рейс восстановлен', description: 'Рейс вернулся из архива в реестр исполнения' })
+      load()
+      onChanged()
+    } else {
+      const data = await res.json().catch(() => null)
+      toast({ title: 'Не удалось восстановить рейс', description: data?.error?.message, variant: 'destructive' })
+    }
+  }
 
   async function applyCorrection() {
     if (!corrStatus || !corrComment.trim()) {
@@ -257,6 +275,21 @@ export function TripView({
                   {/* статусы — ЗНАЧКИ: слово появляется при наведении мыши */}
                   <TripStatusIcon status={trip.status} />
                   <AckStatusIcon status={trip.ackStatus} />
+                  {/* рейс в архиве реестра: бейдж + восстановление */}
+                  {trip.deletedAt && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                      <Archive className="h-3.5 w-3.5" aria-hidden />
+                      в архиве реестра
+                      <button
+                        type="button"
+                        onClick={() => void restoreFromArchive()}
+                        className="rounded-full bg-white px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 underline-offset-2 hover:bg-amber-100 hover:underline"
+                        title="Вернуть рейс из архива в реестр исполнения"
+                      >
+                        Восстановить
+                      </button>
+                    </span>
+                  )}
                 </div>
               </SpreadSection>
               <SpreadSection title="Действия" className="md:col-span-2 2xl:col-span-2">
@@ -296,6 +329,23 @@ export function TripView({
         </CardHeader>
         <CardContent>
           <PointsMiniMap points={routeMap.points} flows={routeMap.flows} height={300} missing={routeMap.missing} />
+        </CardContent>
+      </Card>
+
+      {/* ХРОНОЛОГИЯ СТАТУСОВ: полный порядок — когда и какой статус был принят
+          (единые коды 10–97; тот же трек, что в строке реестра, — здесь целиком) */}
+      <Card className="border-slate-200 shadow-sm">
+        <CardHeader className="pb-3">
+          <TrailTitle icon={History} label="Хронология статусов" />
+        </CardHeader>
+        <CardContent>
+          {trail && trail.length > 0 ? (
+            <StatusTrail items={trail} />
+          ) : (
+            <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-sm text-slate-400">
+              Статусов пока нет — хронология появится с первым событием рейса
+            </div>
+          )}
         </CardContent>
       </Card>
 

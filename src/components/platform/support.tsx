@@ -825,7 +825,7 @@ export default function SupportTab({ role, liveTick, activeCarrierId: _activeCar
             <EmptyState
               icon={<MessageSquare className="h-10 w-10" aria-hidden />}
               title="Выберите обращение"
-              hint="Слева — список обращений: выберите одно, чтобы прочитать переписку и ответить"
+              hint="Здесь вы можете прочитать переписку и ответить: слева — список обращений, выберите одно"
             />
           )}
 

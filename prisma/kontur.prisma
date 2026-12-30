@@ -103,6 +103,10 @@ model Order {
   source           String    @default("manual") // manual/csv/intake (АЭМЗ поток)/api (ATI.SU, резерв)
   extra            String?
   status           String    @default("new") // new/ready_to_plan/planned
+  // АРХИВ РЕЕСТРА: удалённые из реестра заявки (deletedAt != null) уходят
+  // в архив — рабочие разделы их не показывают, во «вкладке Архив» реестра
+  // их можно посмотреть и восстановить
+  deletedAt        DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   @@map("DispatchOrder")
@@ -125,6 +129,9 @@ model Trip {
   incidentOpen     Boolean   @default(false)
   notes            String?
   version          Int       @default(1)
+  // АРХИВ РЕЕСТРА: удалённые из реестра рейсы (deletedAt != null) уходят в
+  // архив вместе со своими заказами; вкладка «Архив» реестра восстанавливает
+  deletedAt        DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   @@map("DispatchTrip")

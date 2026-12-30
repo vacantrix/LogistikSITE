@@ -39,7 +39,9 @@ export async function GET() {
   const vehicleMap = new Map(vehicles.map((v) => [v.id, v]))
   const trailerMap = new Map(trailers.map((t) => [t.id, t]))
 
-  const trips = await db.trip.findMany({ orderBy: { createdAt: 'asc' } })
+  // АРХИВ РЕЕСТРА: удалённые рейсы (deletedAt) не показываются рабочими
+  // разделами — восстановить можно во вкладке «Архив» вида «Реестр»
+  const trips = await db.trip.findMany({ where: { deletedAt: null }, orderBy: { createdAt: 'asc' } })
   const legs = await db.leg.findMany({ orderBy: [{ tripId: 'asc' }, { seq: 'asc' }] })
   const legsByTrip = new Map<string, typeof legs>()
   for (const leg of legs) {
@@ -60,8 +62,12 @@ export async function GET() {
   // ЕДИНАЯ СИСТЕМА СТАТУСОВ: заказы со статусом cancelled — терминальные
   // (срыв 96/отмена 97): путь их поколения закончен, рабочие реестры больше
   // их не показывают — как DELETED у привлечённых; карточки истории живут
-  // в ленте единой системы статусов (слой UnifiedOrderState)
-  const orders = await db.order.findMany({ where: { status: { not: 'cancelled' } }, orderBy: { createdAt: 'asc' } })
+  // в ленте единой системы статусов (слой UnifiedOrderState).
+  // АРХИВ РЕЕСТРА: удалённые из реестра (deletedAt) строки тоже не показываются —
+  // они во вкладке «Архив» вида «Реестр» раздела «Исполнение рейсов»
+  const orders = await db.order.findMany(
+    { where: { status: { not: 'cancelled' }, deletedAt: null }, orderBy: { createdAt: 'asc' } },
+  )
 
   // Согласованные грузы ATI.SU — единая картина для «Планирования» и «Занятости»:
   // по dealId плеча видно, какая сделка уже назначена составом

@@ -254,7 +254,7 @@ export default function ApplyTab({ activeCarrierId, role, onNavigate }: TabProps
   if (!isCarrier) {
     return (
       <section aria-labelledby="apply-title">
-        <SectionHeader eyebrow="Привлечённый транспорт" tone="blue" title="Подать документы" desc="Раздел доступен агентам-перевозчикам: база водителей и техники пополняется по документам с нейропроверкой" />
+        <SectionHeader eyebrow="Привлечённый транспорт" tone="blue" title="Подать документы" desc="Здесь вы можете пополнить базу водителей и техники своими документами: каждый документ проходит нейропроверку" />
         <Card>
           <CardContent className="p-6 text-sm text-muted-foreground">
             Раздел доступен перевозчикам

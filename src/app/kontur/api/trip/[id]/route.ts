@@ -2,10 +2,12 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/kontur/db'
 import { db as platformDb } from '@/lib/db'
 import { requireKonturAny, OWN_SECTION_KEYS } from '@/lib/kontur/access'
+import { buildTripTrail } from '@/lib/kontur/trail'
 
 export const dynamic = 'force-dynamic'
 
-// Карточка рейса: плечи, таймлайн (status_events + trip_events), документы, аудит.
+// Карточка рейса: плечи, таймлайн (status_events + trip_events), документы, аудит,
+// ХРОНОЛОГИЯ СТАТУСОВ (трейл — когда и какой статус был принят, единые коды 10–97).
 // Аудит — из единого журнала платформы (PlatformLog, источник dispatcher):
 // отдельной таблицы аудита диспетчерской больше нет.
 // Доступ — любой раздел собственного транспорта (как /api/state): карточка
@@ -49,5 +51,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     trip.trailerId ? db.trailer.findUnique({ where: { id: trip.trailerId } }) : null,
   ])
 
-  return NextResponse.json({ trip, legs, statusEvents, tripEvents, files, audit, driver, vehicle, trailer })
+  // ХРОНОЛОГИЯ СТАТУСОВ: тот же построитель, что в реестре — карточка и
+  // строка реестра показывают один и тот же порядок статусов
+  const drivers = await db.driver.findMany()
+  const driverNames = new Map(drivers.map((d) => [d.id, d.fullName]))
+  const trail = buildTripTrail(trip, legs, tripEvents, statusEvents, driverNames)
+
+  return NextResponse.json({ trip, legs, statusEvents, tripEvents, files, audit, driver, vehicle, trailer, trail })
 }

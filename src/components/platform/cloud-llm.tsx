@@ -385,7 +385,7 @@ export default function CloudLlmTab({ liveTick }: TabProps) {
         title="Облачная LLM"
         eyebrow="Функции платформы"
         tone="amber"
-        desc="Настройки нейросети ИИ-помощника: ключ API, системный промпт, права «что может» и состояние облачного движка GigaChat (Сбер). Локальное распознавание документов — в разделе «PaddleOCR»."
+        desc="Здесь вы можете настроить нейросеть ИИ-помощника: ключ API, системный промпт, права «что может» и состояние облачного движка GigaChat (Сбер). Локальное распознавание документов — в разделе «PaddleOCR»."
       >
         <span
           className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-500"

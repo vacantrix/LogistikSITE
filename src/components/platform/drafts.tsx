@@ -158,7 +158,7 @@ export default function DraftsTab({ onNavigate, liveTick, navFilters }: TabProps
         eyebrow="Привлечённый транспорт"
         tone="blue"
         title="Черновики заявок"
-        desc="Заявки, которые не на площадке: сохранённые без публикации и торги, по которым за время приёма ставок не было ни одной ставки. Перевозчики черновики не видят."
+        desc="Здесь вы можете посмотреть заявки, которые не на площадке: сохранённые без публикации и торги, по которым за время приёма ставок не было ни одной ставки. Перевозчики черновики не видят."
       >
         {canCreate && (
           <Button onClick={() => setCreateOpen(true)} className="gap-1.5">
@@ -176,7 +176,7 @@ export default function DraftsTab({ onNavigate, liveTick, navFilters }: TabProps
           <EmptyState
             icon={<FilePen className="h-10 w-10" aria-hidden />}
             title="Черновиков нет"
-            hint="Сохраните заявку кнопкой «Сохранить в черновики» — или сюда сами попадут торги без ставок"
+            hint="Сохраните заявку кнопкой «Сохранить в черновики» — или сюда попадут торги, по которым не было ни одной ставки"
           />
         ) : (
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
