@@ -20,14 +20,19 @@
  * линии спокойные сплошные, под курсором ветка «загорается» — линия толще,
  * станция наливается и появляется мягкое свечение.
  *
- * Шаг 2 — экран выбранного контура со всеми важными полями заявки. Мастер
- * открывается предзаполненным при дублировании: из «Черновиков заявок», с
- * «Площадки заявок» (активные), из «Реестра заявок» и из «Архива» (снимок
- * удалённой заявки) — поля переносятся целиком, остаётся поправить и сохранить.
+ * Шаг 2 — экран выбранного контура со всеми важными полями заявки. Форма —
+ * логическими блоками-карточками с иконками: «Отправитель — завод АЭМЗ»
+ * (позиции завода подставляются сами, на фоне — фото производственной
+ * площадки), «Груз и маршрут», «Грузополучатель», «Транспорт и ставка»,
+ * «Состав к окну погрузки». Мастер открывается предзаполненным при
+ * дублировании: из «Черновиков заявок», с «Площадки заявок» (активные),
+ * из «Реестра заявок» и из «Архива» (снимок удалённой заявки) — поля
+ * переносятся целиком, остаётся поправить и сохранить.
  */
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeft, ArrowRight, CalendarDays, CircleCheck, Copy, Factory, Inbox, Loader2, Search, Truck, Undo2, X,
+  ArrowLeft, ArrowRight, Banknote, Building2, CalendarDays, CircleCheck, Copy, Factory, Inbox, Loader2,
+  PackageSearch, Route, Search, SlidersHorizontal, Truck, Undo2, X,
 } from 'lucide-react'
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
@@ -276,12 +281,72 @@ function ArrowScreen({ onPick, enabled }: {
 // Общие кирпичи экранов
 // ————————————————————————————————————————————————
 
-function SectionTitle({ n, text }: { n: number; text: string }) {
+/** Акценты заголовков блоков: цветной квадратик с иконкой */
+const SECTION_ACCENTS = {
+  emerald: 'bg-emerald-100 text-emerald-600',
+  sky: 'bg-sky-100 text-sky-600',
+  violet: 'bg-violet-100 text-violet-600',
+  amber: 'bg-amber-100 text-amber-600',
+  slate: 'bg-slate-100 text-slate-500',
+} as const
+
+/** Заголовок логического блока: иконка в цветном квадратике + название */
+function SectionTitle({ text, icon: Icon, accent = 'slate', note }: {
+  text: string
+  icon?: typeof Factory
+  accent?: keyof typeof SECTION_ACCENTS
+  note?: string
+}) {
   return (
-    <h4 className="flex items-center gap-2 text-xs font-medium text-slate-500">
-      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-600" aria-hidden>{n}</span>
-      {text}
-    </h4>
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+      {Icon && (
+        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${SECTION_ACCENTS[accent]}`} aria-hidden>
+          <Icon className="h-4 w-4" />
+        </span>
+      )}
+      <h4 className="text-sm font-semibold text-slate-800">{text}</h4>
+      {note && (
+        <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-medium leading-tight text-slate-500 ring-1 ring-inset ring-slate-200/70">{note}</span>
+      )}
+    </div>
+  )
+}
+
+/** Карточка логического блока формы: рамка, фон, мягкая тень */
+function SectionCard({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <section aria-label={label} className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] sm:p-5">
+      <div className="space-y-3.5">{children}</div>
+    </section>
+  )
+}
+
+/** Блок «Отправитель — завод АЭМЗ»: позиции завода (заказчик и точка погрузки)
+ *  подставляются сами; на заднем фоне — фото производственной площадки завода
+ *  (мягкий фокус, читается труба и цеха), в правом углу — чёткая мини-карточка */
+function FactorySenderCard({ note, children }: { note?: string; children: React.ReactNode }) {
+  return (
+    <section aria-label="Отправитель — завод АЭМЗ" className="relative overflow-hidden rounded-2xl border border-emerald-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
+      <div
+        aria-hidden
+        className="absolute inset-0"
+        style={{ backgroundImage: 'url(/aemz-plant-soft.jpg)', backgroundSize: 'cover', backgroundPosition: 'center 32%' }}
+      />
+      <div aria-hidden className="absolute inset-0 bg-gradient-to-r from-white via-white/85 to-white/25" />
+      <div className="relative space-y-4 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <SectionTitle text="Отправитель — завод АЭМЗ" icon={Factory} accent="emerald" note={note} />
+          <figure className="hidden shrink-0 rounded-xl border border-emerald-100 bg-white/90 p-1 shadow-sm sm:block">
+            <img src="/aemz-plant.jpg" alt="Завод АЭМЗ — производственная площадка в Абинске" className="h-[4.5rem] w-32 rounded-lg object-cover" />
+            <figcaption className="pt-0.5 text-center text-[10px] font-semibold tracking-wide text-emerald-800/80">Завод АЭМЗ · Абинск</figcaption>
+          </figure>
+        </div>
+        {/* поля — на матовой белой панели: подписи читаемы поверх фото */}
+        <div className="rounded-xl bg-white/90 p-3 ring-1 ring-inset ring-white/70">
+          {children}
+        </div>
+      </div>
+    </section>
   )
 }
 
@@ -622,10 +687,12 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
 
   const req = <span className="text-red-500" aria-hidden>*</span>
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className="mx-auto max-w-3xl space-y-4">
       <PrefillBanner label={prefill?.sourceLabel} />
-      <section aria-label="Груз и маршрут" className="space-y-3">
-        <SectionTitle n={1} text="Груз и маршрут" />
+
+      {/* ——— ОТПРАВИТЕЛЬ: завод АЭМЗ — заказчик и точка погрузки, на фоне —
+          фото производственной площадки завода ——— */}
+      <FactorySenderCard note="точка погрузки подставлена">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="iw-att-customer">Заказчик</Label>
@@ -638,6 +705,16 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
               ariaLabel="Заказчик перевозки"
             />
           </div>
+          <div className="space-y-1.5">
+            <Label>Точка А — погрузка {req}</Label>
+            <PointSelect id="iw-att-from" value={fromPoint} onChange={setFromPoint} placeholder="Абинск" ariaLabel="Точка погрузки" />
+          </div>
+        </div>
+      </FactorySenderCard>
+
+      <SectionCard label="Груз и маршрут">
+        <SectionTitle icon={Route} accent="sky" text="Груз и маршрут" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label>Груз — из справочника {req}</Label>
             <SearchSelect
@@ -655,20 +732,12 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
             )}
           </div>
           <div className="space-y-1.5">
-            <Label>Точка А — погрузка {req}</Label>
-            <PointSelect id="iw-att-from" value={fromPoint} onChange={setFromPoint} placeholder="Абинск" ariaLabel="Точка погрузки" />
-          </div>
-          <div className="space-y-1.5">
             <Label>Точка Б — выгрузка {req}</Label>
             <PointSelect id="iw-att-to" value={toPoint} onChange={setToPoint} placeholder="Краснодар" ariaLabel="Точка выгрузки" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="iw-att-date">Дата погрузки</Label>
             <Input id="iw-att-date" type="date" value={loadDate} onChange={(e) => setLoadDate(e.target.value)} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="iw-att-window">Окно погрузки</Label>
-            <Input id="iw-att-window" value={loadWindow} onChange={(e) => setLoadWindow(e.target.value)} placeholder="08:00–12:00" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="iw-att-udate" className="flex items-center gap-1.5">
@@ -679,13 +748,17 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
             {!unloadOk && <p className="text-[11px] text-red-600">Дата выгрузки раньше даты погрузки</p>}
           </div>
           <div className="space-y-1.5">
+            <Label htmlFor="iw-att-window">Окно погрузки</Label>
+            <Input id="iw-att-window" value={loadWindow} onChange={(e) => setLoadWindow(e.target.value)} placeholder="08:00–12:00" />
+          </div>
+          <div className="space-y-1.5">
             <Label htmlFor="iw-att-uwindow">Окно выгрузки</Label>
             <Input id="iw-att-uwindow" value={unloadWindow} onChange={(e) => setUnloadWindow(e.target.value)} placeholder="09:00–18:00" />
           </div>
         </div>
-      </section>
-      <section aria-label="Параметры" className="space-y-3">
-        <SectionTitle n={2} text="Параметры" />
+      </SectionCard>
+      <SectionCard label="Транспорт и ставка">
+        <SectionTitle icon={SlidersHorizontal} accent="amber" text="Транспорт и ставка" />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="space-y-1.5">
             <Label htmlFor="iw-att-tonnage">Тоннаж, т {req}</Label>
@@ -712,10 +785,10 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
           <Label htmlFor="iw-att-comment">Комментарий для перевозчиков</Label>
           <Textarea id="iw-att-comment" rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Особенности погрузки, контакты на месте…" />
         </div>
-      </section>
+      </SectionCard>
 
-      <section aria-label="Грузополучатель (адресат)" className="space-y-3">
-        <SectionTitle n={3} text="Грузополучатель (адресат)" />
+      <SectionCard label="Грузополучатель (адресат)">
+        <SectionTitle icon={Building2} accent="violet" text="Грузополучатель (адресат)" />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="iw-att-cons" className="flex items-center gap-1.5">
@@ -765,7 +838,7 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
             {!emailOk && <p className="text-[11px] text-red-600">Проверьте адрес — кажется, есть опечатка</p>}
           </div>
         </div>
-      </section>
+      </SectionCard>
       <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
         <Button variant="outline" onClick={onBack}>Назад к выбору</Button>
         <Button onClick={() => void submit()} disabled={!valid || saving}>
@@ -944,7 +1017,7 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
 
   const req = <span className="text-red-500" aria-hidden>*</span>
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className="mx-auto max-w-3xl space-y-4">
       <div className="flex items-center gap-1.5 rounded-lg border border-violet-100 bg-violet-50/50 px-3 py-2 text-xs text-violet-900">
         <Undo2 className="h-4 w-4 shrink-0 text-violet-500" aria-hidden />
         Обратный груз — машина не идёт домой пустой
@@ -953,8 +1026,8 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
           <span className="block">Он появится точкой на карте и карточкой в разделе ATI.SU, а водителя можно выбрать сразу — список отсортирован по планированию.</span>
         </InfoTip>
       </div>
-      <section aria-label="Груз с биржи" className="space-y-3">
-        <SectionTitle n={1} text="Груз с биржи" />
+      <SectionCard label="Груз с биржи">
+        <SectionTitle icon={PackageSearch} accent="violet" text="Груз с биржи" />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label>Откуда заберём {req}</Label>
@@ -981,9 +1054,9 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
             <Input id="iw-ati-rate" value={rate} onChange={(e) => setRate(e.target.value)} inputMode="decimal" placeholder="не задана" />
           </div>
         </div>
-      </section>
-      <section aria-label="Грузовладелец" className="space-y-3">
-        <SectionTitle n={2} text="Грузовладелец" />
+      </SectionCard>
+      <SectionCard label="Грузовладелец">
+        <SectionTitle icon={Building2} accent="sky" text="Грузовладелец" />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="iw-ati-firm">Фирма на бирже {req}</Label>
@@ -1026,7 +1099,7 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
           <Label htmlFor="iw-ati-comment">Комментарий (условия договорённости)</Label>
           <Textarea id="iw-ati-comment" rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Оплата, документы, нюансы погрузки…" />
         </div>
-      </section>
+      </SectionCard>
       <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
         <Button variant="outline" onClick={onBack}>Назад к выбору</Button>
         <Button onClick={() => void createDeal()} disabled={!valid || saving}>
@@ -1053,7 +1126,8 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
   onDone: (hint: WizardDoneHint) => void
 }) {
   const { toast } = useToast()
-  const [customer, setCustomer] = useState(() => prefill?.customer ?? '')
+  // заказчик рейса собственного парка — сам завод АЭМЗ: подставляем заранее, логист поправит при необходимости
+  const [customer, setCustomer] = useState(() => prefill?.customer ?? 'Абинский ЭМЗ')
   const [cargo, setCargo] = useState(() => prefill?.cargo ?? '')
   const [tonnage, setTonnage] = useState(() => prefill?.tonnage ?? '20')
   const [fromPoint, setFromPoint] = useState(() => prefill?.fromPoint || basePoint || '')
@@ -1162,10 +1236,12 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
 
   const req = <span className="text-red-500" aria-hidden>*</span>
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className="mx-auto max-w-3xl space-y-4">
       <PrefillBanner label={prefill?.sourceLabel} />
-      <section aria-label="Груз и маршрут" className="space-y-3">
-        <SectionTitle n={1} text="Груз и маршрут — от завода" />
+
+      {/* ——— ОТПРАВИТЕЛЬ: завод АЭМЗ — заказчик и точка погрузки подставляются
+          сами, на фоне блока — фото производственной площадки завода ——— */}
+      <FactorySenderCard note="подставлено заранее">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="iw-own-customer">Заказчик {req}</Label>
@@ -1179,12 +1255,18 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
             />
           </div>
           <div className="space-y-1.5">
+            <Label>Погрузка — завод {req}</Label>
+            <PointSelect id="iw-own-from" value={fromPoint} onChange={setFromPoint} placeholder="завод АЭМЗ" ariaLabel="Точка погрузки" />
+          </div>
+        </div>
+      </FactorySenderCard>
+
+      <SectionCard label="Груз и маршрут">
+        <SectionTitle icon={Route} accent="sky" text="Груз и маршрут" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
             <Label htmlFor="iw-own-cargo">Груз {req}</Label>
             <Input id="iw-own-cargo" value={cargo} onChange={(e) => setCargo(e.target.value)} placeholder="Металлоконструкции" />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Погрузка {req}</Label>
-            <PointSelect id="iw-own-from" value={fromPoint} onChange={setFromPoint} placeholder="завод АЭМЗ" ariaLabel="Точка погрузки" />
           </div>
           <div className="space-y-1.5">
             <Label>Выгрузка {req}</Label>
@@ -1195,8 +1277,20 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
             <Input id="iw-own-date" type="date" value={loadDate} onChange={(e) => setLoadDate(e.target.value)} />
           </div>
           <div className="space-y-1.5">
+            <Label htmlFor="iw-own-udate" className="flex items-center gap-1.5">
+              Дата выгрузки
+              <InfoTip label="Когда груз должен быть у получателя">Необязательно, но водителю и логисту важно знать срок.</InfoTip>
+            </Label>
+            <Input id="iw-own-udate" type="date" value={unloadDate} onChange={(e) => setUnloadDate(e.target.value)} />
+            {!unloadOk && <p className="text-[11px] text-red-600">Дата выгрузки раньше даты погрузки</p>}
+          </div>
+          <div className="space-y-1.5">
             <Label htmlFor="iw-own-window">Окно погрузки</Label>
             <Input id="iw-own-window" value={loadWindow} onChange={(e) => setLoadWindow(e.target.value)} placeholder="08:00–12:00" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="iw-own-uwindow">Окно выгрузки</Label>
+            <Input id="iw-own-uwindow" value={unloadWindow} onChange={(e) => setUnloadWindow(e.target.value)} placeholder="09:00–18:00" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="iw-own-tonnage">Тоннаж, т</Label>
@@ -1215,25 +1309,13 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="iw-own-udate" className="flex items-center gap-1.5">
-              Дата выгрузки
-              <InfoTip label="Когда груз должен быть у получателя">Необязательно, но водителю и логисту важно знать срок.</InfoTip>
-            </Label>
-            <Input id="iw-own-udate" type="date" value={unloadDate} onChange={(e) => setUnloadDate(e.target.value)} />
-            {!unloadOk && <p className="text-[11px] text-red-600">Дата выгрузки раньше даты погрузки</p>}
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="iw-own-uwindow">Окно выгрузки</Label>
-            <Input id="iw-own-uwindow" value={unloadWindow} onChange={(e) => setUnloadWindow(e.target.value)} placeholder="09:00–18:00" />
-          </div>
         </div>
-      </section>
+      </SectionCard>
 
       {/* ГРУЗОПОЛУЧАТЕЛЬ — как в ветке наёмного транспорта: карточка заказа
           покажет полную информацию о том, кто и как примет груз */}
-      <section aria-label="Грузополучатель (адресат)" className="space-y-3">
-        <SectionTitle n={2} text="Грузополучатель (адресат)" />
+      <SectionCard label="Грузополучатель (адресат)">
+        <SectionTitle icon={Building2} accent="violet" text="Грузополучатель (адресат)" />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="iw-own-cons" className="flex items-center gap-1.5">
@@ -1278,10 +1360,10 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
             {!emailOk && <p className="text-[11px] text-red-600">Проверьте адрес — кажется, есть опечатка</p>}
           </div>
         </div>
-      </section>
+      </SectionCard>
 
-      <section aria-label="Назначение перевозки" className="space-y-3">
-        <SectionTitle n={3} text="Назначение перевозки и комментарий" />
+      <SectionCard label="Назначение перевозки">
+        <SectionTitle icon={Banknote} accent="amber" text="Назначение перевозки и комментарий" />
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Тип перевозки">
           <button
             type="button"
@@ -1316,10 +1398,10 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
           </Label>
           <Textarea id="iw-own-comment" rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Заезд с заднего двора, пропуск оформлен на госномер…" />
         </div>
-      </section>
+      </SectionCard>
 
-      <section aria-label="Состав" className="space-y-3">
-        <SectionTitle n={4} text="Состав к окну погрузки" />
+      <SectionCard label="Состав к окну погрузки">
+        <SectionTitle icon={Truck} accent="slate" text="Состав к окну погрузки" />
         {stateDenied ? (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
             Данные парка недоступны: нет доступа к разделам собственного транспорта.
@@ -1332,7 +1414,7 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
         ) : (
           <CandidatesList candidates={candidates} busyKey={busyKey} onPick={(c) => void submit(c)} />
         )}
-      </section>
+      </SectionCard>
 
       <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
         <Button variant="outline" onClick={onBack}>Назад к выбору</Button>
