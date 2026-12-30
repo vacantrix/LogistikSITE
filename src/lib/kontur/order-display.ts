@@ -4,6 +4,7 @@
 // заказу один и тот же жизненный цикл.
 import type { Order, Leg, Trip } from '@/lib/kontur/client-types'
 import type { OrderDisplayStatus } from '@/lib/kontur/constants'
+import { unifiedBackhaulPhase, unifiedCodeOfOwnOrder } from '@/lib/unified-codes'
 
 /** Данные рейса, привязанного к заказу (плечо с orderId) */
 export interface OrderTrip {
@@ -68,6 +69,26 @@ export function tripLinksByOrder(trips: Trip[]): Map<string, OrderTrip> {
     }
   }
   return map
+}
+
+/**
+ * ЕДИНЫЙ КОД заказа собственного парка (10–97) — общий расчёт для реестра
+ * «Доставки готовой продукции», «Планирования» и сводного реестра: фазы
+ * диспетчерской + фаза обратного маршрута по плечам рейса (81/82).
+ * 30 «Подбор экипажа» = заказ ждёт назначения состава (без рейса, рейс
+ * снят или водитель отклонил задание) — такие заявки живут в «Планировании».
+ */
+export function unifiedCodeOfOrder(o: Order, link?: OrderTrip): number {
+  const backhaul = link
+    ? unifiedBackhaulPhase(
+        link.trip.status, link.leg.status, link.trip.waitingReturn,
+        (link.trip.legs ?? []).filter((l) => l.type === 'return').map((l) => l.status),
+      )
+    : null
+  return unifiedCodeOfOwnOrder(
+    o.status, link?.trip?.status, link?.trip?.ackStatus, link?.leg?.status,
+    link?.trip?.status === 'completed', backhaul,
+  )
 }
 
 /** Порядок сводного реестра заказов: сначала то, что требует действия,

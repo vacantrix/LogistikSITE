@@ -42,7 +42,9 @@ export function installTechLogger(): void {
   w.__aemzTechLogInstalled = true
 
   const original = window.fetch.bind(window)
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  // приведение типов: сигнатуры DOM lib и undici описывают fetch чуть по-разному,
+  // поведение то же — перехватчик зовёт оригинал без изменений
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url =
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     const method = String(
@@ -57,7 +59,7 @@ export function installTechLogger(): void {
       (res) => { settle(res.status); return res },
       (err) => { settle(null); throw err },
     )
-  }
+  }) as typeof fetch
 
   window.setInterval(flush, FLUSH_MS)
   // уход со страницы: отправить хвост сразу (keepalive доставит и после ухода)

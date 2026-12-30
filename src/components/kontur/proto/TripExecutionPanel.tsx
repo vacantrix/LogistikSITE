@@ -12,10 +12,10 @@
  *  — лента по датам погрузки: дни — широкими полосами (сегодня — синяя,
  *    завтра — изумрудная, будущие — нейтральные, прошедшие — красные с ⚠),
  *    под полосой — карточки рейсов парка;
- *  — у каждой карточки ромбовая схема статусов (верхняя грань — свой
- *    транспорт): Подбор экипажа → Экипаж назначен → Задание принято →
- *    В пути → Выгружен → Поиск обратной загрузки → Обратная загрузка
- *    выполнена → Закрыт; схему можно свернуть в компактный чип с кодом;
+ *  — у каждой карточки ПОЗВОНОЧНИК единой системы статусов — одна
+ *    линия узлов с кодами 10–97 в том же стиле, что «Статусы заказов»
+ *    (директива: единая система с ОДНИМ стилем, без развилок и стрелок);
+ *    схему можно свернуть в компактный чип с кодом;
  *  — состав исполнения: водитель (кнопка звонка), тягач и прицеп,
  *    плечи с лестницей статусов, документы, груз и связанный заказ;
  *  — плитки-счётчики (клик — фильтр): в исполнении (50–82), задание
@@ -40,22 +40,21 @@ import { Card, CardContent } from '@/components/kontur/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { EmptyState, KpiTile } from '@/components/platform/common'
-import { UnifiedTrack } from '@/components/platform/unified-track'
-import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
+import { UnifiedSpine, UnifiedCodeBadge } from '@/components/platform/unified-spine'
 import { UNIFIED_STATUSES } from '@/lib/unified-codes'
-import { UNIFIED_OWN, unifiedPositionOfTrip, type UnifiedPosition } from '@/lib/unified-status'
+import { unifiedPositionOfTrip, type UnifiedPosition } from '@/lib/unified-status'
 import { ACK_LABELS, STATUS_LABELS, TRIP_STATUS_LABELS } from '@/lib/kontur/constants'
 import type { StateResponse, Trip, Leg } from '@/lib/kontur/client-types'
 import { CallButton } from './CallButton'
 import { TripView } from './TripView'
 
-// ——— фильтры по стадии исполнения (верхняя грань ромба): названия/цвета —
-//     из ЕДИНОГО СПРАВОЧНИКА 10–97 (unified-codes.ts); чип = фильтр главного
+// ——— фильтры по стадии исполнения: названия/цвета — из ЕДИНОГО
+//     СПРАВОЧНИКА 10–97 (unified-codes.ts); чип = фильтр главного
 //     статуса, code — для подсказки ———
-type StageKey = 'crew' | 'ack' | 'in_trip' | 'trip_done' | 'backhaul' | 'backhaul_done' | 'done' | 'cancelled'
+type StageKey = 'sent' | 'ack' | 'in_trip' | 'trip_done' | 'backhaul' | 'backhaul_done' | 'done' | 'cancelled'
 
 const STAGE_META: Record<StageKey, { label: string; dot: string; code: number }> = {
-  crew: { label: 'Подбор экипажа', dot: 'bg-sky-500', code: 30 },      // 30–31: заказ без рейса + состав назначен
+  sent: { label: 'Задание отправлено', dot: 'bg-blue-600', code: 32 },   // задание у водителя, ждём подтверждения
   ack: { label: 'Задание принято', dot: 'bg-teal-500', code: 33 },
   in_trip: { label: 'В пути', dot: 'bg-emerald-500', code: 70 },      // исполнение 55–75 по фактам плеч
   trip_done: { label: 'Выгружен', dot: 'bg-teal-600', code: 80 },
@@ -65,16 +64,27 @@ const STAGE_META: Record<StageKey, { label: string; dot: string; code: number }>
   cancelled: { label: 'Отменён', dot: 'bg-red-400', code: 97 },
 }
 
-/** Стадия исполнения рейса на грани ромба — ключ фильтра */
+/** Стадия исполнения рейса — ключ фильтра (та же лестница, что в позвоночнике) */
 function stageOf(pos: UnifiedPosition): StageKey {
   if (pos.endStage === 1) return 'cancelled'
   if (pos.endStage === 0) return 'done'
-  if (pos.railStage <= 1) return 'crew'
+  if (pos.railStage <= 1) return 'sent'
   if (pos.railStage === 2) return 'ack'
   if (pos.railStage === 3) return 'in_trip'
   if (pos.railStage === 4) return 'trip_done'
   if (pos.railStage === 5) return 'backhaul'
   return 'backhaul_done'
+}
+
+/** ЕДИНЫЙ КОД рейса (10–97) для позвоночника и компактного чипа — те же
+ *  слова и краски, что в «Статусах заказов» и «Доставке готовой продукции»:
+ *  рейс существует → задание уже отправлено (32), подтверждено — 33,
+ *  исполнение по фактам плеч — 50–82, финал — 95/97 */
+function tripCodeOf(pos: UnifiedPosition): number {
+  if (pos.endStage === 1) return 97
+  if (pos.endStage === 0) return 95
+  const stage = Math.max(pos.railStage, 0)
+  return [30, 32, 33, 70, 80, 81, 82][stage] ?? 70
 }
 
 // ——— KPI-плитки: значение считаем по всему парку, клик — фильтр ленты.
@@ -183,7 +193,7 @@ export function TripExecutionPanel({ state, onChanged, onOpenMonitor, onFindOrde
   const [activeStages, setActiveStages] = useState<Set<StageKey>>(() => new Set())
   const [q, setQ] = useState('')
   const [todayKey] = useState(() => dayKeyOf(Date.now()))
-  /** свёрнутые карточки (ромб → компактный статус) */
+  /** свёрнутые карточки (позвоночник → компактный статус) */
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   /** карточка рейса (drill-down в ленте): клик по строке рейса открывает
    *  карточку — как у реестра привлечённого транспорта */
@@ -477,46 +487,17 @@ export function TripExecutionPanel({ state, onChanged, onOpenMonitor, onFindOrde
           })}
         </div>
       )}
-
-      {/* как читать ромбовую схему исполнения */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-500">
-        <span className="font-medium text-slate-600">Как читать схему:</span>
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-full bg-slate-400" aria-hidden />пройденный узел
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-violet-500" aria-hidden />текущий узел исполнения
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-full bg-slate-200" aria-hidden />впереди
-        </span>
-        <span className="inline-flex items-center gap-1 text-emerald-700">
-          <Truck className="h-3 w-3" aria-hidden />грань — собственный транспорт: от «Подбор экипажа» до «Закрыт» (коды 30–82 → 95)
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <Radar className="h-3 w-3" aria-hidden />«На мониторинг» показывает машину на карте сейчас
-        </span>
-      </div>
     </div>
   )
 }
 
-/** компактный статус свёрнутой карточки: точка текущего узла + код + подпись
- *  (словарь единого справочника: узлы ромба несут коды 10–97) */
+/** компактный статус свёрнутой карточки: точка текущего кода + код + подпись
+ *  (словарь единого справочника — тот же, что в позвоночнике) */
 function CompactTripStatus({ pos }: { pos: UnifiedPosition }) {
-  let label: string
-  let dot: string
-  let code: number
-  if (pos.endStage === 1) {
-    label = 'Отменён'; dot = 'bg-red-400'; code = 97
-  } else if (pos.endStage === 0) {
-    label = 'Закрыт'; dot = 'bg-slate-600'; code = 95
-  } else {
-    const n = UNIFIED_OWN[Math.max(pos.railStage, 0)]
-    label = n.label
-    dot = n.dot
-    code = n.code ?? 70
-  }
+  const code = tripCodeOf(pos)
+  const meta = UNIFIED_STATUSES[code]
+  const label = meta?.label ?? '—'
+  const dot = meta?.dot ?? 'bg-slate-400'
   return (
     <span
       className="inline-flex h-6 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-600"
@@ -718,9 +699,12 @@ function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, on
         </div>
       )}
 
-      {/* схема исполнения: ромб или компактный статус свёрнутой карточки */}
+      {/* схема исполнения: ПОЗВОНОЧНИК единой системы статусов — одна
+          линия узлов с кодами 10–97 в том же стиле, что «Статусы заказов»
+          (директива: единая система статусов с одним стилем); свёрнутая
+          карточка — компактный чип текущего кода */}
       <div className="mt-2">
-        {collapsed ? <CompactTripStatus pos={row.position} /> : <UnifiedTrack position={row.position} />}
+        {collapsed ? <CompactTripStatus pos={row.position} /> : <UnifiedSpine code={tripCodeOf(row.position)} track="own" />}
       </div>
     </div>
   )

@@ -102,7 +102,6 @@ import { pointInArea } from '@/lib/map-area'
 import { RF_WIDE_MIN_ZOOM, inRfWide } from '@/lib/rf-bounds'
 import { openAtiBackhaulSearch, openAtiLoadCardSync, atiLoadCardUrl, atiEntityCode, cityOfPoint, copyTextToClipboard } from '@/lib/kontur/atisu/ati-link'
 import { OrgContactHint, fetchOrgContacts, orgKey, type OrgContactDTO } from './org-contact-hint'
-import { vehicleTypeOf } from './BackhaulPanel'
 import {
   AtiFilterState, atiFilterActiveCount, atiFilterActiveLabel, atiFilterPassDeal, atiFilterPassLoad,
   AtiFilterControl, AtiFilterFields, buildAtiFilterOptions,
@@ -1939,51 +1938,10 @@ export function OrdersMapMode({
   const [dateBy, setDateBy] = useState<Record<LayerKey, { from: Date | null; to: Date | null }>>({
     aemz: { from: null, to: null }, atisu: { from: null, to: null }, fleet: { from: null, to: null },
   })
-  // ——— ГОРИЗОНТЫ ПЛАНИРОВАНИЯ (перенос из «Планирования парка»): быстрые
-  // пресеты дат СРАЗУ ДЛЯ ВСЕХ ТРЁХ СЛОЁВ (просрочка / сегодня / завтра /
-  // будущее) — пишут диапазон в календари слоёв (АЭМЗ — по дате погрузки
-  // заказа, ATI.SU — по окну погрузки сделки, парк — по дате погрузки
-  // текущего плеча). Точную дату или промежуток по-прежнему можно выбрать
-  // календарём каждого слоя — активный горизонт вычисляется сравнением ———
-  const [horizonPresets] = useState(() => {
-    const today = new Date(); today.setHours(0, 0, 0, 0)
-    const tomorrow = new Date(today.getTime() + 86_400_000)
-    const afterTomorrow = new Date(today.getTime() + 2 * 86_400_000)
-    const yesterday = new Date(today.getTime() - 86_400_000)
-    return {
-      all: { from: null as Date | null, to: null as Date | null },
-      overdue: { from: null as Date | null, to: yesterday },
-      today: { from: today, to: today },
-      tomorrow: { from: tomorrow, to: tomorrow },
-      future: { from: afterTomorrow, to: null as Date | null },
-    }
-  })
-  type HorizonKey = keyof typeof horizonPresets
-  const horizonActive: HorizonKey | null = (() => {
-    const eq = (r: { from: Date | null; to: Date | null }, p: { from: Date | null; to: Date | null }) =>
-      (r.from?.getTime() ?? null) === (p.from?.getTime() ?? null) && (r.to?.getTime() ?? null) === (p.to?.getTime() ?? null)
-    for (const key of Object.keys(horizonPresets) as HorizonKey[]) {
-      const p = horizonPresets[key]
-      if (eq(dateBy.aemz, p) && eq(dateBy.atisu, p) && eq(dateBy.fleet, p)) return key
-    }
-    return null
-  })()
-  const applyHorizon = (key: HorizonKey) => {
-    const p = horizonPresets[key]
-    setDateBy({ aemz: { ...p }, atisu: { ...p }, fleet: { ...p } })
-  }
-  // ——— ТИПЫ МАШИН слоя «Парк» (фильтр из «Планирования парка»): тент/реф/
-  // борт/контейнеровоз… — чипы видны, когда слой «Парк» включён; пустой
-  // выбор = все типы ———
-  const [fleetTypes, setFleetTypes] = useState<Set<string>>(new Set())
-  const toggleFleetType = (t: string) => {
-    setFleetTypes((prev) => {
-      const next = new Set(prev)
-      if (next.has(t)) next.delete(t)
-      else next.add(t)
-      return next
-    })
-  }
+  // ——— ТИПЫ МАШИН слоя «Парк»: убраны из тулбара карты по директиве
+  //     пользователя («строка с фильтрами — без статусов Все/Просрочка/
+  //     Сегодня/Завтра/Будущее и типов кузовов — убрать»); точные даты
+  //     по-прежнему выбираются календарём каждого слоя ———
   // ——— слой «Грузы площадок»: грузы закрытых площадок ATI.SU (не взятые в
   // заявки) — подвкладка «Биржа» теперь на ОДНОЙ карте. Данные — тот же API,
   // что кормит «Биржу»; координаты грузов — от биржи (fromLat/toLat).
@@ -2503,14 +2461,11 @@ export function OrdersMapMode({
   const fleet = useMemo(() => {
     // календарь слоя: рейс виден, если дата погрузки его текущего плеча
     // (leg.loadDatePlan, ISO) попадает в выбранный диапазон от–до
-    // (пустой край — без ограничения); null/null — все даты;
-    // ТИП МАШИНЫ (фильтр из «Планирования парка»): выбраны типы прицепа —
-    // показываем только составы этих типов
+    // (пустой край — без ограничения); null/null — все даты
     const dayMs = 86400000
     const r = dateBy.fleet
     const activeTrips = state.trips.filter((t) => {
       if (t.status !== 'active') return false
-      if (fleetTypes.size > 0 && !fleetTypes.has(vehicleTypeOf(t))) return false
       if (!r.from && !r.to) return true
       const legs = [...t.legs].sort((a, b) => a.seq - b.seq)
       const cur = legs.find((l) => l.status !== 'completed' && l.status !== 'cancelled') ?? legs[legs.length - 1]
@@ -2543,7 +2498,7 @@ export function OrdersMapMode({
       (d) => d.status === 'active' && !activeTrips.some((t) => t.driverId === d.id),
     )
     return { activeTrips, freeDrivers, byCity, noGeo }
-  }, [state.trips, state.drivers, dateBy.fleet, fleetTypes])
+  }, [state.trips, state.drivers, dateBy.fleet])
 
 
   /** маркеры слоёв: точки агрегируются по городам, кружки одного города
@@ -3477,67 +3432,6 @@ export function OrdersMapMode({
                 )
               })}
             </div>
-
-            {/* ——— ГОРИЗОНТЫ ПЛАНИРОВАНИЯ (перенос из «Планирования парка»):
-                быстрые пресеты дат сразу для всех трёх слоёв — просрочка /
-                сегодня / завтра / будущее; пишут диапазон в календари слоёв,
-                точную дату по-прежнему можно выбрать календарём слоя ——— */}
-            <div className="flex items-center gap-1" role="group" aria-label="Горизонт планирования">
-              {([
-                { key: 'all', label: 'Все', cls: 'border-slate-200 bg-white text-slate-600', on: 'border-slate-900 bg-slate-900 text-white', title: 'Все даты — снять горизонт планирования' },
-                { key: 'overdue', label: 'Просрочка', cls: 'border-red-200 bg-red-50 text-red-700', on: 'border-red-600 bg-red-600 text-white', title: 'Просрочка: погрузка должна была состояться вчера и раньше — все слои по датам до вчера' },
-                { key: 'today', label: 'Сегодня', cls: 'border-blue-200 bg-blue-50 text-blue-700', on: 'border-blue-600 bg-blue-600 text-white', title: 'Сегодня: погрузки этого дня — все слои по сегодняшней дате' },
-                { key: 'tomorrow', label: 'Завтра', cls: 'border-emerald-200 bg-emerald-50 text-emerald-700', on: 'border-emerald-600 bg-emerald-600 text-white', title: 'Завтра: погрузки завтрашнего дня — все слои по завтрашней дате' },
-                { key: 'future', label: 'Будущее', cls: 'border-slate-200 bg-slate-100 text-slate-600', on: 'border-slate-700 bg-slate-700 text-white', title: 'Будущее: погрузки послезавтра и дальше — все слои от послезавтра' },
-              ] as { key: HorizonKey; label: string; cls: string; on: string; title: string }[]).map((h) => {
-                const active = horizonActive === h.key
-                return (
-                  <button
-                    key={h.key}
-                    type="button"
-                    onClick={() => applyHorizon(h.key)}
-                    aria-pressed={active}
-                    title={h.title}
-                    className={`inline-flex h-6 items-center rounded-full border px-2.5 text-[11px] font-semibold transition-colors ${active ? h.on : `${h.cls} hover:border-slate-400`}`}
-                  >
-                    {h.label}
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* ——— ТИПЫ МАШИН слоя «Парк» (фильтр из «Планирования парка»):
-                тент/реф/борт/контейнеровоз — видны, когда слой включён;
-                несколько типов — вместе, пустой выбор = все типы ——— */}
-            {show.fleet && (
-              <div className="flex items-center gap-1" role="group" aria-label="Типы машин слоя Парк">
-                {['Тент', 'Реф', 'Борт', 'Контейнеровоз', 'Изотерм', 'Прочий'].map((t) => {
-                  const active = fleetTypes.has(t)
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => toggleFleetType(t)}
-                      aria-pressed={active}
-                      title={`Составы парка с прицепом «${t.toLowerCase()}»${active ? ' — клик снимает выбор' : ''}; пустой выбор — все типы (фильтр из «Планирования парка»)`}
-                      className={`inline-flex h-6 items-center rounded-full border px-2.5 text-[11px] font-semibold transition-colors ${active ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-400'}`}
-                    >
-                      {t}
-                    </button>
-                  )
-                })}
-                {fleetTypes.size > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setFleetTypes(new Set())}
-                    className="text-[10px] font-medium text-slate-400 hover:text-slate-700"
-                    title="Показать составы всех типов"
-                  >
-                    все типы
-                  </button>
-                )}
-              </div>
-            )}
 
             <span className="h-5 w-px bg-slate-200" aria-hidden />
 

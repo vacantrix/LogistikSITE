@@ -150,3 +150,7 @@ ati.env
 tests/money/tmp/
 tests/parties/tmp/
 tests/ai-prompt/tmp/
+
+# стендовые каталоги развёртывания (локальные копии для деплоя) — не для git
+/build-zone/
+/logistiksite/

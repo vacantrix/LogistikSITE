@@ -25,7 +25,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight, CalendarDays, Inbox, Loader2, MapPin, Package, RotateCcw, Search,
-  Truck, UserRound, X,
+  Truck, X,
 } from 'lucide-react'
 import { Button } from '@/components/kontur/ui/button'
 import { Card, CardContent } from '@/components/kontur/ui/card'
@@ -37,7 +37,7 @@ import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
 import { UNIFIED_STATUSES } from '@/lib/unified-codes'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
 import { resolveGeoPoint } from '@/lib/geo-point'
-import { orderDisplayStatus, tripLinksByOrder } from '@/lib/kontur/order-display'
+import { tripLinksByOrder, unifiedCodeOfOrder } from '@/lib/kontur/order-display'
 import { autoCompositionOfDriver, autoCompositionSourceLabel, lastTripOfDriver } from '@/lib/kontur/last-composition'
 import { authFetch } from '@/lib/kontur/session-token'
 import { useToast } from '@/hooks/use-toast'
@@ -94,11 +94,14 @@ export function PlanningQueuePanel({ state, onChanged, nowTick, initialQuery }: 
 
   const tripByOrder = useMemo(() => tripLinksByOrder(state.trips), [state.trips])
 
-  /** очередь: заказы без рейса — заявки, ждущие водителя, тягача и прицепа */
+  /** очередь: заявки в статусе 30 «Подбор экипажа» — без назначенного состава
+   *  (без рейса, рейс снят или водитель отклонил задание — всё это ожидание
+   *  водителя, тягача и прицепа); как только состав назначен, заявка
+   *  уходит в «Доставку готовой продукции» */
   const queue = useMemo(() => {
     const needle = q.trim().toLowerCase()
     return state.orders
-      .filter((o) => orderDisplayStatus(o, tripByOrder.get(o.id)) === 'new')
+      .filter((o) => unifiedCodeOfOrder(o, tripByOrder.get(o.id)) === 30)
       .filter((o) => {
         if (!needle) return true
         return [o.number, o.customer, o.product, o.loadPoint, o.unloadPoint]
@@ -194,25 +197,12 @@ export function PlanningQueuePanel({ state, onChanged, nowTick, initialQuery }: 
               </Button>
             )}
           </div>
-          {/* как работает раздел: поток заявок → состав → доставка */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
-            <span className="font-medium text-slate-600">Как работает:</span>
-            <span className="inline-flex items-center gap-1">
-              <Inbox className="h-3 w-3 text-violet-500" aria-hidden />заявки из «АЭМЗ ПОТОКА» падают в планирование
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <UserRound className="h-3 w-3 text-emerald-600" aria-hidden />логист ставит водителя, тягач и прицеп
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Truck className="h-3 w-3 text-teal-600" aria-hidden />заявка переходит в «Доставку готовой продукции»
-            </span>
-          </div>
         </CardContent>
       </Card>
 
       {/* ——— очередь: широкие карточки заявок в 2 колонки ——— */}
       {queue.length === 0 ? (
-        state.orders.filter((o) => orderDisplayStatus(o, tripByOrder.get(o.id)) === 'new').length === 0 ? (
+        state.orders.filter((o) => unifiedCodeOfOrder(o, tripByOrder.get(o.id)) === 30).length === 0 ? (
           <EmptyState
             icon={<Inbox className="h-8 w-8 text-slate-300" aria-hidden />}
             title="Очередь планирования пуста"

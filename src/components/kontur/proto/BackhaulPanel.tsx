@@ -599,17 +599,6 @@ export function BackhaulPanel({ state, onChanged, nowTick, onOpenTrip, cardGrid 
         </div>
       )}
 
-      {/* ——— легенда чтения строки ——— */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-500">
-        <span className="font-medium text-slate-600">Как читать строку:</span>
-        <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-600" aria-hidden />назначен (50)</span>
-        <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" aria-hidden />в пути (55–75)</span>
-        <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-teal-600" aria-hidden />выгружен (80+)</span>
-        <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3 text-violet-500" aria-hidden />клик по точке — грузы в радиусе +100 км</span>
-        <span className="inline-flex items-center gap-1"><Radar className="h-3 w-3 text-violet-500" aria-hidden />«найти обратку» — от точки выгрузки, «Обраткой к рейсу» — груз сразу в план водителя</span>
-        <span className="inline-flex items-center gap-1 text-emerald-700"><Truck className="h-3 w-3" aria-hidden />марка ТС, госномера и прицеп — из справочника платформы</span>
-      </div>
-
       {/* ——— модалы ——— */}
       <RadiusLoadDialog
         point={radiusTarget?.point ?? null}

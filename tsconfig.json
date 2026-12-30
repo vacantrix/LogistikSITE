@@ -37,11 +37,13 @@
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
+    "build-zone",
     "download",
     "driver",
     "examples",
     "feature",
     "kontur-1c",
+    "logistiksite",
     "mini-services",
     "node_modules",
     "repos",

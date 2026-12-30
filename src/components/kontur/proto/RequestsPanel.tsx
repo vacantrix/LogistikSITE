@@ -1,9 +1,12 @@
 'use client'
 
 /**
- * «Заказы» — единый раздел работы логиста с заказами (v1.13, единая система
- * статусов): клик по строке реестра открывает модальную карточку (маршрут +
- * карта, плитки полей документа, строки рейса, блок рейса и действия по статусу).
+ * «Доставка готовой продукции» — реестр и карта заказов раздела (v1.14,
+ * единая система статусов): клик по строке реестра открывает модальную
+ * карточку (маршрут + карта, плитки полей документа, строки рейса, блок
+ * рейса и действия по статусу). Заявки со статусом 30 «Подбор экипажа»
+ * в раздел НЕ попадают — они живут в «Планировании», пока логист не
+ * назначит состав (водитель, тягач, прицеп).
  * Статусы — ЕДИНЫЙ СПРАВОЧНИК 10–97 (unified-codes.ts): табы-шапка и чипы строк
  * суть просто фильтры главных статусов — те же названия и цвета, что в ленте
  * «Статусы заказов» и позвоночнике; 81/82 — фазы обратного маршрута.
@@ -26,9 +29,9 @@ import {
   MONITOR_STATUSES, STATUS_LABELS,
 } from '@/lib/kontur/constants'
 import type { MatchCandidate, MatchResponse, Order, StateResponse } from '@/lib/kontur/client-types'
-import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK, type OrderTrip } from '@/lib/kontur/order-display'
+import { orderDisplayStatus, tripLinksByOrder, ORDER_RANK, unifiedCodeOfOrder, type OrderTrip } from '@/lib/kontur/order-display'
 import {
-  UNIFIED_STATUSES, unifiedCodeOfOwnOrder, unifiedBackhaulPhase,
+  UNIFIED_STATUSES,
 } from '@/lib/unified-codes'
 import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
 import { InfoTip, Pill, StatusChip, TripStatusIcon, AckStatusIcon } from './bits'
@@ -52,21 +55,6 @@ const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:b
 // чипы строк и карточка говорят словами и красками главного справочника.
 // Фильтр-таб — просто фильтр главного статуса (код), порядок табов — по коду.
 type StatusFilter = 'all' | number
-
-/** Единый код заказа собственного парка: фазы диспетчерской + фаза
- *  обратного маршрута по плечам рейса (81/82) */
-function unifiedCodeOfOrder(o: Order, link?: OrderTrip): number {
-  const backhaul = link
-    ? unifiedBackhaulPhase(
-        link.trip.status, link.leg.status, link.trip.waitingReturn,
-        (link.trip.legs ?? []).filter((l) => l.type === 'return').map((l) => l.status),
-      )
-    : null
-  return unifiedCodeOfOwnOrder(
-    o.status, link?.trip?.status, link?.trip?.ackStatus, link?.leg?.status,
-    link?.trip?.status === 'completed', backhaul,
-  )
-}
 
 const fmtDate = (iso?: string | null): string => {
   if (!iso) return '—'
@@ -445,20 +433,28 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
   // карта заказ → рейс (плечо несёт orderId) — общий словарь с реестром
   const tripByOrder = useMemo(() => tripLinksByOrder(state.trips), [state.trips])
 
+  // ——— заказы РАЗДЕЛА: заявки со статусом 30 «Подбор экипажа» в «Доставку
+  //  готовой продукции» НЕ попадают — они живут в «Планировании», пока
+  //  логист не назначит водителя, тягач и прицеп (директива пользователя) ———
+  const sectionOrders = useMemo(
+    () => state.orders.filter((o) => unifiedCodeOfOrder(o, tripByOrder.get(o.id)) !== 30),
+    [state.orders, tripByOrder],
+  )
+
   // ——— счётчики сводки — по ЕДИНЫМ КОДАМ статусов 10–97 ———
   const counts = useMemo(() => {
     const by = new Map<number, number>()
-    for (const o of state.orders) {
+    for (const o of sectionOrders) {
       const c = unifiedCodeOfOrder(o, tripByOrder.get(o.id))
       by.set(c, (by.get(c) ?? 0) + 1)
     }
     return by
-  }, [state.orders, tripByOrder])
+  }, [sectionOrders, tripByOrder])
 
   // ——— реестр: фильтрация и сортировка (статусы-табы — ЕДИНЫЕ КОДЫ + поиск) ———
   const orders = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return state.orders
+    return sectionOrders
       .filter((o) => {
         if (statusFilter !== 'all' && unifiedCodeOfOrder(o, tripByOrder.get(o.id)) !== statusFilter) return false
         if (!q) return true
@@ -477,7 +473,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
         if (r !== 0) return r
         return (a.loadDatePlan ?? '').localeCompare(b.loadDatePlan ?? '') || a.number.localeCompare(b.number)
       })
-  }, [state.orders, query, statusFilter, tripByOrder])
+  }, [sectionOrders, query, statusFilter, tripByOrder])
 
   function openPlan(o: Order, pre?: { vehicleId?: string; trailerId?: string; driverId?: string }) {
     setPlanOrder(o)
@@ -628,9 +624,9 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
         onValueChange={(v) => setStatusFilter(v === 'all' ? 'all' : Number(v.slice(1)))}
       >
         <TabsList className="h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
-          <TabsTrigger value="all" className={`gap-1.5 data-[state=active]:bg-white data-[state=active]:shadow-sm transition-opacity ${statusFilter !== 'all' ? 'opacity-40 hover:opacity-100' : ''}`} title="Все заказы без фильтра статуса">
+          <TabsTrigger value="all" className={`gap-1.5 data-[state=active]:bg-white data-[state=active]:shadow-sm transition-opacity ${statusFilter !== 'all' ? 'opacity-40 hover:opacity-100' : ''}`} title="Все заказы раздела без фильтра статуса">
             Все заказы
-            <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{state.orders.length}</Badge>
+            <Badge variant="outline" className="h-5 border-slate-200 bg-white px-1.5 text-[10px] text-slate-500">{sectionOrders.length}</Badge>
           </TabsTrigger>
           {[...counts.entries()]
             .filter(([code, n]) => n > 0 || code === statusFilter)
@@ -877,7 +873,14 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
         })}
         {orders.length === 0 && (
           <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-white px-4 py-10 text-center text-sm font-medium text-slate-600">
-            Заказов по фильтру нет
+            {sectionOrders.length === 0 && state.orders.length > 0 ? (
+              <>
+                В доставке пока нет заявок — все ждут назначения состава
+                <span className="mt-1 block text-xs font-normal text-slate-400">заявки «Подбор экипажа» живут в разделе «Планирование»</span>
+              </>
+            ) : (
+              'Заказов по фильтру нет'
+            )}
           </div>
         )}
       </div>
