@@ -39,12 +39,12 @@ import { PIPELINE_META, dealPipelineStep, type AtiPipelineStep } from '@/lib/kon
 import { atiEntityCode } from '@/lib/kontur/atisu/ati-link'
 import { EditOrderDialog } from './EditOrderDialog'
 import { CallButton } from './CallButton'
-import { PlanQueueBlock, TripsFeedBlock } from './ListRegistry'
 import { DriverPhoto } from '@/components/platform/driver-photo'
 import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
 import { resolveGeoPoint } from '@/lib/geo-point'
 import { BASE_CITY } from '@/lib/zone-map-data'
+import { autoCompositionOfDriver } from '@/lib/kontur/last-composition'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 
@@ -321,8 +321,8 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
   // (чипы и алерты) возвращает в реестр — вспышку строк видно
   const mode: 'list' | 'map' = view ?? 'list'
 
-  // «сейчас» для очереди «к плану» (кандидаты обратки сортируются по
-  // освобождению составов) — обновляется на каждом рендере живого окна
+  // «сейчас» (кандидаты подбора сортируются по освобождению составов) —
+  // обновляется на каждом рендере живого окна
   const nowMs = Date.now()
 
 
@@ -575,13 +575,18 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
     }
   }
 
-  /** Выбор водителя в диалоге планирования: закреплённый состав подставляется сам */
+  /** Выбор водителя в диалоге планирования: состав подставляется сам —
+   *  из ПОСЛЕДНЕГО рейса водителя (водитель уже катался — система помнит
+   *  его тягач и прицеп), иначе — закреплённый состав; сменить можно */
   function pickPlanDriver(driverId: string) {
     setPlanDriver(driverId)
-    const b = state.bindings.find((x) => x.driverId === driverId)
-    if (b?.vehicle) {
-      setPlanVehicle(b.vehicleId)
-      setPlanTrailer(b.trailerId ?? '')
+    const auto = autoCompositionOfDriver(state, driverId)
+    if (auto) {
+      setPlanVehicle(auto.vehicleId)
+      setPlanTrailer(auto.trailerId ?? '')
+    } else {
+      setPlanVehicle('')
+      setPlanTrailer('')
     }
   }
 
@@ -668,22 +673,11 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
         />
       ) : (
       <>
-      {/* ——— СПИСОЧНАЯ ФОРМА РАЗДЕЛА (директива: в вывозе готовой продукции —
+      {/* ——— СПИСОЧНАЯ ФОРМА РАЗДЕЛА (директива: в доставке готовой продукции —
           только заказы АЭМЗ и рейсы парка, БЕЗ заявок ATI.SU — они в разделе
-          «Обратные рейсы ATI.SU»): ОЧЕРЕДЬ «К ПЛАНУ» (заказы без рейса) и
-          РЕЙСЫ В РАБОТЕ (клик — карточка рейса). Заказы — широкими карточками
-          в 2 колонки ниже ——— */}
-      <PlanQueueBlock
-        state={state}
-        onChanged={onChanged}
-        nowTick={nowMs}
-        onOpenTrip={(tripId) => setTripViewId(tripId)}
-        ordersOnly
-      />
-      <TripsFeedBlock
-        state={state}
-        onOpenTrip={(tripId) => setTripViewId(tripId)}
-      />
+          «Обратные рейсы ATI.SU»). Очередь заявок без рейса — в разделе
+          «Планирование»; блок «Рейсы в работе» убран по директиве —
+          исполнение живёт в «Исполнении рейсов» ——— */}
 
       {/* ——— СПИСОЧНАЯ ФОРМА — широкие карточки заказов в 2 КОЛОНКИ
           (директива пользователя: «карточки широкие, в 2 ряда — слева и
@@ -823,7 +817,7 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                   ) : (
                     <div className="flex items-center gap-1.5 rounded-lg border border-dashed border-slate-200 px-2 py-1.5 text-xs text-slate-500">
                       <UserX className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
-                      состав не назначен — заказ ждёт в очереди «к плану»
+                      состав не назначен — заявка ждёт в разделе «Планирование»
                     </div>
                   )}
                 </div>

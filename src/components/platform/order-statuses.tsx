@@ -941,7 +941,7 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
   const openStage = (r: Row, _code: number, nodeState: 'passed' | 'current') => {
     if (nodeState === 'current') { openInSection(r); return }
     // пройденный этап — реестр с фиксацией
-    if (r.contour === 'own') { onNavigate('own-registry', { filters: { q: r.number } }); return }
+    if (r.contour === 'own') { onNavigate('own-planning', { filters: { q: r.number, view: 'registry' } }); return }
     if (r.contour === 'attracted') { onNavigate('registry', { filters: { q: r.number } }); return }
     openInSection(r)
   }

@@ -1,15 +1,19 @@
 'use client'
 
 /**
- * «Реестр рейсов и заказов» — сводный реестр собственного транспорта.
+ * «Реестр» — таблица объединённого раздела «Исполнение рейсов» (бывший
+ * отдельный раздел «Реестр рейсов и заказов» — объединён по директиве
+ * «показывались статусы и при клике открывалась карточка рейса», как у
+ * привлечённого транспорта).
  *
  * Рейсы и заказы объединены в один список: строка = рейс (в ней видны его заказы
- * плечами — чипы с номерами, клик ведёт в рабочий раздел «Заказы») или заказ
- * без рейса (ещё не назначен состав — «Новый», сверху списка как требующий
- * работы). Клик по строке рейса открывает карточку рейса, по строке заказа —
- * рабочий раздел «Заказы»: строка заказа подсвечивается и прокручивается
- * (подсветка доступна любому элементу, не только проблемному). Реестр отвечает
- * на вопрос «что было и что есть»; рабочие действия — в «Заказах» и «Исполнении рейсов».
+ * плечами — чипы с номерами) или заказ без рейса (заявка ждёт водителя,
+ * тягач и прицеп в разделе «Планирование» — сверху списка как требующий
+ * работы). Клик по строке рейса открывает карточку рейса (drill-down),
+ * по строке заказа без рейса — раздел «Планирование» (там назначается
+ * состав), по чипу заказа рейса — «Доставка готовой продукции» (строка
+ * подсвечивается). Реестр отвечает на вопрос «что было и что есть»;
+ * рабочие действия — в карточке рейса и «Планировании».
  *
  * Данные — тот же /api/state, что у всех панелей раздела: живое автообновление
  * приходит само (пульс платформы + шина WS через KonturWorkspace).
@@ -38,12 +42,12 @@ import { TripView } from './TripView'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 
-// Фильтр единого списка: стадия работы (заказы без рейса считаются работой)
+// Фильтр единого списка: стадия работы (заявки без рейса считаются работой)
 type RowFilter = 'all' | 'active' | 'done' | 'cancelled'
 
 const ROW_FILTERS: { value: RowFilter; label: string; hint: string }[] = [
-  { value: 'all', label: 'Все', hint: 'Все рейсы и заказы собственного транспорта в одном списке' },
-  { value: 'active', label: 'В работе', hint: 'Заказы без рейса («Новый») и рейсы в работе (активные и черновики)' },
+  { value: 'all', label: 'Все', hint: 'Все рейсы и заявки собственного транспорта в одном списке' },
+  { value: 'active', label: 'В работе', hint: 'Заявки без состава (ждут «Планирования») и рейсы в работе (активные и черновики)' },
   { value: 'done', label: 'Завершён', hint: 'Завершённые рейсы — их заказы выполнены, документы закрываются в бухгалтерии' },
   { value: 'cancelled', label: 'Отменён', hint: 'Отменённые рейсы' },
 ]
@@ -78,12 +82,14 @@ function tripRoute(t: Trip): { from: string; to: string; legs: number } {
   return { from: legs[0]?.loadPoint ?? '—', to: legs[legs.length - 1]?.unloadPoint ?? '—', legs: legs.length }
 }
 
-export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
+export function RegistryPanel({ state, onChanged, onOpenOrder, onOpenQueueOrder, initialQuery }: {
   state: StateResponse
   /** обновление состояния после действий в карточке рейса (drill-down) */
   onChanged: () => void
-  /** открыть заказ в рабочем разделе «Заказы»: поиск по номеру */
+  /** открыть заказ с рейсом в «Доставке готовой продукции»: поиск по номеру */
   onOpenOrder: (number: string) => void
+  /** открыть заявку без рейса в разделе «Планирование»: поиск по номеру */
+  onOpenQueueOrder?: (number: string) => void
   /** поиск от нейросети (ai-links → filters): применяется по ts */
   initialQuery?: { q: string; ts: number } | null
 }) {
@@ -229,21 +235,22 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {/* ——— заказы без рейса: строки-заказы, требуют работы ——— */}
+                {/* ——— заказы без рейса: строки-заявки, ждут состава —
+                    (клик — раздел «Планирование», там назначается состав) ——— */}
                 {showOrders && freeOrders.map((o) => (
                   <TableRow
                     key={`order-${o.id}`}
                     tabIndex={0}
-                    aria-label={`Открыть заказ ${o.number} в разделе «Заказы»`}
-                    title="Откроется рабочий раздел «Заказы» — строка заказа подсветится"
+                    aria-label={`Открыть заявку ${o.number} в разделе «Планирование»`}
+                    title="Откроется раздел «Планирование» — назначьте водителя, тягач и прицеп, заявка перейдёт в «Доставку готовой продукции»"
                     className="cursor-pointer transition-colors hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline-none"
-                    onClick={() => onOpenOrder(o.number)}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenOrder(o.number) } }}
+                    onClick={() => (onOpenQueueOrder ?? onOpenOrder)(o.number)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (onOpenQueueOrder ?? onOpenOrder)(o.number) } }}
                   >
                     <TableCell className="whitespace-nowrap font-mono text-xs text-slate-600">{fmtDate(o.loadDatePlan)}</TableCell>
                     <TableCell>
-                      <Pill className="bg-sky-50 text-sky-700" title="Заказ ещё без рейса — состав не назначен">
-                        <Package className="h-3 w-3" aria-hidden />Заказ
+                      <Pill className="bg-sky-50 text-sky-700" title="Заявка ещё без рейса — ждёт водителя, тягач и прицеп в разделе «Планирование»">
+                        <Package className="h-3 w-3" aria-hidden />Заявка
                       </Pill>
                       <div className="mt-0.5 font-mono text-xs font-semibold text-slate-900">{o.number}</div>
                     </TableCell>
@@ -277,9 +284,9 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
                         <Button
                           size="icon" variant="ghost"
                           className="h-8 w-8 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
-                          onClick={() => onOpenOrder(o.number)}
-                          aria-label={`Открыть заказ ${o.number} в разделе «Заказы»`}
-                          title="Открыть в «Заказах» — строка подсветится"
+                          onClick={() => (onOpenQueueOrder ?? onOpenOrder)(o.number)}
+                          aria-label={`Открыть заявку ${o.number} в разделе «Планирование»`}
+                          title="Открыть в «Планировании» — назначьте водителя, тягач и прицеп"
                         >
                           <Inbox className="h-4 w-4" aria-hidden />
                         </Button>
@@ -342,7 +349,7 @@ export function RegistryPanel({ state, onChanged, onOpenOrder, initialQuery }: {
                                 key={leg.id}
                                 type="button"
                                 className="rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-medium text-sky-800 transition-colors hover:bg-sky-100 focus-visible:outline-2 focus-visible:outline-sky-400"
-                                title={`${o.customer} · ${o.product}${leg.status !== 'completed' && leg.status !== 'cancelled' ? ` · ${STATUS_LABELS[leg.status] ?? leg.status}` : ''} — откроется в «Заказах», строка подсветится`}
+                                title={`${o.customer} · ${o.product}${leg.status !== 'completed' && leg.status !== 'cancelled' ? ` · ${STATUS_LABELS[leg.status] ?? leg.status}` : ''} — откроется в «Доставке готовой продукции», строка подсветится`}
                                 onClick={(e) => { e.stopPropagation(); onOpenOrder(o.number) }}
                               >
                                 №&thinsp;{o.number}

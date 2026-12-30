@@ -25,7 +25,7 @@ import { useState, useEffect, useRef, type ComponentType } from 'react'
 import {
   Archive, ArrowLeft, BarChart3, BookOpen, BookUser, Bot, Brain, Building2, ChevronDown, CircleUserRound, ClipboardCheck, ClipboardList, CloudCog, Database, FilePen, FileSignature, FileUp, FileWarning, FolderOpen,
   Files, Gavel, History, Inbox, KeyRound, LayoutGrid, ListChecks, Loader2, LogIn, LogOut, Mail, MapPin, MessagesSquare, MoreHorizontal, Phone, Radar, Save, ScanSearch, ShieldCheck, Smartphone, Star, Terminal, Truck,
-  UserCog, UserPen, UserPlus, UserRoundCheck, Users, Waypoints, DatabaseBackup, CalendarRange,
+  UserCog, UserPen, UserPlus, UserRoundCheck, Users, Waypoints, DatabaseBackup, CalendarRange, CalendarClock,
 } from 'lucide-react'
 import {
   Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle,
@@ -92,13 +92,19 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   { key: 'edo', label: 'Подписать ЭДО', roles: ['logist', 'carrier', 'admin'], group: 'attracted', muted: true },
   { key: 'support', label: 'Обращения', roles: ['logist', 'carrier', 'admin'], group: 'attracted' },
 
+  // — «Планирование» — очередь заявок собственного транспорта: заявки из
+  // «АЭМЗ ПОТОКА» (а также из файла и созданные вручную) падают СНАЧАЛА
+  // сюда; логист ставит к заявке водителя, тягач и прицеп (состав
+  // подставляется из последнего рейса водителя — сменить можно) — и заявка
+  // переходит в «Доставку готовой продукции»
+  { key: 'own-plan', label: 'Планирование', roles: ['logist', 'admin'], group: 'own' },
   // — «Собственный транспорт» — ОТДЕЛЬНЫЙ раздел: доставка готовой
   // продукции — заказы АЭМЗ в основном ОТ ЗАВОДА ДО КЛИЕНТА (заказы для
   // завода заводим здесь же мастером «Добавить заявку»), подвкладки «Карта»
-  // и «Список» (карточки заказов сеткой 2×2 + очередь «к плану») и
+  // и «Список» (карточки заказов сеткой 2×2) и
   // «Мониторинг» (карта машин сейчас). Ключ остался own-requests: прежние
   // гиперссылки, права и фильтры работают
-  { key: 'own-requests', label: 'Собственный транспорт', roles: ['logist', 'admin'], group: 'own' },
+  { key: 'own-requests', label: 'Доставка готовой продукции', roles: ['logist', 'admin'], group: 'own' },
   // — «Обратные рейсы ATI.SU» — ЕДИНЫЙ раздел (бывшие «Обратные рейсы» и
   // «ATI.SU» были дубликатами по смыслу и объединены): карта с фиолетовыми
   // точками биржи — грузы-обратки вокруг выгрузок + парк; списочная версия —
@@ -107,14 +113,17 @@ const NAV_ALL: { key: TabKey; label: string; roles: RoleKind[]; group: NavGroup;
   // ATI.SU с пайплайном согласования. Прежние ссылки ?tab=own-schedule и
   // ?tab=own-atisu открывают этот же раздел
   { key: 'own-backhaul', label: 'Обратные рейсы ATI.SU', roles: ['logist', 'admin'], group: 'own' },
-  // — «Исполнение рейсов» (бывшее «Планирование»): лента рейсов собственного
-  // транспорта по датам — как «Статусы заказов» у заявок. Ключ остался
-  // own-planning: прежние гиперссылки, права и фильтры работают
+  // — «Исполнение рейсов» — ОБЪЕДИНЁННЫЙ раздел (бывшие «Исполнение
+  // рейсов» и «Реестр рейсов и заказов»): лента рейсов по датам с единой
+  // системой статусов (как «Статусы заказов») + вид «Реестр» (таблица со
+  // статусами); клик по рейсу открывает карточку рейса. Ключ остался
+  // own-planning, прежние ссылки ?tab=own-registry открывают вид «Реестр»
   { key: 'own-planning', label: 'Исполнение рейсов', roles: ['logist', 'admin'], group: 'own' },
-  // — «Мониторинг» — НЕ отдельный раздел: подвкладка «Собственного
-  // транспорта» (карта машин, треки, контрольные точки, простои,
-  // устройства). Прежние ссылки ?tab=own-monitor открывают подвкладку
-  { key: 'own-registry', label: 'Реестр рейсов и заказов', roles: ['logist', 'admin'], group: 'own' },
+  // — «Мониторинг» — НЕ отдельный раздел: подвкладка «Доставки готовой
+  // продукции» (карта машин, треки, контрольные точки, простои,
+  // устройства). Прежние ссылки ?tab=own-monitor открывают подвкладку.
+  // «Реестр рейсов и заказов» — НЕ отдельный раздел: объединён с «Исполнением
+  // рейсов» (вид «Реестр»); прежние ссылки ?tab=own-registry открывают его
   // — «Карта заказов» убрана: карты живут внутри рабочих разделов
   // («Собственный транспорт» — подвкладки «Карта» и «Мониторинг»,
   // «Обратные рейсы ATI.SU» — своя карта), отдельного раздела нет
@@ -178,11 +187,13 @@ const TAB_ICONS: Record<TabKey, { Icon: ComponentType<{ className?: string }>; s
   favorites: { Icon: Star, short: 'Избранное' },
   'own-requests': { Icon: Truck, short: 'Транспорт' },
   'own-backhaul': { Icon: Waypoints, short: 'Обратные ATI' },
+  'own-plan': { Icon: CalendarClock, short: 'План' },
   'own-planning': { Icon: ClipboardList, short: 'Исполнение' },
-  // own-monitor / own-contacts / own-schedule — бывшие прямые
-  // разделы: в меню их нет, ключи живут для прежних ссылок — они открывают
-  // подвкладки «Собственного транспорта» (мониторинг), раздел «Обратные
-  // рейсы» (расписание) или «Справочники» (контакты)
+  // own-monitor / own-contacts / own-schedule / own-registry — бывшие
+  // прямые разделы: в меню их нет, ключи живут для прежних ссылок — они
+  // открывают подвкладки «Собственного транспорта» (мониторинг), раздел
+  // «Обратные рейсы» (расписание), «Справочники» (контакты) и вид «Реестр»
+  // объединённого «Исполнения рейсов»
   'own-monitor': { Icon: Radar, short: 'Мониторинг' },
   'own-registry': { Icon: Files, short: 'Реестр' },
   'own-atisu': { Icon: Gavel, short: 'ATI.SU' },
@@ -213,8 +224,9 @@ const ROW_SHORT: Partial<Record<TabKey, string>> = {
   registry: 'Рейсы', // Реестр рейсов
   edo: 'ЭДО', // Подписать ЭДО
   journal: 'Журнал', // Журнал событий
-  'own-requests': 'Транспорт', // Собственный транспорт
+  'own-requests': 'Доставка', // Доставка готовой продукции
   'own-backhaul': 'Обратные', // Обратные рейсы ATI.SU
+  'own-plan': 'Планирование', // Планирование — очередь заявок
   'own-planning': 'Исполнение', // Исполнение рейсов
   'own-atisu': 'ATI.SU', // ATI.SU
   'own-contacts': 'Контакты', // Память контактов
@@ -393,7 +405,13 @@ const SECTION_PERM: Partial<Record<TabKey, PermKey | PermKey[]>> = {
   // «ATI.SU»: право даёт любой из трёх источников (планирование/занятость
   // старого раздела обраток ИЛИ отдельное право биржи)
   'own-backhaul': ['section:ownPlanning', 'section:ownOccupancy', 'section:ownAtisu'],
-  'own-planning': ['section:ownPlanning', 'section:ownOccupancy'],
+  // «Планирование» — очередь заявок (переехала из «Собственного транспорта»):
+  // право даёт любой из источников контура планирования/доставки
+  'own-plan': ['section:ownRequests', 'section:ownPlanning', 'section:ownOccupancy'],
+  // «Исполнение рейсов» — объединённый раздел (бывшие «Исполнение рейсов»
+  // и «Реестр рейсов и заказов»): право любого из источников, прежнее
+  // own-registry тоже открывает (ссылки перенаправляются в вид «Реестр»)
+  'own-planning': ['section:ownPlanning', 'section:ownOccupancy', 'section:ownRegistry'],
   'own-monitor': 'section:ownMonitor',
   'own-registry': 'section:ownRegistry',
   'own-atisu': 'section:ownAtisu',

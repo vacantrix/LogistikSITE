@@ -27,6 +27,7 @@ import { authFetch } from '@/lib/kontur/session-token'
 import { getSessionToken } from '@/lib/api'
 import { useToast } from '@/hooks/use-toast'
 import type { StateResponse, Leg } from '@/lib/kontur/client-types'
+import { autoCompositionOfDriver } from '@/lib/kontur/last-composition'
 
 export type PlanRowInput = {
   legId?: string
@@ -181,13 +182,19 @@ export function PlanRowDialog({ open, mode, initial, state, onClose, onChanged }
   const freeVehicles = state.vehicles.filter((v) => !v.isRepair && v.ownershipType === 'OWNED' && !busyIds.vehicles.has(v.id))
   const freeTrailers = state.trailers.filter((t) => !t.isRepair && !busyIds.trailers.has(t.id))
 
-  // закреплённый состав: выбрали водителя → подставить его тягач/прицеп
+  // ——— закреплённый состав: выбрали водителя → подставить его тягач/прицеп
+  //     из ПОСЛЕДНЕГО рейса (водитель уже катался — система помнит), иначе —
+  //     закрепление; сменить можно (подстановка — значение по умолчанию).
+  //     Подставляем только свободную технику — селекты показывают её ———
   function pickDriver(driverId: string) {
     set('driverId', driverId)
-    const b = state.bindings.find((x) => x.driverId === driverId)
-    if (b) {
-      if (b.vehicle && !busyIds.vehicles.has(b.vehicle.id)) set('vehicleId', b.vehicle.id)
-      if (b.trailer && !busyIds.trailers.has(b.trailer.id)) set('trailerId', b.trailer.id)
+    const auto = autoCompositionOfDriver(state, driverId)
+    if (auto) {
+      set('vehicleId', freeVehicles.some((v) => v.id === auto.vehicleId) ? auto.vehicleId : '')
+      set('trailerId', auto.trailerId && freeTrailers.some((t) => t.id === auto.trailerId) ? auto.trailerId : '')
+    } else {
+      set('vehicleId', '')
+      set('trailerId', '')
     }
   }
 
@@ -345,7 +352,7 @@ export function PlanRowDialog({ open, mode, initial, state, onClose, onChanged }
               {mode === 'create' && (
                 <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3">
                   <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
-                    Состав (необязательно — можно оставить в очереди)
+                    Состав (необязательно — без состава заявка уйдёт в «Планирование»)
                   </div>
                   <div className="grid grid-cols-3 gap-3">
                     <div className="space-y-1.5">

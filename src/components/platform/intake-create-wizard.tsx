@@ -1114,14 +1114,14 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
       <SuccessPanel
         title={`Заказ №${done.number} создан`}
         text={done.assigned
-          ? `Заказ назначен: ${done.assigned}. Водитель получил уведомление в приложении — рейс виден в «Заказах» и «Планировании».`
-          : 'Заказ в разделе «Заказы» со статусом «новый» — назначьте состав, когда решите, кого из парка отправить.'}
+          ? `Заказ назначен: ${done.assigned}. Водитель получил уведомление в приложении — рейс виден в «Доставке готовой продукции» и «Исполнении рейсов».`
+          : 'Заказ попал в раздел «Планирование» (статус 30 «Подбор экипажа») — назначьте водителя, тягач и прицеп, и он перейдёт в «Доставку готовой продукции».'}
       >
         <div className="flex flex-wrap justify-center gap-2">
-          <Button size="sm" onClick={() => onNavigate('own-requests', { filters: { view: 'list' } })}>
-            Открыть «Заказы»<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
+          <Button size="sm" onClick={() => onNavigate(done.assigned ? 'own-requests' : 'own-plan')}>
+            {done.assigned ? 'Открыть «Доставку готовой продукции»' : 'Открыть «Планирование»'}<ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
           </Button>
-          <Button size="sm" variant="outline" onClick={() => onDone({ text: done.assigned ? `Заказ №${done.number} назначен ${done.assigned} — рейс в работе` : `Заказ №${done.number} ждёт назначения состава в «Заказах»`, go: 'own-requests', filters: { view: 'list' } })}>
+          <Button size="sm" variant="outline" onClick={() => onDone({ text: done.assigned ? `Заказ №${done.number} назначен ${done.assigned} — рейс в работе` : `Заказ №${done.number} в «Планировании» — ждёт водителя, тягач и прицеп`, go: done.assigned ? 'own-requests' : 'own-plan' })}>
             Готово
           </Button>
         </div>

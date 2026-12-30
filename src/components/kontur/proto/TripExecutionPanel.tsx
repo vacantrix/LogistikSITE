@@ -1,9 +1,12 @@
 'use client'
 
 /**
- * «Исполнение рейсов» — лента рейсов СОБСТВЕННОГО транспорта по датам,
- * как «Статусы заказов» у заявок (по системе «АЭМЗ потока»: один экран,
- * плитки-счётчики, фильтры по статусам, быстрый поиск, живое обновление).
+ * «Исполнение рейсов» — лента рейсов СОБСТВЕННОГО транспорта по датам
+ * (объединённый раздел: бывшие «Исполнение рейсов» + «Реестр рейсов и
+ * заказов»; вид «Реестр» — таблица RegistryPanel). Лента — как «Статусы
+ * заказов» у заявок (по системе «АЭМЗ потока»: один экран, плитки-счётчики,
+ * фильтры по статусам, быстрый поиск, живое обновление) — единая система
+ * статусов с остальной платформой.
  *
  * Что показывает раздел — ИСПОЛНЕНИЕ рейса, от назначения до закрытия:
  *  — лента по датам погрузки: дни — широкими полосами (сегодня — синяя,
@@ -14,19 +17,18 @@
  *    В пути → Выгружен → Поиск обратной загрузки → Обратная загрузка
  *    выполнена → Закрыт; схему можно свернуть в компактный чип с кодом;
  *  — состав исполнения: водитель (кнопка звонка), тягач и прицеп,
- *    плечи с лестницей статусов (Назначен → … → Завершён), документы
- *    (фото ТТН ожидается / утрачено), груз и связанный заказ;
+ *    плечи с лестницей статусов, документы, груз и связанный заказ;
  *  — плитки-счётчики (клик — фильтр): в исполнении (50–82), задание
  *    отправлено (32), в пути (70), поиск обратной загрузки (81),
  *    документы и сверка (90), закрыт (95) — ЕДИНЫЙ СПРАВОЧНИК 10–97;
  *  — фильтры-чипы по статусу исполнения (коды 30–95 + 97) + быстрый
  *    поиск по водителю, госномеру, городам, грузу и номеру заказа;
- *  — быстрые действия: «Карточка рейса» (рабочий реестр «Распределения
- *    и поиска обратных рейсов») и «На мониторинг» (карта машин сейчас).
+ *  — КЛИК ПО КАРТОЧКЕ — карточка рейса (drill-down прямо в ленте,
+ *    как у реестра привлечённого транспорта): исполнение по плечам,
+ *    документы, действия; «На мониторинг» — карта машин сейчас.
  *
- * Рабочие действия (назначение состава, статусы плеч) остаются в
- * «Распределении и поиске обратных рейсов»: здесь — ЧТЕНИЕ исполнения.
- * Данные — общий /api/state рабочего пространства (пульс 30 с + шина).
+ * Рабочие действия (назначение состава, статусы плеч) — в карточке рейса
+ * и «Планировании». Данные — общий /api/state рабочего пространства.
  */
 import { useMemo, useState } from 'react'
 import {
@@ -45,6 +47,7 @@ import { UNIFIED_OWN, unifiedPositionOfTrip, type UnifiedPosition } from '@/lib/
 import { ACK_LABELS, STATUS_LABELS, TRIP_STATUS_LABELS } from '@/lib/kontur/constants'
 import type { StateResponse, Trip, Leg } from '@/lib/kontur/client-types'
 import { CallButton } from './CallButton'
+import { TripView } from './TripView'
 
 // ——— фильтры по стадии исполнения (верхняя грань ромба): названия/цвета —
 //     из ЕДИНОГО СПРАВОЧНИКА 10–97 (unified-codes.ts); чип = фильтр главного
@@ -167,10 +170,10 @@ interface Row {
   haystack: string
 }
 
-export function TripExecutionPanel({ state, onOpenTrip, onOpenMonitor, onFindOrder }: {
+export function TripExecutionPanel({ state, onChanged, onOpenMonitor, onFindOrder }: {
   state: StateResponse
-  /** открыть карточку рейса в рабочем реестре «Распределения и поиска» */
-  onOpenTrip?: (tripId: string) => void
+  /** обновление состояния после действий в карточке рейса (drill-down) */
+  onChanged?: () => void
   /** открыть подвкладку «Мониторинг» и навестись на водителя рейса */
   onOpenMonitor?: (driverId: string) => void
   /** перейти к строке заказа в рабочем реестре (по номеру) */
@@ -182,6 +185,9 @@ export function TripExecutionPanel({ state, onOpenTrip, onOpenMonitor, onFindOrd
   const [todayKey] = useState(() => dayKeyOf(Date.now()))
   /** свёрнутые карточки (ромб → компактный статус) */
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  /** карточка рейса (drill-down в ленте): клик по строке рейса открывает
+   *  карточку — как у реестра привлечённого транспорта */
+  const [tripViewId, setTripViewId] = useState<string | null>(null)
 
   const ordersById = useMemo(() => new Map(state.orders.map((o) => [o.id, o])), [state.orders])
 
@@ -312,6 +318,19 @@ export function TripExecutionPanel({ state, onOpenTrip, onOpenMonitor, onFindOrd
 
   const hasFilters = activeKpi !== null || activeStages.size > 0 || q !== ''
 
+  // ——— карточка рейса: drill-down прямо в ленте (клик по карточке) ———
+  if (tripViewId) {
+    return (
+      <TripView
+        tripId={tripViewId}
+        state={state}
+        onChanged={onChanged ?? (() => {})}
+        onBack={() => setTripViewId(null)}
+        backLabel="К исполнению"
+      />
+    )
+  }
+
   return (
     <div className="space-y-3">
       {/* ——— KPI-плитки парка: клик — фильтр ленты; коды — чипами ——— */}
@@ -410,7 +429,7 @@ export function TripExecutionPanel({ state, onOpenTrip, onOpenMonitor, onFindOrd
           <EmptyState
             icon={<Truck className="h-8 w-8 text-slate-300" aria-hidden />}
             title="Рейсов пока нет"
-            hint="Назначьте состав заказу в «Распределении и поиске обратных рейсов» — рейс появится здесь"
+            hint="Назначьте состав заявке в «Планировании» — рейс появится здесь и в «Доставке готовой продукции»"
           />
         ) : (
           <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white/60 px-6 py-10 text-center">
@@ -448,7 +467,7 @@ export function TripExecutionPanel({ state, onOpenTrip, onOpenMonitor, onFindOrd
                     ordersById={ordersById}
                     collapsed={collapsed.has(r.key)}
                     onToggleCollapse={() => toggleCollapse(r.key)}
-                    onOpenTrip={onOpenTrip}
+                    onOpenTrip={() => setTripViewId(r.trip.id)}
                     onOpenMonitor={onOpenMonitor}
                     onFindOrder={onFindOrder}
                   />
@@ -554,8 +573,8 @@ function LegRow({ leg, ordersById, onFindOrder }: {
       {order && onFindOrder && (
         <button
           type="button"
-          onClick={() => onFindOrder(order.number)}
-          title={`Открыть заказ №${order.number} в «Распределении и поиске обратных рейсов»`}
+          onClick={(e) => { e.stopPropagation(); onFindOrder(order.number) }}
+          title={`Открыть заказ №${order.number} в «Доставке готовой продукции»`}
           className="inline-flex h-5 items-center gap-1 rounded-full bg-blue-50 px-2 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-100"
         >
           зак. №{order.number}
@@ -574,7 +593,8 @@ function LegRow({ leg, ordersById, onFindOrder }: {
   )
 }
 
-/** карточка рейса в ленте исполнения */
+/** карточка рейса в ленте исполнения: КЛИК — карточка рейса (drill-down
+ *  прямо в ленте), кнопки справа — мониторинг и сворачивание схемы */
 function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, onOpenMonitor, onFindOrder }: {
   row: Row
   ordersById: Map<string, StateResponse['orders'][number]>
@@ -587,7 +607,11 @@ function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, on
   const { trip: t } = row
   const legs = [...(t.legs ?? [])].sort((a, b) => a.seq - b.seq)
   return (
-    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+    <div
+      className={`rounded-lg border bg-white px-3 py-2.5 transition-colors ${onOpenTrip ? 'cursor-pointer hover:border-emerald-300 hover:bg-emerald-50/30' : 'border-slate-200'} border-slate-200`}
+      onClick={() => onOpenTrip?.(t.id)}
+      title={onOpenTrip ? 'Карточка рейса — исполнение по плечам, документы и действия' : undefined}
+    >
       {/* строка-заголовок: водитель, состав, статусы, быстрые действия */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-700" title="Собственный транспорт — парк АЭМЗ">
@@ -597,7 +621,9 @@ function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, on
           {t.driver?.fullName ?? 'Состав не назначен'}
         </span>
         {t.driver?.phone && (
-          <CallButton phone={t.driver.phone} name={t.driver.fullName} driverId={t.driverId} withLabel={false} className="h-6 w-6 p-0" />
+          <span onClick={(e) => e.stopPropagation()} className="flex items-center">
+            <CallButton phone={t.driver.phone} name={t.driver.fullName} driverId={t.driverId} withLabel={false} className="h-6 w-6 p-0" />
+          </span>
         )}
         {t.vehicle && (
           <span className="min-w-0 truncate text-xs text-slate-500" title="Тягач и прицеп состава">
@@ -609,7 +635,7 @@ function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, on
           {t.driver && onOpenMonitor && (
             <button
               type="button"
-              onClick={() => onOpenMonitor(t.driverId)}
+              onClick={(e) => { e.stopPropagation(); onOpenMonitor(t.driverId) }}
               title="Показать водителя на мониторинге: где машина сейчас, трек и контрольные точки"
               aria-label="Открыть мониторинг водителя"
               className="grid h-7 w-7 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
@@ -620,8 +646,8 @@ function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, on
           {onOpenTrip && (
             <button
               type="button"
-              onClick={() => onOpenTrip(t.id)}
-              title="Открыть карточку рейса в «Распределении и поиске обратных рейсов» — статусы плеч и документы"
+              onClick={(e) => { e.stopPropagation(); onOpenTrip(t.id) }}
+              title="Открыть карточку рейса — исполнение по плечам, документы, действия"
               aria-label="Открыть карточку рейса"
               className="grid h-7 w-7 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
             >
@@ -630,7 +656,7 @@ function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, on
           )}
           <button
             type="button"
-            onClick={onToggleCollapse}
+            onClick={(e) => { e.stopPropagation(); onToggleCollapse() }}
             title={collapsed ? 'Развернуть схему исполнения' : 'Свернуть схему в компактный статус'}
             aria-label={collapsed ? 'Развернуть схему исполнения' : 'Свернуть схему'}
             className="grid h-7 w-7 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"

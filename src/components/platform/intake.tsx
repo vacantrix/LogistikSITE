@@ -57,7 +57,8 @@ const TRUCK_TYPES = ['Тент', 'Борт'] as const
 /** Подписи кнопки подводки «куда ушла заявка» (мастер и распределение потока) */
 const ROUTED_HINT_LABELS: Partial<Record<TabKey, string>> = {
   drafts: 'Открыть «Черновики заявок»',
-  'own-requests': 'Открыть «Собственный транспорт»',
+  'own-plan': 'Открыть «Планирование»',
+  'own-requests': 'Открыть «Доставку готовой продукции»',
   'own-backhaul': 'Открыть «Обратные рейсы ATI.SU»',
   'own-atisu': 'Открыть «Обратные рейсы ATI.SU»',
 }
@@ -261,11 +262,11 @@ export default function IntakeTab({ onNavigate, liveTick, navFilters }: TabProps
       await load({ silent: true })
       setRoutedHint({
         text: d.tripId
-          ? `Заказ №${d.order?.number ?? r.number} создан и назначен составу — водитель получил уведомление в приложении.`
-          : `Заказ №${d.order?.number ?? r.number} создан в «Заказах» собственного транспорта — назначьте состав в разделе «Заказы».`,
-        go: 'own-requests',
+          ? `Заказ №${d.order?.number ?? r.number} создан и назначен составу — он в «Доставке готовой продукции», водитель получил уведомление в приложении.`
+          : `Заказ №${d.order?.number ?? r.number} создан и попал в «Планирование» — назначьте водителя, тягач и прицеп, и он перейдёт в «Доставку готовой продукции».`,
+        go: d.tripId ? 'own-requests' : 'own-plan',
       })
-      toast({ title: 'Заявка распределена в собственный транспорт', description: `Заказ №${d.order?.number ?? r.number}${d.tripId ? ' — рейс назначен' : ' — без назначения состава'}` })
+      toast({ title: 'Заявка распределена в собственный транспорт', description: `Заказ №${d.order?.number ?? r.number}${d.tripId ? ' — рейс назначен' : ' — в очереди планирования'}` })
     } catch (e) {
       toast({ title: 'Не удалось распределить заявку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
     } finally {
@@ -297,7 +298,7 @@ export default function IntakeTab({ onNavigate, liveTick, navFilters }: TabProps
         eyebrow="Входящие заявки"
         tone="blue"
         title="АЭМЗ поток"
-        desc="Заявки попадают сюда из 1С (кнопка «Передать заявку на АЭМЗ поток» — интеграция в плане; пока работают ручной ввод и демо-приём). Дальше логист распределяет заявку по линиям работы платформы: «В привлечённый транспорт» — черновик заявки для площадки и торгов; «В собственный транспорт» — заказ собственного парка, при желании сразу с назначением состава."
+        desc="Заявки попадают сюда из 1С (кнопка «Передать заявку на АЭМЗ поток» — интеграция в плане; пока работают ручной ввод и демо-приём). Дальше логист распределяет заявку по линиям работы платформы: «В привлечённый транспорт» — черновик заявки для площадки и торгов; «В собственный транспорт» — заявка падает в «Планирование» (или сразу назначается состав кандидатoм парка — тогда она сразу в «Доставке готовой продукции»)."
       >
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" className="h-9" onClick={() => void createDemo()} disabled={busy === 'demo'}>
@@ -983,8 +984,9 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
             <span className="font-mono text-xs font-normal text-slate-400">заявка №{target.number}</span>
           </DialogTitle>
           <DialogDescription>
-            Создаётся заказ в «Заказах» собственного парка. Состав — по возвратам парка к окну
-            погрузки: карточки кандидатов справа отсортированы по планированию.
+            Создаётся заявка в очереди «Планирования» — состав — по возвратам парка к окну
+            погрузки: карточки кандидатов справа отсортированы по планированию. Назначите состав сразу —
+            или заявка уйдёт в очередь и будет ждать водителя, тягач и прицеп.
           </DialogDescription>
         </DialogHeader>
 
@@ -1032,11 +1034,12 @@ function RouteOwnDialog({ target, hasOwnAccess, state, stateDenied, nowTick, bus
               <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/60 p-3">
                 <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">Без назначения</div>
                 <div className="mt-1 text-xs leading-relaxed text-slate-500">
-                  Заказ появится в «Заказах» со статусом «новый» — состав назначите там,
-                  когда решите, кого из парка отправить.
+                  Заявка попадёт в раздел «Планирование» (единый статус 30 «Подбор
+                  экипажа») — назначьте там водителя, тягач и прицеп, и она перейдёт
+                  в «Доставку готовой продукции».
                 </div>
                 <Button variant="outline" size="sm" className="mt-2 h-9 w-full" disabled={busy} onClick={() => onConfirm(target, {})}>
-                  Создать заказ без состава
+                  Отправить в «Планирование»
                 </Button>
               </div>
             </div>
