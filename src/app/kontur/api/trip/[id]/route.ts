@@ -25,24 +25,25 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     db.statusEvent.findMany({ where: { legId: { in: legIds } }, orderBy: { serverTs: 'asc' } }),
     db.tripEvent.findMany({ where: { tripId: id }, orderBy: { at: 'asc' } }),
     db.fileRec.findMany({ where: { ownerType: 'leg', ownerId: { in: legIds } }, orderBy: { createdAt: 'asc' } }),
-    legIds.length
-      ? platformDb.platformLog.findMany({
-          where: { contour: 'dispatcher', objectType: 'leg', objectId: { in: legIds } },
-          orderBy: { createdAt: 'desc' },
-          take: 20,
-        }).then((rows) => rows.map((r) => ({
-          id: r.id,
-          actorRole: r.actorRole ?? 'system',
-          actorName: r.actorName,
-          object: r.objectType ?? 'leg',
-          objectId: r.objectId ?? '',
-          field: r.type?.includes('.') ? r.type.split('.').slice(1).join('.') : null,
-          was: r.before,
-          became: r.after,
-          comment: r.message,
-          at: r.createdAt.toISOString(),
-        })))
-      : Promise.resolve([]),
+    platformDb.platformLog.findMany({
+      // «Логи» карточки: ВСЕ изменения по рейсу — и по плечам, и по рейсу
+      // в целом (корректировки, маршруты, состав, архив); окно логов
+      // показывает новые записи сверху, поэтому берём с запасом
+      where: { contour: 'dispatcher', objectType: { in: ['leg', 'trip'] }, objectId: { in: [...legIds, id] } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    }).then((rows) => rows.map((r) => ({
+      id: r.id,
+      actorRole: r.actorRole ?? 'system',
+      actorName: r.actorName,
+      object: r.objectType ?? 'leg',
+      objectId: r.objectId ?? '',
+      field: r.type?.includes('.') ? r.type.split('.').slice(1).join('.') : null,
+      was: r.before,
+      became: r.after,
+      comment: r.message,
+      at: r.createdAt.toISOString(),
+    }))),
   ])
 
   const [driver, vehicle, trailer] = await Promise.all([

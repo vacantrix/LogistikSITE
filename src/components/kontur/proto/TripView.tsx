@@ -11,15 +11,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useToast } from '@/hooks/use-toast'
 import { LADDER, STATUS_LABELS } from '@/lib/kontur/constants'
 import type { StateResponse, TripDetail } from '@/lib/kontur/client-types'
-import { fmtDateTime } from '@/lib/kontur/client-types'
-import { StatusChip, TimelineItem, TripStatusIcon, AckStatusIcon, DotWord, Pill } from './bits'
+import { StatusChip, TripStatusIcon, AckStatusIcon, Pill } from './bits'
 import { CallButton } from './CallButton'
-import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
+import { CrewMapBody, DriverPanel, SquareMapBox, UnitPanel } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
-import { StatusTrail, TrailTitle } from './status-trail'
+import { CardLogsWindow, buildTripLogEntries } from './card-logs'
+import { UnifiedSpine } from '@/components/platform/unified-spine'
 import { useAtiCities, resolvePointWithAti } from '@/lib/kontur/atisu/geo-resolve'
 import { BASE_CITY } from '@/lib/zone-map-data'
-import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, Wrench, ExternalLink, Loader2, MapPinned, Trash2, Route, Map as MapIcon, Archive, History } from 'lucide-react'
+import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, Wrench, ExternalLink, Loader2, MapPinned, Trash2, Route, Map as MapIcon, Archive, Container, History, ListTree, Tractor } from 'lucide-react'
 import { apiFetch as fetch } from '@/lib/kontur/base-path'
 
 export function TripView({
@@ -63,8 +63,7 @@ export function TripView({
     return <div className="p-8 text-center text-slate-500">Загрузка карточки рейса…</div>
   }
 
-  const { trip, legs, statusEvents, tripEvents, files, audit, driver, vehicle, trailer, trail } = detail
-  const eventsByLeg = new Map(legs.map((l) => [l.id, statusEvents.filter((e) => e.legId === l.id)]))
+  const { trip, legs, files, audit, driver, vehicle, trailer, trail } = detail
 
   /** восстановление рейса из архива реестра (кнопка в бейдже архива) */
   async function restoreFromArchive() {
@@ -172,6 +171,7 @@ export function TripView({
   }
 
   const uploadedFiles = files.filter((f) => f.state === 'uploaded')
+  void uploadedFiles
 
   // ——— маршрут рейса на карте: точки плечей погрузка → выгрузка ———
   // карта в карточке рейса — «где логически должна быть карта»: точки в порядке
@@ -232,6 +232,23 @@ export function TripView({
 
   const routeMap = buildRouteMap(legs)
 
+  // СТАТУСЫ: позвоночник единой системы (как в «АЭМЗ ПОТОК СТАТУСЫ»).
+  // Терминальные статусы рейса важнее хронологии (демо-даты событий могут
+  // расходиться с createdAt); иначе текущий код = последний незаменённый пункт
+  const spineCode = trip.status === 'cancelled' ? 97
+    : trip.status === 'completed' ? 95
+      : [...(trail ?? [])].reverse().find((t) => t.code != null && !t.superseded)?.code ?? 31
+
+  // ЛОГИ: все изменения по рейсу (статусы, события, записи аудита) — новые сверху
+  const logEntries = buildTripLogEntries(trail, audit, legs)
+
+  /** «30.12.2026» — для строк техники (ТО) */
+  const fmtDate = (iso?: string | null): string => {
+    if (!iso) return '—'
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return iso
+    return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })
+  }
   return (
     <div className="space-y-4">
       {/* Возврат к реестру заказов (раздел «Заказы» или «Реестр», drill-down) */}
@@ -242,110 +259,159 @@ export function TripView({
           </Button>
         </div>
       )}
-      {/* Шапка карточки — раскладка «по экрану»: слева блок водителя с фото
-          паспорта (клик — приблизить), справа состав, статусы и действия */}
+      {/* Карточка рейса: строка заголовка и действий, ниже — ЭКИПАЖ СЛЕВА
+          (водитель с фото, тягач и прицеп — фото из «Справочников», связка
+          состава) и КВАДРАТНАЯ КАРТА маршрута справа (директива раскладки) */}
       <Card className="border-slate-200 shadow-sm">
-        <CardContent className="p-4">
-          <SpreadBody
-            aside={
-              <DriverPanel driverId={driver?.id ?? null} fullName={driver?.fullName ?? 'Водитель не назначен'}>
-                {driver?.phone && (
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
-                    <span className="tabular-nums">{driver.phone}</span>
-                    <CallButton
-                      phone={driver.phone}
-                      name={driver.fullName}
-                      driverId={driver.id}
-                      orderId={legs.find((l) => l.orderId)?.orderId ?? undefined}
-                      withLabel={false}
-                      className="h-6 w-6 p-0"
-                    />
-                  </div>
-                )}
-                <div className="font-mono text-xs text-slate-600">
-                  {vehicle?.brand} ({vehicle?.plate}){trailer ? ` · прицеп ${trailer.plate}` : ''}
-                </div>
-              </DriverPanel>
-            }
-          >
-            <SpreadMain>
-              <SpreadSection title="Рейс" icon={Route}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-sm font-bold text-slate-900">Рейс {trip.id.slice(0, 8)}</span>
-                  {/* статусы — ЗНАЧКИ: слово появляется при наведении мыши */}
-                  <TripStatusIcon status={trip.status} />
-                  <AckStatusIcon status={trip.ackStatus} />
-                  {/* рейс в архиве реестра: бейдж + восстановление */}
-                  {trip.deletedAt && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">
-                      <Archive className="h-3.5 w-3.5" aria-hidden />
-                      в архиве реестра
-                      <button
-                        type="button"
-                        onClick={() => void restoreFromArchive()}
-                        className="rounded-full bg-white px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 underline-offset-2 hover:bg-amber-100 hover:underline"
-                        title="Вернуть рейс из архива в реестр исполнения"
-                      >
-                        Восстановить
-                      </button>
-                    </span>
-                  )}
-                </div>
-              </SpreadSection>
-              <SpreadSection title="Действия" className="md:col-span-2 2xl:col-span-2">
-                {/* Действия — строкой, не колонкой: информация по экрану */}
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" onClick={() => { setTargetLegId(legs[0]?.id || ''); setCorrectionOpen(true) }}>
-                    <Wrench className="h-4 w-4 mr-1" />Корректировать статус
-                  </Button>
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => legs[0] && cancelCorrection(legs[0].id)}>
-                    <Undo2 className="h-4 w-4 mr-1" />Отменить последнюю корректировку
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setCompositionOpen(true)}>
-                    <ArrowLeftRight className="h-4 w-4 mr-1" />Заменить состав
-                  </Button>
-                </div>
-              </SpreadSection>
-            </SpreadMain>
-          </SpreadBody>
-        </CardContent>
-      </Card>
-
-      {/* Маршрут рейса на карте: точки плечей (погрузка «П», выгрузка «В», база «АЭ»)
-          и дуги между ними — карта там, где ей логически место в карточке рейса */}
-      <Card className="border-slate-200 shadow-sm">
-        <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <MapIcon className="h-4 w-4 text-slate-400" aria-hidden />
-              Маршрут рейса на карте
-            </CardTitle>
-            <span className="text-xs text-slate-400">
-              {routeMap.points.length > 0
-                ? `${routeMap.points.length} ${routeMap.points.length === 1 ? 'точка' : routeMap.points.length < 5 ? 'точки' : 'точек'} · дуги — плечи по порядку`
-                : 'координаты плечей неизвестны'}
-            </span>
+        <CardContent className="space-y-4 p-4">
+          {/* заголовок: рейс, значки статусов, бейдж архива */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-sm font-bold text-slate-900">Рейс {trip.id.slice(0, 8)}</span>
+            {/* статусы — ЗНАЧКИ: слово появляется при наведении мыши */}
+            <TripStatusIcon status={trip.status} />
+            <AckStatusIcon status={trip.ackStatus} />
+            {/* рейс в архиве реестра: бейдж + восстановление */}
+            {trip.deletedAt && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                <Archive className="h-3.5 w-3.5" aria-hidden />
+                в архиве реестра
+                <button
+                  type="button"
+                  onClick={() => void restoreFromArchive()}
+                  className="rounded-full bg-white px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 underline-offset-2 hover:bg-amber-100 hover:underline"
+                  title="Вернуть рейс из архива в реестр исполнения"
+                >
+                  Восстановить
+                </button>
+              </span>
+            )}
           </div>
-        </CardHeader>
-        <CardContent>
-          <PointsMiniMap points={routeMap.points} flows={routeMap.flows} height={300} missing={routeMap.missing} />
+
+          {/* действия — строкой, не колонкой */}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => { setTargetLegId(legs[0]?.id || ''); setCorrectionOpen(true) }}>
+              <Wrench className="h-4 w-4 mr-1" />Корректировать статус
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => legs[0] && cancelCorrection(legs[0].id)}>
+              <Undo2 className="h-4 w-4 mr-1" />Отменить последнюю корректировку
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setCompositionOpen(true)}>
+              <ArrowLeftRight className="h-4 w-4 mr-1" />Заменить состав
+            </Button>
+          </div>
+
+          {/* экипаж слева · квадратная карта справа */}
+          <CrewMapBody
+            crew={
+              <>
+                <DriverPanel driverId={driver?.id ?? null} fullName={driver?.fullName ?? 'Водитель не назначен'}>
+                  {driver?.phone && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                      <span className="tabular-nums">{driver.phone}</span>
+                      <CallButton
+                        phone={driver.phone}
+                        name={driver.fullName}
+                        driverId={driver.id}
+                        orderId={legs.find((l) => l.orderId)?.orderId ?? undefined}
+                        withLabel={false}
+                        className="h-6 w-6 p-0"
+                      />
+                    </div>
+                  )}
+                </DriverPanel>
+                <UnitPanel
+                  title="Тягач"
+                  icon={Tractor}
+                  unitKind="truck"
+                  unitId={vehicle?.id ?? null}
+                  photoTitle={vehicle ? `${vehicle.brand} (${vehicle.plate})` : ''}
+                  warning={vehicle?.isRepair ? 'в ремонте' : undefined}
+                  lines={vehicle ? (
+                    <>
+                      <div className="font-semibold leading-snug text-slate-900">{vehicle.brand}</div>
+                      <div className="font-mono text-xs text-slate-600">{vehicle.plate}</div>
+                      {(vehicle.capacityT != null || vehicle.volumeM3 != null) && (
+                        <div className="text-xs text-slate-500">
+                          {[vehicle.capacityT != null ? `${vehicle.capacityT} т` : null, vehicle.volumeM3 != null ? `${vehicle.volumeM3} м³` : null].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
+                      {vehicle.techTill && <div className="text-xs text-slate-500">ТО до {fmtDate(vehicle.techTill)}</div>}
+                    </>
+                  ) : null}
+                  emptyNote="Назначьте тягач в разделе «Планирование» — здесь появятся фото из базы"
+                />
+                <UnitPanel
+                  title="Прицеп"
+                  icon={Container}
+                  unitKind="trailer"
+                  unitId={trailer?.id ?? null}
+                  photoTitle={trailer ? `${trailer.brand} (${trailer.plate})` : ''}
+                  warning={trailer?.isRepair ? 'в ремонте' : undefined}
+                  lines={trailer ? (
+                    <>
+                      <div className="font-semibold leading-snug text-slate-900">{trailer.brand}</div>
+                      <div className="font-mono text-xs text-slate-600">{trailer.plate}</div>
+                      {trailer.type && <div className="text-xs text-slate-500">{trailer.type}</div>}
+                      {(trailer.volumeM3 != null || trailer.beltsCount != null) && (
+                        <div className="text-xs text-slate-500">
+                          {[trailer.volumeM3 != null ? `${trailer.volumeM3} м³` : null, trailer.beltsCount != null ? `ремней: ${trailer.beltsCount}` : null].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
+                      {trailer.techTill && <div className="text-xs text-slate-500">ТО до {fmtDate(trailer.techTill)}</div>}
+                    </>
+                  ) : null}
+                  emptyNote="Назначьте прицеп в разделе «Планирование» — здесь появятся фото из базы"
+                />
+              </>
+            }
+            map={
+              <div className="flex h-full flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                    <MapIcon className="h-3.5 w-3.5" aria-hidden />
+                    Маршрут рейса на карте
+                  </span>
+                  <span className="text-xs text-slate-400">
+                    {routeMap.points.length > 0
+                      ? `${routeMap.points.length} ${routeMap.points.length === 1 ? 'точка' : routeMap.points.length < 5 ? 'точки' : 'точек'} · дуги — плечи по порядку`
+                      : 'координаты плечей неизвестны'}
+                  </span>
+                </div>
+                <SquareMapBox>
+                  <PointsMiniMap points={routeMap.points} flows={routeMap.flows} height="fill" missing={routeMap.missing} />
+                </SquareMapBox>
+              </div>
+            }
+          />
         </CardContent>
       </Card>
 
-      {/* ХРОНОЛОГИЯ СТАТУСОВ: полный порядок — когда и какой статус был принят
-          (единые коды 10–97; тот же трек, что в строке реестра, — здесь целиком) */}
+      {/* СТАТУСЫ — позвоночник единой системы (как в «АЭМЗ ПОТОК СТАТУСЫ»):
+          линия узлов с кодами 10–97, текущий этап подсвечен пульсом */}
       <Card className="border-slate-200 shadow-sm">
         <CardHeader className="pb-3">
-          <TrailTitle icon={History} label="Хронология статусов" />
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ListTree className="h-4 w-4 text-slate-400" aria-hidden />
+            Статусы
+          </CardTitle>
         </CardHeader>
         <CardContent>
-          {trail && trail.length > 0 ? (
-            <StatusTrail items={trail} />
-          ) : (
-            <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-sm text-slate-400">
-              Статусов пока нет — хронология появится с первым событием рейса
-            </div>
-          )}
+          <UnifiedSpine code={spineCode} track="own" />
+        </CardContent>
+      </Card>
+
+      {/* ЛОГИ: одно окно всех изменений по рейсу — новые записи сверху,
+          самые первые данные внизу (статусы, события, правки логиста) */}
+      <Card className="border-slate-200 shadow-sm">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <History className="h-4 w-4 text-slate-400" aria-hidden />
+            Логи
+            <span className="font-normal text-xs text-slate-400">все изменения по рейсу · новые сверху</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <CardLogsWindow entries={logEntries} emptyText="Логов пока нет — записи появятся с первым событием рейса" />
         </CardContent>
       </Card>
 
@@ -385,18 +451,10 @@ export function TripView({
                 leg={leg}
                 onSaved={() => { load(); onChanged() }}
               />
-              {/* Таймлайн и документы — рядом, «по экрану», не в ряд подряд */}
-              <div className="grid gap-4 lg:grid-cols-2">
-                <div>
-                  <div className="mb-2 text-xs font-medium text-slate-500 uppercase">Таймлайн событий</div>
-                  <div className="max-h-80 overflow-y-auto pr-2">
-                    {(eventsByLeg.get(leg.id) || []).slice().reverse().map((ev) => (
-                      <TimelineItem key={ev.id} ev={ev} drivers={state.drivers} />
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <div className="mb-2 text-xs font-medium text-slate-500 uppercase">Документы</div>
+              {/* Документы плеча — все события и изменения по рейсу теперь в
+                  одном окне «Логи» карточки, таймлайн внутрь плеча не дублируем */}
+              <div>
+                <div className="mb-2 text-xs font-medium text-slate-500 uppercase">Документы</div>
                   {legFiles.length > 0 ? (
                     <div className="space-y-2">
                       {legFiles.map((f) => (
@@ -423,41 +481,11 @@ export function TripView({
                   ) : (
                     <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-sm text-slate-400">Документов по плечу пока нет</div>
                   )}
-                </div>
               </div>
             </CardContent>
           </Card>
         )
       })}
-
-      {/* События рейса и аудит */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card className="border-slate-200 shadow-sm">
-          <CardHeader className="pb-2"><CardTitle className="text-sm">События рейса</CardTitle></CardHeader>
-          <CardContent className="space-y-2 max-h-72 overflow-y-auto">
-            {tripEvents.length === 0 && <div className="text-sm text-slate-400">Пока нет событий</div>}
-            {tripEvents.map((te) => (
-              <div key={te.id} className="text-xs text-slate-600 border-b border-slate-100 pb-1.5">
-                <span className="font-medium">{te.type}</span> · {fmtDateTime(te.at)}
-                {te.payload && <div className="text-slate-400 font-mono text-[10px] truncate">{te.payload}</div>}
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-        <Card className="border-slate-200 shadow-sm">
-          <CardHeader className="pb-2"><CardTitle className="text-sm">Аудит (последние записи)</CardTitle></CardHeader>
-          <CardContent className="space-y-2 max-h-72 overflow-y-auto">
-            {audit.length === 0 && <div className="text-sm text-slate-400">Пока нет записей</div>}
-            {audit.map((a) => (
-              <div key={a.id} className="text-xs text-slate-600 border-b border-slate-100 pb-1.5">
-                <span className="font-medium">{a.actorRole}</span> · {a.object} · {a.field || '—'}: {a.was || '∅'} → {a.became || '∅'}
-                {a.comment && <div className="text-slate-400">«{a.comment}»</div>}
-                <div className="text-slate-400">{fmtDateTime(a.at)}</div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
 
       {/* Диалог корректировки */}
       <Dialog open={correctionOpen} onOpenChange={setCorrectionOpen}>

@@ -4,27 +4,28 @@
  * КАРТОЧКА ЗАЯВКИ (без рейса) — drill-down строки-заявки единого реестра
  * «Исполнения рейсов».
  *
- * Директива: «при клике по заказу всегда открывается карточка рейса, где
- * мини-карта, блок с фото водителя, тягач, прицеп, полная информация и логи
- * с статусами». У заявки до планирования рейса ещё нет — карточка зеркалит
- * карточку рейса (TripView): та же раскладка «водитель с фото слева», место
- * состава — честное «не назначен», мини-карта маршрута заявки, полная
- * информация о заявке и ХРОНОЛОГИЯ СТАТУСОВ (когда и какой статус принят).
+ * Директива раскладки (пакет правок): «слева фото водителя, тягач и прицеп;
+ * справа карта в квадратном виде; с тягачом и прицепом тоже связка с фото
+ * из базы». У заявки до планирования состава ещё нет — панели состава
+ * честно показывают «не назначен», раскладка зеркалит карточку рейса.
+ *
+ * Статусы — позвоночник единой системы (как в «АЭМЗ ПОТОК СТАТУСЫ»),
+ * ниже — окно логов: все изменения по заявке, новые записи сверху.
  *
  * Здесь же — переход в «Планирование»: назначить водителя, тягач и прицеп.
  */
 import { useMemo } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/kontur/ui/card'
 import { Button } from '@/components/kontur/ui/button'
-import { ArrowLeft, CalendarDays, ClipboardList, Hash, Inbox, MapPin, Package, Route, Ruler, Truck, UserRound } from 'lucide-react'
+import { ArrowLeft, CalendarDays, Container, Hash, History, Inbox, ListTree, MapPin, Package, Route, Tractor } from 'lucide-react'
 import type { Order, StateResponse, TrailItem } from '@/lib/kontur/client-types'
 import { UNIFIED_STATUSES } from '@/lib/unified-codes'
-import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
-import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from './card-spread'
+import { UnifiedCodeBadge, UnifiedSpine } from '@/components/platform/unified-spine'
+import { CrewMapBody, DriverPanel, SquareMapBox, UnitPanel } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
 import { useAtiCities, resolvePointWithAti } from '@/lib/kontur/atisu/geo-resolve'
 import { BASE_CITY } from '@/lib/zone-map-data'
-import { StatusTrail, TrailTitle } from './status-trail'
+import { CardLogsWindow, buildOrderLogEntries } from './card-logs'
 import { Pill } from './bits'
 
 const fmtDate = (iso?: string | null): string => {
@@ -89,6 +90,10 @@ export function OrderView({
   const current = trail?.filter((it) => it.code != null && !it.superseded).at(-1) ?? null
   const currentCode = current?.code ?? 30
 
+  // ЛОГИ: все изменения по заявке (создание + записи журнала) — новые сверху
+  const logEntries = useMemo(() => buildOrderLogEntries(trail), [trail])
+  void state
+
   return (
     <div className="space-y-4">
       {onBack && (
@@ -99,76 +104,99 @@ export function OrderView({
         </div>
       )}
 
-      {/* Шапка карточки — та же раскладка, что у карточки рейса: слева блок
-          водителя (пока «не назначен»), справа заявка, статусы и действия */}
+      {/* Карточка заявки: заголовок и действие, ниже — СОСТАВ СЛЕВА (пока
+          «не назначен»: фото появятся после планирования) и КВАДРАТНАЯ КАРТА
+          маршрута справа — та же раскладка, что у карточки рейса */}
       <Card className="border-slate-200 shadow-sm">
-        <CardContent className="p-4">
-          <SpreadBody
-            aside={
-              <DriverPanel driverId={null} fullName="Водитель не назначен" emptyNote="Назначьте водителя, тягач и прицеп в разделе «Планирование» — после этого здесь появится фото водителя и состав">
-                <div />
-              </DriverPanel>
-            }
-          >
-            <SpreadMain>
-              <SpreadSection title="Заявка" icon={ClipboardList}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-sm font-bold text-slate-900">№&thinsp;{order.number}</span>
-                  <UnifiedCodeBadge code={currentCode} title={`${currentCode} · ${UNIFIED_STATUSES[currentCode].label}`} />
-                  <span className="text-sm font-medium text-slate-700">{UNIFIED_STATUSES[currentCode].label}</span>
-                </div>
-                <div className="text-xs text-slate-500">{SOURCE_LABELS[order.source] ?? order.source}</div>
-              </SpreadSection>
-              <SpreadSection title="Состав" icon={Truck}>
-                <div className="flex flex-wrap items-center gap-3 text-sm text-slate-400">
-                  <span className="inline-flex items-center gap-1.5"><UserRound className="h-4 w-4" aria-hidden />водитель — не назначен</span>
-                  <span className="inline-flex items-center gap-1.5"><Truck className="h-4 w-4" aria-hidden />тягач — не назначен</span>
-                  <span className="inline-flex items-center gap-1.5"><Ruler className="h-4 w-4" aria-hidden />прицеп — не назначен</span>
-                </div>
-              </SpreadSection>
-              <SpreadSection title="Действия" className="md:col-span-2 2xl:col-span-2">
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" onClick={onOpenPlanning}>
-                    <Inbox className="h-4 w-4 mr-1" />Назначить состав в «Планировании»
-                  </Button>
-                </div>
-              </SpreadSection>
-            </SpreadMain>
-          </SpreadBody>
-        </CardContent>
-      </Card>
-
-      {/* Маршрут заявки на мини-карте: погрузка «П»/база «АЭ» → выгрузка «В» */}
-      <Card className="border-slate-200 shadow-sm">
-        <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <MapPin className="h-4 w-4 text-slate-400" aria-hidden />
-              Маршрут заявки на карте
-            </CardTitle>
-            <span className="text-xs text-slate-400">
-              {routeMap.points.length > 0 ? 'точки погрузки и выгрузки' : 'координаты заявки неизвестны'}
-            </span>
+        <CardContent className="space-y-4 p-4">
+          {/* заголовок: заявка, код статуса, источник */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-sm font-bold text-slate-900">№&thinsp;{order.number}</span>
+            <UnifiedCodeBadge code={currentCode} title={`${currentCode} · ${UNIFIED_STATUSES[currentCode].label}`} />
+            <span className="text-sm font-medium text-slate-700">{UNIFIED_STATUSES[currentCode].label}</span>
           </div>
-        </CardHeader>
-        <CardContent>
-          <PointsMiniMap points={routeMap.points} flows={routeMap.flows} height={280} missing={routeMap.missing} />
+          <div className="text-xs text-slate-500">{SOURCE_LABELS[order.source] ?? order.source}</div>
+
+          {/* действие — назначить состав */}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={onOpenPlanning}>
+              <Inbox className="h-4 w-4 mr-1" />Назначить состав в «Планировании»
+            </Button>
+          </div>
+
+          {/* состав слева · квадратная карта справа */}
+          <CrewMapBody
+            crew={
+              <>
+                <DriverPanel driverId={null} fullName="Водитель не назначен" emptyNote="Назначьте водителя в разделе «Планирование» — после этого здесь появится его фото" >
+                  <div />
+                </DriverPanel>
+                <UnitPanel
+                  title="Тягач"
+                  icon={Tractor}
+                  unitKind="truck"
+                  unitId={null}
+                  photoTitle=""
+                  lines={null}
+                  emptyNote="После планирования здесь появятся марка, номер и фото из базы"
+                />
+                <UnitPanel
+                  title="Прицеп"
+                  icon={Container}
+                  unitKind="trailer"
+                  unitId={null}
+                  photoTitle=""
+                  lines={null}
+                  emptyNote="После планирования здесь появятся тип, номер и фото из базы"
+                />
+              </>
+            }
+            map={
+              <div className="flex h-full flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                    <MapPin className="h-3.5 w-3.5" aria-hidden />
+                    Маршрут заявки на карте
+                  </span>
+                  <span className="text-xs text-slate-400">
+                    {routeMap.points.length > 0 ? 'точки погрузки и выгрузки' : 'координаты заявки неизвестны'}
+                  </span>
+                </div>
+                <SquareMapBox>
+                  <PointsMiniMap points={routeMap.points} flows={routeMap.flows} height="fill" missing={routeMap.missing} />
+                </SquareMapBox>
+              </div>
+            }
+          />
         </CardContent>
       </Card>
 
-      {/* ХРОНОЛОГИЯ СТАТУСОВ: когда и какой статус был принят */}
+      {/* СТАТУСЫ — позвоночник единой системы (как в «АЭМЗ ПОТОК СТАТУСЫ»):
+          линия узлов с кодами 10–97, текущий этап — «Подбор экипажа» */}
       <Card className="border-slate-200 shadow-sm">
         <CardHeader className="pb-3">
-          <TrailTitle label="Хронология статусов заявки" />
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ListTree className="h-4 w-4 text-slate-400" aria-hidden />
+            Статусы
+          </CardTitle>
         </CardHeader>
         <CardContent>
-          {trail && trail.length > 0 ? (
-            <StatusTrail items={trail} />
-          ) : (
-            <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-sm text-slate-400">
-              Статусов пока нет — хронология появится с первым событием заявки
-            </div>
-          )}
+          <UnifiedSpine code={currentCode} track="own" />
+        </CardContent>
+      </Card>
+
+      {/* ЛОГИ: одно окно всех изменений по заявке — новые записи сверху,
+          самые первые данные внизу */}
+      <Card className="border-slate-200 shadow-sm">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <History className="h-4 w-4 text-slate-400" aria-hidden />
+            Логи
+            <span className="font-normal text-xs text-slate-400">все изменения по заявке · новые сверху</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <CardLogsWindow entries={logEntries} emptyText="Логов пока нет — записи появятся с первым изменением заявки" />
         </CardContent>
       </Card>
 

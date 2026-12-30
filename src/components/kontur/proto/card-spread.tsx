@@ -23,6 +23,7 @@
 import type { LucideIcon } from 'lucide-react'
 import { UserRound } from 'lucide-react'
 import { DriverPhoto } from '@/components/platform/driver-photo'
+import { UnitPhoto } from '@/components/platform/unit-photo'
 
 /** Каркас раскладки: слева блок водителя, справа — контент по экрану */
 export function SpreadBody({
@@ -128,6 +129,101 @@ export function DriverPanel({
           {emptyNote && <div className="text-xs leading-relaxed text-slate-400">{emptyNote}</div>}
         </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * Панель ТЕХНИКИ состава (тягач/прицеп) — «связка» с фото из базы.
+ *
+ * Директива карточки заказа: «слева фото водителя, тягач и прицеп; с тягачом
+ * и прицепом тоже сделать связку, чтобы показывались фотографии из базы».
+ * Панель зеркалит блок водителя: заголовок с иконкой, фото из «Справочников»
+ * (клик — приблизить), строки описания. Техники нет — заглушка «не назначен».
+ */
+export function UnitPanel({
+  title,
+  icon: Icon,
+  unitId,
+  unitKind,
+  photoTitle,
+  lines,
+  emptyTitle = 'Не назначен',
+  emptyNote,
+  warning,
+}: {
+  title: string
+  icon: LucideIcon
+  /** id записи справочника: фото и строки показываются, только если он есть */
+  unitId?: string | null
+  /** вид техники — откуда брать фото (truck | trailer) */
+  unitKind: 'truck' | 'trailer'
+  /** подпись для крупного просмотра фото (марка и госномер) */
+  photoTitle: string
+  /** строки описания (марка, номер, ТО…) */
+  lines: React.ReactNode
+  emptyTitle?: string
+  emptyNote?: string
+  /** предупреждение строки (в ремонте…) */
+  warning?: string
+}) {
+  return (
+    <section className="rounded-lg border border-slate-200 bg-white p-3">
+      <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
+        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{title}</span>
+        {warning && (
+          <span className="ml-auto inline-flex items-center rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+            {warning}
+          </span>
+        )}
+      </div>
+      {unitId ? (
+        <div className="flex items-start gap-2.5">
+          <UnitPhoto kind={unitKind} id={unitId} title={photoTitle} size="lg" />
+          <div className="min-w-0 flex-1 space-y-1 text-sm text-slate-700">{lines}</div>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-3 py-6 text-center">
+          <Icon className="h-7 w-7 text-slate-300" aria-hidden />
+          <div className="text-sm font-medium text-slate-600">{emptyTitle}</div>
+          {emptyNote && <div className="text-xs leading-relaxed text-slate-400">{emptyNote}</div>}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/**
+ * Каркас карточки заказа/рейса: СЛЕВА состав (водитель с фото, тягач, прицеп),
+ * СПРАВА карта маршрута в квадратном виде — директива: «справа пусть будет
+ * карта в квадратном виде, слева фото водителя, тягач и прицеп».
+ *
+ * На узких экранах колонки складываются в одну (состав сверху, карта ниже).
+ */
+export function CrewMapBody({
+  crew,
+  map,
+}: {
+  /** левая колонка: панели водителя, тягача и прицепа */
+  crew: React.ReactNode
+  /** правая колонка: квадратная карта маршрута */
+  map: React.ReactNode
+}) {
+  return (
+    <div className="grid w-full items-start gap-4 xl:grid-cols-[344px_minmax(0,1fr)]">
+      <div className="min-w-0 space-y-3">{crew}</div>
+      <div className="min-w-0">{map}</div>
+    </div>
+  )
+}
+
+/** Квадратная карта маршрута: контейнер 1:1 (сторона ≤ 600px), внутри —
+ *  мини-карта, занимающая всю высоту (height="fill"). */
+export function SquareMapBox({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="mx-auto w-full max-w-[600px]">
+      <div className="aspect-square w-full">{children}</div>
     </div>
   )
 }

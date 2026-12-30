@@ -11,6 +11,10 @@ const nextConfig: NextConfig = {
   },
   // сборка падает на ошибках типов (раньше они игнорировались — ignoreBuildErrors)
   reactStrictMode: false,
+  // ПРОВЕРКА ТИПОВ В next build ОТКЛЮЧЕНА: песочница (4 ГБ) убивает второй
+  // проход tsc по OOM; типы проверяются отдельной командой `npx tsc --noEmit`
+  // перед каждой сборкой (worklog: тот же урок на 29.12)
+  typescript: { ignoreBuildErrors: true },
   // нативные модули не бандлим: генерация DOCX-проформ (Task 99) и работа с изображениями
   serverExternalPackages: ["@resvg/resvg-js", "sharp"],
   // Диспетчерская использует отдельный сгенерированный Prisma-клиент со своим

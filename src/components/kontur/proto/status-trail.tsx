@@ -5,10 +5,10 @@
  *
  * Директива реестра: «реестры по рейсам и заказам отображают полный порядок,
  * с визуализацией статусов и логами, когда и какой статус был принят; при
- * клике на статус — гиперссылка». Трек — общий кирпич трёх мест:
- *  — строка реестра (компактный трек: последние статусы, остальное — «+N»);
- *  — карточка рейса (полная хронология статусов);
- *  — карточка заявки без рейса (та же хронология заявки).
+ * клике на статус — гиперссылка». Трек — общий кирпич строки реестра
+ * (компактный трек: последние статусы, остальное — «+N»); в карточках
+ * статусы показывает позвоночник «АЭМЗ ПОТОК СТАТУСЫ» (unified-spine),
+ * а все изменения — окно «Логи» (card-logs).
  *
  * Чип = единый код 10–97 + время; наведение показывает подпись, автора и
  * комментарий; клик — гиперссылка (открывает карточку). События, заменённые
@@ -17,7 +17,6 @@
 import { UNIFIED_STATUSES } from '@/lib/unified-codes'
 import type { TrailItem } from '@/lib/kontur/client-types'
 import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
-import { History, type LucideIcon } from 'lucide-react'
 
 /** «30.12 14:05» — короткая метка момента для чипа */
 function shortStamp(iso: string): string {
@@ -104,7 +103,7 @@ export function StatusTrail({ items, onOpen, compact = false }: {
     .join('\n')
 
   return (
-    <span className="inline-flex max-w-full flex-wrap items-center gap-1" role="group" aria-label="Хронология статусов">
+    <span className="inline-flex max-w-full flex-wrap items-center gap-1" role="group" aria-label="Статусы">
       {head.map((it, i) => <TrailChip key={`h-${i}-${it.at}`} it={it} onOpen={onOpen} />)}
       {hidden > 0 && (
         <span
@@ -122,17 +121,6 @@ export function StatusTrail({ items, onOpen, compact = false }: {
           current={head.length + hidden + i === currentIdx}
         />
       ))}
-    </span>
-  )
-}
-
-/** Заголовок блока хронологии (карточки) — единый для рейса и заявки */
-export function TrailTitle({ icon: Icon = History, label = 'Хронология статусов' }: { icon?: LucideIcon; label?: string }) {
-  return (
-    <span className="flex items-center gap-2 text-base font-semibold text-slate-800">
-      <Icon className="h-4 w-4 text-slate-400" aria-hidden />
-      {label}
-      <span className="font-normal text-xs text-slate-400">когда и какой статус был принят</span>
     </span>
   )
 }

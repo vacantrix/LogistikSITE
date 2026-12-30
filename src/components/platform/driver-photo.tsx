@@ -186,18 +186,23 @@ export function DriverPhoto({
 }
 
 /**
- * Просмотр фото паспорта с приближением: колесо мыши — зум (1×–8×),
+ * Просмотр фото с приближением: колесо мыши — зум (1×–8×),
  * перетаскивание — сдвиг, двойной клик — 1× ↔ 2,5×, панель +/−/«1:1».
  * Открыли фото — можно прочитать реквизиты, не открывая «Справочники».
+ *
+ * Общий для фото водителя (паспорт) и фото техники (тягач/прицеп):
+ * экспортируется для unit-photo.tsx.
  */
-function PhotoZoomViewer({ src, alt }: { src: string; alt: string }) {
+export function PhotoZoomViewer({ src, alt }: { src: string; alt: string }) {
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [dragging, setDragging] = useState(false)
   const dragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null)
   const areaRef = useRef<HTMLDivElement | null>(null)
 
   // сброс при каждом открытии
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- сброс масштаба и положения при смене фото
     setZoom(1)
     setPan({ x: 0, y: 0 })
   }, [src])
@@ -226,6 +231,7 @@ function PhotoZoomViewer({ src, alt }: { src: string; alt: string }) {
     if (zoom <= MIN_ZOOM) return
     e.currentTarget.setPointerCapture(e.pointerId)
     dragRef.current = { px: e.clientX, py: e.clientY, x: pan.x, y: pan.y }
+    setDragging(true)
   }
   const onPointerMove = (e: React.PointerEvent) => {
     const d = dragRef.current
@@ -234,12 +240,13 @@ function PhotoZoomViewer({ src, alt }: { src: string; alt: string }) {
   }
   const onPointerUp = (e: React.PointerEvent) => {
     dragRef.current = null
+    setDragging(false)
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
   }
 
-  const cursor = zoom > MIN_ZOOM ? (dragRef.current ? 'grabbing' : 'grab') : 'zoom-in'
+  const cursor = zoom > MIN_ZOOM ? (dragging ? 'grabbing' : 'grab') : 'zoom-in'
 
   return (
     <div className="p-3 pt-1">
