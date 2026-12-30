@@ -5,18 +5,18 @@
  * Вид синхронизирован с «Реестром заявок»: верхние табы — ЕДИНЫЕ СТАТУСЫ 10–97
  * (unified-codes.ts) со счётчиками, поиск, сортировка, sticky-шапка таблицы под
  * шапкой сайта (md+) и список без внутреннего скролл-окна.
- * Действия — иконками (просмотр, закрыть рейс). Карточка рейса — этапы (Pipeline)
- * и журнал событий. В реестр попадают заявки с выбранным перевозчиком:
+ * Действия — иконками (просмотр, закрыть рейс). Карточка рейса — трёхзонная
+ * (фото состава | полная информация | квадратная карта) + статусы + логи.
+ * В реестр попадают заявки с выбранным перевозчиком:
  * коды 41 Перевозчик выбран → 42 Договор оформляется → 70 В пути →
  * 90 Документы и сверка → 95 Закрыт.
  */
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  ChevronRight, CircleCheck, Download, Eye, FileText, Files,
-  Image as ImageIcon, ScrollText, Search,
+  CircleCheck, Eye, ScrollText, Search,
 } from 'lucide-react'
 import {
-  EmptyState, ErrorBlock, InfoTip, LoadingBlock, SectionHeader, StatusDot, WithTip, type TabProps,
+  EmptyState, ErrorBlock, LoadingBlock, SectionHeader, StatusDot, type TabProps,
 } from '@/components/platform/common'
 import { IoButtons } from '@/components/platform/io-buttons'
 import {
@@ -36,119 +36,22 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useToast } from '@/hooks/use-toast'
-import { api, secureFileUrl } from '@/lib/api'
+import { api } from '@/lib/api'
 import { pointInfo } from '@/lib/points'
-import { formatKm, straightLineKm } from '@/lib/geo'
-import { useRoadDistance } from '@/lib/use-road-distance'
-import { RouteButton } from '@/components/platform/route-dialog'
 import { useCan } from '@/components/platform/perms'
+import { RequestTnCard } from '@/components/platform/request-tn-card'
 import {
-  REGISTRY_STEPS, REQUEST_STATUS_META, fmtDateTime, num, rate, registryStepIndex,
+  REQUEST_STATUS_META, fmtDateTime, num, rate,
 } from '@/lib/status'
 import { UNIFIED_STATUSES, unifiedCodeOfRequest } from '@/lib/unified-codes'
 import { UnifiedCodeBadge } from '@/components/platform/unified-spine'
 import {
-  REQUEST_FILE_META, TRANSPORT_OWNERSHIP_META,
-  type DriverDTO, type ExecutorRole, type RequestDTO, type TrailerDTO, type TruckDTO,
+  TRANSPORT_OWNERSHIP_META,
+  type DriverDTO, type RequestDTO, type TrailerDTO, type TruckDTO,
 } from '@/lib/types'
 
 const THIN_SCROLL = '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full'
 
-/** Размер файла в списках обмена: до 1 МБ — килобайты, крупнее — мегабайты */
-const kb = (n: number): string => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} КБ` : `${(n / 1024 / 1024).toFixed(1)} МБ`)
-
-/** Подписи исполнителя по заявке (Task 109): заказ-заявка перевозчику или поручение экспедитору */
-const EXECUTOR_ROLE_LABEL: Record<ExecutorRole, string> = { CARRIER: 'Перевозчик', FORWARDER: 'Экспедитор' }
-
-/** Адрес точки маршрута: из справочника либо «по данным заявки» с сырым значением */
-const pointAddress = (raw: string): string => {
-  const info = pointInfo(raw)
-  return info.known ? info.address : `Адрес по данным заявки: ${raw}`
-}
-
-/**
- * Панель маршрута в карточке рейса (Task 110-c): полные названия и адреса точек
- * погрузки/выгрузки, расстояние по автомобильному маршруту (OSRM; пока не
- * посчитано — по прямой) и переход к автомобильному маршруту в Яндекс.Картах.
- * Точка, которой нет в справочнике, показывается «по данным заявки».
- */
-function RoutePanel({ from, to, number }: { from: string; to: string; number: string }) {
-  const { km: roadKm, road } = useRoadDistance(from, to)
-  const km = roadKm ?? straightLineKm(from, to)
-  const points = [
-    { label: 'Погрузка', raw: from, info: pointInfo(from) },
-    { label: 'Выгрузка', raw: to, info: pointInfo(to) },
-  ]
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs font-medium text-slate-500">Маршрут</div>
-        <div className="flex flex-wrap items-center gap-2">
-          <WithTip tip={road ? 'Расстояние по автомобильным дорогам между точками погрузки и выгрузки (OSRM)' : 'Пока маршрут рассчитывается — расстояние по прямой; дорожное подставится автоматически'}>
-            <span tabIndex={0} className="flex items-baseline gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1">
-              <span className="text-[11px] text-slate-500">{road ? 'по маршруту' : 'по прямой'}</span>
-              <span className="text-sm font-semibold text-slate-900">{km != null ? `${road ? '' : '≈ '}${formatKm(km)}` : '—'}</span>
-            </span>
-          </WithTip>
-          <RouteButton from={from} to={to} number={number} />
-        </div>
-      </div>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        {points.map(({ label, raw, info }) => {
-          const Icon = info.icon
-          return (
-            <div key={label} className="flex gap-2.5">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100" aria-hidden>
-                <Icon className="h-3.5 w-3.5 text-slate-500" />
-              </span>
-              <div className="min-w-0">
-                <div className="text-[11px] leading-tight text-slate-500">
-                  {label}{info.known && ` · ${info.short}`}
-                </div>
-                <div className="text-sm font-semibold leading-snug text-slate-900">{info.known ? info.name : raw}</div>
-                <div className={`mt-0.5 text-[13px] leading-snug ${info.known ? 'text-slate-600' : 'text-slate-500'}`}>
-                  {pointAddress(raw)}
-                </div>
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
-/** Файлы обмена перевозчик ↔ логист по заявке (Task 109): вид, автор, дата, размер, «Скачать» */
-function RequestFilesList({ files }: { files: RequestDTO['files'] }) {
-  return (
-    <ul className="space-y-1.5">
-      {files.map((f) => {
-        const FileIcon = f.isImage ? ImageIcon : FileText
-        return (
-          <li key={f.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white px-3 py-2">
-            <FileIcon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-slate-900">{f.fileName}</span>
-              <span className="block text-[11px] text-slate-500">
-                {REQUEST_FILE_META[f.kind].label} · {f.uploadedByName} · {fmtDateTime(f.createdAt)}
-              </span>
-            </span>
-            <span className="shrink-0 text-[11px] tabular-nums text-slate-400">{kb(f.sizeBytes)}</span>
-            <a
-              href={secureFileUrl(f.url)}
-              download={f.fileName}
-              className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline"
-              aria-label={`Скачать ${f.fileName}`}
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden />
-              Скачать
-            </a>
-          </li>
-        )
-      })}
-    </ul>
-  )
-}
 
 type SortOrder = 'desc' | 'asc'
 
@@ -160,33 +63,6 @@ const TRIP_STATUSES = ['AWARDED', 'DOCS_REVIEW', 'AT_LOGIST', 'CONFIRMED', 'CLOS
 const isTrip = (status: string): boolean => (TRIP_STATUSES as readonly string[]).includes(status)
 const tripStatusMeta = (status: string) =>
   REQUEST_STATUS_META[status as keyof typeof REQUEST_STATUS_META] ?? REQUEST_STATUS_META.PUBLISHED
-
-/** Пайплайн из 8 статусов записи реестра */
-function Pipeline({ status, passPackage, etrnStatus }: { status: string; passPackage: boolean; etrnStatus: string }) {
-  const cur = registryStepIndex(status, passPackage, etrnStatus)
-  return (
-    <div className="flex flex-wrap items-center gap-1" role="list" aria-label="Этапы рейса">
-      {REGISTRY_STEPS.map((step, i) => (
-        <Fragment key={step}>
-          {i > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />}
-          <span
-            role="listitem"
-            aria-current={i === cur ? 'step' : undefined}
-            className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium ${
-              i < cur
-                ? 'border-slate-200 bg-white text-slate-600'
-                : i === cur
-                  ? 'border-slate-900 bg-slate-900 text-white'
-                  : 'border-slate-200 bg-white text-slate-400'
-            }`}
-          >
-            {step}
-          </span>
-        </Fragment>
-      ))}
-    </div>
-  )
-}
 
 function DocBadges({ r, stacked }: { r: RequestDTO; stacked?: boolean }) {
   const docsChecked = ['AT_LOGIST', 'CONFIRMED', 'CLOSED'].includes(r.status)
@@ -587,127 +463,19 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
               </DialogHeader>
 
               <div className={`flex-1 overflow-y-auto p-5 ${THIN_SCROLL}`}>
-              <div className="mx-auto max-w-3xl space-y-4">
-                <Pipeline status={detail.status} passPackage={detail.passPackage} etrnStatus={detail.etrnStatus} />
-
-                {/* Маршрут (Task 110-c): полные адреса точек, расстояние, построение маршрута */}
-                <RoutePanel from={detail.fromPoint} to={detail.toPoint} number={detail.number} />
-
-                <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-3">
-                  <div>
-                    <div className="text-[11px] text-slate-500">Груз</div>
-                    <div className="text-sm font-medium text-slate-800">{detail.cargo}, {num(detail.tonnage)} т · {detail.truckType}</div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Погрузка</div>
-                    <div className="text-sm font-medium text-slate-800">{detail.loadDate} · {detail.loadWindow}</div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Перевозчик</div>
-                    <div className="text-sm font-medium text-slate-800">{detail.winnerName ?? '—'}</div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Водитель</div>
-                    <div className="text-sm font-medium text-slate-800">
-                      {detail.driverId ? drivers.get(detail.driverId)?.fullName ?? '—' : '—'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">ТС</div>
-                    <div className="text-sm font-medium text-slate-800">
-                      {detail.truckId ? (() => {
-                        const t = trucks.get(detail.truckId)
-                        return t ? `${t.brand} · ${t.plate}` : '—'
-                      })() : '—'}
-                      {detail.trailerId && trailers.get(detail.trailerId) && (
-                        <span className="text-slate-500"> + {trailers.get(detail.trailerId)?.plate}</span>
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Ставка</div>
-                    <div className="text-sm font-medium text-slate-800">{rate(detail.startRate)} → {rate(detail.bestRate)}</div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Экономия</div>
-                    <div className={`text-sm font-semibold ${(detail.savings ?? 0) > 0 ? 'text-slate-900' : 'text-slate-500'}`}>
-                      {rate(detail.savings)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Документы</div>
-                    <div className="mt-0.5"><DocBadges r={detail} /></div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Создатель</div>
-                    <div className="text-sm font-medium text-slate-800">{detail.createdBy || '—'}</div>
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-1 text-[11px] text-slate-500">
-                      Исполнитель по заявке
-                      {detail.executorRole === null && (
-                        <InfoTip label="Исполнитель по заявке">
-                          Перевозчик не выбирал исполнителя по этой заявке — работа ведётся по роли компании
-                        </InfoTip>
-                      )}
-                    </div>
-                    <div className="text-sm font-medium text-slate-800">
-                      {detail.executorRole ? EXECUTOR_ROLE_LABEL[detail.executorRole] : 'По роли компании'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Транспорт по заявке</div>
-                    <div className="text-sm font-medium text-slate-800">
-                      {TRANSPORT_OWNERSHIP_META[detail.transportOwnership].label}
-                    </div>
-                  </div>
-                </div>
-
-                {/* комментарий для исполнителя и комментарий сверки (Task 110-c) */}
-                {detail.comment && (
-                  <div className="rounded-lg border border-slate-200 bg-white p-3">
-                    <div className="text-[11px] text-muted-foreground">Комментарий для исполнителя</div>
-                    <p className="mt-1 whitespace-pre-line text-sm text-slate-800">{detail.comment}</p>
-                  </div>
-                )}
-                {detail.verifyComment && (
-                  <div className="rounded-lg border border-slate-200 bg-white p-3">
-                    <div className="text-[11px] text-muted-foreground">Комментарий сверки</div>
-                    <p className="mt-1 whitespace-pre-line text-sm text-slate-800">{detail.verifyComment}</p>
-                  </div>
-                )}
-
-                {/* обмен документами по заявке (Task 109) */}
-                <section className="border-t border-slate-100 pt-3">
-                  <h4 className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                    <Files className="h-3.5 w-3.5" aria-hidden />
-                    Обмен документами по заявке
-                  </h4>
-                  {detail.files.length === 0
-                    ? <p className="mt-2 text-sm text-slate-400">Обмена документами не было</p>
-                    : <div className="mt-2"><RequestFilesList files={detail.files} /></div>}
-                </section>
-
-                {/* журнал событий */}
-                <div className="border-t border-slate-100 pt-3">
-                  <div className="mb-2 text-xs font-medium text-slate-500">Журнал событий</div>
-                  <div className={`max-h-60 space-y-2 overflow-y-auto rounded-xl border border-slate-200 p-3 ${THIN_SCROLL}`}>
-                    {[...detail.events]
-                      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-                      .map((ev) => (
-                        <div key={ev.id} className="flex items-start gap-3 text-sm">
-                          <span className="shrink-0 font-mono text-xs text-slate-500">{fmtDateTime(ev.createdAt)}</span>
-                          <span className="text-slate-700">{ev.message}</span>
-                        </div>
-                      ))}
-                    {detail.events.length === 0 && (
-                      <div className="text-sm text-slate-400">Событий пока нет</div>
-                    )}
-                  </div>
-                </div>
-
-                {/* закрытие рейса — по праву trip:close (Task 111) */}
-                {detail.status === 'CONFIRMED' && can('trip:close') && (
+              {/* Карточка рейса — та же трёхзонная раскладка, что у заказов и
+                  рейсов собственного транспорта: слева фото состава
+                  (водитель/тягач/прицеп из базы), в центре ПОЛНАЯ информация
+                  о перевозке по ТН и заявке, справа квадратная карта; ниже —
+                  статусы позвоночником единой системы и окно логов
+                  (новые записи сверху) */}
+              <RequestTnCard
+                detail={detail}
+                kind="trip"
+                drivers={drivers}
+                trucks={trucks}
+                trailers={trailers}
+                footer={detail.status === 'CONFIRMED' && can('trip:close') ? (
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
                     <Button
                       size="sm"
@@ -717,8 +485,8 @@ export default function RegistryTab({ activeCarrierId: _activeCarrierId, liveTic
                       Закрыть рейс
                     </Button>
                   </div>
-                )}
-              </div>
+                ) : null}
+              />
               </div>
             </>
           )}
