@@ -3,18 +3,22 @@
 /**
  * Мастер «Добавить заявку» — направленное создание заявки в один из контуров.
  *
- * Шаг 1 — «стрелочка»: геймифицированная схема, как круг по правам. Метро-схема:
- * станция «Заявка» сверху, магистраль уходит ВНИЗ к трём станциям у карточек:
- *   Наемный транспорт (синий) — торги на площадке: заявка уходит черновиком
- *     в раздел привлечённого транспорта (маршрут с датами погрузки и выгрузки,
- *     заказчик, грузополучатель — адресат: ФИО/организация, ИНН, контакты),
- *     публикация — оттуда;
- *   ATI.SU (фиолетовый, для возвратов машин) — обратный груз с биржи: точка на
- *     карте и карточка в разделе ATI.SU, сразу выбор водителя из списка по
- *     планированию (первыми — тех, кого нужно раньше загрузить);
- *   Собственный транспорт (зелёный) — авто уходит с завода: заказ собственного
- *     парка, коммерческий рейс или хозяйственная перевозка для предприятия
- *     (груз для себя — без выручки).
+ * Шаг 1 — ДВЕ стрелки из узла «Заявка» (геймифицированная схема, как круг
+ * по правам). Станция «Заявка» сверху, магистраль разделяется на 2 стрелки:
+ *   Привлечённый транспорт (синяя стрелка, слева) — торги на площадке:
+ *     заявка уходит черновиком в раздел привлечённого транспорта (маршрут
+ *     с датами погрузки и выгрузки, заказчик, грузополучатель — адресат:
+ *     ФИО/организация, ИНН, контакты), публикация — оттуда; под блоком —
+ *     шаблонный вид статусов: 10 «Новый» сверху светится и мигает (его
+ *     заявка получает сразу), остальные — серые, путь засветится по мере
+ *     исполнения;
+ *   Собственный транспорт (зелёная стрелка, справа) — делится на 2 части:
+ *     «Планирование — Готовая продукция» (авто уходит с завода: коммерческий
+ *     рейс или хозяйственная перевозка для предприятия — груз для себя,
+ *     без выручки) и «Обратные рейсы ATI.SU» (обратный груз с биржи: точка
+ *     на карте и карточка в разделе ATI.SU, сразу выбор водителя из списка
+ *     по планированию — первыми тех, кого нужно раньше загрузить).
+ *   В точках разделения стрелок — градиентные переходы между цветами ветвей.
  *
  * Анимация статичная, в духе круга прав: постоянных бегущих линий нет; в покое
  * линии спокойные сплошные, под курсором ветка «загорается» — линия толще,
@@ -57,6 +61,7 @@ import { dealCandidates, fmtWhen, type DealCandidate } from '@/lib/kontur/planne
 import type { AtiDealDto, StateResponse } from '@/lib/kontur/client-types'
 import type { CargoTypeDTO } from '@/lib/types'
 import type { IntakeWizardPrefill } from '@/lib/intake-wizard'
+import { UNIFIED_STATUSES } from '@/lib/unified-codes'
 
 const TRUCK_TYPES = ['Тент', 'Борт'] as const
 
@@ -95,11 +100,12 @@ function planningSorted(candidates: DealCandidate[]): DealCandidate[] {
 }
 
 // ————————————————————————————————————————————————
-// Шаг 1 — «стрелочка»: три живых потока из узла «Заявка»
+// Шаг 1 — две стрелки из узла «Заявка»: слева — привлечённый транспорт
+// (под блоком — шаблонный вид статусов), справа — собственный транспорт,
+// делится на «Планирование — Готовая продукция» и «Обратные рейсы ATI.SU»
 // ————————————————————————————————————————————————
 
-const ROUTES: {
-  id: WizardRoute
+const ROUTES: Record<WizardRoute, {
   title: string
   short: string
   desc: string
@@ -110,81 +116,126 @@ const ROUTES: {
   ring: string
   border: string
   text: string
-}[] = [
-  {
-    id: 'attracted', title: 'Наемный транспорт', short: 'Наемный',
+}> = {
+  attracted: {
+    title: 'Привлечённый транспорт', short: 'наём · торги на площадке',
     desc: 'Привлечём перевозчика: торги на площадке — ставки снижаются, экономия остаётся вам.',
     chip: 'Черновики заявок',
     icon: Truck, color: '#2563eb', soft: 'bg-blue-50', ring: 'ring-blue-100', border: 'border-blue-200', text: 'text-blue-700',
   },
-  {
-    id: 'atisu', title: 'ATI.SU', short: 'возврат машин',
+  own: {
+    title: 'Планирование — Готовая продукция', short: 'от завода, по плану',
+    desc: 'Коммерческий рейс или хозяйственная перевозка для предприятия — груз для себя, без выручки.',
+    chip: 'Заказы собственного парка',
+    icon: CalendarDays, color: '#059669', soft: 'bg-emerald-50', ring: 'ring-emerald-100', border: 'border-emerald-200', text: 'text-emerald-700',
+  },
+  atisu: {
+    title: 'Обратные рейсы ATI.SU', short: 'возврат машины с биржи',
     desc: 'Обратный груз с биржи: точка на карте и карточка в разделе, сразу выбор водителя по планированию.',
     chip: 'ATI.SU · возврат машины',
     icon: Undo2, color: '#7c3aed', soft: 'bg-violet-50', ring: 'ring-violet-100', border: 'border-violet-200', text: 'text-violet-700',
   },
-  {
-    id: 'own', title: 'Собственный транспорт', short: 'от завода',
-    desc: 'Коммерческий рейс или хозяйственная перевозка для предприятия — груз для себя, без выручки.',
-    chip: 'Заказы собственного парка',
-    icon: Factory, color: '#059669', soft: 'bg-emerald-50', ring: 'ring-emerald-100', border: 'border-emerald-200', text: 'text-emerald-700',
-  },
-]
+}
 
-/** Метро-схема: станция «Заявка» сверху, магистраль и три станции у карточек.
- *  Геометрия — под сетку карточек lg:grid-cols-3: центры колонок 1/6, 1/2 и 5/6
- *  ширины контейнера (780 → 130 / 390 / 650), станция стоит над карточкой */
-const METRO_STOPS: { id: WizardRoute; cx: number }[] = [
-  { id: 'attracted', cx: 130 },
-  { id: 'atisu', cx: 390 },
-  { id: 'own', cx: 650 },
-]
-
+/** Две стрелки из узла «Заявка». Слева — привлечённый транспорт (синяя),
+ *  справа — собственный транспорт: магистраль делится на зелёное
+ *  «Планирование — Готовая продукция» и фиолетовые «Обратные рейсы ATI.SU».
+ *  В точках разделения — градиентные переходы между цветами ветвей.
+ *  Геометрия — под сетку блоков: левая колонка — центр 1/4 ширины (195),
+ *  части собственного транспорта — центры 490 и 680 при сетке 780. */
 function ArrowFlowSvg({ hovered }: { hovered: WizardRoute | null }) {
-  const colorOf = (id: WizardRoute) => ROUTES.find((r) => r.id === id)!.color
+  const hotLeft = hovered === 'attracted'
+  const hotOwn = hovered === 'own'
+  const hotAti = hovered === 'atisu'
+  const hotRight = hotOwn || hotAti
+  const width = (hot: boolean) => (hot ? 7 : 5)
+  const stops: { id: WizardRoute; cx: number; color: string; hot: boolean }[] = [
+    { id: 'attracted', cx: 195, color: ROUTES.attracted.color, hot: hotLeft },
+    { id: 'own', cx: 490, color: ROUTES.own.color, hot: hotOwn },
+    { id: 'atisu', cx: 680, color: ROUTES.atisu.color, hot: hotAti },
+  ]
   return (
     <svg
-      viewBox="0 0 780 128"
+      viewBox="0 0 780 138"
       className="hidden h-auto w-full lg:block"
       role="img"
-      aria-label="Схема: линия от станции заявка уходит вниз к трём контурам — наемный транспорт, ATI.SU или собственный транспорт"
+      aria-label="Схема: заявка уходит в привлечённый транспорт или в собственный, который делится на планирование готовой продукции и обратные рейсы ATI.SU"
     >
-      {METRO_STOPS.map((s) => {
-        const active = hovered === s.id
-        const color = colorOf(s.id)
-        const { cx } = s
-        return (
-          <g key={s.id}>
-            {/* спуск с магистрали до станции: цвет контура, под курсором толще */}
-            <path
-              d={`M ${cx} 92 V 103`} fill="none" stroke={color} strokeLinecap="round"
-              strokeWidth={active ? 7 : 5}
-              style={{ transition: 'stroke-width .25s ease-out' }}
-            />
-            {/* станция у карточки: наливается и слегка растёт под курсором */}
-            <g style={{ filter: active ? `drop-shadow(0 0 7px ${color}66)` : undefined, transition: 'filter .3s ease-out' }}>
-              <circle
-                cx={cx} cy={114} r={8} fill="#ffffff" stroke={color}
-                strokeWidth={active ? 4 : 3}
-                style={{
-                  transformBox: 'fill-box',
-                  transformOrigin: 'center',
-                  transform: active ? 'scale(1.12)' : 'scale(1)',
-                  transition: 'transform .25s ease-out, stroke-width .25s ease-out',
-                }}
-              />
-              <circle cx={cx} cy={114} r={3} fill={color} />
-            </g>
-          </g>
-        )
-      })}
+      <defs>
+        <linearGradient id="aemzArrowAttracted" gradientUnits="userSpaceOnUse" x1="390" y1="70" x2="195" y2="110">
+          <stop offset="0" stopColor="#7c3aed" />
+          <stop offset="1" stopColor="#2563eb" />
+        </linearGradient>
+        <linearGradient id="aemzArrowOwn" gradientUnits="userSpaceOnUse" x1="390" y1="70" x2="585" y2="96">
+          <stop offset="0" stopColor="#7c3aed" />
+          <stop offset="1" stopColor="#059669" />
+        </linearGradient>
+        <linearGradient id="aemzArrowAti" gradientUnits="userSpaceOnUse" x1="585" y1="96" x2="680" y2="110">
+          <stop offset="0" stopColor="#059669" />
+          <stop offset="1" stopColor="#7c3aed" />
+        </linearGradient>
+      </defs>
 
-      {/* станция-источник «Заявка» и магистраль */}
-      <g fill="none" strokeLinecap="round">
-        <path d="M 390 57 L 390 68 Q 390 78 380 78 L 140 78 Q 130 78 130 88 L 130 90" stroke="#7c3aed" strokeWidth={5} />
-        <path d="M 390 57 L 390 68 Q 390 78 400 78 L 640 78 Q 650 78 650 88 L 650 90" stroke="#7c3aed" strokeWidth={5} />
-        <path d="M 390 57 L 390 90" stroke="#7c3aed" strokeWidth={5} />
-      </g>
+      {/* магистраль от станции «Заявка» до разделения на две стрелки */}
+      <path d="M 390 57 V 70" fill="none" stroke="#7c3aed" strokeWidth={5} strokeLinecap="round" />
+
+      {/* стрелка 1 — привлечённый транспорт: градиент фиолетовый → синий */}
+      <path
+        d="M 390 70 Q 390 82 376 82 L 215 82 Q 195 82 195 94 L 195 110"
+        fill="none" stroke="url(#aemzArrowAttracted)" strokeWidth={width(hotLeft)} strokeLinecap="round"
+        style={{ transition: 'stroke-width .25s ease-out' }}
+      />
+
+      {/* стрелка 2 — собственный транспорт: градиент фиолетовый → зелёный */}
+      <path
+        d="M 390 70 Q 390 82 404 82 L 566 82 Q 585 82 585 96"
+        fill="none" stroke="url(#aemzArrowOwn)" strokeWidth={width(hotRight)} strokeLinecap="round"
+        style={{ transition: 'stroke-width .25s ease-out' }}
+      />
+
+      {/* деление стрелки 2: планирование — зелёная; обратные рейсы — градиент зелёный → фиолетовый */}
+      <path
+        d="M 585 96 Q 585 105 571 105 L 506 105 Q 490 105 490 110"
+        fill="none" stroke="#059669" strokeWidth={width(hotOwn)} strokeLinecap="round"
+        style={{ transition: 'stroke-width .25s ease-out' }}
+      />
+      <path
+        d="M 585 96 Q 585 105 599 105 L 666 105 Q 680 105 680 110"
+        fill="none" stroke="url(#aemzArrowAti)" strokeWidth={width(hotAti)} strokeLinecap="round"
+        style={{ transition: 'stroke-width .25s ease-out' }}
+      />
+      {/* узел деления стрелки собственного транспорта */}
+      <circle cx={585} cy={96} r={4} fill="#059669" />
+
+      {/* наконечники стрелок и станции у блоков */}
+      {stops.map((s) => (
+        <g key={s.id}>
+          <path
+            d={`M ${s.cx - 5} 110 L ${s.cx + 5} 110 L ${s.cx} 118 Z`} fill={s.color}
+            style={{
+              transformBox: 'fill-box',
+              transformOrigin: 'center',
+              transform: s.hot ? 'scale(1.18)' : 'scale(1)',
+              transition: 'transform .25s ease-out',
+            }}
+          />
+          <g style={{ filter: s.hot ? `drop-shadow(0 0 7px ${s.color}66)` : undefined, transition: 'filter .3s ease-out' }}>
+            <circle
+              cx={s.cx} cy={126} r={8} fill="#ffffff" stroke={s.color}
+              strokeWidth={s.hot ? 4 : 3}
+              style={{
+                transformBox: 'fill-box',
+                transformOrigin: 'center',
+                transform: s.hot ? 'scale(1.12)' : 'scale(1)',
+                transition: 'transform .25s ease-out, stroke-width .25s ease-out',
+              }}
+            />
+            <circle cx={s.cx} cy={126} r={3} fill={s.color} />
+          </g>
+        </g>
+      ))}
+
+      {/* станция-источник «Заявка» */}
       <circle cx={390} cy={30} r={27} fill="#ffffff" stroke="#7c3aed" strokeWidth={3} />
       <g stroke="#7c3aed" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none">
         <rect x={381} y={19} width={18} height={13} rx={2} />
@@ -195,80 +246,213 @@ function ArrowFlowSvg({ hovered }: { hovered: WizardRoute | null }) {
   )
 }
 
+/** Ключевые кадры статуса 10 «Новый»: мигает и светится */
+const NEW_STATUS_CSS = `
+@keyframes aemzNewGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(139, 92, 246, .5), 0 0 8px 2px rgba(139, 92, 246, .55); }
+  50% { box-shadow: 0 0 0 5px rgba(139, 92, 246, .1), 0 0 15px 4px rgba(139, 92, 246, .8); }
+}
+.aemz-new-dot { animation: aemzNewGlow 1.7s ease-in-out infinite; }
+`
+
+/** Шаблонный путь заявки привлечённого контура: 10 «Новый» заявка получает
+ *  сразу — он сверху светится и мигает; остальные серые — путь засветится
+ *  по мере исполнения (тендер → договор → рейс → закрытие). */
+const ATTRACTED_TEMPLATE_CODES = [10, 40, 41, 42, 50, 55, 60, 65, 70, 75, 80, 90, 95]
+
+function StatusTemplatePanel() {
+  return (
+    <div aria-label="Шаблон статусов привлечённого транспорта" className="mt-2.5 rounded-xl border border-blue-200/70 bg-blue-50/30 p-3">
+      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-blue-600/90">
+        <Route className="h-3 w-3" aria-hidden />
+        Шаблон статусов
+      </div>
+      <ol className="relative mt-2">
+        <span
+          aria-hidden
+          className="absolute bottom-2.5 left-2 top-2.5 w-[2px] rounded-full bg-gradient-to-b from-violet-400/80 via-slate-300/70 to-slate-200"
+        />
+        {ATTRACTED_TEMPLATE_CODES.map((code) => {
+          const meta = UNIFIED_STATUSES[code]
+          const isNew = code === 10
+          return (
+            <li key={code} title={meta.tip} className="relative flex items-center gap-2.5 py-[3.5px]">
+              {isNew ? (
+                <span className="aemz-new-dot relative z-[1] flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-violet-500">
+                  <span className="h-[4.5px] w-[4.5px] rounded-full bg-white" aria-hidden />
+                </span>
+              ) : (
+                <span aria-hidden className="relative z-[1] flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-[1.5px] border-slate-300 bg-white" />
+              )}
+              <span className={`w-6 shrink-0 font-mono text-[10px] font-bold leading-none ${isNew ? 'text-violet-600' : 'text-slate-400'}`}>
+                {code}
+              </span>
+              {isNew ? (
+                <span className="animate-pulse rounded-full border border-violet-200 bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-violet-700">
+                  {meta.label}
+                </span>
+              ) : (
+                <span className="text-[10.5px] font-medium leading-none text-slate-400">{meta.label}</span>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+      <p className="mt-2 text-[10px] leading-snug text-slate-400">
+        Статус 10 «Новый» заявка получает сразу — дальше путь засветится по мере исполнения
+      </p>
+    </div>
+  )
+}
+
+/** Часть стрелки «Собственный транспорт»: планирование готовой продукции
+ *  или обратные рейсы ATI.SU — отдельный кликабельный блок */
+function OwnPartCard({ id, on, hot, onPick, setHovered }: {
+  id: 'own' | 'atisu'
+  on: boolean
+  hot: boolean
+  onPick: () => void
+  setHovered: (h: WizardRoute | null) => void
+}) {
+  const r = ROUTES[id]
+  const Icon = r.icon
+  return (
+    <button
+      type="button"
+      disabled={!on}
+      onMouseEnter={() => setHovered(id)}
+      onMouseLeave={() => setHovered(null)}
+      onFocus={() => setHovered(id)}
+      onBlur={() => setHovered(null)}
+      onClick={() => on && onPick()}
+      title={on ? `Создать: ${r.title}` : 'Нет доступа к этому контуру — обратитесь к администрации'}
+      className={`group flex flex-col rounded-xl border bg-white p-3.5 text-left animate-in fade-in slide-in-from-bottom-2 fill-mode-both
+        ${on
+          ? `cursor-pointer hover:-translate-y-0.5 focus-visible:outline-none ${hot ? `${r.border} ring-2 ${r.ring} -translate-y-0.5` : 'border-slate-200'}`
+          : 'cursor-not-allowed border-slate-200 opacity-50'}`}
+      style={{ boxShadow: hot ? `0 10px 26px -10px ${r.color}66` : undefined, transition: 'all .2s ease-out, box-shadow .3s ease-out' }}
+    >
+      <div className="flex items-center gap-2.5">
+        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${r.soft} ${r.text}`}>
+          <Icon className="h-4 w-4" aria-hidden />
+        </span>
+        <div className="text-[13px] font-semibold leading-snug text-slate-900">{r.title}</div>
+      </div>
+      <p className="mt-2 flex-1 text-xs leading-relaxed text-slate-600">{r.desc}</p>
+      <span className="mt-3 inline-flex items-center gap-1.5 self-start rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600">
+        <ArrowRight className="h-3 w-3 text-slate-400" aria-hidden />
+        {r.chip}
+      </span>
+    </button>
+  )
+}
+
 function ArrowScreen({ onPick, enabled }: {
   onPick: (r: WizardRoute) => void
   enabled: Record<WizardRoute, boolean>
 }) {
   const [hovered, setHovered] = useState<WizardRoute | null>(null)
+  const att = ROUTES.attracted
+  const AttIcon = att.icon
+  const hotAtt = enabled.attracted && hovered === 'attracted'
+  const hotRight = (enabled.own && hovered === 'own') || (enabled.atisu && hovered === 'atisu')
   return (
     <div className="space-y-4">
+      <style>{NEW_STATUS_CSS}</style>
       <div className="text-center">
         <h3 className="text-lg font-semibold text-slate-900">Куда отправляем заявку?</h3>
         <p className="mt-1 text-sm text-slate-500">Выберите контур — заявка сразу попадёт в нужный раздел платформы</p>
       </div>
 
-      {/* десктоп: метро-схема — станция «Заявка» сверху, линии вниз к карточкам */}
+      {/* десктоп: две стрелки — привлечённый транспорт слева, собственный справа
+          (делится на планирование готовой продукции и обратные рейсы ATI.SU) */}
       <ArrowFlowSvg hovered={hovered} />
 
-      {/* мобильная стрелка: линия метро от станции «Заявка» вниз */}
+      {/* мобильная стрелка: развилка на два контура */}
       <div className="relative mx-auto w-fit py-1 lg:hidden" aria-hidden>
-        <svg viewBox="0 0 60 84" className="h-24 w-14">
-          <circle cx={30} cy={16} r={14} fill="#ffffff" stroke="#7c3aed" strokeWidth={2.5} />
+        <svg viewBox="0 0 120 92" className="h-24 w-32">
+          <circle cx={60} cy={16} r={14} fill="#ffffff" stroke="#7c3aed" strokeWidth={2.5} />
           <g stroke="#7c3aed" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" fill="none">
-            <rect x={25} y={11} width={10} height={7.5} rx={1.2} />
-            <path d="M 26.2 12.6 L 30 15.3 L 33.8 12.6" />
+            <rect x={55} y={11} width={10} height={7.5} rx={1.2} />
+            <path d="M 56.2 12.6 L 60 15.3 L 63.8 12.6" />
           </g>
-          <path d="M 30 32 L 30 60" fill="none" stroke="#7c3aed" strokeWidth={3.5} strokeLinecap="round" />
-          <circle cx={30} cy={66} r={5.5} fill="#ffffff" stroke="#7c3aed" strokeWidth={2.5} />
-          <circle cx={30} cy={66} r={2} fill="#7c3aed" />
+          <path d="M 60 30 V 42" fill="none" stroke="#7c3aed" strokeWidth={3.5} strokeLinecap="round" />
+          <path d="M 60 42 Q 60 52 48 52 L 30 52 Q 22 52 22 60 L 22 64" fill="none" stroke="#2563eb" strokeWidth={3} strokeLinecap="round" />
+          <path d="M 60 42 Q 60 52 72 52 L 90 52 Q 98 52 98 60 L 98 64" fill="none" stroke="#059669" strokeWidth={3} strokeLinecap="round" />
+          <circle cx={22} cy={70} r={5.5} fill="#ffffff" stroke="#2563eb" strokeWidth={2.5} />
+          <circle cx={22} cy={70} r={2} fill="#2563eb" />
+          <circle cx={98} cy={70} r={5.5} fill="#ffffff" stroke="#059669" strokeWidth={2.5} />
+          <circle cx={98} cy={70} r={2} fill="#059669" />
         </svg>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:-mt-2">
-        {ROUTES.map((r, i) => {
-          const Icon = r.icon
-          const on = enabled[r.id]
-          const hot = on && hovered === r.id
-          return (
-            <button
-              key={r.id}
-              type="button"
-              disabled={!on}
-              onMouseEnter={() => setHovered(r.id)}
-              onMouseLeave={() => setHovered(null)}
-              onFocus={() => setHovered(r.id)}
-              onBlur={() => setHovered(null)}
-              onClick={() => on && onPick(r.id)}
-              title={on ? `Создать: ${r.title}` : 'Нет доступа к этому контуру — обратитесь к администрации'}
-              className={`group relative flex h-full flex-col rounded-xl border bg-white p-4 text-left animate-in fade-in slide-in-from-bottom-2 fill-mode-both
-                ${on
-                  ? `cursor-pointer hover:-translate-y-0.5 focus-visible:outline-none ${hot ? `${r.border} ring-2 ${r.ring} -translate-y-0.5` : 'border-slate-200'}`
-                  : 'cursor-not-allowed border-slate-200 opacity-50'}`}
-              style={{
-                animationDelay: `${i * 90}ms`,
-                boxShadow: hot ? `0 10px 26px -10px ${r.color}66` : undefined,
-                transition: 'all .2s ease-out, box-shadow .3s ease-out',
-              }}
-            >
-              <div className="flex items-center gap-3">
-                <span
-                  className={`flex h-10 w-10 items-center justify-center rounded-full ${r.soft} ${r.text} transition-transform duration-200 ${hot ? 'scale-105' : ''}`}
-                >
-                  <Icon className="h-5 w-5" aria-hidden />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900">{r.title}</div>
-                  <div className={`text-[11px] font-medium ${r.text}`}>{r.short}</div>
-                </div>
-              </div>
-              <p className="mt-2.5 flex-1 text-xs leading-relaxed text-slate-600">{r.desc}</p>
-              <span className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600">
-                <ArrowRight className="h-3 w-3 text-slate-400" aria-hidden />
-                {r.chip}
+      <div className="grid items-start gap-3 sm:grid-cols-2 lg:-mt-2">
+        {/* стрелка 1 — привлечённый транспорт; ниже — шаблонный вид статусов */}
+        <div>
+          <button
+            type="button"
+            disabled={!enabled.attracted}
+            onMouseEnter={() => setHovered('attracted')}
+            onMouseLeave={() => setHovered(null)}
+            onFocus={() => setHovered('attracted')}
+            onBlur={() => setHovered(null)}
+            onClick={() => enabled.attracted && onPick('attracted')}
+            title={enabled.attracted ? `Создать: ${att.title}` : 'Нет доступа к этому контуру — обратитесь к администрации'}
+            className={`group relative flex flex-col rounded-xl border bg-white p-4 text-left animate-in fade-in slide-in-from-bottom-2 fill-mode-both
+              ${enabled.attracted
+                ? `cursor-pointer hover:-translate-y-0.5 focus-visible:outline-none ${hotAtt ? `${att.border} ring-2 ${att.ring} -translate-y-0.5` : 'border-slate-200'}`
+                : 'cursor-not-allowed border-slate-200 opacity-50'}`}
+            style={{
+              boxShadow: hotAtt ? `0 10px 26px -10px ${att.color}66` : undefined,
+              transition: 'all .2s ease-out, box-shadow .3s ease-out',
+            }}
+          >
+            <div className="flex items-center gap-3">
+              <span
+                className={`flex h-10 w-10 items-center justify-center rounded-full ${att.soft} ${att.text} transition-transform duration-200 ${hotAtt ? 'scale-105' : ''}`}
+              >
+                <AttIcon className="h-5 w-5" aria-hidden />
               </span>
-            </button>
-          )
-        })}
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-slate-900">{att.title}</div>
+                <div className={`text-[11px] font-medium ${att.text}`}>{att.short}</div>
+              </div>
+            </div>
+            <p className="mt-2.5 flex-1 text-xs leading-relaxed text-slate-600">{att.desc}</p>
+            <span className="mt-3 inline-flex items-center gap-1.5 self-start rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600">
+              <ArrowRight className="h-3 w-3 text-slate-400" aria-hidden />
+              {att.chip}
+            </span>
+          </button>
+          <StatusTemplatePanel />
+        </div>
+
+        {/* стрелка 2 — собственный транспорт: делится на 2 части */}
+        <div
+          className={`flex flex-col rounded-xl border bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] animate-in fade-in slide-in-from-bottom-2 fill-mode-both
+            ${hotRight ? 'border-emerald-300' : 'border-emerald-200/90'}`}
+          style={{ animationDelay: '90ms', transition: 'border-color .2s ease-out' }}
+        >
+          <div className="flex items-center gap-3">
+            <span className={`flex h-10 w-10 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 transition-transform duration-200 ${hotRight ? 'scale-105' : ''}`}>
+              <Factory className="h-5 w-5" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-slate-900">Собственный транспорт</div>
+              <div className="text-[11px] font-medium text-emerald-700">свой парк — от завода и обратно</div>
+            </div>
+          </div>
+          <div className="relative mt-3 grid gap-2.5 sm:grid-cols-2">
+            {/* градиентный разделитель между частями: зелёный → фиолетовый */}
+            <span aria-hidden className="pointer-events-none absolute inset-y-2 left-1/2 hidden w-[3px] -translate-x-1/2 rounded-full bg-gradient-to-b from-emerald-400 to-violet-500 sm:block" />
+            <OwnPartCard id="own" on={enabled.own} hot={enabled.own && hovered === 'own'} onPick={() => onPick('own')} setHovered={setHovered} />
+            <OwnPartCard id="atisu" on={enabled.atisu} hot={enabled.atisu && hovered === 'atisu'} onPick={() => onPick('atisu')} setHovered={setHovered} />
+          </div>
+          <p className="mt-3 flex items-start gap-1.5 text-[10px] leading-snug text-slate-400">
+            <ArrowRight className="mt-px h-3 w-3 shrink-0 text-slate-300" aria-hidden />
+            От завода — готовая продукция по плану, к базе — обратные грузы с биржи: парк не простаивает
+          </p>
+        </div>
       </div>
       <p className="text-center text-xs text-slate-400">
         Нужна копия прошлой перевозки? Заявки дублируются в один клик — из черновиков, активных и архива
@@ -572,7 +756,7 @@ function SuccessPanel({ title, text, wide, children }: { title: string; text: st
 }
 
 // ————————————————————————————————————————————————
-// Экран «Наемный транспорт» — черновик привлечённого контура
+// Экран «Привлечённый транспорт» — черновик привлечённого контура
 // ————————————————————————————————————————————————
 
 function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
@@ -1438,23 +1622,23 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
 const STEP_META: Record<'arrow' | WizardRoute, { title: string; desc: string; icon: typeof Truck; iconClass: string }> = {
   arrow: {
     title: 'Добавить заявку',
-    desc: 'Схема подскажет, куда заявка пойдёт дальше — как круг по правам показывает доступы',
+    desc: 'Две стрелки подскажут, куда заявка пойдёт дальше — привлечённый транспорт или собственный',
     icon: Inbox, iconClass: 'text-violet-600',
   },
   attracted: {
-    title: 'Наемный транспорт',
+    title: 'Привлечённый транспорт',
     desc: 'Заявка сохранится черновиком в разделе привлечённого транспорта — публикация на площадку запустит торги',
     icon: Truck, iconClass: 'text-blue-600',
   },
   atisu: {
-    title: 'ATI.SU · возврат машин',
-    desc: 'Обратный груз с биржи: точка на карте, карточка в разделе ATI.SU и сразу выбор водителя',
+    title: 'Обратные рейсы ATI.SU',
+    desc: 'Собственный транспорт: обратный груз с биржи — точка на карте, карточка в разделе и сразу выбор водителя',
     icon: Undo2, iconClass: 'text-violet-600',
   },
   own: {
-    title: 'Собственный транспорт',
-    desc: 'Авто уходит с завода: коммерческий рейс или хозяйственная перевозка для предприятия',
-    icon: Factory, iconClass: 'text-emerald-600',
+    title: 'Планирование — Готовая продукция',
+    desc: 'Собственный транспорт: авто уходит с завода — коммерческий рейс или хозяйственная перевозка, без выручки',
+    icon: CalendarDays, iconClass: 'text-emerald-600',
   },
 }
 
