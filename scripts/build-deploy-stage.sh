@@ -54,11 +54,20 @@ cp "$ROOT/mini-services/ws-service/package.json" "$STAGE/ws/package.json" 2>/dev
 rm -rf "$STAGE/driver/node_modules/typescript"
 for side in platform driver; do
   rm -rf "$STAGE/$side/node_modules/@img/sharp-libvips-linuxmusl-x64" \
-         "$STAGE/$side/node_modules/@img/sharp-linuxmusl-x64"
+         "$STAGE/$side/node_modules/@img/sharp-linuxmusl-x64" \
+         "$STAGE/$side/node_modules/next/node_modules/sharp/node_modules/@img/sharp-libvips-linuxmusl-x64" \
+         "$STAGE/$side/node_modules/next/node_modules/sharp/node_modules/@img/sharp-linuxmusl-x64"
   # WASM-движки всех БД, кроме SQLite (нативный движок SQLite в .prisma/client)
   find "$STAGE/$side/node_modules/@prisma/client/runtime" \
     -name 'query_engine_bg.*' ! -name '*sqlite*' ! -name 'query_engine_bg.wasm' -type f -delete
+  # компилятор запросов Prisma: чужие СУБД (sqlite остаётся)
+  find "$STAGE/$side/node_modules/@prisma/client/runtime" \
+    \( -name 'query_compiler_bg.cockroachdb*' -o -name 'query_compiler_bg.mysql*' \
+    -o -name 'query_compiler_bg.postgresql*' -o -name 'query_compiler_bg.sqlserver*' \) -type f -delete
 done
+# APK драйвера 57 МБ: превышает лимит пакета 25 МБ/файл и раздувает пакет
+# (живой сайт его и раньше не отдавал — ссылка ставится из других источников)
+rm -f "$STAGE/platform/public/azmz-driver.apk"
 
 # ——— симлинки .next/node_modules → реальные копии ———
 cd "$STAGE"
