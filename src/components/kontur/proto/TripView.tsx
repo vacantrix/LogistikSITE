@@ -13,6 +13,7 @@ import { LADDER, STATUS_LABELS } from '@/lib/kontur/constants'
 import type { StateResponse, TripDetail } from '@/lib/kontur/client-types'
 import { StatusChip, TripStatusIcon, AckStatusIcon, Pill } from './bits'
 import { CallButton } from './CallButton'
+import { ConductTripButton } from './ConductTripButton'
 import { CrewInfoMapBody, DriverPanel, InfoField, SquareMapBox, SpreadSection, UnitPanel, fmtRub, orDash } from './card-spread'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
 import { CardLogsWindow, buildTripLogEntries } from './card-logs'
@@ -64,6 +65,11 @@ export function TripView({
   }
 
   const { trip, legs, files, audit, driver, vehicle, trailer, trail, orders, atiDeals } = detail
+
+  /** первое НЕЗАКРЫТОЕ плечо по порядку — его и проводит кнопка действий:
+   *  пока приложения водителя нет, логист ведёт заказ по лестнице сам,
+   *  прямо из карточки рейса (директива: заказ не должен «висеть») */
+  const activeLeg = [...legs].sort((a, b) => a.seq - b.seq).find((l) => l.status !== 'completed' && l.status !== 'cancelled') ?? null
 
   /** заказы плечей + сделки ATI: полная информация о перевозке между фото
    *  состава и квадратной картой (директива «информация о рейсе ПОЛНАЯ») */
@@ -414,8 +420,16 @@ export function TripView({
             )}
           </div>
 
-          {/* действия — строкой, не колонкой */}
-          <div className="flex flex-wrap gap-2">
+          {/* действия — строкой, не колонкой; «Провести поездку» — для первого
+              незакрытого плеча: В пути → На выгрузке → … — без карточки-диалога */}
+          <div className="flex flex-wrap items-center gap-2">
+            {activeLeg && (
+              <ConductTripButton
+                legId={activeLeg.id}
+                status={activeLeg.status}
+                onChanged={() => { load(); onChanged() }}
+              />
+            )}
             <Button size="sm" variant="outline" onClick={() => { setTargetLegId(legs[0]?.id || ''); setCorrectionOpen(true) }}>
               <Wrench className="h-4 w-4 mr-1" />Корректировать статус
             </Button>
@@ -596,6 +610,15 @@ export function TripView({
                 </CardTitle>
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusChip status={leg.status} />
+                  {/* «Провести поездку» прямо в карточке плеча: следующий этап
+                      лестницы одним нажатием — заказ не стопорится без
+                      приложения водителя */}
+                  <ConductTripButton
+                    legId={leg.id}
+                    status={leg.status}
+                    onChanged={() => { load(); onChanged() }}
+                    className="h-7 text-[11px]"
+                  />
                   {leg.statusSource === 'logist' && (
                     <Pill className="bg-slate-100 text-slate-600">статус установлен логистом</Pill>
                   )}

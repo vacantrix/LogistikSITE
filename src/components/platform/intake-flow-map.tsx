@@ -38,7 +38,8 @@ import { useCallback, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import {
   ArrowRight, CalendarDays, CalendarRange, ChevronDown, Circle, Copy, Crosshair,
-  Factory, FilePen, Hourglass, Inbox, Info, Lasso, Pencil, Sun, SunDim, Truck, X,
+  Factory, FilePen, Hourglass, Inbox, Info, Lasso, MapPin, Maximize2, Package, Pencil,
+  Route, Sun, SunDim, Truck, UserRound, X,
   type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -274,14 +275,20 @@ interface RequestCardProps {
   /** правка заявки до распределения — только у кого есть право intake:edit */
   canEdit: boolean
   onEdit: () => void
+  /** «Подробнее» — третий уровень детализации: полное досье заявки в окне */
+  onDetails: () => void
 }
 
-/** Карточка заявки: сверху маршрут и груз, внутри (по клику) — детали и действия.
+/** Карточка заявки: ТРИ УРОВНЯ ДЕТАЛИЗАЦИИ.
+ *  1 (закрыта) — совсем короткая: маршрут, груз, тонна, ставка, дата.
+ *  2 (клик) — чуть больше: заказчик, судьба, короткий комментарий + кнопка
+ *     «Подробнее» и действия по распределению.
+ *  3 («Подробнее») — полное досье заявки в окне (RequestDetailsDialog).
  * Клик по карточке раскрывает её и выбирает заявку на карте (точки мигают).
  * Заявка потока — общая очередь на распределение: никаких закреплений за
  * человеком в разделе нет (закреплённый человек = собственный транспорт). */
 function RequestCard({
-  r, index, pending, firstPending, selected, expanded, flash, missing, anchorLabel, onToggle, onRouteAttracted, onRouteOwn, onNavigate, onDuplicate, canEdit, onEdit,
+  r, index, pending, firstPending, selected, expanded, flash, missing, anchorLabel, onToggle, onRouteAttracted, onRouteOwn, onNavigate, onDuplicate, canEdit, onEdit, onDetails,
 }: RequestCardProps) {
   const status = STATUS_META[r.status] ?? { dot: 'bg-slate-400', icon: Hourglass, label: r.status }
   return (
@@ -350,7 +357,7 @@ function RequestCard({
             {r.comment && (
               <>
                 <dt className="text-slate-400">комментарий</dt>
-                <dd className="text-slate-700">{r.comment}</dd>
+                <dd className="truncate text-slate-700" title={r.comment}>{r.comment}</dd>
               </>
             )}
           </dl>
@@ -362,6 +369,13 @@ function RequestCard({
           )}
 
           <div className="mt-2.5 flex flex-wrap gap-1.5">
+            <Button
+              size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-600 hover:text-slate-900"
+              onClick={onDetails}
+              title="Полное досье заявки: маршрут и расстояние, груз и ставка, заказчик и менеджер, судьба заявки"
+            >
+              <Maximize2 className="mr-1 h-3 w-3" aria-hidden />Подробнее
+            </Button>
             {pending ? (
               <>
                 <Button
@@ -408,6 +422,203 @@ function RequestCard({
   )
 }
 
+// ——— «Подробнее»: полное досье заявки (третий уровень детализации карточки) ———
+// строится по важности, как карточки заказов контура: сначала маршрут и
+// расстояние, затем груз со ставкой, заказчик с менеджером, судьба заявки
+// (куда ушла, кто распределил) и полный комментарий.
+
+function DetailsRow({ dt, dd, mono }: { dt: string; dd: React.ReactNode; mono?: boolean }) {
+  return (
+    <div className="flex min-w-0 items-baseline justify-between gap-x-3 py-1">
+      <dt className="shrink-0 text-[11px] text-slate-400">{dt}</dt>
+      <dd className={`min-w-0 text-right text-xs font-medium text-slate-800 ${mono ? 'font-mono' : ''}`}>{dd}</dd>
+    </div>
+  )
+}
+
+function RequestDetailsDialog({
+  r, pending, anchorLabel, onClose, onRouteAttracted, onRouteOwn, onNavigate, onDuplicate, canEdit, onEdit,
+}: {
+  r: IntakeDTO
+  pending: boolean
+  anchorLabel: string
+  onClose: () => void
+  onRouteAttracted: () => void
+  onRouteOwn: () => void
+  onNavigate: (tab: 'drafts' | 'own-requests') => void
+  onDuplicate: () => void
+  canEdit: boolean
+  onEdit: () => void
+}) {
+  const status = STATUS_META[r.status] ?? { dot: 'bg-slate-400', icon: Hourglass, label: r.status }
+  const km = kmBetween(r.fromPoint, r.toPoint)
+  const cost = r.rate != null && r.tonnage > 0 ? r.rate * r.tonnage : null
+  const kmAnchor = pending ? kmBetween(r.toPoint, anchorLabel) : null
+  return (
+    <Dialog open onOpenChange={(v) => { if (!v) onClose() }}>
+      <DialogContent className="max-h-[92dvh] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-lg">
+            Заявка №{r.number}
+            <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+              pending ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${pending ? 'bg-amber-500' : 'bg-emerald-600'}`} aria-hidden />
+              {pending ? 'ждёт распределения' : status.label}
+            </span>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600" title="Источник заявки">
+              {SOURCE_LABEL[r.source] ?? r.source}
+            </span>
+          </DialogTitle>
+          <DialogDescription>
+            Полное досье заявки: все поля, судьба и контакты — как в карточке заказа
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-3.5">
+          {/* 1 — маршрут: что, куда и как далеко */}
+          <section aria-label="Маршрут" className="rounded-xl border border-slate-200 bg-white p-3">
+            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              <Route className="h-3.5 w-3.5" aria-hidden />Маршрут
+            </div>
+            <div className="flex items-start gap-2.5 text-sm font-semibold text-slate-900">
+              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" aria-hidden />
+              <span className="min-w-0 flex-1 leading-snug">{r.fromPoint || '—'}</span>
+            </div>
+            <div className="my-1 flex items-center gap-2 pl-[26px] text-slate-300" aria-hidden>
+              <span className="text-xs">↓</span>
+              <span className="h-px flex-1 bg-slate-200" />
+              {km != null && <span className="font-mono text-[11px] text-slate-400">{km.toLocaleString('ru-RU')} км</span>}
+            </div>
+            <div className="flex items-start gap-2.5 text-sm font-semibold text-slate-900">
+              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" aria-hidden />
+              <span className="min-w-0 flex-1 leading-snug">{r.toPoint || '—'}</span>
+            </div>
+            <dl className="mt-2 divide-y divide-slate-100">
+              <DetailsRow dt="погрузка" dd={r.loadDate || 'дата не задана'} />
+              {r.loadWindow && <DetailsRow dt="окно погрузки" dd={r.loadWindow} />}
+              {kmAnchor != null && (
+                <DetailsRow
+                  dt={`до точки «${anchorLabel}»`}
+                  dd={kmAnchor != null ? `${kmAnchor} км — выгрузка → закреплённая точка` : '—'}
+                />
+              )}
+            </dl>
+          </section>
+
+          {/* 2 — груз и ставка */}
+          <section aria-label="Груз и ставка" className="rounded-xl border border-slate-200 bg-white p-3">
+            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              <Package className="h-3.5 w-3.5" aria-hidden />Груз и ставка
+            </div>
+            <div className="text-sm font-semibold leading-snug text-slate-900">{r.cargo || '—'}</div>
+            <dl className="mt-1 divide-y divide-slate-100">
+              <DetailsRow dt="вес" dd={r.tonnage > 0 ? `${r.tonnage} т` : '—'} />
+              <DetailsRow dt="тип ТС (кузов)" dd={r.truckType || '—'} />
+              <DetailsRow dt="ставка" dd={r.rate != null ? `${r.rate.toLocaleString('ru-RU')} ₽/т` : '—'} />
+              {cost != null && (
+                <DetailsRow dt="стоимость перевозки" dd={`≈ ${cost.toLocaleString('ru-RU')} ₽`} />
+              )}
+            </dl>
+          </section>
+
+          {/* 3 — заказчик и менеджер */}
+          <section aria-label="Заказчик и менеджер" className="rounded-xl border border-slate-200 bg-white p-3">
+            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              <UserRound className="h-3.5 w-3.5" aria-hidden />Заказчик и менеджер
+            </div>
+            <div className="text-sm font-semibold leading-snug text-slate-900">{r.customer || '—'}</div>
+            <dl className="mt-1 divide-y divide-slate-100">
+              <DetailsRow dt="менеджер" dd={r.managerName || '—'} />
+              {r.managerPhone && (
+                <DetailsRow dt="телефон" dd={<a className="tabular-nums text-blue-700 hover:underline" href={`tel:${r.managerPhone.replace(/[^\d+]/g, '')}`}>{r.managerPhone}</a>} />
+              )}
+              {r.managerEmail && (
+                <DetailsRow dt="почта" dd={<a className="break-all text-blue-700 hover:underline" href={`mailto:${r.managerEmail}`}>{r.managerEmail}</a>} />
+              )}
+            </dl>
+          </section>
+
+          {/* 4 — судьба заявки: где она теперь */}
+          <section aria-label="Судьба заявки" className="rounded-xl border border-slate-200 bg-white p-3">
+            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              <FilePen className="h-3.5 w-3.5" aria-hidden />Судьба заявки
+            </div>
+            <dl className="divide-y divide-slate-100">
+              <DetailsRow dt="статус" dd={pending ? 'ждёт распределения' : status.label} />
+              {!pending && (
+                <DetailsRow dt="ушла в" dd={`${status.label}${r.targetNumber ? ` · №${r.targetNumber}` : ''}`} />
+              )}
+              {!pending && r.routedBy && (
+                <DetailsRow dt="распределил" dd={`${r.routedBy}${r.routedAt ? ` · ${fmtRouted(r.routedAt)}` : ''}`} />
+              )}
+              <DetailsRow dt="создана" dd={fmtCreated(r.createdAt)} />
+              <DetailsRow dt="обновлена" dd={fmtCreated(r.updatedAt)} />
+              <DetailsRow dt="источник" dd={SOURCE_LABEL[r.source] ?? r.source} />
+            </dl>
+          </section>
+
+          {/* 5 — комментарий целиком */}
+          {r.comment && (
+            <section aria-label="Комментарий" className="rounded-xl border border-sky-100 bg-sky-50/50 p-3">
+              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                <Info className="h-3.5 w-3.5" aria-hidden />Комментарий
+              </div>
+              <p className="text-sm leading-relaxed text-slate-700">{r.comment}</p>
+            </section>
+          )}
+        </div>
+
+        <DialogFooter className="flex-wrap gap-2">
+          {pending ? (
+            <>
+              <Button
+                size="sm" variant="outline"
+                onClick={onRouteAttracted}
+                title="Создать черновик заявки в «Черновиках заявок» привлечённого транспорта"
+              >
+                <FilePen className="mr-1 h-3.5 w-3.5" aria-hidden />В привлечённый
+              </Button>
+              <Button
+                size="sm"
+                onClick={onRouteOwn}
+                title="Создать заказ в «Заказах» собственного парка — можно сразу назначить состав к окну погрузки"
+              >
+                <Truck className="mr-1 h-3.5 w-3.5" aria-hidden />В собственный
+              </Button>
+              {canEdit && (
+                <Button
+                  size="sm" variant="outline"
+                  onClick={onEdit}
+                  title="Исправить поля заявки — доступно до распределения (право «Правка заявок потока»)"
+                >
+                  <Pencil className="mr-1 h-3.5 w-3.5" aria-hidden />Изменить
+                </Button>
+              )}
+            </>
+          ) : (
+            <Button
+              size="sm" variant="outline"
+              onClick={() => onNavigate(r.status === 'attracted' ? 'drafts' : 'own-requests')}
+              title="Перейти в раздел, где живет заказ этой заявки"
+            >
+              {r.status === 'attracted' ? 'Открыть черновики' : 'Открыть заказы'}
+              <ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
+            </Button>
+          )}
+          <Button
+            size="sm" variant="ghost" className="text-slate-500 hover:text-slate-900"
+            onClick={onDuplicate}
+            title="Открыть окно создания заявки с данными этой — проверьте поля и подтвердите"
+          >
+            <Copy className="mr-1 h-3.5 w-3.5" aria-hidden />Дублировать
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 // ——— рабочее место «АЭМЗ поток» ———
 
 export interface IntakeFlowWorkspaceProps {
@@ -445,6 +656,11 @@ export default function IntakeFlowWorkspace({
   const [legendOpen, setLegendOpen] = useState(false)
   // раскрытая карточка заявки — единственная, синхронна с выбором на карте
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  // распределённые заявки СКРЫТЫ (директива: ушли — не захламляют экран
+  // логиста); посмотреть при желании можно тумблером под очередью
+  const [showRouted, setShowRouted] = useState(false)
+  // «Подробнее» — полное досье заявки в окне (третий уровень детализации)
+  const [detailsId, setDetailsId] = useState<string | null>(null)
   // календарь выгрузки: период (ISO) или null = край не ограничен
   const [range, setRange] = useState<FlowDateRange>({ from: null, to: null })
   // инструмент рисования области и сама область (круг/контур)
@@ -459,6 +675,8 @@ export default function IntakeFlowWorkspace({
 
   const pending = useMemo(() => requests.filter((r) => r.status === 'pending'), [requests])
   const routed = useMemo(() => requests.filter((r) => r.status !== 'pending'), [requests])
+  // заявка в окне «Подробнее» (третий уровень детализации карточки)
+  const details = useMemo(() => requests.find((x) => x.id === detailsId) ?? null, [requests, detailsId])
 
   // точки рейса из истории (клик по кнопке в попапе точки): все визиты рейса —
   // с датой, грузом и ролью каждой точки; из карточки можно показать рейс на карте
@@ -738,7 +956,7 @@ export default function IntakeFlowWorkspace({
       <aside className="flex w-full shrink-0 flex-col gap-1.5 xl:w-[336px]">
         <div className="flex flex-wrap items-center gap-2 px-1 pt-0.5 text-xs font-semibold text-slate-700">
           <Inbox className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-          Заявки потока · {requests.length}
+          Заявки потока · {pending.length}
           {pending.length > 0 && (
             <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-amber-700">
               <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />
@@ -750,6 +968,11 @@ export default function IntakeFlowWorkspace({
           {requests.length === 0 && (
             <div className="rounded-xl border border-dashed border-slate-200 bg-white/60 px-4 py-6 text-center text-xs text-slate-400">
               Заявок в потоке нет
+            </div>
+          )}
+          {pending.length === 0 && routed.length > 0 && (
+            <div className="rounded-xl border border-dashed border-emerald-200 bg-emerald-50/40 px-4 py-4 text-center text-xs text-emerald-700">
+              Очередь распределения пуста — все заявки разобраны
             </div>
           )}
           {pending.map((r) => (
@@ -769,11 +992,29 @@ export default function IntakeFlowWorkspace({
               onDuplicate={() => onDuplicate(r)}
               canEdit={canEditIntake && r.status === 'pending'}
               onEdit={() => onEdit(r)}
+              onDetails={() => setDetailsId(r.id)}
               anchorLabel={anchorLabel}
               onNavigate={() => onNavigate('drafts')}
             />
           ))}
-          {routed.map((r) => (
+          {/* распределённые — скрыты: очередь потока чистая (только ждущие);
+              тумблер под списком достаёт их по желанию — судьба не теряется */}
+          {routed.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowRouted((v) => !v)}
+              aria-expanded={showRouted}
+              title={showRouted
+                ? 'Скрыть распределённые заявки — экран потока занимает только очередь распределения'
+                : 'Показать распределённые заявки — куда ушли, кем и когда (скрыто, чтобы не захламлять очередь)'}
+              className="flex w-full items-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-white/70 px-3 py-1.5 text-[11px] font-medium text-slate-500 transition-colors hover:border-slate-400 hover:text-slate-700"
+            >
+              <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${showRouted ? 'rotate-180' : ''}`} aria-hidden />
+              Распределённые · {routed.length}
+              <span className="ml-auto hidden sm:inline">{showRouted ? 'скрыть' : 'показать'}</span>
+            </button>
+          )}
+          {showRouted && routed.map((r) => (
             <RequestCard
               key={r.id}
               r={r}
@@ -790,6 +1031,7 @@ export default function IntakeFlowWorkspace({
               onDuplicate={() => onDuplicate(r)}
               canEdit={false}
               onEdit={() => onEdit(r)}
+              onDetails={() => setDetailsId(r.id)}
               anchorLabel={anchorLabel}
               onNavigate={() => onNavigate(r.status === 'attracted' ? 'drafts' : 'own-requests')}
             />
@@ -978,6 +1220,9 @@ export default function IntakeFlowWorkspace({
               const r = requests.find((x) => x.id === payload.slice(4))
               if (r) {
                 setExpandedId(r.id)
+                // выбор распределённой заявки с карты достаёт её карточку:
+                // тумблер раскрывается сам, иначе клик «в никуда» выглядит ошибкой
+                if (r.status !== 'pending') setShowRouted(true)
                 onSelect(r)
                 if (pastDim === 1) setPastDim(AUTO_DIM)
               }
@@ -1177,6 +1422,23 @@ export default function IntakeFlowWorkspace({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* ——— «Подробнее»: полное досье заявки (третий уровень детализации
+          карточки) — действия из окна закрывают его и продолжают сценарий ——— */}
+      {details && (
+        <RequestDetailsDialog
+          r={details}
+          pending={details.status === 'pending'}
+          anchorLabel={anchorLabel}
+          onClose={() => setDetailsId(null)}
+          onRouteAttracted={() => { setDetailsId(null); onRouteAttracted(details) }}
+          onRouteOwn={() => { setDetailsId(null); onRouteOwn(details) }}
+          onNavigate={(tab) => { setDetailsId(null); onNavigate(tab) }}
+          onDuplicate={() => { setDetailsId(null); onDuplicate(details) }}
+          canEdit={canEditIntake && details.status === 'pending'}
+          onEdit={() => { setDetailsId(null); onEdit(details) }}
+        />
+      )}
 
     </div>
   )

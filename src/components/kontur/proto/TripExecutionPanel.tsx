@@ -47,6 +47,7 @@ import { ACK_LABELS, STATUS_LABELS, TRIP_STATUS_LABELS } from '@/lib/kontur/cons
 import type { StateResponse, Trip, Leg } from '@/lib/kontur/client-types'
 import { CallButton } from './CallButton'
 import { TripView } from './TripView'
+import { ConductTripButton } from './ConductTripButton'
 
 // ——— фильтры по стадии исполнения: названия/цвета — из ЕДИНОГО
 //     СПРАВОЧНИКА 10–97 (unified-codes.ts); чип = фильтр главного
@@ -480,6 +481,7 @@ export function TripExecutionPanel({ state, onChanged, onOpenMonitor, onFindOrde
                     onOpenTrip={() => setTripViewId(r.trip.id)}
                     onOpenMonitor={onOpenMonitor}
                     onFindOrder={onFindOrder}
+                    onChanged={onChanged}
                   />
                 ))}
               </div>
@@ -511,10 +513,12 @@ function CompactTripStatus({ pos }: { pos: UnifiedPosition }) {
 }
 
 /** строка одного плеча рейса: тип, маршрут, лестница статусов, документы */
-function LegRow({ leg, ordersById, onFindOrder }: {
+function LegRow({ leg, ordersById, onFindOrder, onChanged }: {
   leg: Leg
   ordersById: Map<string, StateResponse['orders'][number]>
   onFindOrder?: (number: string) => void
+  /** перечитать состояние после проведения плеча */
+  onChanged?: () => void
 }) {
   const type = LEG_TYPE_META[leg.type] ?? { label: leg.type, icon: Package, chip: 'bg-slate-100 text-slate-600' }
   const TypeIcon = type.icon
@@ -570,13 +574,25 @@ function LegRow({ leg, ordersById, onFindOrder }: {
           {leg.docsLost ? 'ТТН утрачена' : 'ТТН ожидается'}
         </span>
       )}
+      {/* «Провести поездку» в строке плеча: следующий этап лестницы —
+          50 Назначен → 55 Подача → 60 Погрузка → 65 Погружен → 70 В пути →
+          75 Выгрузка → 80 Выгружен → завершено; без приложения водителя
+          логист ведёт заказ кликами прямо из ленты */}
+      <span className="ml-auto shrink-0" onClick={(e) => e.stopPropagation()}>
+        <ConductTripButton
+          legId={leg.id}
+          status={leg.status}
+          onChanged={onChanged}
+          className="h-5 px-2 text-[10px]"
+        />
+      </span>
     </div>
   )
 }
 
 /** карточка рейса в ленте исполнения: КЛИК — карточка рейса (drill-down
  *  прямо в ленте), кнопки справа — мониторинг и сворачивание схемы */
-function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, onOpenMonitor, onFindOrder }: {
+function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, onOpenMonitor, onFindOrder, onChanged }: {
   row: Row
   ordersById: Map<string, StateResponse['orders'][number]>
   collapsed: boolean
@@ -584,6 +600,8 @@ function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, on
   onOpenTrip?: (tripId: string) => void
   onOpenMonitor?: (driverId: string) => void
   onFindOrder?: (number: string) => void
+  /** перечитать состояние после проведения плеча (кнопки в строках плечей) */
+  onChanged?: () => void
 }) {
   const { trip: t } = row
   const legs = [...(t.legs ?? [])].sort((a, b) => a.seq - b.seq)
@@ -690,11 +708,12 @@ function TripCard({ row, ordersById, collapsed, onToggleCollapse, onOpenTrip, on
         )}
       </div>
 
-      {/* плечи исполнения: лестница статусов каждого плеча */}
+      {/* плечи исполнения: лестница статусов каждого плеча + кнопка
+          «Провести поездку» — логист ведёт плечо по этапам прямо из ленты */}
       {legs.length > 0 && (
         <div className="mt-2 space-y-1.5">
           {legs.map((l) => (
-            <LegRow key={l.id} leg={l} ordersById={ordersById} onFindOrder={onFindOrder} />
+            <LegRow key={l.id} leg={l} ordersById={ordersById} onFindOrder={onFindOrder} onChanged={onChanged} />
           ))}
         </div>
       )}

@@ -246,60 +246,99 @@ function ArrowFlowSvg({ hovered }: { hovered: WizardRoute | null }) {
   )
 }
 
-/** Ключевые кадры статуса 10 «Новый»: мигает и светится */
+/** Ключевые кадры статуса 10 «Новый»: точка ГОРЯЩАЯ — ярче и плотнее
+ *  свет, глаз логиста цепляется за неё сразу (директива «сделай ярче») */
 const NEW_STATUS_CSS = `
 @keyframes aemzNewGlow {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(139, 92, 246, .5), 0 0 8px 2px rgba(139, 92, 246, .55); }
-  50% { box-shadow: 0 0 0 5px rgba(139, 92, 246, .1), 0 0 15px 4px rgba(139, 92, 246, .8); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(139, 92, 246, .7), 0 0 10px 3px rgba(139, 92, 246, .75); }
+  50% { box-shadow: 0 0 0 6px rgba(139, 92, 246, .14), 0 0 22px 8px rgba(167, 139, 250, .95); }
 }
-.aemz-new-dot { animation: aemzNewGlow 1.7s ease-in-out infinite; }
+.aemz-new-dot { animation: aemzNewGlow 1.5s ease-in-out infinite; }
 `
 
 /** Шаблонный путь заявки привлечённого контура: 10 «Новый» заявка получает
- *  сразу — он сверху светится и мигает; остальные серые — путь засветится
- *  по мере исполнения (тендер → договор → рейс → закрытие). */
+ *  сразу — он ярко пульсирует; остальные серые — путь засветится
+ *  по мере исполнения (тендер → договор → рейс → закрытие).
+ *  ПОЛОСА РАСКРЫВАЕТСЯ ПРИ НАВЕДЕНИИ и сворачивается, когда курсор ушёл
+ *  (директива: путь показываем по demand — в покое экран свободен).
+ *  Клик по полосе «прикалывает» её открытой (для тача и долгого чтения). */
 const ATTRACTED_TEMPLATE_CODES = [10, 40, 41, 42, 50, 55, 60, 65, 70, 75, 80, 90, 95]
 
 function StatusTemplatePanel() {
+  const [hover, setHover] = useState(false)
+  const [pinned, setPinned] = useState(false)
+  const open = hover || pinned
   return (
-    <div aria-label="Шаблон статусов привлечённого транспорта" className="mt-2.5 rounded-xl border border-blue-200/70 bg-blue-50/30 p-3">
+    <div
+      aria-label="Шаблон статусов привлечённого транспорта"
+      className={`mt-2.5 rounded-xl border p-3 transition-colors ${open ? 'border-blue-300 bg-blue-50/60' : 'border-blue-200/70 bg-blue-50/30'}`}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onFocus={() => setHover(true)}
+      onBlur={() => setHover(false)}
+      onClick={() => setPinned((v) => !v)}
+      title={open
+        ? 'Путь заявки по платформе: 10 заявка получает сразу, дальше статусы засветятся по мере исполнения'
+        : 'Наведите — раскроется путь заявки по статусам платформы (клик — оставить открытым)'}
+    >
       <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-blue-600/90">
-        <Route className="h-3 w-3" aria-hidden />
+        <Route className="h-3 w-3 shrink-0" aria-hidden />
         Шаблон статусов
+        <span className="ml-auto font-normal normal-case tracking-normal text-slate-400">
+          {open ? 'уберите курсор — свернётся' : 'наведите — раскроется путь'}
+        </span>
       </div>
-      <ol className="relative mt-2">
-        <span
-          aria-hidden
-          className="absolute bottom-2.5 left-2 top-2.5 w-[2px] rounded-full bg-gradient-to-b from-violet-400/80 via-slate-300/70 to-slate-200"
-        />
-        {ATTRACTED_TEMPLATE_CODES.map((code) => {
-          const meta = UNIFIED_STATUSES[code]
-          const isNew = code === 10
-          return (
-            <li key={code} title={meta.tip} className="relative flex items-center gap-2.5 py-[3.5px]">
-              {isNew ? (
-                <span className="aemz-new-dot relative z-[1] flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-violet-500">
-                  <span className="h-[4.5px] w-[4.5px] rounded-full bg-white" aria-hidden />
+
+      {/* свёрнутая полоса: ярко пульсирующая точка 10, градиентная линия
+          пути и серый финал 95 — весь путь заявки одним взглядом */}
+      <div className="mt-2 flex items-center gap-1.5">
+        <span className="aemz-new-dot flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-violet-600 ring-2 ring-violet-300">
+          <span className="h-[5px] w-[5px] rounded-full bg-white" aria-hidden />
+        </span>
+        <span className="shrink-0 font-mono text-[10px] font-bold leading-none text-violet-700">10</span>
+        <span className="shrink-0 text-[10px] font-semibold leading-none text-violet-700">Новый — сразу</span>
+        <span aria-hidden className="mx-1 h-[3px] flex-1 rounded-full bg-gradient-to-r from-violet-400/80 via-slate-300/70 to-slate-200" />
+        <span className="h-2.5 w-2.5 shrink-0 rounded-full border-[1.5px] border-slate-300 bg-white" aria-hidden />
+        <span className="shrink-0 font-mono text-[10px] font-bold leading-none text-slate-400">95</span>
+      </div>
+
+      {open && (
+        <ol className="relative mt-2.5 animate-in fade-in slide-in-from-top-1 duration-200">
+          <span
+            aria-hidden
+            className="absolute bottom-2.5 left-2 top-2.5 w-[2px] rounded-full bg-gradient-to-b from-violet-400/80 via-slate-300/70 to-slate-200"
+          />
+          {ATTRACTED_TEMPLATE_CODES.map((code) => {
+            const meta = UNIFIED_STATUSES[code]
+            const isNew = code === 10
+            return (
+              <li key={code} title={meta.tip} className="relative flex items-center gap-2.5 py-[3.5px]">
+                {isNew ? (
+                  <span className="aemz-new-dot relative z-[1] flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-violet-600 ring-2 ring-violet-300">
+                    <span className="h-[5px] w-[5px] rounded-full bg-white" aria-hidden />
+                  </span>
+                ) : (
+                  <span aria-hidden className="relative z-[1] flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-[1.5px] border-slate-300 bg-white" />
+                )}
+                <span className={`w-6 shrink-0 font-mono text-[10px] font-bold leading-none ${isNew ? 'text-violet-700' : 'text-slate-400'}`}>
+                  {code}
                 </span>
-              ) : (
-                <span aria-hidden className="relative z-[1] flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-[1.5px] border-slate-300 bg-white" />
-              )}
-              <span className={`w-6 shrink-0 font-mono text-[10px] font-bold leading-none ${isNew ? 'text-violet-600' : 'text-slate-400'}`}>
-                {code}
-              </span>
-              {isNew ? (
-                <span className="animate-pulse rounded-full border border-violet-200 bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-violet-700">
-                  {meta.label}
-                </span>
-              ) : (
-                <span className="text-[10.5px] font-medium leading-none text-slate-400">{meta.label}</span>
-              )}
-            </li>
-          )
-        })}
-      </ol>
+                {isNew ? (
+                  <span className="animate-pulse rounded-full border border-violet-200 bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-violet-700">
+                    {meta.label}
+                  </span>
+                ) : (
+                  <span className="text-[10.5px] font-medium leading-none text-slate-400">{meta.label}</span>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+      )}
       <p className="mt-2 text-[10px] leading-snug text-slate-400">
-        Статус 10 «Новый» заявка получает сразу — дальше путь засветится по мере исполнения
+        {open
+          ? 'Статус 10 «Новый» заявка получает сразу — дальше путь засветится по мере исполнения'
+          : 'Полоса показывает путь заявки: сейчас создаётся 10 «Новый», дальше — по маршруту статусов'}
       </p>
     </div>
   )

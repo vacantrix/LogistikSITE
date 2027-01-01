@@ -1203,10 +1203,20 @@ export function RequestsPanel({ state, onChanged, query = '', view, liveTick = 0
                 </SpreadBody>
                 </div>
 
-                {/* Действия по статусу заказа: из «Нового» — сразу назначение состава;
+                {/* Действия по статусу заказа: «Провести поездку» — ключевая
+                    кнопка логиста (приложения водителя нет — без неё заказ
+                    «висит»); из «Нового» — сразу назначение состава;
                     правка полей и переназначение рейса/состава — по праву own:orderEdit
                     (доступна на любой стадии: переназначения нужны и в рейсе) */}
                 <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4 gap-2">
+                  {link && (
+                    <ConductTripButton
+                      legId={link.leg.id}
+                      status={link.leg.status}
+                      onChanged={onChanged}
+                      className="h-8"
+                    />
+                  )}
                   {canEditOrder && (
                     <Button size="sm" variant="outline" onClick={() => { setEditOrder(o); setOpenCardId(null) }}
                       title="Правка полей заказа и переназначение рейса/состава: смена водителя, тягача или прицепа">
