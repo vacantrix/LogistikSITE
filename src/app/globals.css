@@ -292,3 +292,15 @@
 @media (prefers-reduced-motion: reduce) {
   [data-slot="tooltip-content"] { animation: none; }
 }
+
+/* ——— «призрак подсказки» (GhostHint): строка всплывает под шапкой раздела,
+   живёт, пока её читают, и тает вместе с высотой — постоянных надписей
+   в интерфейсе нет; повторно текст всегда доступен у значка «i» ——— */
+@keyframes ghost-hint-life {
+  0%   { opacity: 0; transform: translateY(6px);  max-height: 0; }
+  6%   { opacity: 1; transform: translateY(0);    max-height: 96px; }
+  90%  { opacity: 1; transform: translateY(0);    max-height: 96px; }
+  100% { opacity: 0; transform: translateY(-4px); max-height: 0; }
+}
+.ghost-hint { animation: ghost-hint-life 12s ease-in-out both; }
+@media (prefers-reduced-motion: reduce) { .ghost-hint { animation: none; } }

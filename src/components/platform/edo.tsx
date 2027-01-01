@@ -165,6 +165,7 @@ export default function EdoTab({ role, liveTick }: TabProps) {
         eyebrow="Привлечённый транспорт"
         tone="blue"
         title="Подписать ЭДО"
+        hint="Комплекты на подпись появятся после подтверждения заявки на сверке — рейсы в работе и закрытые"
         desc={
           <ul className="list-disc space-y-1 pl-4">
             <li><b>Перевозчик</b> (везёт сам): АЭМЗ и перевозчик подписывают заказ-заявку на перевозку.</li>

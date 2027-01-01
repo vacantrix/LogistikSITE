@@ -888,7 +888,7 @@ export default function BoardTab({ activeCarrierId, role, onNavigate, liveTick, 
     <section aria-label="Площадка заявок">
       {/* Создание заявок — только из «Черновиков заявок» (кнопка «Новая заявка» там);
           на площадке — только приём ставок и управление уже опубликованными */}
-      <SectionHeader eyebrow="Привлечённый транспорт" tone="blue" title="Площадка заявок" />
+      <SectionHeader eyebrow="Привлечённый транспорт" tone="blue" title="Площадка заявок" hint="Откликнитесь на открытый рейс — он сразу появится в «Моих заявках» со ставками и итогами торгов" />
 
       {!isStaff && !activeCarrierId && (
         <NoticeLine tone="warning" className="mb-4">Выберите перевозчика в шапке, чтобы действовать от его имени</NoticeLine>

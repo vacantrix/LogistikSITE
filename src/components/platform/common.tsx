@@ -324,25 +324,83 @@ const EYEBROW_TONE: Record<SectionTone, string> = {
   slate: 'text-slate-500',
 }
 
-export function SectionHeader({ eyebrow, tone = 'slate', title, desc, children }: {
+/** «Призрак подсказки»: строка мягко всплывает под шапкой раздела, живёт,
+ *  пока её читают, и тает сама — вместе с высотой, чтобы контент не прыгал.
+ *  Показ один раз за сессию (sessionStorage): постоянных надписей в
+ *  интерфейсе нет, полный текст всегда — у значка «i» рядом с заголовком. */
+export function GhostHint({ id, children, className = '' }: {
+  /** ключ сессии: у каждого места подсказки — свой */
+  id: string
+  children: ReactNode
+  className?: string
+}) {
+  const [phase, setPhase] = useState<'wait' | 'live' | 'gone'>('wait')
+
+  // короткая подсказка живёт 7 с, длинная — до 16 с (чтение ≈ 2 слова в секунду)
+  const words = typeof children === 'string' ? children.trim().split(/\s+/).length : 40
+  const totalMs = Math.min(17400, Math.max(8400, 3400 + words * 280))
+
+  useEffect(() => {
+    const key = `ghost-hint:${id}`
+    try {
+      if (sessionStorage.getItem(key)) { setPhase('gone'); return }
+      sessionStorage.setItem(key, '1')
+    } catch { /* приватный режим — покажем и без запоминания */ }
+    const t = setTimeout(() => setPhase('live'), 250)
+    return () => clearTimeout(t)
+  }, [id])
+
+  // страховка от «залипания»: при prefers-reduced-motion анимация выключена,
+  // animationend не приходит — строку убирает таймер
+  useEffect(() => {
+    if (phase !== 'live') return
+    const t = setTimeout(() => setPhase('gone'), totalMs + 120)
+    return () => clearTimeout(t)
+  }, [phase, totalMs])
+
+  if (phase !== 'live') return null
+  return (
+    <p
+      role="status"
+      className={`ghost-hint flex max-w-3xl items-start gap-1.5 overflow-hidden px-0.5 text-xs leading-relaxed text-slate-500 ${className}`}
+      style={{ animationDuration: `${totalMs}ms` }}
+      onAnimationEnd={(e) => { if (e.target === e.currentTarget) setPhase('gone') }}
+    >
+      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-500/80" aria-hidden />
+      <span>{children}</span>
+    </p>
+  )
+}
+
+export function SectionHeader({ eyebrow, tone = 'slate', title, desc, hint, children }: {
   eyebrow?: string
   tone?: SectionTone
   title: string
   desc?: ReactNode
+  /** короткая подсказка-призрак: всплывает под шапкой один раз за сессию;
+   *  если не задана — призраком становится само описание раздела */
+  hint?: ReactNode
   children?: ReactNode
 }) {
+  // призрак — одна строка: короткий hint или ТОЛЬКО строковое описание
+  // (разметка-описания вроде списков остаются жить за значком «i»)
+  const ghost = hint ?? (typeof desc === 'string' ? desc : undefined)
   return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        {eyebrow && <div className={`text-[11px] font-semibold uppercase tracking-wide ${EYEBROW_TONE[tone]}`}>{eyebrow}</div>}
-        <h2 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
-          {title}
-          {/* описание раздела — только по наведению на «i» */}
-          {desc && <InfoTip label={`О разделе «${title}»`}>{desc}</InfoTip>}
-        </h2>
+    <div className="mb-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          {eyebrow && <div className={`text-[11px] font-semibold uppercase tracking-wide ${EYEBROW_TONE[tone]}`}>{eyebrow}</div>}
+          <h2 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
+            {title}
+            {/* описание раздела — только по наведению на «i» */}
+            {desc && <InfoTip label={`О разделе «${title}»`}>{desc}</InfoTip>}
+          </h2>
+        </div>
+        {/* children — действия шапки: «Обновить», счётчики, главная кнопка раздела */}
+        {children}
       </div>
-      {/* children — действия шапки: «Обновить», счётчики, главная кнопка раздела */}
-      {children}
+      {/* подсказка-призрак: всплывает и тает; «i» остаётся для повторного показа */}
+      {ghost && <GhostHint id={`section:${title}`} className="mt-1.5">{ghost}</GhostHint>}
     </div>
   )
 }
