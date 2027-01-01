@@ -8,11 +8,14 @@
  * сразу на экране контура с заполненными полями. Данные живут до первого
  * чтения (take) и не переживают перезагрузку страницы.
  */
-import type { RequestDTO } from '@/lib/types'
+import type { IntakeDTO, RequestDTO } from '@/lib/types'
 
 export interface IntakeWizardPrefill {
   /** откуда пришли: «Дублирование черновика Z-1049» — показывается в мастере */
   sourceLabel?: string
+  /** с какого экрана открыть мастер: 'arrow' — с выбора контура (заявка
+   *  потока ещё не распределена); по умолчанию — сразу экран контура */
+  openAt?: 'arrow'
   customer?: string
   /** имя груза (на экране контура подбирается запись справочника по имени) */
   cargo?: string
@@ -118,5 +121,26 @@ export function prefillFromArchiveRecord(record: Record<string, unknown>, source
     consigneeEmail: s('consigneeEmail'),
     rate: num('startRate'),
     comment: s('comment'),
+  }
+}
+
+/** Снимок полей заявки «АЭМЗ потока» (карточки потока): дублирование
+ *  открывает МАСТЕР создания заявки с экрана выбора контура — у заявки
+ *  потока контура ещё нет, логист выбирает его в мастере, как при создании
+ *  кнопкой «Добавить заявку»: у потока и мастера один маршрут. */
+export function prefillFromIntake(r: IntakeDTO, sourceLabel: string): IntakeWizardPrefill {
+  return {
+    sourceLabel,
+    openAt: 'arrow',
+    customer: r.customer || '',
+    cargo: r.cargo || '',
+    tonnage: r.tonnage > 0 ? String(r.tonnage) : '',
+    truckType: r.truckType || '',
+    fromPoint: r.fromPoint || '',
+    toPoint: r.toPoint || '',
+    loadDate: r.loadDate && r.loadDate !== '—' ? r.loadDate : '',
+    loadWindow: r.loadWindow && r.loadWindow !== '—' ? r.loadWindow : '',
+    rate: r.rate != null ? String(r.rate) : '',
+    comment: r.comment ?? '',
   }
 }

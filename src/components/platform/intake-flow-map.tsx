@@ -37,9 +37,9 @@
 import { useCallback, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import {
-  ArrowRight, CalendarDays, CalendarRange, ChevronDown, Circle, Copy, Crosshair,
-  Factory, FilePen, Hourglass, Inbox, Info, Lasso, MapPin, Maximize2, Package, Pencil,
-  Route, Sun, SunDim, Truck, UserRound, X,
+  ArrowRight, CalendarDays, CalendarRange, ChevronDown, Circle, Container, Copy, Crosshair,
+  Factory, FilePen, History, Hourglass, Inbox, Info, Lasso, ListTree, MapPin, Maximize2,
+  MessageSquareText, Package, Pencil, Route, Sun, SunDim, Tractor, Truck, UserRound, Wallet, X,
   type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -59,6 +59,13 @@ import { pointInArea } from '@/lib/map-area'
 import { pinSize } from '@/lib/pin-scale'
 import { kmBetween } from '@/lib/kontur/planner'
 import { resolveGeoPoint } from '@/lib/geo-point'
+import { UNIFIED_STATUSES } from '@/lib/unified-codes'
+import { UnifiedCodeBadge, UnifiedSpine } from '@/components/platform/unified-spine'
+import {
+  CrewInfoMapBody, DriverPanel, InfoField, SquareMapBox, SpreadSection, UnitPanel, orDash,
+} from '@/components/kontur/proto/card-spread'
+import { CardLogsWindow, type CardLogEntry } from '@/components/kontur/proto/card-logs'
+import { PointsMiniMap, type MiniFlowSpec, type MiniPoint } from '@/components/platform/points-mini-map'
 
 /** Карта Leaflet работает только в браузере — без SSR (как «Карта заказов») */
 const ZoneMapView = dynamic(() => import('@/components/platform/zone-map-view'), {
@@ -372,7 +379,7 @@ function RequestCard({
             <Button
               size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-600 hover:text-slate-900"
               onClick={onDetails}
-              title="Полное досье заявки: маршрут и расстояние, груз и ставка, заказчик и менеджер, судьба заявки"
+              title="Стандартизированная карточка заявки: состав, полная информация, карта маршрута, статусы и логи — как в заказах и рейсах"
             >
               <Maximize2 className="mr-1 h-3 w-3" aria-hidden />Подробнее
             </Button>
@@ -411,7 +418,7 @@ function RequestCard({
             <Button
               size="sm" variant="ghost" className="h-7 px-2 text-xs text-slate-500 hover:text-slate-900"
               onClick={onDuplicate}
-              title="Открыть окно создания заявки с данными этой — проверьте поля и подтвердите"
+              title="Открыть мастер создания заявки с данными этой — выберите контур и подтвердите"
             >
               <Copy className="mr-1 h-3 w-3" aria-hidden />Дублировать
             </Button>
@@ -422,19 +429,13 @@ function RequestCard({
   )
 }
 
-// ——— «Подробнее»: полное досье заявки (третий уровень детализации карточки) ———
-// строится по важности, как карточки заказов контура: сначала маршрут и
-// расстояние, затем груз со ставкой, заказчик с менеджером, судьба заявки
-// (куда ушла, кто распределил) и полный комментарий.
-
-function DetailsRow({ dt, dd, mono }: { dt: string; dd: React.ReactNode; mono?: boolean }) {
-  return (
-    <div className="flex min-w-0 items-baseline justify-between gap-x-3 py-1">
-      <dt className="shrink-0 text-[11px] text-slate-400">{dt}</dt>
-      <dd className={`min-w-0 text-right text-xs font-medium text-slate-800 ${mono ? 'font-mono' : ''}`}>{dd}</dd>
-    </div>
-  )
-}
+// ——— «Подробнее»: СТАНДАРТИЗИРОВАННАЯ КАРТОЧКА заявки (третий уровень
+// детализации) — та же раскладка, что у заказов и рейсов: слева состав
+// (водитель, тягач, прицеп — до распределения честные заглушки «не
+// назначен»), в центре полная информация о перевозке, справа квадратная
+// карта маршрута; ниже — статусы позвоночником единой системы и одно окно
+// логов (новые записи сверху). Что есть — то полное, чего нет — пусто:
+// заявка потока «показывает себя» будущим заказом платформы.
 
 function RequestDetailsDialog({
   r, pending, anchorLabel, onClose, onRouteAttracted, onRouteOwn, onNavigate, onDuplicate, canEdit, onEdit,
@@ -452,122 +453,255 @@ function RequestDetailsDialog({
 }) {
   const status = STATUS_META[r.status] ?? { dot: 'bg-slate-400', icon: Hourglass, label: r.status }
   const km = kmBetween(r.fromPoint, r.toPoint)
-  const cost = r.rate != null && r.tonnage > 0 ? r.rate * r.tonnage : null
+  const cost = r.rate != null && r.tonnage > 0 ? Math.round(r.rate * r.tonnage) : null
   const kmAnchor = pending ? kmBetween(r.toPoint, anchorLabel) : null
+  // единый код: 10 — ждёт распределения (очередь), 20 — распределена
+  const code = pending ? 10 : 20
+  const track: 'queue' | 'own' | 'attracted' = r.status === 'own' ? 'own' : r.status === 'attracted' ? 'attracted' : 'queue'
+
+  // квадратная карта маршрута: точки погрузки и выгрузки (координаты —
+  // общий словарь потока); адрес без координат — честно в подпись под картой
+  const routeMap = useMemo(() => {
+    const points: MiniPoint[] = []
+    const missing: string[] = []
+    const add = (raw: string, icon: string, color: string, subtitle: string) => {
+      if (!raw) return
+      const geo = resolvePoint(raw)
+      if (!geo) {
+        missing.push(raw)
+        return
+      }
+      const id = `ip-${icon}-${geo.lat.toFixed(3)}-${geo.lng.toFixed(3)}`
+      if (!points.some((p) => p.id === id)) {
+        points.push({
+          id, lat: geo.lat, lng: geo.lng, label: raw, color, icon, title: raw, subtitle,
+          rows: [subtitle, r.cargo, r.tonnage > 0 ? `${r.tonnage} т · ${r.truckType}` : r.truckType],
+        })
+      }
+    }
+    add(r.fromPoint, 'П', '#2563eb', 'погрузка')
+    add(r.toPoint, 'В', '#0d9488', 'выгрузка')
+    const flows: MiniFlowSpec[] = points.length >= 2 && points[0].id !== points[points.length - 1].id
+      ? [{ id: 'if-req', fromId: points[0].id, toId: points[points.length - 1].id, color: '#2563eb', count: 1, title: `${r.fromPoint} → ${r.toPoint}` }]
+      : []
+    return { points, flows, missing }
+  }, [r.fromPoint, r.toPoint, r.cargo, r.tonnage, r.truckType])
+
+  // окно логов: что известно о жизни заявки — новые записи сверху
+  const logEntries = useMemo<CardLogEntry[]>(() => {
+    const entries: CardLogEntry[] = []
+    if (r.routedAt) {
+      entries.push({
+        id: 'routed', at: r.routedAt, code: 20, kind: 'status',
+        title: `Заявка распределена — ${status.label}`,
+        detail: r.targetNumber ? `заказ №${r.targetNumber}` : null,
+        actor: r.routedBy ?? '—',
+      })
+    }
+    entries.push({
+      id: 'created', at: r.createdAt, code: 10, kind: 'status',
+      title: 'Заявка заведена в «АЭМЗ поток»',
+      detail: `источник: ${SOURCE_LABEL[r.source] ?? r.source}`,
+      actor: SOURCE_LABEL[r.source] ?? r.source,
+    })
+    return entries
+  }, [r, status.label])
+
   return (
     <Dialog open onOpenChange={(v) => { if (!v) onClose() }}>
-      <DialogContent className="max-h-[92dvh] max-w-2xl overflow-y-auto">
+      <DialogContent className="flex max-h-[94dvh] max-w-[1240px] flex-col gap-4 overflow-y-auto p-5 sm:max-w-[1240px]">
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-lg">
-            Заявка №{r.number}
-            <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-              pending ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-            }`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${pending ? 'bg-amber-500' : 'bg-emerald-600'}`} aria-hidden />
-              {pending ? 'ждёт распределения' : status.label}
-            </span>
+            <span className="font-mono text-base font-bold text-slate-900">№&thinsp;{r.number}</span>
+            <UnifiedCodeBadge code={code} title={`${code} · ${UNIFIED_STATUSES[code].label}`} />
+            <span className="text-sm font-medium text-slate-700">{pending ? 'ждёт распределения' : status.label}</span>
             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600" title="Источник заявки">
               {SOURCE_LABEL[r.source] ?? r.source}
             </span>
           </DialogTitle>
           <DialogDescription>
-            Полное досье заявки: все поля, судьба и контакты — как в карточке заказа
+            Стандартная карточка платформы: состав, полная информация, карта маршрута, статусы и логи
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3.5">
-          {/* 1 — маршрут: что, куда и как далеко */}
-          <section aria-label="Маршрут" className="rounded-xl border border-slate-200 bg-white p-3">
-            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              <Route className="h-3.5 w-3.5" aria-hidden />Маршрут
-            </div>
-            <div className="flex items-start gap-2.5 text-sm font-semibold text-slate-900">
-              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" aria-hidden />
-              <span className="min-w-0 flex-1 leading-snug">{r.fromPoint || '—'}</span>
-            </div>
-            <div className="my-1 flex items-center gap-2 pl-[26px] text-slate-300" aria-hidden>
-              <span className="text-xs">↓</span>
-              <span className="h-px flex-1 bg-slate-200" />
-              {km != null && <span className="font-mono text-[11px] text-slate-400">{km.toLocaleString('ru-RU')} км</span>}
-            </div>
-            <div className="flex items-start gap-2.5 text-sm font-semibold text-slate-900">
-              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" aria-hidden />
-              <span className="min-w-0 flex-1 leading-snug">{r.toPoint || '—'}</span>
-            </div>
-            <dl className="mt-2 divide-y divide-slate-100">
-              <DetailsRow dt="погрузка" dd={r.loadDate || 'дата не задана'} />
-              {r.loadWindow && <DetailsRow dt="окно погрузки" dd={r.loadWindow} />}
-              {kmAnchor != null && (
-                <DetailsRow
-                  dt={`до точки «${anchorLabel}»`}
-                  dd={kmAnchor != null ? `${kmAnchor} км — выгрузка → закреплённая точка` : '—'}
-                />
-              )}
-            </dl>
-          </section>
+        {/* состав слева (заглушки до распределения) · полная информация
+            в центре · квадратная карта маршрута справа */}
+        <CrewInfoMapBody
+          crew={
+            <>
+              <DriverPanel
+                driverId={null}
+                fullName="Водитель не назначен"
+                emptyNote="Водитель появится после распределения заявки и планирования состава"
+              />
+              <UnitPanel
+                title="Тягач"
+                icon={Tractor}
+                unitKind="truck"
+                unitId={null}
+                photoTitle=""
+                lines={null}
+                emptyNote="После планирования здесь появятся марка, номер и фото из базы"
+              />
+              <UnitPanel
+                title="Прицеп"
+                icon={Container}
+                unitKind="trailer"
+                unitId={null}
+                photoTitle=""
+                lines={null}
+                emptyNote="После планирования здесь появятся тип, номер и фото из базы"
+              />
+            </>
+          }
+          info={
+            <>
+              <SpreadSection title="Заказ и стоимость" icon={Wallet}>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+                  <InfoField label="Номер заявки">
+                    <span className="font-mono font-semibold">№&thinsp;{r.number}</span>
+                  </InfoField>
+                  <InfoField label="Заказчик">{orDash(r.customer)}</InfoField>
+                  <InfoField label="Источник">{orDash(SOURCE_LABEL[r.source] ?? r.source)}</InfoField>
+                  <InfoField label="Ставка, ₽/т">
+                    {r.rate != null
+                      ? <span className="tabular-nums">{r.rate.toLocaleString('ru-RU')} ₽/т</span>
+                      : orDash(null)}
+                  </InfoField>
+                  <InfoField label="Стоимость перевозки">
+                    {cost != null
+                      ? <span className="font-semibold tabular-nums">≈ {cost.toLocaleString('ru-RU')} ₽</span>
+                      : orDash(null)}
+                  </InfoField>
+                  <InfoField label="Расстояние">
+                    {km != null
+                      ? <span className="tabular-nums">≈ {km.toLocaleString('ru-RU')} км</span>
+                      : orDash(null)}
+                  </InfoField>
+                </dl>
+              </SpreadSection>
 
-          {/* 2 — груз и ставка */}
-          <section aria-label="Груз и ставка" className="rounded-xl border border-slate-200 bg-white p-3">
-            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              <Package className="h-3.5 w-3.5" aria-hidden />Груз и ставка
-            </div>
-            <div className="text-sm font-semibold leading-snug text-slate-900">{r.cargo || '—'}</div>
-            <dl className="mt-1 divide-y divide-slate-100">
-              <DetailsRow dt="вес" dd={r.tonnage > 0 ? `${r.tonnage} т` : '—'} />
-              <DetailsRow dt="тип ТС (кузов)" dd={r.truckType || '—'} />
-              <DetailsRow dt="ставка" dd={r.rate != null ? `${r.rate.toLocaleString('ru-RU')} ₽/т` : '—'} />
-              {cost != null && (
-                <DetailsRow dt="стоимость перевозки" dd={`≈ ${cost.toLocaleString('ru-RU')} ₽`} />
-              )}
-            </dl>
-          </section>
+              <SpreadSection title="Маршрут и график" icon={Route}>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-lg border border-blue-100 bg-blue-50/40 p-2.5">
+                    <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-blue-700">
+                      <MapPin className="h-3 w-3" aria-hidden />Погрузка (точка А)
+                    </div>
+                    <div className="text-sm font-medium leading-snug text-slate-900">{r.fromPoint || '—'}</div>
+                    <div className="mt-0.5 text-xs text-slate-500">
+                      {[
+                        r.loadDate && r.loadDate !== '—' ? `дата ${r.loadDate}` : '',
+                        r.loadWindow && r.loadWindow !== '—' ? `окно ${r.loadWindow}` : '',
+                      ].filter(Boolean).join(' · ') || 'срок не указан'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-teal-100 bg-teal-50/40 p-2.5">
+                    <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-teal-700">
+                      <MapPin className="h-3 w-3" aria-hidden />Выгрузка (точка Б)
+                    </div>
+                    <div className="text-sm font-medium leading-snug text-slate-900">{r.toPoint || '—'}</div>
+                    <div className="mt-0.5 text-xs text-slate-500">
+                      {kmAnchor != null
+                        ? `выгрузка → закреплённая точка «${anchorLabel}» — ${kmAnchor} км`
+                        : 'точка доставки груза'}
+                    </div>
+                  </div>
+                </div>
+              </SpreadSection>
 
-          {/* 3 — заказчик и менеджер */}
-          <section aria-label="Заказчик и менеджер" className="rounded-xl border border-slate-200 bg-white p-3">
-            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              <UserRound className="h-3.5 w-3.5" aria-hidden />Заказчик и менеджер
-            </div>
-            <div className="text-sm font-semibold leading-snug text-slate-900">{r.customer || '—'}</div>
-            <dl className="mt-1 divide-y divide-slate-100">
-              <DetailsRow dt="менеджер" dd={r.managerName || '—'} />
-              {r.managerPhone && (
-                <DetailsRow dt="телефон" dd={<a className="tabular-nums text-blue-700 hover:underline" href={`tel:${r.managerPhone.replace(/[^\d+]/g, '')}`}>{r.managerPhone}</a>} />
-              )}
-              {r.managerEmail && (
-                <DetailsRow dt="почта" dd={<a className="break-all text-blue-700 hover:underline" href={`mailto:${r.managerEmail}`}>{r.managerEmail}</a>} />
-              )}
-            </dl>
-          </section>
+              <SpreadSection title="Груз и транспорт" icon={Package}>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+                  <InfoField label="Груз">{orDash(r.cargo)}</InfoField>
+                  <InfoField label="Вес груза">
+                    {r.tonnage > 0
+                      ? <span className="tabular-nums">{r.tonnage.toLocaleString('ru-RU')} т</span>
+                      : orDash(null)}
+                  </InfoField>
+                  <InfoField label="Тип ТС (кузов)">{orDash(r.truckType)}</InfoField>
+                </dl>
+              </SpreadSection>
 
-          {/* 4 — судьба заявки: где она теперь */}
-          <section aria-label="Судьба заявки" className="rounded-xl border border-slate-200 bg-white p-3">
-            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              <FilePen className="h-3.5 w-3.5" aria-hidden />Судьба заявки
-            </div>
-            <dl className="divide-y divide-slate-100">
-              <DetailsRow dt="статус" dd={pending ? 'ждёт распределения' : status.label} />
-              {!pending && (
-                <DetailsRow dt="ушла в" dd={`${status.label}${r.targetNumber ? ` · №${r.targetNumber}` : ''}`} />
-              )}
-              {!pending && r.routedBy && (
-                <DetailsRow dt="распределил" dd={`${r.routedBy}${r.routedAt ? ` · ${fmtRouted(r.routedAt)}` : ''}`} />
-              )}
-              <DetailsRow dt="создана" dd={fmtCreated(r.createdAt)} />
-              <DetailsRow dt="обновлена" dd={fmtCreated(r.updatedAt)} />
-              <DetailsRow dt="источник" dd={SOURCE_LABEL[r.source] ?? r.source} />
-            </dl>
-          </section>
+              <SpreadSection title="Заказчик и менеджер" icon={UserRound}>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+                  <InfoField label="Заказчик">{orDash(r.customer)}</InfoField>
+                  <InfoField label="Менеджер">{orDash(r.managerName ?? null)}</InfoField>
+                  <InfoField label="Телефон">
+                    {r.managerPhone
+                      ? <a className="tabular-nums text-blue-700 hover:underline" href={`tel:${r.managerPhone.replace(/[^\d+]/g, '')}`}>{r.managerPhone}</a>
+                      : orDash(null)}
+                  </InfoField>
+                  <InfoField label="Почта">
+                    {r.managerEmail
+                      ? <a className="break-all text-blue-700 hover:underline" href={`mailto:${r.managerEmail}`}>{r.managerEmail}</a>
+                      : orDash(null)}
+                  </InfoField>
+                </dl>
+              </SpreadSection>
 
-          {/* 5 — комментарий целиком */}
-          {r.comment && (
-            <section aria-label="Комментарий" className="rounded-xl border border-sky-100 bg-sky-50/50 p-3">
-              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                <Info className="h-3.5 w-3.5" aria-hidden />Комментарий
+              <SpreadSection title="Судьба заявки" icon={FilePen}>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+                  <InfoField label="Статус">{pending ? 'ждёт распределения' : status.label}</InfoField>
+                  <InfoField label="Ушла в">
+                    {!pending
+                      ? `${status.label}${r.targetNumber ? ` · №${r.targetNumber}` : ''}`
+                      : orDash(null)}
+                  </InfoField>
+                  <InfoField label="Распределил">
+                    {r.routedBy
+                      ? `${r.routedBy}${r.routedAt ? ` · ${fmtRouted(r.routedAt)}` : ''}`
+                      : orDash(null)}
+                  </InfoField>
+                  <InfoField label="Создана">{orDash(fmtCreated(r.createdAt))}</InfoField>
+                  <InfoField label="Обновлена">{orDash(fmtCreated(r.updatedAt))}</InfoField>
+                  <InfoField label="Источник">{orDash(SOURCE_LABEL[r.source] ?? r.source)}</InfoField>
+                </dl>
+              </SpreadSection>
+
+              <SpreadSection title="Комментарий" icon={MessageSquareText}>
+                {r.comment ? (
+                  <div className="rounded-lg border border-sky-100 bg-sky-50/60 p-2.5 text-sm leading-relaxed text-slate-700">{r.comment}</div>
+                ) : (
+                  <div className="text-sm text-slate-400">Комментарий не задан</div>
+                )}
+              </SpreadSection>
+            </>
+          }
+          map={
+            <div className="flex h-full flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  <MapPin className="h-3.5 w-3.5" aria-hidden />
+                  Маршрут заявки на карте
+                </span>
+                <span className="text-xs text-slate-400">
+                  {routeMap.points.length > 0 ? 'точки погрузки и выгрузки' : 'координаты заявки неизвестны'}
+                </span>
               </div>
-              <p className="text-sm leading-relaxed text-slate-700">{r.comment}</p>
-            </section>
-          )}
-        </div>
+              <SquareMapBox>
+                <PointsMiniMap points={routeMap.points} flows={routeMap.flows} height="fill" missing={routeMap.missing} />
+              </SquareMapBox>
+            </div>
+          }
+        />
+
+        {/* статусы — позвоночник единой системы (как в карточках заказов) */}
+        <section aria-label="Статусы" className="rounded-lg border border-slate-200 bg-white p-3">
+          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
+            <ListTree className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            Статусы
+          </div>
+          <UnifiedSpine code={code} track={track} />
+        </section>
+
+        {/* логи: одно окно всех изменений по заявке — новые записи сверху */}
+        <section aria-label="Логи" className="rounded-lg border border-slate-200 bg-white p-3">
+          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
+            <History className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            Логи
+            <span className="font-normal normal-case tracking-normal">все изменения по заявке · новые сверху</span>
+          </div>
+          <CardLogsWindow entries={logEntries} />
+        </section>
 
         <DialogFooter className="flex-wrap gap-2">
           {pending ? (
@@ -609,7 +743,7 @@ function RequestDetailsDialog({
           <Button
             size="sm" variant="ghost" className="text-slate-500 hover:text-slate-900"
             onClick={onDuplicate}
-            title="Открыть окно создания заявки с данными этой — проверьте поля и подтвердите"
+            title="Открыть мастер создания заявки с данными этой — выберите контур и подтвердите"
           >
             <Copy className="mr-1 h-3.5 w-3.5" aria-hidden />Дублировать
           </Button>

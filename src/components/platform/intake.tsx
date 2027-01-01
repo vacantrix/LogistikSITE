@@ -32,7 +32,7 @@ import {
 import { SpreadBody, SpreadMain, SpreadSection, DriverPanel } from '@/components/kontur/proto/card-spread'
 import { useCan } from '@/components/platform/perms'
 import { IntakeCreateWizard, CandidatesList } from '@/components/platform/intake-create-wizard'
-import { takeIntakeWizardPrefill } from '@/lib/intake-wizard'
+import { takeIntakeWizardPrefill, prefillFromIntake } from '@/lib/intake-wizard'
 import { PointSelect } from '@/components/platform/point-autocomplete'
 import IntakeFlowWorkspace from '@/components/platform/intake-flow-map'
 import { IntakeAtiHistory } from '@/components/platform/intake-ati-history'
@@ -167,14 +167,23 @@ export default function IntakeTab({ onNavigate, liveTick, navFilters }: TabProps
     if (navFilters?.tab !== 'intake') return
     const prefill = takeIntakeWizardPrefill()
     if (!prefill) return
+    // синхронизация с внешней системой (одноразовый снимок sessionStorage):
+    // реакция на вход во вкладку — setState здесь и есть суть эффекта
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setWizardPrefill(prefill)
     setWizardOpen(true)
   }, [navFilters])
 
-  // ——— дублирование заявки потока: окно создания новой заявки с предзаполненными
-  // данными (история заказов ATI.SU / карточки потока); заявка НЕ создаётся молча:
-  // человек видит все поля, правит что нужно и подтверждает ———
-  const [duplicateTarget, setDuplicateTarget] = useState<IntakeDTO | null>(null)
+  // ——— дублирование заявки потока (карточки слева): открывает МАСТЕР
+  // «Добавить заявку» с предзаполненными полями — с экрана выбора контура.
+  // У потока и мастера один маршрут: заявка приходит по API или создаётся
+  // вручную (кнопка «Добавить заявку» / дублирование) и дальше проходит
+  // через платформу — вручную созданные заявки тоже становятся карточками
+  // потока (с пометкой источника «вручную») ———
+  const duplicateToWizard = useCallback((r: IntakeDTO) => {
+    setWizardPrefill(prefillFromIntake(r, `Дублирование заявки №${r.number} потока`))
+    setWizardOpen(true)
+  }, [])
   // ——— правка заявки на распределении (только pending, право intake:edit) ———
   const [editTarget, setEditTarget] = useState<IntakeDTO | null>(null)
   const canEditIntake = can('intake:edit')
@@ -202,36 +211,7 @@ export default function IntakeTab({ onNavigate, liveTick, navFilters }: TabProps
     }
   }, [load, toast])
 
-  // ——— создание/дублирование/правка: одна форма, три сценария ———
-
-  const submitCreate = useCallback(async (fields: IntakeFormFields) => {
-    setBusy('create')
-    try {
-      const d = await api.createIntake({
-        number: fields.number || undefined,
-        customer: fields.customer, cargo: fields.cargo,
-        tonnage: fields.tonnage, truckType: fields.truckType,
-        fromPoint: fields.fromPoint, toPoint: fields.toPoint,
-        loadDate: fields.loadDate, loadWindow: fields.loadWindow,
-        rate: fields.rate,
-        comment: fields.comment,
-        managerName: fields.managerName || undefined,
-        managerPhone: fields.managerPhone || undefined,
-        managerEmail: fields.managerEmail || undefined,
-        searchSource: fields.searchSource,
-      })
-      toast({
-        title: duplicateTarget ? 'Дубликат заявки заведён в поток' : 'Заявка заведена в поток',
-        description: `№${d.intake.number}: ${d.intake.fromPoint} → ${d.intake.toPoint} · ${d.intake.cargo}. Ждёт распределения.`,
-      })
-      setDuplicateTarget(null)
-      await load({ silent: true })
-    } catch (e) {
-      toast({ title: 'Не удалось завести заявку', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
-    } finally {
-      setBusy(null)
-    }
-  }, [duplicateTarget, load, toast])
+  // ——— правка заявки на распределении ———
 
   const submitEdit = useCallback(async (r: IntakeDTO, fields: IntakeFormFields) => {
     setBusy(`edit-${r.id}`)
@@ -351,7 +331,7 @@ export default function IntakeTab({ onNavigate, liveTick, navFilters }: TabProps
           onRouteAttracted={setAttractedTarget}
           onRouteOwn={setOwnTarget}
           onNavigate={onNavigate}
-          onDuplicate={setDuplicateTarget}
+          onDuplicate={duplicateToWizard}
           canEditIntake={canEditIntake}
           onEdit={setEditTarget}
           flashPending={flashPending}
@@ -365,17 +345,6 @@ export default function IntakeTab({ onNavigate, liveTick, navFilters }: TabProps
       {state && state.deals.length > 0 && (
         <IntakeAtiHistory deals={state.deals} trips={state.trips} />
       )}
-
-      {/* ——— дубликат заявки потока (из истории ATI.SU / карточек потока):
-              прежняя форма без выбора контура — запись по подтверждению ——— */}
-      <CreateIntakeDialog
-        open={!!duplicateTarget}
-        onOpenChange={(open) => { if (!open) setDuplicateTarget(null) }}
-        busy={busy === 'create'}
-        basePoint={basePoint}
-        prefill={duplicateTarget}
-        onSubmit={(fields) => void submitCreate(fields)}
-      />
 
       {/* ——— мастер «Добавить заявку»: стрелка с выбором контура — наемный /
           ATI.SU (возврат машин) / собственный транспорт; экран контура создаёт

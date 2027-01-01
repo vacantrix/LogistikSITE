@@ -261,32 +261,57 @@ const NEW_STATUS_CSS = `
  *  по мере исполнения (тендер → договор → рейс → закрытие).
  *  ПОЛОСА РАСКРЫВАЕТСЯ ПРИ НАВЕДЕНИИ и сворачивается, когда курсор ушёл
  *  (директива: путь показываем по demand — в покое экран свободен).
- *  Клик по полосе «прикалывает» её открытой (для тача и долгого чтения). */
+ *  Клик по полосе «прикалывает» её открытой (для тача и долгого чтения).
+ *  Собственный контур — тот же шаблон, но с его веткой пути: после 10 «Новый»
+ *  подбор и назначение экипажа (30–33), а в исполнении — фазы обратного
+ *  маршрута 81/82 (обратный груз с биржи, «Обратные рейсы ATI.SU»). */
 const ATTRACTED_TEMPLATE_CODES = [10, 40, 41, 42, 50, 55, 60, 65, 70, 75, 80, 90, 95]
+const OWN_TEMPLATE_CODES = [10, 30, 31, 32, 33, 50, 55, 60, 65, 70, 75, 80, 81, 82, 90, 95]
 
-function StatusTemplatePanel() {
+/** Вариант шаблона: цвета акцентов и набор кодов пути */
+const TEMPLATE_VARIANTS = {
+  attracted: {
+    codes: ATTRACTED_TEMPLATE_CODES,
+    ariaLabel: 'Шаблон статусов привлечённого транспорта',
+    box: { open: 'border-blue-300 bg-blue-50/60', closed: 'border-blue-200/70 bg-blue-50/30' },
+    head: 'text-blue-600/90',
+    title: 'Путь заявки по платформе: 10 заявка получает сразу, дальше статусы засветятся по мере исполнения',
+  },
+  own: {
+    codes: OWN_TEMPLATE_CODES,
+    ariaLabel: 'Шаблон статусов собственного транспорта',
+    box: { open: 'border-emerald-300 bg-emerald-50/60', closed: 'border-emerald-200/70 bg-emerald-50/30' },
+    head: 'text-emerald-700/90',
+    title: 'Путь заявки собственного парка: 10 заявка получает сразу, дальше статусы засветятся по мере исполнения',
+  },
+} as const
+
+function StatusTemplatePanel({ variant = 'attracted' }: { variant?: keyof typeof TEMPLATE_VARIANTS }) {
   const [hover, setHover] = useState(false)
   const [pinned, setPinned] = useState(false)
   const open = hover || pinned
+  const v = TEMPLATE_VARIANTS[variant]
   return (
     <div
-      aria-label="Шаблон статусов привлечённого транспорта"
-      className={`mt-2.5 rounded-xl border p-3 transition-colors ${open ? 'border-blue-300 bg-blue-50/60' : 'border-blue-200/70 bg-blue-50/30'}`}
+      aria-label={v.ariaLabel}
+      className={`mt-2.5 rounded-xl border p-3 transition-colors ${open ? v.box.open : v.box.closed}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       onFocus={() => setHover(true)}
       onBlur={() => setHover(false)}
-      onClick={() => setPinned((v) => !v)}
+      onClick={() => setPinned((v2) => !v2)}
       title={open
-        ? 'Путь заявки по платформе: 10 заявка получает сразу, дальше статусы засветятся по мере исполнения'
+        ? v.title
         : 'Наведите — раскроется путь заявки по статусам платформы (клик — оставить открытым)'}
     >
-      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-blue-600/90">
+      <div className={`flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider ${v.head}`}>
         <Route className="h-3 w-3 shrink-0" aria-hidden />
         Шаблон статусов
-        <span className="ml-auto font-normal normal-case tracking-normal text-slate-400">
-          {open ? 'уберите курсор — свернётся' : 'наведите — раскроется путь'}
-        </span>
+        {!open && (
+          <span className="ml-auto font-normal normal-case tracking-normal text-slate-400">
+            наведите — раскроется путь
+          </span>
+        )}
       </div>
 
       {/* свёрнутая полоса: ярко пульсирующая точка 10, градиентная линия
@@ -296,7 +321,7 @@ function StatusTemplatePanel() {
           <span className="h-[5px] w-[5px] rounded-full bg-white" aria-hidden />
         </span>
         <span className="shrink-0 font-mono text-[10px] font-bold leading-none text-violet-700">10</span>
-        <span className="shrink-0 text-[10px] font-semibold leading-none text-violet-700">Новый — сразу</span>
+        <span className="shrink-0 text-[10px] font-semibold leading-none text-violet-700">Новый</span>
         <span aria-hidden className="mx-1 h-[3px] flex-1 rounded-full bg-gradient-to-r from-violet-400/80 via-slate-300/70 to-slate-200" />
         <span className="h-2.5 w-2.5 shrink-0 rounded-full border-[1.5px] border-slate-300 bg-white" aria-hidden />
         <span className="shrink-0 font-mono text-[10px] font-bold leading-none text-slate-400">95</span>
@@ -308,7 +333,7 @@ function StatusTemplatePanel() {
             aria-hidden
             className="absolute bottom-2.5 left-2 top-2.5 w-[2px] rounded-full bg-gradient-to-b from-violet-400/80 via-slate-300/70 to-slate-200"
           />
-          {ATTRACTED_TEMPLATE_CODES.map((code) => {
+          {v.codes.map((code) => {
             const meta = UNIFIED_STATUSES[code]
             const isNew = code === 10
             return (
@@ -335,11 +360,11 @@ function StatusTemplatePanel() {
           })}
         </ol>
       )}
-      <p className="mt-2 text-[10px] leading-snug text-slate-400">
-        {open
-          ? 'Статус 10 «Новый» заявка получает сразу — дальше путь засветится по мере исполнения'
-          : 'Полоса показывает путь заявки: сейчас создаётся 10 «Новый», дальше — по маршруту статусов'}
-      </p>
+      {!open && (
+        <p className="mt-2 text-[10px] leading-snug text-slate-400">
+          Полоса показывает путь заявки: сейчас создаётся 10 «Новый», дальше — по маршруту статусов
+        </p>
+      )}
     </div>
   )
 }
@@ -466,31 +491,37 @@ function ArrowScreen({ onPick, enabled }: {
           <StatusTemplatePanel />
         </div>
 
-        {/* стрелка 2 — собственный транспорт: делится на 2 части */}
-        <div
-          className={`flex flex-col rounded-xl border bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] animate-in fade-in slide-in-from-bottom-2 fill-mode-both
-            ${hotRight ? 'border-emerald-300' : 'border-emerald-200/90'}`}
-          style={{ animationDelay: '90ms', transition: 'border-color .2s ease-out' }}
-        >
-          <div className="flex items-center gap-3">
-            <span className={`flex h-10 w-10 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 transition-transform duration-200 ${hotRight ? 'scale-105' : ''}`}>
-              <Factory className="h-5 w-5" aria-hidden />
-            </span>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-slate-900">Собственный транспорт</div>
-              <div className="text-[11px] font-medium text-emerald-700">свой парк — от завода и обратно</div>
+        {/* стрелка 2 — собственный транспорт: делится на 2 части;
+            под блоком — тот же шаблонный вид статусов, но с путём
+            собственного контура (подбор экипажа 30–33, обратный
+            маршрут 81/82) — обе части ветки идут этим путём */}
+        <div className="min-w-0">
+          <div
+            className={`flex flex-col rounded-xl border bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] animate-in fade-in slide-in-from-bottom-2 fill-mode-both
+              ${hotRight ? 'border-emerald-300' : 'border-emerald-200/90'}`}
+            style={{ animationDelay: '90ms', transition: 'border-color .2s ease-out' }}
+          >
+            <div className="flex items-center gap-3">
+              <span className={`flex h-10 w-10 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 transition-transform duration-200 ${hotRight ? 'scale-105' : ''}`}>
+                <Factory className="h-5 w-5" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-slate-900">Собственный транспорт</div>
+                <div className="text-[11px] font-medium text-emerald-700">свой парк — от завода и обратно</div>
+              </div>
             </div>
+            <div className="relative mt-3 grid gap-2.5 sm:grid-cols-2">
+              {/* градиентный разделитель между частями: зелёный → фиолетовый */}
+              <span aria-hidden className="pointer-events-none absolute inset-y-2 left-1/2 hidden w-[3px] -translate-x-1/2 rounded-full bg-gradient-to-b from-emerald-400 to-violet-500 sm:block" />
+              <OwnPartCard id="own" on={enabled.own} hot={enabled.own && hovered === 'own'} onPick={() => onPick('own')} setHovered={setHovered} />
+              <OwnPartCard id="atisu" on={enabled.atisu} hot={enabled.atisu && hovered === 'atisu'} onPick={() => onPick('atisu')} setHovered={setHovered} />
+            </div>
+            <p className="mt-3 flex items-start gap-1.5 text-[10px] leading-snug text-slate-400">
+              <ArrowRight className="mt-px h-3 w-3 shrink-0 text-slate-300" aria-hidden />
+              От завода — готовая продукция по плану, к базе — обратные грузы с биржи: парк не простаивает
+            </p>
           </div>
-          <div className="relative mt-3 grid gap-2.5 sm:grid-cols-2">
-            {/* градиентный разделитель между частями: зелёный → фиолетовый */}
-            <span aria-hidden className="pointer-events-none absolute inset-y-2 left-1/2 hidden w-[3px] -translate-x-1/2 rounded-full bg-gradient-to-b from-emerald-400 to-violet-500 sm:block" />
-            <OwnPartCard id="own" on={enabled.own} hot={enabled.own && hovered === 'own'} onPick={() => onPick('own')} setHovered={setHovered} />
-            <OwnPartCard id="atisu" on={enabled.atisu} hot={enabled.atisu && hovered === 'atisu'} onPick={() => onPick('atisu')} setHovered={setHovered} />
-          </div>
-          <p className="mt-3 flex items-start gap-1.5 text-[10px] leading-snug text-slate-400">
-            <ArrowRight className="mt-px h-3 w-3 shrink-0 text-slate-300" aria-hidden />
-            От завода — готовая продукция по плану, к базе — обратные грузы с биржи: парк не простаивает
-          </p>
+          <StatusTemplatePanel variant="own" />
         </div>
       </div>
       <p className="text-center text-xs text-slate-400">
@@ -1731,8 +1762,10 @@ function WizardBody({ basePoint, state, stateDenied, nowTick, prefill, enabled, 
   onNavigate: TabProps['onNavigate']
   onClose: (hint: WizardDoneHint) => void
 }) {
-  // при дублировании мастер открывается сразу на экране контура с заполненными полями
-  const [step, setStep] = useState<'arrow' | WizardRoute>(() => (prefill ? 'attracted' : 'arrow'))
+  // при дублировании мастер открывается сразу на экране контура с заполненными
+  // полями; из «АЭМЗ потока» (openAt: 'arrow') — с экрана выбора контура:
+  // заявка потока ещё не распределена, контур логист выбирает при создании
+  const [step, setStep] = useState<'arrow' | WizardRoute>(() => (prefill && prefill.openAt !== 'arrow' ? 'attracted' : 'arrow'))
   const meta = STEP_META[step]
   const back = () => setStep('arrow')
   const StepIcon = meta.icon
