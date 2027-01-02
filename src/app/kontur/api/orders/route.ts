@@ -43,6 +43,14 @@ export async function POST(req: Request) {
     if (!order) {
       return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заказ не найден' } }, { status: 404 })
     }
+    // КАРАНТИН: замороженный заказ нельзя проводить дальше (назначение состава
+    // двигает его по лестнице 30→32) — сначала снимите карантин
+    const { unifiedQuarantineGuard } = await import('@/lib/unified-state')
+    try {
+      await unifiedQuarantineGuard('dispatch_order', order.id)
+    } catch (e) {
+      return NextResponse.json({ error: { code: 'STATE', message: e instanceof Error ? e.message : 'Заказ в карантине' } }, { status: 409 })
+    }
     if (order.status !== 'new' && order.status !== 'ready_to_plan') {
       return NextResponse.json(
         { error: { code: 'STATE', message: 'Состав назначается только новому заказу — этот уже в работе' } },

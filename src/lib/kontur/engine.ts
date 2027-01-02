@@ -5,6 +5,7 @@ import { db } from '@/lib/kontur/db'
 import { audit } from '@/lib/kontur/audit'
 import { CONSTANTS, TRANSITIONS, FILE_REQUIRED_STATUS } from '@/lib/kontur/constants'
 import { applyLadderStatus } from '@/lib/kontur/monitor'
+import { unifiedQuarantineGuard } from '@/lib/unified-state'
 
 export type RequiredFileRef = { clientId: string; kind: string }
 
@@ -487,10 +488,12 @@ export async function processSync(events: DriverEventInput[], now = new Date()) 
   return { results, upgradeRequired }
 }
 
-// B5.7: корректировка статуса логистом (барьер) — только новая корректировка отменяет
+// B5.7: корректировка статуса логистом (барьер) — только новая корректировка отменяет.
+// КАРАНТИН: заказ плеча заморожен — корректировка (проведение) запрещена для всех.
 export async function applyCorrection(legId: string, status: string, comment: string, actorName = 'logist') {
   const leg = await db.leg.findUnique({ where: { id: legId } })
   if (!leg) throw new Error('Плечо не найдено')
+  if (leg.orderId) await unifiedQuarantineGuard('dispatch_order', leg.orderId)
   if (!comment?.trim()) throw new Error('Комментарий обязателен (B8.4)')
   const now = new Date()
   const was = leg.status
@@ -529,6 +532,8 @@ export async function applyCorrection(legId: string, status: string, comment: st
 // B5.7: отмена последней корректировки — только новой корректировкой с
 // parent_correction_id; superseded-события не воскресают (разбор — B5.8.4)
 export async function cancelLastCorrection(legId: string, actorName = 'logist') {
+  const leg0 = await db.leg.findUnique({ where: { id: legId } })
+  if (leg0?.orderId) await unifiedQuarantineGuard('dispatch_order', leg0.orderId)
   const lastCorrection = await db.statusEvent.findFirst({
     where: { legId, type: 'correction' },
     orderBy: { serverTs: 'desc' },

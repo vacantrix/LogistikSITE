@@ -1125,6 +1125,19 @@ model UnifiedOrderState {
   claimState     String?
   claimUpdatedAt DateTime?
 
+  // ——— КАРАНТИН (директива: «когда рейс хотят снять — сначала карантин;
+  // заказ заморожен для всех, проводить дальше нельзя; снять карантин может
+  // только поставивший логист и администраторы; удалить заказ можно только
+  // из карантина») ———
+  /** когда помещён в карантин; null — карантина нет */
+  quarantinedAt     DateTime?
+  /** логин логиста, поставившего карантин (снимать может только он и админы) */
+  quarantinedBy     String?
+  /** ФИО поставившего — для карточки и журнала */
+  quarantinedByName String?
+  /** причина карантина (обязательна) */
+  quarantineReason  String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

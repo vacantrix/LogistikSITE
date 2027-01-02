@@ -57,6 +57,9 @@ export interface UnifiedRow {
   tenderAlert: boolean
   /** терминальный код слоя (96/97), если выставлен */
   terminalCode: number | null
+  /** карантин: заказ заморожен для всех (проводить нельзя); снять может
+   *  только поставивший логист и администраторы; удалить — только из карантина */
+  quarantine: { at: number; by: string; byName: string; reason: string } | null
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -84,9 +87,13 @@ export async function resolveUnified(
   if (state?.terminalCode != null) {
     code = state.terminalCode
   } else if (entityType === 'request') {
-    const r = await db.request.findUnique({ where: { id: entityId }, select: { status: true } })
+    const r = await db.request.findUnique({ where: { id: entityId }, select: { status: true, statusBeforeQuarantine: true } })
     if (!r) return null
-    code = unifiedCodeOfRequest(r.status)
+    // заявка в карантине ЕДИНОГО слоя: код остаётся на реальном этапе
+    // (зеркало Request.status=QUARANTINE — только пауза для перевозчиков)
+    code = r.status === 'QUARANTINE' && state?.quarantinedAt
+      ? unifiedCodeOfRequest(r.statusBeforeQuarantine ?? 'PUBLISHED')
+      : unifiedCodeOfRequest(r.status)
   } else {
     const o = await kdb.order.findUnique({ where: { id: entityId }, select: { status: true } })
     if (!o) return null
@@ -136,6 +143,14 @@ function toRow(entityType: EntityType, entityId: string, code: number, state: Aw
     claimLabel: state?.claimState ? CLAIM_META[state.claimState as ClaimState]?.label ?? null : null,
     tenderAlert: (state?.tenderAttempts ?? 0) >= TENDER_ALERT_AT,
     terminalCode: state?.terminalCode ?? null,
+    quarantine: state?.quarantinedAt
+      ? {
+          at: new Date(state.quarantinedAt).getTime(),
+          by: state.quarantinedBy ?? '',
+          byName: state.quarantinedByName ?? '',
+          reason: state.quarantineReason ?? '',
+        }
+      : null,
   }
 }
 
@@ -459,6 +474,180 @@ export async function claimAdvance(entityType: EntityType, entityId: string, tar
   })
   notifyLive({ type: 'CLAIM_ADVANCED' })
   return target
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// КАРАНТИН (директива пользователя: «когда рейс хотят снять — сначала
+// карантин»; заморожен для всех — проводить нельзя; снимает только
+// поставивший логист и администраторы; удалить заказ можно только из карантина)
+// ─────────────────────────────────────────────────────────────────────────
+
+/** Кем и когда поставлен карантин */
+export interface QuarantineActor {
+  login: string
+  name: string
+  isAdmin?: boolean
+}
+
+/**
+ * ПОСТАВИТЬ КАРАНТИН: заморозить заказ для всех. Дальнейшие переводы
+ * статусов блокируются (корректировки, действия слоя); заявку нельзя
+ * «случайно провести». Для привлечённого транспорта заявка на площадке
+ * зеркалится в статус QUARANTINE (перевозчики видят паузу), код слоя
+ * остаётся на реальном этапе.
+ */
+export async function unifiedQuarantineSet(
+  entityType: EntityType,
+  entityId: string,
+  reason: string,
+  actor: QuarantineActor,
+): Promise<void> {
+  const row = await resolveUnified(entityType, entityId)
+  if (!row) throw new Error('Заказ не найден')
+  if (row.quarantine) throw new Error('Заказ уже в карантине — сначала снимите его')
+  if (UNIFIED_TERMINAL.has(row.code)) {
+    throw new Error(`Заказ уже завершён (код ${row.code} «${row.label}») — карантин не нужен`)
+  }
+  const clean = reason.trim().slice(0, 500)
+  if (!clean) throw new Error('Укажите причину карантина — она попадёт в журнал и на карточку заказа')
+
+  // зеркало в статус площадки: перевозчики видят «заявка в карантине»
+  if (entityType === 'request') {
+    const r = await db.request.findUnique({ where: { id: entityId }, select: { status: true } })
+    if (r && r.status !== 'QUARANTINE') {
+      await db.request.update({
+        where: { id: entityId },
+        data: { status: 'QUARANTINE', statusBeforeQuarantine: r.status, quarantineReason: clean, quarantinedAt: new Date(), quarantinedBy: actor.name },
+      })
+    }
+  }
+
+  await db.unifiedOrderState.upsert({
+    where: { entityType_entityId: { entityType, entityId } },
+    create: {
+      entityType, entityId,
+      quarantinedAt: new Date(), quarantinedBy: actor.login,
+      quarantinedByName: actor.name, quarantineReason: clean,
+    },
+    update: {
+      quarantinedAt: new Date(), quarantinedBy: actor.login,
+      quarantinedByName: actor.name, quarantineReason: clean,
+    },
+  })
+  await plog({
+    level: 'WARN', type: 'ORDER_QUARANTINED', source: 'lib/unified-state',
+    actor: { login: actor.login, name: actor.name },
+    requestId: entityType === 'request' ? entityId : undefined,
+    message: `Заказ (${entityType === 'request' ? 'заявка' : 'собственный'} ${shortId(entityId)}) ПОМЕЩЁН В КАРАНТИН: ${clean}. Проведение заказа остановлено для всех; снять карантин может ${actor.name} и администраторы`,
+  })
+  if (entityType === 'request') {
+    await notifyLogists({
+      type: 'REQUEST_QUARANTINED',
+      title: `Заказ в карантине · ${row.label}`,
+      body: `Карантин: ${clean} (поставил ${actor.name}). Заказ заморожен — провести дальше нельзя, удалить можно только из карантина`,
+      requestId: entityId,
+    }).catch((e) => console.error('notification error ORDER_QUARANTINED', e))
+  }
+  notifyLive({ type: 'ORDER_QUARANTINED' })
+}
+
+/**
+ * СНЯТЬ КАРАНТИН: только логист, который его поставил, или администратор.
+ * Привлечённой заявке возвращается её статус до карантина.
+ */
+export async function unifiedQuarantineClear(
+  entityType: EntityType,
+  entityId: string,
+  actor: QuarantineActor,
+): Promise<void> {
+  const state = await unifiedStateOf(entityType, entityId)
+  if (!state?.quarantinedAt) throw new Error('Заказа нет в карантине')
+  const isOwner = state.quarantinedBy === actor.login
+  const isAdmin = actor.isAdmin === true
+  if (!isOwner && !isAdmin) {
+    throw new Error(`Снять карантин может только логист, который его поставил (${state.quarantinedByName ?? '—'}), или администратор`)
+  }
+  const reason = state.quarantineReason ?? ''
+
+  if (entityType === 'request') {
+    const r = await db.request.findUnique({ where: { id: entityId }, select: { status: true, statusBeforeQuarantine: true } })
+    if (r && r.status === 'QUARANTINE') {
+      const back = r.statusBeforeQuarantine
+        && ['DRAFT', 'PUBLISHED', 'AWARDED', 'DOCS_REVIEW', 'AT_LOGIST', 'CONFIRMED'].includes(r.statusBeforeQuarantine)
+        ? r.statusBeforeQuarantine
+        : 'PUBLISHED'
+      await db.request.update({
+        where: { id: entityId },
+        data: { status: back, statusBeforeQuarantine: null, quarantineReason: null, quarantinedAt: null, quarantinedBy: null },
+      })
+    }
+  }
+
+  await db.unifiedOrderState.update({
+    where: { entityType_entityId: { entityType, entityId } },
+    data: { quarantinedAt: null, quarantinedBy: null, quarantinedByName: null, quarantineReason: null },
+  })
+  await plog({
+    type: 'ORDER_RELEASED', source: 'lib/unified-state',
+    actor: { login: actor.login, name: actor.name },
+    requestId: entityType === 'request' ? entityId : undefined,
+    message: `Карантин снят (${entityType === 'request' ? 'заявка' : 'собственный'} ${shortId(entityId)}${reason ? `: ${reason}` : ''}) — заказ снова в работе`,
+  })
+  notifyLive({ type: 'ORDER_RELEASED' })
+}
+
+/**
+ * ПРОВЕРКА ЗАМОРОЗКИ: заказ в карантине — проведение запрещено.
+ * Вызывается из путей перевода статусов (корректировки, действия слоя).
+ */
+export async function unifiedQuarantineGuard(entityType: EntityType, entityId: string): Promise<void> {
+  const state = await unifiedStateOf(entityType, entityId)
+  if (!state?.quarantinedAt) return
+  throw new Error(
+    `Заказ в карантине${state.quarantineReason ? `: ${state.quarantineReason}` : ''} (поставил ${state.quarantinedByName ?? 'логист'}). Проведение остановлено для всех — сначала снимите карантин или удалите заказ`,
+  )
+}
+
+/**
+ * УДАЛИТЬ ЗАКАЗ ИЗ КАРАНТИНА (директива: «когда заявка или рейс в карантине,
+ * то можно только тогда удалить»): путь срыва открыт только из карантина —
+ * карантин выступает шагом безопасности на любом этапе (не только после 50).
+ * Откат действий внутри заказа + терминальный код 96 + заявка 1С в очередь
+ * (новое поколение). Вне карантина удаление запрещено.
+ */
+export async function unifiedQuarantineDelete(
+  entityType: EntityType,
+  entityId: string,
+  reason: string,
+  actor: QuarantineActor,
+): Promise<TerminalResult> {
+  const state = await unifiedStateOf(entityType, entityId)
+  if (!state?.quarantinedAt) {
+    throw new Error('Удаление заказа доступно только из карантина: сначала поместите заказ в карантин')
+  }
+  const clean = reason.trim().slice(0, 200)
+  if (!clean) throw new Error('Укажите причину удаления — она попадёт в журнал')
+  const from = await resolveUnified(entityType, entityId)
+  if (!from) throw new Error('Заказ не найден')
+  const quarantineReason = state.quarantineReason ?? ''
+  const reasonLabel = clean || quarantineReason
+
+  await applyTerminal(entityType, entityId, 96, 'quarantine_delete', 'execution_problem')
+  await rollbackEntity(entityType, entityId, 'tear_off', `удаление из карантина: ${reasonLabel}`, actor)
+  const requeued = await requeueIntake(entityType, entityId, actor, `удаление из карантина: ${reasonLabel}`)
+  // карантин снимается вместе с заказом
+  await db.unifiedOrderState.updateMany({
+    where: { entityType, entityId },
+    data: { quarantinedAt: null, quarantinedBy: null, quarantinedByName: null, quarantineReason: null },
+  })
+  await plog({
+    level: 'WARN', type: 'ORDER_TORN_OFF', source: 'lib/unified-state',
+    actor: { login: actor.login, name: actor.name },
+    requestId: entityType === 'request' ? entityId : undefined,
+    message: `Заказ (${entityType === 'request' ? 'заявка' : 'собственный'} ${shortId(entityId)}) УДАЛЁН ИЗ КАРАНТИНА: ${reasonLabel}. Код 96; заявка ${requeued ? 'возвращена в очередь — будет новое поколение' : 'без возврата (ошибка возврата)'}`,
+  })
+  notifyLive({ type: 'UNIFIED_TERMINAL' })
+  return { code: 96, reasonLabel, requeued, generationHint: from.generation + 1 }
 }
 
 // ─────────────────────────────────────────────────────────────────────────

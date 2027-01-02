@@ -77,6 +77,19 @@ export async function POST(req: Request) {
   }
   const actor = { actorRole: user.role === 'admin' ? 'admin' : 'logist', actorName: shortName(user.fullName) }
 
+  // КАРАНТИН (директива: «когда заявка или рейс в карантине, то можно только
+  // тогда удалить»): удаление в архив — только из карантина заказа. Проверка
+  // общая: рейс — по своим заказам, заявка — сама. Восстановление свободно.
+  const quarantined = async (orderIds: string[]): Promise<string | null> => {
+    if (action !== 'delete' || orderIds.length === 0) return null
+    const { unifiedStateOf } = await import('@/lib/unified-state')
+    for (const oid of orderIds) {
+      const st = await unifiedStateOf('dispatch_order', oid)
+      if (st?.quarantinedAt) return oid
+    }
+    return null
+  }
+
   // ——— рейс: архивируем вместе с заказами, восстановление возвращает их ———
   if (kind === 'trip') {
     const trip = await db.trip.findUnique({ where: { id } })
@@ -86,6 +99,14 @@ export async function POST(req: Request) {
     const orderIds = [...new Set(legs.map((l) => l.orderId).filter((x): x is string => !!x))]
 
     if (action === 'delete') {
+      // карантин: хотя бы один заказ рейса должен быть в карантине
+      const qOk = await quarantined(orderIds)
+      if (!qOk && orderIds.length > 0) {
+        return NextResponse.json(
+          { error: { code: 'STATE', message: 'Удаление рейса доступно только из карантина: сначала поместите заказ в карантин (кнопка «Карантин» в «Статусах заказов»), затем удаляйте' } },
+          { status: 409 },
+        )
+      }
       // заказ архивируется вместе с рейсом, если ни один другой живой рейс его не везёт
       const otherLegs = orderIds.length
         ? await db.leg.findMany({ where: { orderId: { in: orderIds }, tripId: { not: id } }, select: { orderId: true, tripId: true } })
@@ -141,6 +162,14 @@ export async function POST(req: Request) {
   if (!order) return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Заявка не найдена' } }, { status: 404 })
 
   if (action === 'delete') {
+    // карантин: заявка удаляется только из карантина
+    const qOk = await quarantined([id])
+    if (!qOk) {
+      return NextResponse.json(
+        { error: { code: 'STATE', message: 'Удаление заявки доступно только из карантина: сначала поместите заказ в карантин (кнопка «Карантин» в «Статусах заказов»), затем удаляйте' } },
+        { status: 409 },
+      )
+    }
     const liveLeg = await db.leg.findFirst({ where: { orderId: id } })
     if (liveLeg) {
       const carrier = await db.trip.findUnique({ where: { id: liveLeg.tripId } })

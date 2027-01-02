@@ -31,8 +31,18 @@
  * 6) ГРУЗ — СТРУКТУРНО: имя груза и габариты раздельно («труба профильная» +
  *    чип «80×80×5»), тоннаж — свой чип, ставки торгов — свой чип.
  *
- * 7) ФИЛЬТРЫ ПО СТАТУСАМ (чипы со счётчиками) и БЫСТРЫЙ ПОИСК — по номеру
+ * 7) ФИЛЬТРЫ ПО СТАТУСАМ (КРУЖКИ со счётчиками) и БЫСТРЫЙ ПОИСК — по номеру
  *    заявки, клиенту, грузу, городам и комментариям.
+ *
+ * 8) КАРТОЧКИ НАПОЛНЯЮТСЯ ПО МЕРЕ ПРОДВИЖЕНИЯ: при назначении состава
+ *    появляются водитель + тягач + прицеп; адреса — полностью.
+ *    Стадии сделок ATI.SU — СТАНДАРТИЗИРОВАННЫМИ кодами платформы
+ *    (42 Договор / 30 Подбор / 31 Экипаж), не биржевыми подписями.
+ *
+ * 9) ДЕЙСТВИЯ: «Провести» (следующий этап лестницы), «Карантин» (заморозка
+ *    заказа для всех; снять — только поставивший логист и администраторы;
+ *    удалить заказ можно только из карантина). Претензионный слой убран
+ *    с платформы — претензиями занимается администрация в ATI.SU.
  *
  * Данные: /api/intake (очередь потока), /api/requests (площадка), /kontur/api/atisu/deals (биржа),
  * /api/state (раздел собственного парка). Раздел только читает: рабочие
@@ -41,7 +51,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle, Archive, ArrowUpRight, Calendar, CalendarClock, CalendarDays, ChevronDown, ChevronRight,
-  Clock, Copy, FileSpreadsheet, Gavel, Inbox, Layers, Loader2, Megaphone, MessageSquareQuote, NotebookPen, Package, Search, Truck, X,
+  Clock, Container, Copy, CopyPlus, FileSpreadsheet, Gavel, Inbox, Layers, Loader2, Megaphone, MessageSquareQuote, NotebookPen, Package, PlayCircle, Search, ShieldAlert, Truck, UserRound, X,
   type LucideIcon,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
@@ -54,10 +64,9 @@ import {
 } from '@/components/platform/common'
 import { UnifiedSpine } from '@/components/platform/unified-spine'
 import {
-  UNIFIED_STATUSES, CLAIM_META, CLAIM_NEXT, CANCEL_REASONS, TEAR_REASONS, TENDER_ALERT_AT,
+  UNIFIED_STATUSES, TENDER_ALERT_AT,
   unifiedCodeOfIntake, unifiedCodeOfRequest, unifiedCodeOfOwnOrder, unifiedBackhaulPhase,
-  UNIFIED_AFTER_50, UNIFIED_TERMINAL,
-  type ClaimState,
+  UNIFIED_TERMINAL,
 } from '@/lib/unified-codes'
 import type { UnifiedRow, TerminalDisplay } from '@/lib/unified-state'
 import {
@@ -69,6 +78,8 @@ import {
 } from '@/lib/unified-status'
 import { api, getSessionToken } from '@/lib/api'
 import { authFetch } from '@/lib/kontur/session-token'
+import { STATUS_LABELS, TRANSITIONS } from '@/lib/kontur/constants'
+import { setIntakeWizardPrefill, prefillFromIntake, prefillFromRequest, type IntakeWizardPrefill } from '@/lib/intake-wizard'
 import { saveBlob } from '@/components/platform/io-buttons'
 import { orderDisplayStatus, tripLinksByOrder, type OrderTrip } from '@/lib/kontur/order-display'
 import type { IntakeDTO, RequestDTO } from '@/lib/types'
@@ -90,6 +101,14 @@ interface Row {
   ati?: { stage: 'preliminary' | 'full' | 'planned'; driverName: string | null }
   /** ставка по сделке ATI.SU (₽) */
   rate?: number | null
+  /** состав появляется ПО МЕРЕ ПРОДВИЖЕНИЯ заказа: при назначении — водитель + тягач + прицеп */
+  crew?: { driver: string; truck: string; trailer: string | null } | null
+  /** «Провести»: первое открытое плечо рейса — следующий этап лестницы B5.1 */
+  conductLeg?: { legId: string; nextStatus: string; nextLabel: string } | null
+  /** «Провести» для заявки площадки: publish (черновик на торги) | close (рейс закрыт) */
+  conductRequest?: { action: 'publish' | 'close'; label: string } | null
+  /** «Дублировать»: снимок полей для мастера «Добавить заявку» (один маршрут) */
+  dup?: () => IntakeWizardPrefill
   /** ключ фильтра статуса */
   filter: FilterKey
   /** дата погрузки (или создания, если погрузка не указана) */
@@ -126,6 +145,18 @@ const ATI_FILTER_META: Record<'ati_pre' | 'ati_live' | 'ati_plan', { label: stri
   ati_plan: { label: 'Биржа: назначен', dot: 'bg-blue-600' },
 }
 
+/** Сделка биржи ATI.SU → ЕДИНЫЙ КОД платформы (директива: никаких биржевых
+ * «Предварительное / В силе» — все карточки в стандартизированных статусах
+ * единого справочника 10–95, как заказы ЗК):
+ *   предварительное (документы не обменяны) → 42 «Договор оформляется»;
+ *   в силе (ждёт назначения водителя)       → 30 «Подбор экипажа»;
+ *   назначен состав                          → 31 «Экипаж назначен». */
+function atiStageCode(stage: 'preliminary' | 'full' | 'planned'): number {
+  if (stage === 'planned') return 31
+  if (stage === 'full') return 30
+  return 42
+}
+
 /** Чипы шапки — единые статусы: подпись из справочника + код */
 function filterLabel(key: FilterKey): string {
   if (key.startsWith('c')) {
@@ -145,22 +176,27 @@ function filterCode(key: FilterKey): number | null {
   return key.startsWith('c') ? Number(key.slice(1)) : null
 }
 
-/** пузырь направления заказа: сплошная цветная пилюля с иконкой */
+/** пузырь направления заказа — ЯРКИЙ ГРАДИЕНТ с иконкой в белом квадратике
+ *  (директива: значки «Привлечённый» и «Собственный» — ярче и отрисованы красивее) */
 const CONTOUR_META: Record<Row['contour'], { label: string; icon: LucideIcon; bubble: string; title: string }> = {
   queue: {
-    label: 'поток', icon: Inbox, bubble: 'bg-violet-100 text-violet-700',
+    label: 'поток', icon: Inbox,
+    bubble: 'bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white shadow-sm ring-1 ring-violet-500/40',
     title: 'Очередь «АЭМЗ потока» — ждёт распределения логистом',
   },
   own: {
-    label: 'собственный', icon: Truck, bubble: 'bg-emerald-100 text-emerald-700',
+    label: 'собственный', icon: Truck,
+    bubble: 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-sm ring-1 ring-emerald-500/40',
     title: 'Собственный транспорт — парк АЭМЗ',
   },
   attracted: {
-    label: 'привлечённый', icon: Megaphone, bubble: 'bg-sky-100 text-sky-700',
+    label: 'привлечённый', icon: Megaphone,
+    bubble: 'bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-sm ring-1 ring-sky-500/40',
     title: 'Привлечённый транспорт — площадка заявок',
   },
   atisu: {
-    label: 'ATI.SU', icon: Gavel, bubble: 'bg-slate-100 text-slate-700',
+    label: 'ATI.SU', icon: Gavel,
+    bubble: 'bg-gradient-to-r from-slate-600 to-slate-800 text-white shadow-sm ring-1 ring-slate-600/40',
     title: 'Заказ с биржи ATI.SU — грузовладелец принял встречное предложение; водитель из парка назначается в разделе «ATI.SU»',
   },
 }
@@ -266,6 +302,16 @@ const plural = (n: number, forms: [string, string, string]): string => {
 
 const norm = (s: string | null | undefined): string => (s ?? '').toString().toLowerCase().trim()
 
+/** fetch к ПЛАТФОРМЕННОМУ API (без basePath диспетчерской): токен вкладки
+ *  платформы — заголовком. authFetch добавляет /kontur — для маршрутов
+ *  src/app/api/** это ломало путь (единая система статусов получала 404) */
+async function platformFetch(url: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers)
+  const token = getSessionToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  return fetch(url, { ...init, headers })
+}
+
 // ——— рабочий комментарий по заказу: живёт в браузере пользователя ———
 const NOTES_KEY = 'aemz-order-notes-v1'
 type Note = { text: string; at: number }
@@ -324,7 +370,8 @@ function CompactStatus({ r }: { r: Row }) {
 }
 
 /** БЕЙДЖИ ЕДИНОЙ СИСТЕМЫ СТАТУСОВ на карточке: поколение, итерации тендера
- *  (с алертом с 3-го круга), метка черновика, претензионный слой */
+ *  (с алертом с 3-го круга), метка черновика. Претензионный слой убран
+ *  с платформы (директива: претензиями занимается администрация в ATI.SU). */
 function UnifiedBadges({ u }: { u: UnifiedRow }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
@@ -352,14 +399,6 @@ function UnifiedBadges({ u }: { u: UnifiedRow }) {
           {u.draftReasonLabel}
         </span>
       )}
-      {u.claimState && (
-        <span
-          className={`inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[11px] font-semibold ${CLAIM_META[u.claimState].badge}`}
-          title="Претензионный слой (не двигает основной статус): R1 выставлена → R2 в работе → R3 удовлетворена | R4 отклонена"
-        >
-          {u.claimState} · {CLAIM_META[u.claimState].label.replace(/^Претензия /, '')}
-        </span>
-      )}
     </span>
   )
 }
@@ -378,74 +417,126 @@ function UnifiedCodeChip({ code }: { code: number }) {
   )
 }
 
-/** ДЕЙСТВИЯ ЕДИНОЙ СИСТЕМЫ СТАТУСОВ на карточке: срыв (96), отмена (97),
- *  петли до старта (на подбор / в черновик), шаги претензионного слоя.
+/** ДЕЙСТВИЯ ЕДИНОЙ СИСТЕМЫ СТАТУСОВ на карточке (директива: «Сорвать» →
+ *  «Карантин» + кнопка «Провести»):
+ *   — «Провести» — следующий этап лестницы (плечо рейса — корректировкой
+ *     логиста; заявка площадки — публикация черновика / закрытие рейса);
+ *   — «Карантин» — заморозка заказа ДЛЯ ВСЕХ: провести дальше нельзя, другие
+ *     логисты не смогут случайно провести; снять — только поставивший
+ *     логист и администраторы; «Удалить заказ» — только из карантина.
  *  Машина переходов на сервере — здесь только разрешённые кнопки. */
 interface ActionPanelProps {
   r: Row
   busy: boolean
   onAction: (r: Row, action: string, payload?: Record<string, unknown>) => void
+  onConduct: (r: Row) => void
+  conductBusy: boolean
+  /** ФИО пользователя сессии — кто ставил карантин, тот и снимает */
+  userName?: string
+  /** администрация снимает любой карантин */
+  isAdmin: boolean
 }
 
-function UnifiedActions({ r, busy, onAction }: ActionPanelProps) {
+function UnifiedActions({ r, busy, onAction, onConduct, conductBusy, userName, isAdmin }: ActionPanelProps) {
   const u = r.u
   if (!u || !r.entityType || !r.entityId) return null
   const code = u.code
-  const terminal = UNIFIED_TERMINAL.has(code)
 
-  // терминальный заказ: претензионный слой (R1→R2→R3|R4)
-  if (terminal) {
-    const current = (u.claimState ?? 'none') as ClaimState | 'none'
-    const next = CLAIM_NEXT[current]
-    if (!next.length) return null
+  // КАРАНТИН: заказ заморожен для всех — панель карантина вместо действий
+  if (u.quarantine) {
+    const canRelease = isAdmin || (!!userName && u.quarantine.byName === userName)
     return (
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <span className="text-[11px] font-medium text-slate-500">Претензия:</span>
-        {next.map((t) => (
+      <div className="mt-2 rounded-lg border border-orange-300 bg-orange-50 px-2.5 py-2 shadow-sm">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-orange-900">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-orange-600" aria-hidden />
+          <span className="font-bold">Карантин — заказ заморожен для всех</span>
+          <span className="min-w-0">{u.quarantine.reason}</span>
+          <span className="shrink-0 text-orange-700/80">· поставил {u.quarantine.byName || 'логист'}</span>
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {canRelease ? (
+            <Button
+              size="sm" disabled={busy}
+              className="h-7 border-emerald-300 bg-white px-2 text-xs text-emerald-800 hover:bg-emerald-50"
+              variant="outline"
+              title="Снять карантин: заказ вернётся в работу на тот же этап — проведение снова открыто"
+              onClick={() => onAction(r, 'unquarantine')}
+            >
+              Снять карантин
+            </Button>
+          ) : (
+            <span
+              className="text-[10px] text-orange-700/80"
+              title="Правило карантина: снять может только логист, который его поставил, или администратор"
+            >
+              Снять карантин может только {u.quarantine.byName || 'логист, который его поставил'} или администратор
+            </span>
+          )}
           <Button
-            key={t}
             size="sm" disabled={busy}
-            className="h-7 border-slate-200 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50"
+            className="h-7 border-red-300 bg-red-50 px-2 text-xs text-red-800 hover:bg-red-100"
             variant="outline"
-            onClick={() => onAction(r, 'claim', { claimTarget: t })}
+            title="Удалить заказ (доступно только из карантина): откат действий внутри заказа, заявка 1С вернётся в очередь — при следующем распределении будет создано новое поколение заказа (код 96)"
+            onClick={() => {
+              const reason = window.prompt(
+                'УДАЛЕНИЕ заказа из карантина.\nДействия внутри заказа будут откатаны, заявка 1С вернётся в очередь — при следующем распределении создастся новое поколение заказа.\n\nПричина удаления:',
+              )
+              if (reason && reason.trim()) onAction(r, 'delete', { reason: reason.trim() })
+              else if (reason != null) window.alert('Причина удаления обязательна — она попадёт в журнал')
+            }}
           >
-            {t === 'R1' ? 'выставить' : t === 'R2' ? 'в работу' : t === 'R3' ? 'удовлетворена' : 'отклонена'}
+            Удалить заказ
           </Button>
-        ))}
+        </div>
       </div>
     )
   }
 
-  // живой заказ: срыв (только после 50), отмена, петли до старта
-  const canTear = UNIFIED_AFTER_50.has(code)
+  const terminal = UNIFIED_TERMINAL.has(code)
+  // терминальный заказ без действий: претензионный слой убран с платформы
+  // (претензиями занимается администрация напрямую в ATI.SU)
+  if (terminal) return null
+
+  // живой заказ: провести + карантин + петли до старта
   const canLoopCrew = r.entityType === 'dispatch_order' && [31, 32, 33].includes(code)
   const canLoopDraft = r.entityType === 'request' && [41, 42].includes(code)
-  if (!canTear && !canLoopCrew && !canLoopDraft) {
-    // отмена доступна из любой живой точки — но до 50 её делает сам раздел
-    // (delete заявки / снятие рейса); кнопка нужна после 50, когда разделами
-    // заказ уже не закрыть
-    return null
-  }
+  const conduct = r.conductLeg ?? r.conductRequest
+  const conductLabel = r.conductLeg
+    ? r.conductLeg.nextLabel
+    : r.conductRequest?.label ?? ''
+  if (!conduct && !canLoopCrew && !canLoopDraft) return null
   return (
     <div className="mt-2 flex flex-wrap items-center gap-1.5">
-      {canTear && (
+      {conduct && (
         <Button
-          size="sm" disabled={busy}
-          className="h-7 border-red-200 bg-red-50 px-2 text-xs text-red-700 hover:bg-red-100"
+          size="sm" disabled={busy || conductBusy}
+          className="h-7 gap-1 border-emerald-300 bg-emerald-50 px-2 text-xs text-emerald-800 hover:bg-emerald-100 hover:text-emerald-900"
           variant="outline"
-          title="Срыв (код 96): исполнитель не выполнил обязательства — откат действий, заявка 1С вернётся в очередь, будет создано новое поколение заказа"
-          onClick={() => {
-            const reason = window.prompt(
-              `СРЫВ заказа (код 96).\nПричина:\n${Object.entries(TEAR_REASONS).map(([k, v]) => `${k} — ${v}`).join('\n')}\n\nВведите ключ причины:`,
-              'no_show',
-            )
-            if (reason && TEAR_REASONS[reason.trim()]) onAction(r, 'tear_off', { reason: reason.trim() })
-            else if (reason != null) window.alert('Причина должна быть одним из ключей: ' + Object.keys(TEAR_REASONS).join(', '))
-          }}
+          title={`Провести заказ на следующий этап — «${conductLabel}». Пока приложение водителя не подключено, логист отмечает этапы сам (фиксируется как корректировка логиста)`}
+          onClick={() => onConduct(r)}
         >
-          Сорвать (96)
+          {conductBusy
+            ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            : <PlayCircle className="h-3.5 w-3.5" aria-hidden />}
+          Провести · {conductLabel}
         </Button>
       )}
+      <Button
+        size="sm" disabled={busy}
+        className="h-7 gap-1 border-orange-300 bg-orange-50 px-2 text-xs text-orange-800 hover:bg-orange-100 hover:text-orange-900"
+        variant="outline"
+        title="Карантин: заморозить заказ для всех — провести дальше нельзя, другие логисты не смогут случайно провести. Снять карантин сможете только вы и администраторы; удалить заказ — только из карантина"
+        onClick={() => {
+          const reason = window.prompt(
+            'КАРАНТИН заказа.\nЗаказ будет заморожен для всех: проведение остановлено, удалить можно будет только из карантина.\n\nПричина карантина:',
+          )
+          if (reason && reason.trim()) onAction(r, 'quarantine', { reason: reason.trim() })
+          else if (reason != null) window.alert('Причина карантина обязательна — она попадёт в журнал и на карточку заказа')
+        }}
+      >
+        <ShieldAlert className="h-3.5 w-3.5" aria-hidden />
+        Карантин
+      </Button>
       {canLoopCrew && (
         <Button
           size="sm" disabled={busy}
@@ -480,23 +571,24 @@ function UnifiedActions({ r, busy, onAction }: ActionPanelProps) {
   )
 }
 
-/** стадия сделки ATI.SU вместо ромба: точка стадии + подпись («предварительное /
- *  в силе — ждёт водителя / назначен состав»); рабочие действия — в «ATI.SU» */
+/** сделка ATI.SU — СТАНДАРТИЗИРОВАННЫЙ КОД платформы вместо биржевой подписи
+ *  (директива: никаких «Предварительное / В силе» — все карточки в кодах
+ *  10–95); рядом с кодом — водитель, когда состав назначен */
 function AtiStageChip({ r }: { r: Row }) {
   const a = r.ati
   if (!a) return null
-  const meta = a.stage === 'planned'
-    ? { dot: 'bg-blue-600', text: `Назначен состав — ${a.driverName ?? 'водитель'}` }
-    : a.stage === 'full'
-      ? { dot: 'bg-emerald-500', text: 'В силе — ждёт назначения водителя' }
-      : { dot: 'bg-amber-500', text: 'Предварительное — документы не обменяны' }
+  const code = atiStageCode(a.stage)
+  const meta = UNIFIED_STATUSES[code]
   return (
     <span
       className="inline-flex h-6 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-600"
-      title="Стадия сделки на бирже ATI.SU — рабочие действия в разделе «ATI.SU»"
+      title={`${code} · ${meta?.label ?? ''} — стадия сделки биржи ATI.SU в кодах платформы; рабочие действия в разделе «ATI.SU»`}
     >
-      <span className={`h-2 w-2 shrink-0 rounded-full ${meta.dot}`} aria-hidden />
-      {meta.text}
+      <span className={`h-2 w-2 shrink-0 rounded-full ${meta?.dot ?? 'bg-slate-400'}`} aria-hidden />
+      {code} · {meta?.short ?? ''}
+      {a.stage === 'planned' && a.driverName && (
+        <span className="text-slate-400">· {a.driverName}</span>
+      )}
     </span>
   )
 }
@@ -521,9 +613,10 @@ function IconBtn({ icon: Icon, title, onClick, active = false, dot = false }: {
   )
 }
 
-export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
+export default function OrderStatusesTab({ onNavigate, liveTick, role, userName }: TabProps) {
   const can = useCan()
   const { toast } = useToast()
+  const isAdmin = role === 'admin'
   const hasOwn = (['section:ownRequests', 'section:ownPlanning', 'section:ownRegistry'] as const)
     .some((k) => can(k))
   /** слой ATI.SU доступен (те же права, что пускают к /api/atisu/deals на сервере) */
@@ -578,9 +671,10 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
           setAtiDeals([])
         }
       }
-      // слой ЕДИНОЙ СИСТЕМЫ СТАТУСОВ: коды 10–97, поколения, претензии
+      // слой ЕДИНОЙ СИСТЕМЫ СТАТУСОВ: коды 10–97, поколения, карантин.
+      // ВАЖНО: платформенный маршрут (не диспетчерский) — без basePath /kontur
       try {
-        const res = await authFetch('/api/unified')
+        const res = await platformFetch('/api/unified')
         if (res.ok) {
           const json = await res.json() as { rows: UnifiedRow[]; terminalDisplay: Record<string, TerminalDisplay> }
           setUnifiedMap(new Map(json.rows.map((row) => [`${row.entityType}:${row.entityId}`, row])))
@@ -602,25 +696,32 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
     if (!r.entityType || !r.entityId) return
     setActionBusy(r.key)
     try {
-      const res = await authFetch('/api/unified/action', {
+      const res = await platformFetch('/api/unified/action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ entityType: r.entityType, entityId: r.entityId, action, ...(payload ?? {}) }),
       })
-      const json = await res.json() as { ok?: boolean; error?: string; reasonLabel?: string; claimState?: string; requeued?: boolean }
+      const json = await res.json() as { ok?: boolean; error?: string; reasonLabel?: string; requeued?: boolean }
       if (!res.ok || !json.ok) {
         toast({ title: 'Действие отклонено', description: json.error ?? `HTTP ${res.status}`, variant: 'destructive' })
       } else {
-        const what = action === 'tear_off' ? `Срыв: ${json.reasonLabel ?? ''}`
-          : action === 'cancel' ? `Отмена: ${json.reasonLabel ?? ''}`
-          : action === 'claim' ? `Претензия: ${json.claimState ?? ''}`
-          : action === 'loop_crew' ? 'Возврат на подбор (код 30)'
-          : 'Возврат в черновик (код 15)'
+        const what = action === 'quarantine'
+          ? 'Карантин: заказ заморожен для всех'
+          : action === 'unquarantine'
+            ? 'Карантин снят — заказ снова в работе'
+            : action === 'delete'
+              ? `Заказ удалён (96): ${json.reasonLabel ?? ''}`
+              : action === 'tear_off' ? `Срыв: ${json.reasonLabel ?? ''}`
+              : action === 'cancel' ? `Отмена: ${json.reasonLabel ?? ''}`
+              : action === 'loop_crew' ? 'Возврат на подбор (код 30)'
+              : 'Возврат в черновик (код 15)'
         toast({
           title: what,
-          description: json.requeued
-            ? 'Заявка 1С вернулась в очередь — при следующем распределении будет создано новое поколение заказа'
-            : undefined,
+          description: action === 'quarantine'
+            ? 'Проведение остановлено для всех — провести дальше нельзя; удалить заказ можно только из карантина'
+            : json.requeued
+              ? 'Заявка 1С вернулась в очередь — при следующем распределении будет создано новое поколение заказа'
+              : undefined,
         })
         await load({ silent: true })
       }
@@ -630,6 +731,63 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
       setActionBusy(null)
     }
   }, [load, toast])
+
+  // ——— «ПРОВЕСТИ» (директива: кнопка проведения заказа в статуях): своё —
+  // корректировкой плеча (лестница B5.1), заявка площадки — публикацией
+  // черновика или закрытием подтверждённого рейса ———
+  const [conductBusy, setConductBusy] = useState<string | null>(null)
+  const conductRow = useCallback(async (r: Row) => {
+    if (!r.conductLeg && !r.conductRequest) return
+    setConductBusy(r.key)
+    try {
+      if (r.conductLeg) {
+        const res = await authFetch('/api/logist/correction', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'apply',
+            legId: r.conductLeg.legId,
+            status: r.conductLeg.nextStatus,
+            comment: 'Проведено логистом вручную из «Статусов заказов» (приложение водителя ещё не подключено)',
+          }),
+        })
+        const data = await res.json().catch(() => null) as { error?: { message?: string } } | null
+        if (!res.ok) throw new Error(data?.error?.message ?? `HTTP ${res.status}`)
+        toast({ title: 'Заказ проведён', description: `Плечо переведено на этап «${r.conductLeg.nextLabel}»` })
+      } else if (r.conductRequest && r.entityId) {
+        const token = getSessionToken()
+        const res = await fetch(`/api/requests/${r.entityId}/action`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({ action: r.conductRequest.action, ...(r.conductRequest.action === 'publish' ? { deadlineHours: 48 } : {}) }),
+        })
+        const data = await res.json().catch(() => ({})) as { error?: string }
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+        toast({
+          title: 'Заказ проведён',
+          description: r.conductRequest.action === 'publish'
+            ? 'Черновик опубликован на площадке — приём ставок открыт (48 часов)'
+            : 'Рейс закрыт — данные в реестре, отчёты сходятся с бухгалтерией',
+        })
+      }
+      await load({ silent: true })
+    } catch (e) {
+      toast({ title: 'Не удалось провести заказ', description: e instanceof Error ? e.message : String(e), variant: 'destructive' })
+    } finally {
+      setConductBusy(null)
+    }
+  }, [load, toast])
+
+  // ——— «ДУБЛИРОВАТЬ» (директива: кнопка на карточках статусов): снимок
+  // полей заказа — в МАСТЕР «Добавить заявку» (экран выбора контура),
+  // у карточек и мастера один маршрут ———
+  const duplicateRow = useCallback((r: Row) => {
+    if (!r.dup) return
+    setIntakeWizardPrefill(r.dup())
+    // filters.wizard — как в «Площадке» и «Черновиках»: непустые фильтры
+    // будят эффект вкладки потока, она забирает снимок и открывает мастер
+    onNavigate('intake', { filters: { wizard: '1' } })
+  }, [onNavigate])
 
   // ——— строки ленты: все направления одним списком ———
   const rows = useMemo<Row[]>(() => {
@@ -644,6 +802,8 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         key: `i-${r.id}`,
         contour: 'queue',
         position: unifiedPositionOfIntake(r.status),
+        // «Дублировать» — как в потоке: мастер «Добавить заявку» с экрана контура
+        dup: () => prefillFromIntake(r, `Дублирование заявки №${r.number} потока`),
         filter: 'c10',
         dateMs,
         window: norm(r.loadWindow),
@@ -669,11 +829,18 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         ?? { entityType: 'request' as const, entityId: r.id, code: unifiedCodeOfRequest(r.status),
              label: '', zone: 1, generation: 1, parent: null, intakeNumber: null,
              tenderAttempts: 0, draftReason: null, draftReasonLabel: null, cancelReason: null,
-             cancelReasonLabel: null, claimState: null, claimLabel: null, tenderAlert: false, terminalCode: null }
+             cancelReasonLabel: null, claimState: null, claimLabel: null, tenderAlert: false, terminalCode: null, quarantine: null }
       // фильтр — ЕДИНЫЙ КОД статуса: чипы шапки и есть главные статусы
       const filter: FilterKey = `c${u.code}`
       const dateMs = dateMsOf(r.loadDate) ?? new Date(r.createdAt).getTime()
       const cargo = parseCargo(r.cargo)
+      // «Провести» по заявке площадки: черновик — опубликовать на торги,
+      // подтверждённый рейс — закрыть; остальные этапы ведут профильные разделы
+      const conductRequest: Row['conductRequest'] = r.status === 'DRAFT'
+        ? { action: 'publish', label: 'Опубликовать' }
+        : r.status === 'CONFIRMED'
+          ? { action: 'close', label: 'Закрыть рейс' }
+          : null
       out.push({
         key: `r-${r.id}`,
         contour: 'attracted',
@@ -681,6 +848,8 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         u,
         entityType: 'request',
         entityId: r.id,
+        conductRequest,
+        dup: () => prefillFromRequest(r, `Дублирование заявки №${r.number} площадки`),
         filter,
         dateMs,
         window: norm(r.loadWindow),
@@ -718,11 +887,28 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                  link?.leg?.status ?? 'assigned', display === 'done', backhaul),
                label: '', zone: 1, generation: 1, parent: null, intakeNumber: null,
                tenderAttempts: 0, draftReason: null, draftReasonLabel: null, cancelReason: null,
-               cancelReasonLabel: null, claimState: null, claimLabel: null, tenderAlert: false, terminalCode: null }
+               cancelReasonLabel: null, claimState: null, claimLabel: null, tenderAlert: false, terminalCode: null, quarantine: null }
         // фильтр — ЕДИНЫЙ КОД статуса (слой или вычисленный из фаз диспетчерской)
         const filter: FilterKey = `c${u.code}`
         const dateMs = dateMsOf(o.loadDatePlan) ?? dateMsOf(o.createdAt) ?? Date.now()
         const cargo = parseCargo(o.product)
+        // КАРТОЧКА НАПОЛНЯЕТСЯ ПО МЕРЕ ПРОДВИЖЕНИЯ (директива): при назначении
+        // состава появляются водитель, тягач и прицеп; адреса — полностью
+        const crew: Row['crew'] = link?.trip.driver
+          ? {
+              driver: link.trip.driver.fullName,
+              truck: [link.trip.vehicle?.brand, link.trip.vehicle?.plate].filter(Boolean).join(' ').trim(),
+              trailer: link.trip.trailer?.plate ?? null,
+            }
+          : null
+        // «Провести»: первое открытое плечо рейса — следующий этап лестницы B5.1
+        const openLeg = (link?.trip.legs ?? [])
+          .filter((l) => l.status !== 'completed' && l.status !== 'cancelled')
+          .sort((a, b) => a.seq - b.seq)[0]
+        const nextStatus = openLeg ? (TRANSITIONS[openLeg.status] ?? [])[0] : undefined
+        const conductLeg: Row['conductLeg'] = openLeg && nextStatus
+          ? { legId: openLeg.id, nextStatus, nextLabel: STATUS_LABELS[nextStatus] ?? nextStatus }
+          : null
         out.push({
           key: `o-${o.id}`,
           contour: 'own',
@@ -730,6 +916,24 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
           u,
           entityType: 'dispatch_order',
           entityId: o.id,
+          crew,
+          conductLeg,
+          dup: () => ({
+            sourceLabel: `Дублирование заказа №${o.number} собственного парка`,
+            openAt: 'arrow',
+            customer: o.customer || '',
+            cargo: o.product || '',
+            tonnage: o.weightT != null && o.weightT > 0 ? String(o.weightT) : '',
+            truckType: o.truckType || '',
+            fromPoint: o.loadPoint || '',
+            toPoint: o.unloadPoint || '',
+            loadDate: o.loadDatePlan ? new Date(o.loadDatePlan).toLocaleDateString('ru-RU') : '',
+            volumeM3: o.volumeM3 != null && o.volumeM3 > 0 ? String(o.volumeM3) : '',
+            consigneeName: o.consigneeName || '',
+            consigneePhone: o.consigneePhone || '',
+            rate: o.rate != null && o.rate > 0 ? String(o.rate) : '',
+            comment: o.extra || '',
+          }),
           filter,
           dateMs,
           window: '',
@@ -805,6 +1009,22 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
           ati: planned
             ? { stage: 'planned', driverName: planned.driverName }
             : { stage: d.stage, driverName: null },
+          // состав появляется, когда по сделке назначен водитель из парка
+          crew: planned?.driverName
+            ? { driver: planned.driverName, truck: '', trailer: null }
+            : null,
+          dup: () => ({
+            sourceLabel: `Дублирование сделки №ATI ${d.atiId ?? d.loadId.slice(0, 8)} биржи`,
+            openAt: 'arrow',
+            customer: d.ownerName || d.carrierFirm || '',
+            cargo: d.cargo || '',
+            tonnage: d.weightT != null && d.weightT > 0 ? String(d.weightT) : '',
+            fromPoint: d.from || '',
+            toPoint: d.to || '',
+            loadDate: d.loadDateFrom ? new Date(d.loadDateFrom).toLocaleDateString('ru-RU') : '',
+            rate: d.rate != null && d.rate > 0 ? String(d.rate) : '',
+            comment: d.comment ?? '',
+          }),
           filter,
           dateMs,
           window: '',
@@ -1013,7 +1233,10 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
             от «Заявки» линии расходятся на два маршрута, верхняя грань (стрелка вверх) — собственный транспорт
             с фазами обратных рейсов (Выгружен → Поиск обратной загрузки → Обратная загрузка выполнена),
             нижняя (стрелка вниз) — привлечённый, и сходятся в общий финал «Закрыт → Архив»; карточки ATI.SU —
-            чипом стадии сделки. У карточек — быстрый комментарий, копирование номера и переход в рабочий раздел.
+            стандартизированными кодами платформы (42 Договор · 30 Подбор · 31 Экипаж). Карточки наполняются
+            по мере продвижения: при назначении состава появляются водитель, тягач и прицеп. Действия:
+            «Провести» (следующий этап), «Карантин» (заморозка для всех — снять может только поставивший
+            логист или администратор, удалить заказ можно только из карантина), «Дублировать» — в мастер заявки.
             Лента обновляется сама.
           </>
         }
@@ -1041,7 +1264,6 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
         <>
           {/* ——— плитки-СЛОИ ленты: клик — вкл/выкл слой ——— */}
           <div className="flex items-center gap-1.5 px-1">
-            <span className="text-[11px] text-slate-400">Плитки — слои ленты: клик включает и выключает</span>
             <InfoTip label="Как работают слои">
               <span className="block">Клик по плитке выключает слой ленты (погасшая плитка — слой скрыт) и возвращает его обратно.</span>
               <span className="block">«Всего» — включает все слои разом. Счётчики на плитках показывают, сколько заказов в каждом слое сейчас.</span>
@@ -1097,41 +1319,26 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                   </Button>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {/* чипы шапки — ЕДИНЫЕ СТАТУСЫ 10–97: просто фильтры главных
-                    статусов (порядок — по коду, как в справочнике); в конце —
-                    стадии сделок биржи ATI.SU (ход согласования, не статус заказа) */}
+              {/* КРУЖКИ СТАТУСОВ (директива: «статусы сделай, как кружки,
+                  а не как пузыри капсулы»): ЕДИНЫЕ КОДЫ 10–97 — кружками со
+                  счётчиком заказов, код — бейджем сверху; в конце — стадии
+                  сделок биржи ATI.SU (ход согласования, не статус заказа) */}
+              <div className="flex flex-wrap items-start gap-x-1.5 gap-y-2">
                 {([...counts.entries()].filter(([, n]) => n > 0).map(([k]) => k) as FilterKey[])
                   .sort((a, b) => {
                     const ca = filterCode(a) ?? 1000
                     const cb = filterCode(b) ?? 1001
                     return ca - cb
                   })
-                  .map((k) => {
-                    const on = active.has(k)
-                    const code = filterCode(k)
-                    return (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => toggleFilter(k)}
-                        aria-pressed={on}
-                        title={`Фильтр по статусу «${filterLabel(k)}»${code != null ? ` (код ${code})` : ''} — ${counts.get(k)}`}
-                        className={`flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
-                          on
-                            ? 'border-slate-900 bg-slate-900 text-white'
-                            : 'border-slate-200 bg-white text-slate-600 hover:border-slate-400'
-                        }`}
-                      >
-                        <span className={`h-2 w-2 rounded-full ${filterDot(k)} ${on ? 'ring-2 ring-white/30' : ''}`} aria-hidden />
-                        {filterLabel(k)}
-                        {code != null && (
-                          <span className={`text-[10px] font-semibold ${on ? 'text-white/50' : 'text-slate-300'}`}>{code}</span>
-                        )}
-                        <span className={`text-[10px] ${on ? 'text-white/70' : 'text-slate-400'}`}>{counts.get(k)}</span>
-                      </button>
-                    )
-                  })}
+                  .map((k) => (
+                    <StatusCircle
+                      key={k}
+                      k={k}
+                      count={counts.get(k) ?? 0}
+                      on={active.has(k)}
+                      onClick={() => toggleFilter(k)}
+                    />
+                  ))}
               </div>
             </CardContent>
           </Card>
@@ -1182,23 +1389,42 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                         {/* строка-заголовок: номер, пузырь направления, шапка, быстрые действия */}
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="font-mono text-xs font-semibold text-slate-900">№{r.number}</span>
-                          <span className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold ${CM.bubble}`} title={CM.title}>
-                            <CM.icon className="h-3 w-3" aria-hidden />
+                          <span className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-bold tracking-wide uppercase shadow-sm ${CM.bubble}`} title={CM.title}>
+                            <span className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[4px] bg-white/25" aria-hidden>
+                              <CM.icon className="h-2.5 w-2.5" />
+                            </span>
                             {CM.label}
                           </span>
                           {(() => {
-                            // чип кода единой системы статусов (10–97)
+                            // чип кода единой системы статусов: карточки ATI.SU —
+                            // СТАНДАРТИЗИРОВАННЫЙ КОД платформы (42/30/31)
                             const code = r.u?.code
                               ?? (r.contour === 'queue'
                                 ? unifiedCodeOfIntake('pending') // в ленте очередь = заявка ждёт распределения (код 10)
-                                : undefined)
+                                : r.contour === 'atisu' && r.ati
+                                  ? atiStageCode(r.ati.stage)
+                                  : undefined)
                             return code != null ? <UnifiedCodeChip code={code} /> : null
                           })()}
+                          {r.u?.quarantine && (
+                            <span
+                              className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-orange-300 bg-orange-100 px-2 text-[11px] font-bold text-orange-800"
+                              title={`Карантин: ${r.u.quarantine.reason} (поставил ${r.u.quarantine.byName || 'логист'}) — заказ заморожен для всех`}
+                            >
+                              <ShieldAlert className="h-3 w-3" aria-hidden />
+                              Карантин
+                            </span>
+                          )}
                           {r.u && <UnifiedBadges u={r.u} />}
                           {r.head && (
                             <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-700" title={r.headTitle || r.head}>{r.head}</span>
                           )}
                           <span className="ml-auto flex items-center gap-0.5">
+                            {r.dup && (
+                              <IconBtn icon={CopyPlus}
+                                title={`Дублировать ${r.contour === 'queue' ? 'заявку' : r.contour === 'own' ? 'заказ' : r.contour === 'attracted' ? 'заявку' : 'сделку'} — мастер «Добавить заявку» откроется с заполненными полями (контур выбирается как при создании)`}
+                                onClick={() => duplicateRow(r)} />
+                            )}
                             <IconBtn icon={NotebookPen} dot={!!note && !editing} active={editing}
                               title={note ? 'Комментарий к заказу (есть — изменить)' : 'Добавить комментарий к заказу'}
                               onClick={() => (editing ? setNoteEditKey(null) : openNoteEditor(r.key))} />
@@ -1212,9 +1438,9 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                           </span>
                         </div>
 
-                        {/* строка деталей: маршрут, окно, груз — именем и чипами */}
+                        {/* строка деталей: маршрут (адреса полностью), окно, груз — именем и чипами */}
                         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                          <span className="font-medium text-slate-600" title="Маршрут">{r.route}</span>
+                          <span className="font-medium break-words text-slate-600" title="Маршрут: адреса погрузки и выгрузки">{r.route}</span>
                           {r.window && (
                             <span className="inline-flex h-5 items-center gap-1 rounded-full bg-slate-100 px-2 text-[11px] text-slate-500" title="Окно погрузки">
                               <Clock className="h-3 w-3 text-slate-400" aria-hidden />
@@ -1250,6 +1476,40 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                           )}
                         </div>
 
+                        {/* СОСТАВ ПО МЕРЕ ПРОДВИЖЕНИЯ (директива: «при назначении
+                            водителя появляется он и ТС с прицепом, адреса
+                            показываются"): водитель + тягач + прицеп появляются,
+                            когда заказ дошёл до назначения состава */}
+                        {r.crew && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                            <span
+                              className="inline-flex h-6 items-center gap-1.5 rounded-md bg-emerald-50 px-2 font-medium text-emerald-800 ring-1 ring-emerald-200"
+                              title={r.contour === 'own' ? 'Водитель, закреплённый за рейсом (назначен при планировании)' : 'Водитель, назначенный по сделке'}
+                            >
+                              <UserRound className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
+                              {r.crew.driver}
+                            </span>
+                            {r.crew.truck && (
+                              <span
+                                className="inline-flex h-6 items-center gap-1.5 rounded-md bg-slate-50 px-2 font-mono text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200"
+                                title="Тягач (собственный парк АЭМЗ)"
+                              >
+                                <Truck className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden />
+                                {r.crew.truck}
+                              </span>
+                            )}
+                            {r.crew.trailer && (
+                              <span
+                                className="inline-flex h-6 items-center gap-1.5 rounded-md bg-slate-50 px-2 font-mono text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200"
+                                title="Прицеп"
+                              >
+                                <Container className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden />
+                                {r.crew.trailer}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
                         {/* комментарий из заявки (если заявка принесла его с собой) */}
                         {r.srcComment && !editing && (
                           <p className="mt-1.5 flex items-start gap-1.5 text-xs text-slate-500">
@@ -1281,8 +1541,13 @@ export default function OrderStatusesTab({ onNavigate, liveTick }: TabProps) {
                           </div>
                         )}
 
-                        {/* действия единой системы статусов: срыв/отмена/петли/претензия */}
-                        <UnifiedActions r={r} busy={actionBusy === r.key} onAction={(row, action, payload) => void runUnifiedAction(row, action, payload)} />
+                        {/* действия единой системы статусов: провести / карантин / петли */}
+                        <UnifiedActions r={r} busy={actionBusy === r.key}
+                          onAction={(row, action, payload) => void runUnifiedAction(row, action, payload)}
+                          onConduct={(row) => void conductRow(row)}
+                          conductBusy={conductBusy === r.key}
+                          userName={userName}
+                          isAdmin={isAdmin} />
 
                         {/* рабочий комментарий: редактор или пузырь */}
                         {editing ? (
@@ -1385,6 +1650,63 @@ function StatTile({ icon: Icon, value, label, tone, on, active = false, onClick,
       <span className="min-w-0">
         <span className="block text-lg leading-none font-bold text-slate-900 tabular-nums">{value}</span>
         <span className="mt-1 block truncate text-[11px] text-slate-500">{label}</span>
+      </span>
+    </button>
+  )
+}
+
+/** КРУЖОК СТАТУСА (директива: «статусы сделай, как кружки, а не как пузыри
+ *  капсулы»): КРУГ со счётчиком заказов, код статуса — бейджем на круге,
+ *  подпись — под ним. Активный фильтр — круг залит цветом статуса. */
+function StatusCircle({ k, count, on, onClick }: {
+  k: FilterKey; count: number; on: boolean; onClick: () => void
+}) {
+  const code = filterCode(k)
+  const label = filterLabel(k)
+  const dot = filterDot(k)
+  const meta = code != null ? UNIFIED_STATUSES[code] : null
+  const tip = code != null && meta
+    ? `${code} · ${meta.label} — ${count} ${plural(count, ['заказ', 'заказа', 'заказов'])}. ${meta.tip}`
+    : `${label} — ${count} ${plural(count, ['заказ', 'заказа', 'заказов'])}`
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      aria-label={`${label}${code != null ? ` (код ${code})` : ''}: ${count}`}
+      title={tip}
+      className="group flex w-[76px] shrink-0 flex-col items-center gap-1 text-center focus-visible:outline-none"
+    >
+      <span className="relative">
+        <span
+          className={`grid h-11 w-11 place-items-center rounded-full border-2 text-base font-bold tabular-nums shadow-sm transition-all group-hover:scale-105 ${
+            on
+              ? `${dot} border-transparent text-white ring-4 ring-slate-900/10`
+              : 'border-slate-200 bg-white text-slate-700 group-hover:border-slate-400'
+          }`}
+          aria-hidden
+        >
+          {count}
+        </span>
+        {/* код статуса — бейджем на круге (у стадий биржи — точка цвета) */}
+        {code != null ? (
+          <span
+            className={`absolute -top-1.5 -right-1.5 grid h-[22px] min-w-[22px] place-items-center rounded-full px-1 font-mono text-[10px] font-bold text-white shadow-sm ring-2 ring-white ${dot}`}
+            aria-hidden
+          >
+            {code}
+          </span>
+        ) : (
+          <span
+            className={`absolute -top-1.5 -right-1.5 h-3 w-3 rounded-full shadow-sm ring-2 ring-white ${dot}`}
+            aria-hidden
+          />
+        )}
+      </span>
+      <span
+        className={`w-full truncate text-[10px] leading-tight font-medium ${on ? 'font-bold text-slate-900' : 'text-slate-500 group-hover:text-slate-700'}`}
+      >
+        {label}
       </span>
     </button>
   )

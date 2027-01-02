@@ -788,11 +788,8 @@ export default function IntakeFlowWorkspace({
   const [pastDim, setPastDim] = useState(1)
   // легенда в правой колонке сворачивается и разворачивается
   const [legendOpen, setLegendOpen] = useState(false)
-  // раскрытая карточка заявки — единственная, синхронна с выбором на карте
+  // раскрывающаяся карточка заявки — единственная, синхронна с выбором на карте
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  // распределённые заявки СКРЫТЫ (директива: ушли — не захламляют экран
-  // логиста); посмотреть при желании можно тумблером под очередью
-  const [showRouted, setShowRouted] = useState(false)
   // «Подробнее» — полное досье заявки в окне (третий уровень детализации)
   const [detailsId, setDetailsId] = useState<string | null>(null)
   // календарь выгрузки: период (ISO) или null = край не ограничен
@@ -808,7 +805,9 @@ export default function IntakeFlowWorkspace({
   const [focusView, setFocusView] = useState<{ lat: number; lng: number; ts: number } | null>(null)
 
   const pending = useMemo(() => requests.filter((r) => r.status === 'pending'), [requests])
-  const routed = useMemo(() => requests.filter((r) => r.status !== 'pending'), [requests])
+  // распределённые (ушли в работу) — в очереди их НЕТ (директива: только
+  // актуальные); слой на карте остаётся изумрудными значками «взяли в работу»
+  const routedCount = useMemo(() => requests.filter((r) => r.status !== 'pending').length, [requests])
   // заявка в окне «Подробнее» (третий уровень детализации карточки)
   const details = useMemo(() => requests.find((x) => x.id === detailsId) ?? null, [requests, detailsId])
 
@@ -1104,7 +1103,7 @@ export default function IntakeFlowWorkspace({
               Заявок в потоке нет
             </div>
           )}
-          {pending.length === 0 && routed.length > 0 && (
+          {pending.length === 0 && routedCount > 0 && (
             <div className="rounded-xl border border-dashed border-emerald-200 bg-emerald-50/40 px-4 py-4 text-center text-xs text-emerald-700">
               Очередь распределения пуста — все заявки разобраны
             </div>
@@ -1131,45 +1130,10 @@ export default function IntakeFlowWorkspace({
               onNavigate={() => onNavigate('drafts')}
             />
           ))}
-          {/* распределённые — скрыты: очередь потока чистая (только ждущие);
-              тумблер под списком достаёт их по желанию — судьба не теряется */}
-          {routed.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowRouted((v) => !v)}
-              aria-expanded={showRouted}
-              title={showRouted
-                ? 'Скрыть распределённые заявки — экран потока занимает только очередь распределения'
-                : 'Показать распределённые заявки — куда ушли, кем и когда (скрыто, чтобы не захламлять очередь)'}
-              className="flex w-full items-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-white/70 px-3 py-1.5 text-[11px] font-medium text-slate-500 transition-colors hover:border-slate-400 hover:text-slate-700"
-            >
-              <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${showRouted ? 'rotate-180' : ''}`} aria-hidden />
-              Распределённые · {routed.length}
-              <span className="ml-auto hidden sm:inline">{showRouted ? 'скрыть' : 'показать'}</span>
-            </button>
-          )}
-          {showRouted && routed.map((r) => (
-            <RequestCard
-              key={r.id}
-              r={r}
-              index={cardIndex++}
-              pending={false}
-              firstPending={false}
-              selected={selected?.id === r.id}
-              expanded={expandedId === r.id}
-              flash={false}
-              missing={selected?.id === r.id ? missing : []}
-              onToggle={() => toggleCard(r)}
-              onRouteAttracted={() => onRouteAttracted(r)}
-              onRouteOwn={() => onRouteOwn(r)}
-              onDuplicate={() => onDuplicate(r)}
-              canEdit={false}
-              onEdit={() => onEdit(r)}
-              onDetails={() => setDetailsId(r.id)}
-              anchorLabel={anchorLabel}
-              onNavigate={() => onNavigate(r.status === 'attracted' ? 'drafts' : 'own-requests')}
-            />
-          ))}
+          {/* распределённые заявки в очередь НЕ возвращаются (директива:
+              «там только актуальные»): их судьба — в разделах, куда они ушли
+              (заказы собственного парка / черновики привлечённых), изумрудные
+              значки на карте показывают, что заявки взяты в работу */}
         </div>
       </aside>
 
@@ -1353,10 +1317,10 @@ export default function IntakeFlowWorkspace({
             if (typeof payload === 'string' && payload.startsWith('req:')) {
               const r = requests.find((x) => x.id === payload.slice(4))
               if (r) {
+                // заявка выбирается на карте (точки мигают, плашка сверху);
+                // распределённой (изумрудной) карточки в очереди больше нет —
+                // очередь занимает только актуальные заявки (директива)
                 setExpandedId(r.id)
-                // выбор распределённой заявки с карты достаёт её карточку:
-                // тумблер раскрывается сам, иначе клик «в никуда» выглядит ошибкой
-                if (r.status !== 'pending') setShowRouted(true)
                 onSelect(r)
                 if (pastDim === 1) setPastDim(AUTO_DIM)
               }
