@@ -79,7 +79,7 @@ import {
 import { api, getSessionToken } from '@/lib/api'
 import { authFetch } from '@/lib/kontur/session-token'
 import { STATUS_LABELS, TRANSITIONS } from '@/lib/kontur/constants'
-import { setIntakeWizardPrefill, prefillFromIntake, prefillFromRequest, type IntakeWizardPrefill } from '@/lib/intake-wizard'
+import { setIntakeWizardPrefill, prefillFromIntake, prefillFromRequest, prefillFromOwnOrder, type IntakeWizardPrefill } from '@/lib/intake-wizard'
 import { saveBlob } from '@/components/platform/io-buttons'
 import { orderDisplayStatus, tripLinksByOrder, type OrderTrip } from '@/lib/kontur/order-display'
 import type { IntakeDTO, RequestDTO } from '@/lib/types'
@@ -918,22 +918,9 @@ export default function OrderStatusesTab({ onNavigate, liveTick, role, userName 
           entityId: o.id,
           crew,
           conductLeg,
-          dup: () => ({
-            sourceLabel: `Дублирование заказа №${o.number} собственного парка`,
-            openAt: 'arrow',
-            customer: o.customer || '',
-            cargo: o.product || '',
-            tonnage: o.weightT != null && o.weightT > 0 ? String(o.weightT) : '',
-            truckType: o.truckType || '',
-            fromPoint: o.loadPoint || '',
-            toPoint: o.unloadPoint || '',
-            loadDate: o.loadDatePlan ? new Date(o.loadDatePlan).toLocaleDateString('ru-RU') : '',
-            volumeM3: o.volumeM3 != null && o.volumeM3 > 0 ? String(o.volumeM3) : '',
-            consigneeName: o.consigneeName || '',
-            consigneePhone: o.consigneePhone || '',
-            rate: o.rate != null && o.rate > 0 ? String(o.rate) : '',
-            comment: o.extra || '',
-          }),
+          // дублирование перевозки: ВСЁ поле заказа — в мастер, сразу на
+          // экран собственного контура (водитель/состав выбирается заново)
+          dup: () => prefillFromOwnOrder(o, `Дублирование заказа №${o.number} собственного парка`),
           filter,
           dateMs,
           window: '',

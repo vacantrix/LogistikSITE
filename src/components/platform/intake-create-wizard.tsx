@@ -286,7 +286,7 @@ const TEMPLATE_VARIANTS = {
   },
 } as const
 
-function StatusTemplatePanel({ variant = 'attracted' }: { variant?: keyof typeof TEMPLATE_VARIANTS }) {
+function StatusTemplatePanel({ variant = 'attracted', className }: { variant?: keyof typeof TEMPLATE_VARIANTS; className?: string }) {
   const [hover, setHover] = useState(false)
   const [pinned, setPinned] = useState(false)
   const open = hover || pinned
@@ -294,7 +294,7 @@ function StatusTemplatePanel({ variant = 'attracted' }: { variant?: keyof typeof
   return (
     <div
       aria-label={v.ariaLabel}
-      className={`mt-2.5 rounded-xl border p-3 transition-colors ${open ? v.box.open : v.box.closed}`}
+      className={`rounded-xl border p-3 transition-colors ${open ? v.box.open : v.box.closed} ${className ?? ''}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       onFocus={() => setHover(true)}
@@ -450,9 +450,11 @@ function ArrowScreen({ onPick, enabled }: {
         </svg>
       </div>
 
-      <div className="grid items-start gap-3 sm:grid-cols-2 lg:-mt-2">
-        {/* стрелка 1 — привлечённый транспорт; ниже — шаблонный вид статусов */}
-        <div>
+      <div className="grid items-stretch gap-3 sm:grid-cols-2 lg:-mt-2">
+        {/* стрелка 1 — привлечённый транспорт (шаблон статусов больше НЕ
+            показывается на этом экране: рамка пути появляется на экране
+            контура — сразу после клика по карточке) */}
+        <div className="min-w-0">
           <button
             type="button"
             disabled={!enabled.attracted}
@@ -462,7 +464,7 @@ function ArrowScreen({ onPick, enabled }: {
             onBlur={() => setHovered(null)}
             onClick={() => enabled.attracted && onPick('attracted')}
             title={enabled.attracted ? `Создать: ${att.title}` : 'Нет доступа к этому контуру — обратитесь к администрации'}
-            className={`group relative flex flex-col rounded-xl border bg-white p-4 text-left animate-in fade-in slide-in-from-bottom-2 fill-mode-both
+            className={`group relative flex h-full flex-col rounded-xl border bg-white p-4 text-left animate-in fade-in slide-in-from-bottom-2 fill-mode-both
               ${enabled.attracted
                 ? `cursor-pointer hover:-translate-y-0.5 focus-visible:outline-none ${hotAtt ? `${att.border} ring-2 ${att.ring} -translate-y-0.5` : 'border-slate-200'}`
                 : 'cursor-not-allowed border-slate-200 opacity-50'}`}
@@ -488,16 +490,13 @@ function ArrowScreen({ onPick, enabled }: {
               {att.chip}
             </span>
           </button>
-          <StatusTemplatePanel />
         </div>
 
-        {/* стрелка 2 — собственный транспорт: делится на 2 части;
-            под блоком — тот же шаблонный вид статусов, но с путём
-            собственного контура (подбор экипажа 30–33, обратный
-            маршрут 81/82) — обе части ветки идут этим путём */}
+        {/* стрелка 2 — собственный транспорт: делится на 2 части; карточки
+            контуров ВЫРАВНЕНЫ по высоте — сетка ровная, без лишних рамок */}
         <div className="min-w-0">
           <div
-            className={`flex flex-col rounded-xl border bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] animate-in fade-in slide-in-from-bottom-2 fill-mode-both
+            className={`flex h-full flex-col rounded-xl border bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.05)] animate-in fade-in slide-in-from-bottom-2 fill-mode-both
               ${hotRight ? 'border-emerald-300' : 'border-emerald-200/90'}`}
             style={{ animationDelay: '90ms', transition: 'border-color .2s ease-out' }}
           >
@@ -510,7 +509,7 @@ function ArrowScreen({ onPick, enabled }: {
                 <div className="text-[11px] font-medium text-emerald-700">свой парк — от завода и обратно</div>
               </div>
             </div>
-            <div className="relative mt-3 grid gap-2.5 sm:grid-cols-2">
+            <div className="relative mt-3 grid flex-1 gap-2.5 sm:grid-cols-2">
               {/* градиентный разделитель между частями: зелёный → фиолетовый */}
               <span aria-hidden className="pointer-events-none absolute inset-y-2 left-1/2 hidden w-[3px] -translate-x-1/2 rounded-full bg-gradient-to-b from-emerald-400 to-violet-500 sm:block" />
               <OwnPartCard id="own" on={enabled.own} hot={enabled.own && hovered === 'own'} onPick={() => onPick('own')} setHovered={setHovered} />
@@ -521,12 +520,8 @@ function ArrowScreen({ onPick, enabled }: {
               От завода — готовая продукция по плану, к базе — обратные грузы с биржи: парк не простаивает
             </p>
           </div>
-          <StatusTemplatePanel variant="own" />
         </div>
       </div>
-      <p className="text-center text-xs text-slate-400">
-        Нужна копия прошлой перевозки? Заявки дублируются в один клик — из черновиков, активных и архива
-      </p>
     </div>
   )
 }
@@ -605,12 +600,14 @@ function FactorySenderCard({ note, children }: { note?: string; children: React.
 }
 
 /** Плашка предзаполнения при дублировании */
-function PrefillBanner({ label }: { label?: string }) {
+function PrefillBanner({ label, note }: { label?: string; note?: string }) {
   if (!label) return null
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900">
-      <Copy className="h-3.5 w-3.5 shrink-0 text-sky-600" aria-hidden />
-      {label} — поля заполнены, поправьте что нужно и сохраните
+    <div className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900">
+      <Copy className="mt-px h-3.5 w-3.5 shrink-0 text-sky-600" aria-hidden />
+      <span>
+        {label} — {note ?? 'поля заполнены, поправьте что нужно и сохраните'}
+      </span>
     </div>
   )
 }
@@ -944,6 +941,11 @@ function AttractedScreen({ basePoint, prefill, onBack, onNavigate, onDone }: {
     <div className="mx-auto max-w-3xl space-y-4">
       <PrefillBanner label={prefill?.sourceLabel} />
 
+      {/* рамка «шаблон статусов» появляется ЗДЕСЬ — после клика по карточке
+          «Привлечённый»: путь заявки этого контура (торги 40–42 → исполнение);
+          в покое — свёрнутая полоса, наведение раскрывает */}
+      <StatusTemplatePanel variant="attracted" />
+
       {/* ——— ОТПРАВИТЕЛЬ: завод АЭМЗ — заказчик и точка погрузки, на фоне —
           фото производственной площадки завода ——— */}
       <FactorySenderCard note="точка погрузки подставлена">
@@ -1272,6 +1274,11 @@ function AtiSuScreen({ state, nowTick, onBack, onNavigate, onDone }: {
   const req = <span className="text-red-500" aria-hidden>*</span>
   return (
     <div className="mx-auto max-w-3xl space-y-4">
+      {/* рамка «шаблон статусов» появляется ЗДЕСЬ — после клика по подветке
+          «Обратные рейсы ATI.SU» карточки «Собственный»: путь заказа с
+          фазами обратки (81/82); в покое — свёрнутая полоса */}
+      <StatusTemplatePanel variant="own" />
+
       <div className="flex items-center gap-1.5 rounded-lg border border-violet-100 bg-violet-50/50 px-3 py-2 text-xs text-violet-900">
         <Undo2 className="h-4 w-4 shrink-0 text-violet-500" aria-hidden />
         Обратный груз — машина не идёт домой пустой
@@ -1388,7 +1395,7 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
   const [toPoint, setToPoint] = useState(() => prefill?.toPoint ?? '')
   const [loadDate, setLoadDate] = useState(() => ruToIsoDate(prefill?.loadDate ?? ''))
   const [loadWindow, setLoadWindow] = useState(() => prefill?.loadWindow || '08:00–12:00')
-  const [purpose, setPurpose] = useState<'commercial' | 'internal'>('commercial')
+  const [purpose, setPurpose] = useState<'commercial' | 'internal'>(() => (prefill?.purpose === 'internal' ? 'internal' : 'commercial'))
   const [rate, setRate] = useState(() => prefill?.rate ?? '')
   const [comment, setComment] = useState(() => prefill?.comment ?? '')
   // ——— ТН-поля (синхронизированы с карточкой заказа): тип ТС, выгрузка,
@@ -1396,7 +1403,7 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
   const [truckType, setTruckType] = useState<string>(() => (prefill?.truckType && TRUCK_TYPES.includes(prefill.truckType as 'Тент' | 'Борт') ? prefill.truckType : 'Тент'))
   const [unloadDate, setUnloadDate] = useState(() => ruToIsoDate(prefill?.unloadDate ?? ''))
   const [unloadWindow, setUnloadWindow] = useState(() => prefill?.unloadWindow ?? '')
-  const [volume, setVolume] = useState('')
+  const [volume, setVolume] = useState(() => prefill?.volumeM3 ?? '')
   const [consigneeName, setConsigneeName] = useState(() => prefill?.consigneeName ?? '')
   const [consigneeInn, setConsigneeInn] = useState(() => prefill?.consigneeInn ?? '')
   const [consigneeContact, setConsigneeContact] = useState(() => prefill?.consigneeContact ?? '')
@@ -1491,7 +1498,15 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
   const req = <span className="text-red-500" aria-hidden>*</span>
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <PrefillBanner label={prefill?.sourceLabel} />
+      <PrefillBanner
+        label={prefill?.sourceLabel}
+        note="заказчик, груз, адреса, грузополучатель и ставка перенесены — останется выбрать водителя и состав"
+      />
+
+      {/* рамка «шаблон статусов» появляется ЗДЕСЬ — после клика по карточке
+          «Собственный» (подветка «Планирование — готовая продукция»): путь
+          заказа этого контура; в покое — свёрнутая полоса */}
+      <StatusTemplatePanel variant="own" />
 
       {/* ——— ОТПРАВИТЕЛЬ: завод АЭМЗ — заказчик и точка погрузки подставляются
           сами, на фоне блока — фото производственной площадки завода ——— */}
@@ -1692,7 +1707,7 @@ function OwnScreen({ basePoint, state, stateDenied, nowTick, prefill, onBack, on
 const STEP_META: Record<'arrow' | WizardRoute, { title: string; desc: string; icon: typeof Truck; iconClass: string }> = {
   arrow: {
     title: 'Добавить заявку',
-    desc: 'Две стрелки подскажут, куда заявка пойдёт дальше — привлечённый транспорт или собственный',
+    desc: '',
     icon: Inbox, iconClass: 'text-violet-600',
   },
   attracted: {
@@ -1762,10 +1777,17 @@ function WizardBody({ basePoint, state, stateDenied, nowTick, prefill, enabled, 
   onNavigate: TabProps['onNavigate']
   onClose: (hint: WizardDoneHint) => void
 }) {
-  // при дублировании мастер открывается сразу на экране контура с заполненными
-  // полями; из «АЭМЗ потока» (openAt: 'arrow') — с экрана выбора контура:
-  // заявка потока ещё не распределена, контур логист выбирает при создании
-  const [step, setStep] = useState<'arrow' | WizardRoute>(() => (prefill && prefill.openAt !== 'arrow' ? 'attracted' : 'arrow'))
+  // при дублировании мастер открывается СРАЗУ на экране нужного контура с
+  // заполненными полями (заявки площадки — привлечённый, перевозки своего
+  // парка — собственный: всё подставлено, менять нужно только водителя);
+  // из «АЭМЗ потока» и по сделкам биржи (openAt: 'arrow') — с экрана выбора
+  // контура: контура ещё нет, логист выбирает его при создании
+  const [step, setStep] = useState<'arrow' | WizardRoute>(() => {
+    if (!prefill) return 'arrow'
+    if (prefill.openAt === 'own') return 'own'
+    if (prefill.openAt === 'arrow') return 'arrow'
+    return 'attracted' // предзаполнение заявки площадки — сразу её контур
+  })
   const meta = STEP_META[step]
   const back = () => setStep('arrow')
   const StepIcon = meta.icon
@@ -1789,7 +1811,7 @@ function WizardBody({ basePoint, state, stateDenied, nowTick, prefill, enabled, 
             {meta.title}
           </span>
         </DialogTitle>
-        <DialogDescription>{meta.desc}</DialogDescription>
+        {meta.desc && <DialogDescription>{meta.desc}</DialogDescription>}
       </DialogHeader>
 
       <div className="flex-1 overflow-y-auto p-5">
