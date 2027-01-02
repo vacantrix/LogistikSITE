@@ -9,18 +9,19 @@ import { Label } from '@/components/kontur/ui/label'
 import { Textarea } from '@/components/kontur/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/kontur/ui/select'
 import { useToast } from '@/hooks/use-toast'
-import { LADDER, STATUS_LABELS } from '@/lib/kontur/constants'
+import { STATUS_LABELS } from '@/lib/kontur/constants'
 import type { StateResponse, TripDetail } from '@/lib/kontur/client-types'
 import { StatusChip, TripStatusIcon, AckStatusIcon, Pill } from './bits'
 import { CallButton } from './CallButton'
 import { ConductTripButton } from './ConductTripButton'
 import { CrewInfoMapBody, DriverPanel, InfoField, SquareMapBox, SpreadSection, UnitPanel, fmtRub, orDash } from './card-spread'
+import { EditField, type TripEditDraft, orderSnap, legSnap, dealSnap, dirtyKeys, parseNum, correctionTargets, codeLabel } from './trip-edit-fields'
 import { PointsMiniMap, type MiniPoint } from '@/components/platform/points-mini-map'
 import { CardLogsWindow, buildTripLogEntries } from './card-logs'
 import { UnifiedSpine } from '@/components/platform/unified-spine'
 import { useAtiCities, resolvePointWithAti } from '@/lib/kontur/atisu/geo-resolve'
 import { BASE_CITY } from '@/lib/zone-map-data'
-import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, Wrench, ExternalLink, Loader2, MapPinned, Trash2, Route, Map as MapIcon, Archive, Container, History, ListTree, MapPin, MessageSquareText, Tractor, Truck } from 'lucide-react'
+import { Camera, CameraOff, CheckCircle2, FileWarning, TriangleAlert, Undo2, ArrowLeftRight, ArrowLeft, PenLine, ExternalLink, Loader2, MapPinned, Trash2, Route, Map as MapIcon, Archive, Container, History, ListTree, MapPin, MessageSquareText, Tractor, Truck } from 'lucide-react'
 import { apiFetch as fetch } from '@/lib/kontur/base-path'
 
 export function TripView({
@@ -39,11 +40,16 @@ export function TripView({
   // запрос один на вкладку, словарь делится с диалогом «В план»
   const atiCities = useAtiCities()
   const [detail, setDetail] = useState<TripDetail | null>(null)
-  const [correctionOpen, setCorrectionOpen] = useState(false)
   const [compositionOpen, setCompositionOpen] = useState(false)
-  const [targetLegId, setTargetLegId] = useState<string>('')
-  const [corrStatus, setCorrStatus] = useState('')
-  const [corrComment, setCorrComment] = useState('')
+  // ——— ИНЛАЙН-РЕДАКТОР «ИЗМЕНИТЬ ДАННЫЕ» (директива: правка БЕЗ отдельного
+  // окна — карточка сама становится редактором, блоки меняются с подсветкой,
+  // статус выбирается кликом по полосе) ———
+  const [editMode, setEditMode] = useState(false)
+  const [draft, setDraft] = useState<TripEditDraft | null>(null)
+  /** выбранный на полосе код статуса (превью корректировки) */
+  const [pendingCode, setPendingCode] = useState<number | null>(null)
+  /** причина корректировки статуса (обязательна, B8.4) */
+  const [reason, setReason] = useState('')
   const [compDriver, setCompDriver] = useState('')
   const [compVehicle, setCompVehicle] = useState('')
   const [compTrailer, setCompTrailer] = useState('')
@@ -95,28 +101,155 @@ export function TripView({
     }
   }
 
-  async function applyCorrection() {
-    if (!corrStatus || !corrComment.trim()) {
-      toast({ title: 'Заполните статус и причину', description: 'Причина корректировки обязательна', variant: 'destructive' })
+  // ——— ИНЛАЙН-РЕДАКТОР «ИЗМЕНИТЬ ДАННЫЕ» ———
+  /** вход в правку: черновик полей из свежей карточки (блоки карточки
+   *  становятся редакторами с подсветкой изменений) */
+  function startEdit() {
+    if (!detail) return
+    setDraft({
+      orders: Object.fromEntries((detail.orders ?? []).map((o) => [o.id, orderSnap(o)])),
+      legs: Object.fromEntries(detail.legs.map((l) => [l.id, legSnap(l)])),
+      deals: Object.fromEntries((detail.atiDeals ?? []).map((d) => [d.id, dealSnap(d)])),
+    })
+    setPendingCode(null)
+    setReason('')
+    setEditMode(true)
+  }
+
+  function cancelEdit() {
+    setEditMode(false)
+    setDraft(null)
+    setPendingCode(null)
+    setReason('')
+  }
+
+  /** запись поля в черновик (orders / legs / deals по ключу записи) */
+  function upd(section: 'orders' | 'legs' | 'deals', id: string, field: string, v: string) {
+    setDraft((d) => {
+      if (!d) return d
+      return { ...d, [section]: { ...d[section], [id]: { ...(d[section][id] ?? {}), [field]: v } } }
+    })
+  }
+
+  /** СОХРАНЕНИЕ: поля (заказы/плечи/сделки) — единым вызовом API, статус —
+   *  корректировками плечей (B5.7) по выбранному на полосе этапу */
+  async function saveEdits() {
+    if (!draft || !detail) return
+    const { legs: legList, orders: orderList, atiDeals: dealList } = detail
+    type Patch = Record<string, string | number | null> & { id: string }
+    const NUM_ORDER = ['weightT', 'volumeM3', 'rate', 'tariff']
+    const NUM_LEG = ['weightT', 'kmPlan', 'rate']
+    const NUM_DEAL = ['km', 'weightT', 'volumeM3', 'rate', 'perKm', 'ndsPct']
+    const DATE_FIELDS = ['loadDatePlan', 'unloadDatePlan']
+
+    const orderPatches: Patch[] = []
+    for (const o of orderList ?? []) {
+      const snap = orderSnap(o)
+      const keys = dirtyKeys(draft.orders[o.id], snap)
+      if (keys.length === 0) continue
+      const p: Patch = { id: o.id }
+      for (const k of keys) {
+        const v = (draft.orders[o.id]?.[k] ?? '').trim()
+        p[k] = NUM_ORDER.includes(k) ? parseNum(v) : DATE_FIELDS.includes(k) ? (v || null) : v
+      }
+      orderPatches.push(p)
+    }
+    const legPatches: Patch[] = []
+    for (const l of legList) {
+      const snap = legSnap(l)
+      const keys = dirtyKeys(draft.legs[l.id], snap)
+      if (keys.length === 0) continue
+      const p: Patch = { id: l.id }
+      for (const k of keys) {
+        const v = (draft.legs[l.id]?.[k] ?? '').trim()
+        p[k] = NUM_LEG.includes(k) ? parseNum(v) : DATE_FIELDS.includes(k) ? (v || null) : v
+      }
+      legPatches.push(p)
+    }
+    const dealPatches: Patch[] = []
+    for (const d of dealList ?? []) {
+      const snap = dealSnap(d)
+      const keys = dirtyKeys(draft.deals[d.id], snap)
+      if (keys.length === 0) continue
+      const p: Patch = { id: d.id }
+      for (const k of keys) {
+        const v = (draft.deals[d.id]?.[k] ?? '').trim()
+        p[k] = NUM_DEAL.includes(k) ? parseNum(v) : v
+      }
+      dealPatches.push(p)
+    }
+    // маршрут основного плеча зеркалится в заказ: карточки разделов не расходятся
+    for (const lp of legPatches) {
+      const leg = legList.find((l) => l.id === lp.id)
+      if (!leg?.orderId || leg.type !== 'main') continue
+      const op = orderPatches.find((p) => p.id === leg.orderId)
+      const mirrorKeys = ['loadPoint', 'unloadPoint', 'loadDatePlan', 'unloadDatePlan'] as const
+      if (op) {
+        for (const k of mirrorKeys) if (k in lp) op[k] = lp[k]
+      } else {
+        const mirror: Patch = { id: leg.orderId }
+        let any = false
+        for (const k of mirrorKeys) if (k in lp) { mirror[k] = lp[k]; any = true }
+        if (any) orderPatches.push(mirror)
+      }
+    }
+
+    const dataChanged = orderPatches.length + legPatches.length + dealPatches.length > 0
+    const statusChanged = pendingCode != null && pendingCode !== spineCode
+    if (!dataChanged && !statusChanged) {
+      toast({ title: 'Нет изменений', description: 'Отредактируйте поля или выберите этап на полосе статусов' })
+      return
+    }
+    if (statusChanged && !reason.trim()) {
+      toast({ title: 'Укажите причину', description: 'Корректировка статуса фиксируется с причиной (B8.4)', variant: 'destructive' })
       return
     }
     setBusy(true)
-    const res = await fetch('/api/logist/correction', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'apply', legId: targetLegId, status: corrStatus, comment: corrComment }),
-    })
-    setBusy(false)
-    const data = await res.json()
-    if (!res.ok) {
-      toast({ title: 'Корректировка не применена', description: data.error?.message, variant: 'destructive' })
-      return
+    try {
+      if (dataChanged) {
+        const res = await fetch(`/api/trip/${tripId}/edit`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orders: orderPatches, legs: legPatches, deals: dealPatches }),
+        })
+        const data = await res.json().catch(() => null)
+        if (!res.ok) {
+          toast({ title: 'Изменения не сохранены', description: data?.error?.message ?? `HTTP ${res.status}`, variant: 'destructive' })
+          return
+        }
+      }
+      if (statusChanged && pendingCode != null) {
+        const targets = correctionTargets(pendingCode, legList)
+        if (targets.length === 0) {
+          toast({ title: 'Статус не изменён', description: 'Открытых плечей нет — рейс завершён' })
+        } else {
+          for (const t of targets) {
+            const res = await fetch('/api/logist/correction', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ mode: 'apply', legId: t.legId, status: t.status, comment: reason.trim() }),
+            })
+            const data = await res.json().catch(() => null)
+            if (!res.ok) {
+              toast({ title: 'Статус не скорректирован', description: data?.error?.message ?? `HTTP ${res.status}`, variant: 'destructive' })
+              return
+            }
+          }
+        }
+      }
+      toast({
+        title: 'Изменения сохранены',
+        description: [
+          dataChanged ? 'поля карточки обновлены' : '',
+          statusChanged ? `статус: ${codeLabel(spineCode)} → ${codeLabel(pendingCode)}` : '',
+        ].filter(Boolean).join(' · '),
+      })
+      cancelEdit()
+      load()
+      onChanged()
+    } finally {
+      setBusy(false)
     }
-    toast({ title: 'Корректировка применена', description: `${data.was} → ${data.became}` })
-    setCorrectionOpen(false)
-    setCorrComment('')
-    load()
-    onChanged()
   }
 
   async function cancelCorrection(legId: string) {
@@ -255,6 +388,37 @@ export function TripView({
   // ЛОГИ: все изменения по рейсу (статусы, события, записи аудита) — новые сверху
   const logEntries = buildTripLogEntries(trail, audit, legs)
 
+  // ——— ЧЕРНОВИК «ИЗМЕНИТЬ ДАННЫЕ»: снапшоты оригиналов (сравнение →
+  //     подсветка изменений в блоках) и счётчик изменённых полей ———
+  const snapOrders = new Map((orders ?? []).map((o) => [o.id, orderSnap(o)]))
+  const snapLegs = new Map(legs.map((l) => [l.id, legSnap(l)]))
+  const snapDeals = new Map((atiDeals ?? []).map((d) => [d.id, dealSnap(d)]))
+  const dirtyCount =
+    [...snapOrders].reduce((a, [id, snap]) => a + dirtyKeys(draft?.orders?.[id], snap).length, 0) +
+    [...snapLegs].reduce((a, [id, snap]) => a + dirtyKeys(draft?.legs?.[id], snap).length, 0) +
+    [...snapDeals].reduce((a, [id, snap]) => a + dirtyKeys(draft?.deals?.[id], snap).length, 0)
+  /** статус выбран на полосе и отличается от текущего — корректировка будет */
+  const statusPending = pendingCode != null && pendingCode !== spineCode
+  /** терминальные рейсы: статусы не корректируются, поля — можно */
+  const tripTerminal = trip.status === 'completed' || trip.status === 'cancelled'
+
+  /** поле черновика заказа: значение инпута, оригинал, сеттер — в один спред */
+  const eo = (orderId: string, field: string) => {
+    const orig = snapOrders.get(orderId)?.[field] ?? ''
+    return { value: draft?.orders?.[orderId]?.[field] ?? orig, original: orig, onChange: (v: string) => upd('orders', orderId, field, v) }
+  }
+  const el = (legId: string, field: string) => {
+    const orig = snapLegs.get(legId)?.[field] ?? ''
+    return { value: draft?.legs?.[legId]?.[field] ?? orig, original: orig, onChange: (v: string) => upd('legs', legId, field, v) }
+  }
+  const edf = (dealId: string, field: string) => {
+    const orig = snapDeals.get(dealId)?.[field] ?? ''
+    return { value: draft?.deals?.[dealId]?.[field] ?? orig, original: orig, onChange: (v: string) => upd('deals', dealId, field, v) }
+  }
+  const numStr = (v: number | null | undefined): string => (v == null ? '' : String(v))
+  /** подсветка секции в режиме правки: блок «в редакторе» */
+  const sectCls = editMode && draft ? 'border-amber-200 bg-amber-50/30' : undefined
+
   /** «30.12.2026» — для строк техники (ТО) */
   const fmtDate = (iso?: string | null): string => {
     if (!iso) return '—'
@@ -265,13 +429,69 @@ export function TripView({
 
   /** ——— ПОЛНАЯ ИНФОРМАЦИЯ О ПЕРЕВОЗКЕ (как в ТН и заявке): по каждому плечу —
    *  адреса и график, груз и вес, стоимость, стороны перевозки, комментарий
-   *  водителю. Плечо без заказа/сделки (порожний возврат) — короткая сводка ——— */
+   *  водителю. Плечо без заказа/сделки (порожний возврат) — короткая сводка.
+   *  В РЕЖИМЕ ПРАВКИ («Изменить данные») каждый блок становится редактором:
+   *  поля — инпуты, изменившиеся подсвечиваются янтарным ——— */
   function renderLegInfo(leg: TripDetail['legs'][number]) {
     const order = leg.orderId ? orderById.get(leg.orderId) : undefined
     const deal = leg.dealId ? dealById.get(leg.dealId) : undefined
     const kindLabel = leg.type === 'main' ? 'Основное' : leg.type === 'return' ? 'Обратное' : 'Порожний возврат'
 
     if (order) {
+      if (editMode && draft) {
+        return (
+          <SpreadSection title={`Плечо ${leg.seq} · ${kindLabel} · заказ №${order.number}`} icon={Route} className={sectCls}>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-blue-100 bg-blue-50/40 p-2.5">
+                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-blue-700">
+                  <MapPin className="h-3 w-3" aria-hidden />Погрузка
+                </div>
+                <div className="space-y-1.5">
+                  <EditField label="Адрес" {...el(leg.id, 'loadPoint')} />
+                  <EditField label="Дата" type="date" {...el(leg.id, 'loadDatePlan')} />
+                  <EditField label="Окно" {...eo(order.id, 'loadWindow')} placeholder="08:00–12:00" />
+                </div>
+              </div>
+              <div className="rounded-lg border border-teal-100 bg-teal-50/40 p-2.5">
+                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-teal-700">
+                  <MapPin className="h-3 w-3" aria-hidden />Выгрузка
+                </div>
+                <div className="space-y-1.5">
+                  <EditField label="Адрес" {...el(leg.id, 'unloadPoint')} />
+                  <EditField label="Дата" type="date" {...el(leg.id, 'unloadDatePlan')} />
+                  <EditField label="Окно" {...eo(order.id, 'unloadWindow')} placeholder="09:00–18:00" />
+                </div>
+              </div>
+            </div>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+              <EditField label="Заказчик" {...eo(order.id, 'customer')} />
+              <EditField
+                label="Груз"
+                value={draft.legs[leg.id]?.cargoDesc ?? (leg.cargoDesc ?? order.product ?? '')}
+                original={leg.cargoDesc ?? order.product ?? ''}
+                onChange={(v) => upd('legs', leg.id, 'cargoDesc', v)}
+              />
+              <EditField
+                label="Вес груза, т"
+                type="number"
+                value={draft.legs[leg.id]?.weightT ?? numStr(leg.weightT ?? order.weightT)}
+                original={numStr(leg.weightT ?? order.weightT)}
+                onChange={(v) => upd('legs', leg.id, 'weightT', v)}
+              />
+              <EditField label="Объём, м³" type="number" {...eo(order.id, 'volumeM3')} />
+              <EditField label="Упаковка / грузовые места" {...eo(order.id, 'packages')} />
+              <EditField label="Тип ТС (кузов)" {...eo(order.id, 'truckType')} placeholder="Тент / Борт" />
+              <EditField label="Ставка, ₽/т" type="number" {...eo(order.id, 'rate')} />
+              <EditField label="Стоимость перевозки, ₽" type="number" {...eo(order.id, 'tariff')} />
+              <EditField label="КП" {...eo(order.id, 'kp')} placeholder="КП-424" />
+              <EditField label="Грузоотправитель" {...eo(order.id, 'consignorName')} />
+              <EditField label="Грузополучатель" {...eo(order.id, 'consigneeName')} />
+              <EditField label="Контакт на выгрузке" {...eo(order.id, 'consigneeContact')} />
+              <EditField label="Телефон на выгрузке" {...eo(order.id, 'consigneePhone')} />
+            </dl>
+          </SpreadSection>
+        )
+      }
       return (
         <SpreadSection title={`Плечо ${leg.seq} · ${kindLabel} · заказ №${order.number}`} icon={Route}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -326,6 +546,37 @@ export function TripView({
 
     if (deal) {
       // плечо обратки ATI.SU: грузовладелец, груз, ставка и условия договорённости
+      if (editMode && draft) {
+        return (
+          <SpreadSection title={`Плечо ${leg.seq} · ${kindLabel} · ATI.SU${deal.cargoNumber ? ` · ${deal.cargoNumber}` : ''}`} icon={Undo2} className={sectCls}>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+              <EditField label="Грузовладелец (контрагент)" {...edf(deal.id, 'carrierFirm')} />
+              <EditField label="Регион погрузки" {...edf(deal.id, 'fromRegion')} />
+              <EditField label="Регион выгрузки" {...edf(deal.id, 'toRegion')} />
+              <EditField label="Погрузка (от)" {...edf(deal.id, 'from')} />
+              <EditField label="Выгрузка (до)" {...edf(deal.id, 'to')} />
+              <EditField label="Км" type="number" {...edf(deal.id, 'km')} />
+              <EditField
+                label="Груз"
+                value={draft.legs[leg.id]?.cargoDesc ?? (leg.cargoDesc ?? deal.cargo ?? '')}
+                original={leg.cargoDesc ?? deal.cargo ?? ''}
+                onChange={(v) => upd('legs', leg.id, 'cargoDesc', v)}
+              />
+              <EditField label="Вес груза, т" type="number" {...edf(deal.id, 'weightT')} />
+              <EditField label="Объём, м³" type="number" {...edf(deal.id, 'volumeM3')} />
+              <EditField label="Ставка, ₽" type="number" {...edf(deal.id, 'rate')} />
+              <EditField label="₽/км" type="number" {...edf(deal.id, 'perKm')} />
+              <EditField label="Оплата" {...edf(deal.id, 'payment')} placeholder="безнал с НДС" />
+              <EditField label="НДС, %" type="number" {...edf(deal.id, 'ndsPct')} />
+              <EditField label="Контакт грузовладельца" {...edf(deal.id, 'contactName')} />
+              <EditField label="Телефон грузовладельца" {...edf(deal.id, 'contactPhone')} />
+              <EditField label="Окно погрузки, с" {...edf(deal.id, 'loadDateFrom')} placeholder="15.12" />
+              <EditField label="Окно погрузки, до" {...edf(deal.id, 'loadDateTo')} placeholder="17.12" />
+            </dl>
+            <EditField label="Условия договорённости" multiline {...edf(deal.id, 'comment')} />
+          </SpreadSection>
+        )
+      }
       return (
         <SpreadSection title={`Плечо ${leg.seq} · ${kindLabel} · ATI.SU${deal.cargoNumber ? ` · ${deal.cargoNumber}` : ''}`} icon={Undo2}>
           <div className="text-sm font-medium leading-snug text-slate-900">
@@ -365,6 +616,20 @@ export function TripView({
     }
 
     // порожний возврат / плечо без заказа: короткая сводка
+    if (editMode && draft) {
+      return (
+        <SpreadSection title={`Плечо ${leg.seq} · ${kindLabel}`} icon={Undo2} className={sectCls}>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+            <EditField label="Погрузка" {...el(leg.id, 'loadPoint')} />
+            <EditField label="Выгрузка" {...el(leg.id, 'unloadPoint')} />
+            <EditField label="Дата погрузки" type="date" {...el(leg.id, 'loadDatePlan')} />
+            <EditField label="Дата выгрузки" type="date" {...el(leg.id, 'unloadDatePlan')} />
+            <EditField label="Груз / примечание" {...el(leg.id, 'cargoDesc')} placeholder="без груза" />
+            <EditField label="Плановые км" type="number" {...el(leg.id, 'kmPlan')} />
+          </dl>
+        </SpreadSection>
+      )
+    }
     return (
       <SpreadSection title={`Плечо ${leg.seq} · ${kindLabel}`} icon={Undo2}>
         <div className="text-sm font-medium leading-snug text-slate-900">{leg.loadPoint || '—'} → {leg.unloadPoint || '—'}</div>
@@ -420,26 +685,73 @@ export function TripView({
             )}
           </div>
 
-          {/* действия — строкой, не колонкой; «Провести поездку» — для первого
-              незакрытого плеча: В пути → На выгрузке → … — без карточки-диалога */}
-          <div className="flex flex-wrap items-center gap-2">
-            {activeLeg && (
-              <ConductTripButton
-                legId={activeLeg.id}
-                status={activeLeg.status}
-                onChanged={() => { load(); onChanged() }}
-              />
-            )}
-            <Button size="sm" variant="outline" onClick={() => { setTargetLegId(legs[0]?.id || ''); setCorrectionOpen(true) }}>
-              <Wrench className="h-4 w-4 mr-1" />Корректировать статус
-            </Button>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => legs[0] && cancelCorrection(legs[0].id)}>
-              <Undo2 className="h-4 w-4 mr-1" />Отменить последнюю корректировку
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setCompositionOpen(true)}>
-              <ArrowLeftRight className="h-4 w-4 mr-1" />Заменить состав
-            </Button>
-          </div>
+          {/* ДЕЙСТВИЯ. Обычный режим — строкой: «Провести поездку» (первое
+              незакрытое плечо), «Изменить данные» (инлайн-редактор карточки),
+              отмена корректировки, замена состава. В режиме правки вместо
+              действий — панель редактора с сохранением и причиной (директива:
+              корректировка НЕ вызывает отдельное окно) */}
+          {editMode && draft ? (
+            <div className="space-y-2.5 rounded-lg border border-amber-300 bg-amber-50/70 p-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">
+                  <PenLine className="h-3.5 w-3.5" aria-hidden />
+                  Редактирование рейса
+                </span>
+                <span className="text-xs text-slate-600">
+                  {dirtyCount > 0 ? `изменено полей: ${dirtyCount}` : 'поля не тронуты'}
+                  {' · '}
+                  {statusPending ? `статус: ${codeLabel(spineCode)} → ${codeLabel(pendingCode ?? spineCode)}` : 'статус не меняется'}
+                </span>
+                <span className="ml-auto flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="outline" onClick={cancelEdit} disabled={busy}>
+                    <Undo2 className="h-4 w-4 mr-1" />Отменить правку
+                  </Button>
+                  <Button size="sm" onClick={() => void saveEdits()} disabled={busy}>
+                    {busy ? <Loader2 className="h-4 w-4 mr-1 animate-spin" aria-hidden /> : <CheckCircle2 className="h-4 w-4 mr-1" aria-hidden />}
+                    Сохранить изменения
+                  </Button>
+                </span>
+              </div>
+              {statusPending && (
+                <div>
+                  <label htmlFor="trip-edit-reason" className="text-xs font-medium text-slate-600">
+                    Причина корректировки статуса — обязательна
+                  </label>
+                  <Input
+                    id="trip-edit-reason"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    className="mt-1 h-9 bg-white"
+                    placeholder="Например: водитель сообщил по телефону, что уже погрузился"
+                  />
+                </div>
+              )}
+              <div className="text-[11px] leading-relaxed text-amber-800/90">
+                Блоки карточки стали редакторами: изменившиеся поля подсвечиваются.
+                Статус выбирается кликом по этапу на полосе «Статусы» ниже — путь
+                подсветится до выбранного этапа, дальнейшие погаснут.
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              {activeLeg && (
+                <ConductTripButton
+                  legId={activeLeg.id}
+                  status={activeLeg.status}
+                  onChanged={() => { load(); onChanged() }}
+                />
+              )}
+              <Button size="sm" variant="outline" onClick={startEdit}>
+                <PenLine className="h-4 w-4 mr-1" />Изменить данные
+              </Button>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => legs[0] && cancelCorrection(legs[0].id)}>
+                <Undo2 className="h-4 w-4 mr-1" />Отменить последнюю корректировку
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setCompositionOpen(true)}>
+                <ArrowLeftRight className="h-4 w-4 mr-1" />Заменить состав
+              </Button>
+            </div>
+          )}
 
           {/* экипаж с фото слева · полная информация в центре · карта справа */}
           <CrewInfoMapBody
@@ -507,25 +819,45 @@ export function TripView({
             }
             info={
               <>
-                {/* ——— РЕЙС: сводка ——— */}
-                <SpreadSection title="Рейс" icon={Truck}>
+                {/* ——— РЕЙС: сводка (в правке — редактор: номер заказа, внешний
+                    номер, тип ТС, заказчик; номер рейса, плечей, перевозчик и
+                    дата создания — системные, не редактируются) ——— */}
+                <SpreadSection title="Рейс" icon={Truck} className={sectCls}>
                   <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
                     <InfoField label="Номер рейса">
                       <span className="font-mono font-semibold">{trip.id.slice(0, 8)}</span>
                     </InfoField>
-                    <InfoField label="Заказ завода">
-                      {mainOrder ? <span className="font-mono">№&thinsp;{mainOrder.number}</span> : orDash(null)}
-                    </InfoField>
-                    <InfoField label="Внешний номер (1С / АЭМЗ ПОТОК)">
-                      <span className="font-mono">{mainOrder?.externalId ?? '—'}</span>
-                    </InfoField>
+                    {editMode && draft && mainOrder ? (
+                      <>
+                        <EditField label="Заказ завода" {...eo(mainOrder.id, 'number')} placeholder="ЗК-2116" />
+                        <EditField label="Внешний номер (1С / АЭМЗ ПОТОК)" {...eo(mainOrder.id, 'externalId')} placeholder="ЗК-2116" />
+                      </>
+                    ) : (
+                      <>
+                        <InfoField label="Заказ завода">
+                          {mainOrder ? <span className="font-mono">№&thinsp;{mainOrder.number}</span> : orDash(null)}
+                        </InfoField>
+                        <InfoField label="Внешний номер (1С / АЭМЗ ПОТОК)">
+                          <span className="font-mono">{mainOrder?.externalId ?? '—'}</span>
+                        </InfoField>
+                      </>
+                    )}
                     <InfoField label="Плечей в рейсе">{legs.length}</InfoField>
-                    <InfoField label="Тип ТС (кузов)">{orDash(mainOrder?.truckType)}</InfoField>
+                    {editMode && draft && mainOrder ? (
+                      <>
+                        <EditField label="Тип ТС (кузов)" {...eo(mainOrder.id, 'truckType')} placeholder="Тент / Борт" />
+                        <EditField label="Заказчик перевозки" {...eo(mainOrder.id, 'customer')} />
+                      </>
+                    ) : (
+                      <>
+                        <InfoField label="Тип ТС (кузов)">{orDash(mainOrder?.truckType)}</InfoField>
+                        <InfoField label="Заказчик перевозки">{orDash(mainOrder?.customer)}</InfoField>
+                      </>
+                    )}
                     <InfoField label="Перевозчик">
                       <span title="Собственный парк АЭМЗ">АЭМЗ — собственный парк</span>
                     </InfoField>
                     <InfoField label="Создан">{orDash(fmtDate(trip.createdAt))}</InfoField>
-                    {mainOrder?.customer && <InfoField label="Заказчик перевозки">{mainOrder.customer}</InfoField>}
                   </dl>
                 </SpreadSection>
 
@@ -534,15 +866,26 @@ export function TripView({
                   <div key={leg.id}>{renderLegInfo(leg)}</div>
                 ))}
 
-                {/* ——— КОММЕНТАРИЙ ВОДИТЕЛЮ (как в заявке, увидит в приложении) ——— */}
-                {mainOrder?.driverComment && (
-                  <SpreadSection title="Комментарий — увидит водитель" icon={MessageSquareText}>
-                    <div className="rounded-lg border border-sky-100 bg-sky-50/60 p-2.5 text-sm leading-relaxed text-slate-700">
-                      {mainOrder.driverComment}
-                      <div className="mt-1 text-[11px] text-sky-700">
-                        передаётся в приложение водителя вместе с назначением рейса
+                {/* ——— КОММЕНТАРИЙ ВОДИТЕЛЮ (как в заявке, увидит в приложении;
+                    в правке — редактор: можно и заполнить пустой) ——— */}
+                {(mainOrder?.driverComment || (editMode && draft && mainOrder)) && (
+                  <SpreadSection title="Комментарий — увидит водитель" icon={MessageSquareText} className={sectCls}>
+                    {editMode && draft && mainOrder ? (
+                      <EditField
+                        label="Комментарий"
+                        multiline
+                        {...eo(mainOrder.id, 'driverComment')}
+                        placeholder="Например: заехать на весовую после погрузки"
+                        hint="передаётся в приложение водителя вместе с назначением рейса"
+                      />
+                    ) : (
+                      <div className="rounded-lg border border-sky-100 bg-sky-50/60 p-2.5 text-sm leading-relaxed text-slate-700">
+                        {mainOrder?.driverComment}
+                        <div className="mt-1 text-[11px] text-sky-700">
+                          передаётся в приложение водителя вместе с назначением рейса
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </SpreadSection>
                 )}
               </>
@@ -570,16 +913,43 @@ export function TripView({
       </Card>
 
       {/* СТАТУСЫ — позвоночник единой системы (как в «АЭМЗ ПОТОК СТАТУСЫ»):
-          линия узлов с кодами 10–97, текущий этап подсвечен пульсом */}
-      <Card className="border-slate-200 shadow-sm">
+          линия узлов с кодами 10–97, текущий этап подсвечен пульсом.
+          В РЕЖИМЕ ПРАВКИ этапы исполнения выбираются кликом: путь горит
+          до выбранного этапа, что дальше — гаснет (превью корректировки) */}
+      <Card className={`border-slate-200 shadow-sm ${editMode && draft ? 'border-amber-200' : ''}`}>
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex flex-wrap items-center gap-2 text-base">
             <ListTree className="h-4 w-4 text-slate-400" aria-hidden />
             Статусы
+            {editMode && draft && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                выберите этап кликом
+              </span>
+            )}
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <UnifiedSpine code={spineCode} track="own" />
+          <UnifiedSpine
+            code={spineCode}
+            track="own"
+            editMode={editMode && !!draft}
+            pendingCode={pendingCode}
+            onNodePick={editMode && !!draft && !tripTerminal ? (code) => setPendingCode(code) : undefined}
+          />
+          {editMode && draft && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-dashed border-amber-300 bg-amber-50/50 px-2.5 py-1.5 text-xs text-amber-800">
+              {tripTerminal ? (
+                <span>Рейс завершён — корректировка статуса недоступна, поля карточки редактируются</span>
+              ) : (
+                <span>Клик по этапу исполнения — сделать его текущим: путь подсветится до него, дальнейшие погаснут</span>
+              )}
+              {statusPending && (
+                <span className="ml-auto font-semibold">
+                  {codeLabel(spineCode)} → {codeLabel(pendingCode ?? spineCode)}
+                </span>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -678,52 +1048,6 @@ export function TripView({
           </Card>
         )
       })}
-
-      {/* Диалог корректировки */}
-      <Dialog open={correctionOpen} onOpenChange={setCorrectionOpen}>
-        <DialogContent fullscreen>
-          <DialogHeader className="flex-none border-b border-slate-200 p-5 pb-4">
-            <DialogTitle>Корректировка статуса плеча</DialogTitle>
-          </DialogHeader>
-          <div className="flex flex-1 items-center justify-center overflow-y-auto p-5">
-          <div className="w-full max-w-md space-y-4">
-            <div className="space-y-2">
-              <Label>Плечо</Label>
-              <Select value={targetLegId} onValueChange={setTargetLegId}>
-                <SelectTrigger><SelectValue placeholder="Выберите плечо" /></SelectTrigger>
-                <SelectContent>
-                  {legs.map((l) => (
-                    <SelectItem key={l.id} value={l.id}>Плечо {l.seq}: {l.loadPoint} → {l.unloadPoint}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Новый статус (любой из лестницы или cancelled)</Label>
-              <Select value={corrStatus} onValueChange={setCorrStatus}>
-                <SelectTrigger><SelectValue placeholder="Статус" /></SelectTrigger>
-                <SelectContent>
-                  {[...LADDER, 'cancelled'].map((s) => (
-                    <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Причина (обязательна)</Label>
-              <Textarea value={corrComment} onChange={(e) => setCorrComment(e.target.value)} placeholder="Например: водитель сообщил по телефону, что уже погрузился" />
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-              События водителя, созданные до корректировки, не изменят статус. Отменить можно только новой корректировкой.
-            </div>
-          </div>
-          </div>
-          <DialogFooter className="flex-none border-t border-slate-200 bg-slate-50 p-4">
-            <Button variant="outline" onClick={() => setCorrectionOpen(false)}>Отмена</Button>
-            <Button onClick={applyCorrection} disabled={busy}>Применить корректировку</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* Диалог замены состава */}
       <Dialog open={compositionOpen} onOpenChange={setCompositionOpen}>

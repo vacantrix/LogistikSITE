@@ -286,6 +286,10 @@ export async function seedDemo() {
     data: {
       vehicleId: vehicles[2].id, trailerId: trailers[2].id, driverId: drivers[2].id,
       status: 'active', ackStatus: 'acknowledged', ackAt: daysAgo(5), startedAt: daysAgo(5),
+      // createdAt — до первых событий плеча: иначе синтетический пункт
+      // «Рейс создан» в хронологии сортируется ПОСЛЕ бэктированных статусов
+      // и затеняет текущий этап на полосе (событие ниже — daysAgo(4))
+      createdAt: daysAgo(5),
     },
   })
   const leg31 = await db.leg.create({
@@ -339,6 +343,7 @@ export async function seedDemo() {
     data: {
       vehicleId: vehicles[3].id, trailerId: trailers[3].id, driverId: drivers[3].id,
       status: 'completed', ackStatus: 'acknowledged', ackAt: daysAgo(7), startedAt: daysAgo(7), endedAt: daysAgo(6),
+      createdAt: daysAgo(7),
     },
   })
   const leg41 = await db.leg.create({
@@ -362,6 +367,7 @@ export async function seedDemo() {
       vehicleId: vehicles[5].id, trailerId: null, driverId: drivers[6].id,
       status: 'active', ackStatus: 'acknowledged', ackAt: daysAgo(4), startedAt: daysAgo(4),
       waitingReturn: true,
+      createdAt: daysAgo(4),
     },
   })
   const leg51 = await db.leg.create({
@@ -388,6 +394,7 @@ export async function seedDemo() {
     data: {
       vehicleId: vehicles[3].id, trailerId: trailers[3].id, driverId: drivers[7].id,
       status: 'active', ackStatus: 'acknowledged', ackAt: daysAgo(2), startedAt: daysAgo(2),
+      createdAt: daysAgo(3),
     },
   })
   const leg61 = await db.leg.create({

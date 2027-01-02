@@ -36,18 +36,38 @@ interface SpineProps {
    *  разделе, пройденный — реестр, где этап отражён и зафиксирован.
    *  БУДУЩИЙ этап не кликается — заявка ещё не дошла до него, записи нет */
   onNodeClick?: (code: number, state: 'passed' | 'current') => void
+  /** РЕЖИМ ПРАВКИ СТАТУСА («Изменить данные» в карточке рейса): этапы
+   *  исполнения становятся выбираемыми — клик по любому этапу 50–95/97
+   *  делает его выбранным, путь подсвечивается ДО НЕГО, дальнейшие
+   *  гаснут (превью корректировки). Этапы до старта исполнения (10–33)
+   *  не выбираются — они правятся назначением состава и планированием */
+  editMode?: boolean
+  /** выбранный в правке код: подсветка «до выбранного — горит» */
+  pendingCode?: number | null
+  /** выбор этапа в режиме правки */
+  onNodePick?: (code: number) => void
 }
 
 const NODE_W = 62 // ширина слота узла позвоночника
 
 type NodeState = 'passed' | 'current' | 'future' | 'parked' | 'reserved'
 
-function SpineNodeChip({ node, state, onClick }: { node: SpineNode; state: NodeState; onClick?: () => void }) {
+/** этапы, выбираемые в режиме правки: исполнение 50–95 и терминальный 97 */
+const EDIT_PICKABLE = new Set<number>([50, 55, 60, 65, 70, 75, 80, 81, 82, 90, 95, 97])
+
+function SpineNodeChip({ node, state, onClick, pickable }: {
+  node: SpineNode
+  state: NodeState
+  onClick?: () => void
+  /** выбираем в режиме правки: доступен клик даже по будущему этапу */
+  pickable?: boolean
+}) {
   const meta = UNIFIED_STATUSES[node.code]
   const isCurrent = state === 'current'
   const colored = state === 'passed' || isCurrent
-  // кликаются только пройденные и текущие этапы — по будущим записи ещё нет
-  const clickable = !!onClick && (state === 'passed' || state === 'current')
+  // кликаются пройденные и текущие этапы (переход в раздел), а в режиме
+  // правки — ещё и все выбираемые (превью корректировки статуса)
+  const clickable = !!onClick && (state === 'passed' || state === 'current') || (!!pickable && !!onClick)
   const inner = (
     <>
       <span
@@ -78,8 +98,8 @@ function SpineNodeChip({ node, state, onClick }: { node: SpineNode; state: NodeS
           <button
             type="button"
             onClick={onClick}
-            aria-label={`${label} — открыть, где этап зафиксирован`}
-            className="flex shrink-0 cursor-pointer flex-col items-center gap-0.5 rounded-lg text-center transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+            aria-label={`${label} — выбрать текущим`}
+            className={`flex shrink-0 flex-col items-center gap-0.5 rounded-lg text-center transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 ${pickable && state === 'future' ? 'cursor-pointer focus-visible:ring-amber-400 hover:opacity-100' : 'cursor-pointer focus-visible:ring-blue-300'}`}
             style={{ width: NODE_W }}
           >
             {inner}
@@ -98,15 +118,20 @@ function SpineNodeChip({ node, state, onClick }: { node: SpineNode; state: NodeS
       <TooltipContent className="max-w-56">
         <p className="font-semibold">
           {node.code} · {meta?.label ?? node.label}
-          {isCurrent ? ' — текущий этап' : state === 'passed' ? ' — пройден' : ''}
+          {isCurrent ? ' — текущий этап' : state === 'passed' ? ' — пройден' : pickable ? '' : state === 'future' ? ' — впереди' : ''}
         </p>
         <p className="mt-0.5 text-xs text-slate-500">{meta?.tip ?? ''}</p>
-        {clickable && (
+        {pickable && (
+          <p className="mt-1 text-[11px] font-medium text-amber-700">
+            {isCurrent ? 'Выбран текущим — клик по другому этапу сменит выбор' : 'Клик — сделать текущим: путь подсветится до этого этапа, дальнейшие погаснут'}
+          </p>
+        )}
+        {!pickable && clickable && (
           <p className="mt-1 text-[11px] font-medium text-blue-700">
             {isCurrent ? 'Клик — открыть актуальный заказ' : 'Клик — открыть в реестре, где этап зафиксирован'}
           </p>
         )}
-        {state === 'future' && (
+        {state === 'future' && !pickable && (
           <p className="mt-1 text-[11px] font-medium text-slate-400">
             Заявка ещё не дошла до этапа — записи об этом нет
           </p>
@@ -142,10 +167,14 @@ function ReserveZone() {
   )
 }
 
-export function UnifiedSpine({ code, track, onNodeClick }: SpineProps) {
+export function UnifiedSpine({ code, track, onNodeClick, editMode, pendingCode, onNodePick }: SpineProps) {
   const terminal = UNIFIED_TERMINAL.has(code)
   const tearEnd = code === 96
-  const draftPark = code === 15
+
+  // РЕЖИМ ПРАВКИ: подсветка считается от выбранного кода — «горит всё, что
+  // было до выбранного этапа, что дальше — гаснет» (превью корректировки).
+  // Реальные терминальные подписи остаются от настоящего кода.
+  const effCode = editMode && pendingCode != null ? pendingCode : code
 
   // ветка карточки: очередь видит обе ветки (развилка впереди), заказ — свою
   const branchNodes: SpineNode[] =
@@ -164,22 +193,22 @@ export function UnifiedSpine({ code, track, onNodeClick }: SpineProps) {
   const nodes: Array<SpineNode | 'reserve' | 'park'> = [...head, ...branchNodes, ...tail]
   if (terminal) nodes.push({ code, label: UNIFIED_STATUSES[code]?.label ?? '', dot: '' })
 
-  // индекс текущего узла
+  // индекс текущего узла (в режиме правки — выбранного)
   const codes = nodes.map((n, i) => (typeof n === 'string' ? null : { code: n.code, i }))
   let currentIdx = -1
-  if (draftPark) {
+  if (effCode === 15) {
     currentIdx = nodes.indexOf('park')
   } else {
-    const hit = codes.find((c) => c && c.code === code)
+    const hit = codes.find((c) => c && c.code === effCode)
     currentIdx = hit ? hit.i : -1
   }
-  // терминал: весь путь пройден
-  const allPassed = terminal
+  // терминал: весь путь пройден (в правке — только если сам терминал выбран)
+  const allPassed = terminal || (editMode && pendingCode != null && UNIFIED_TERMINAL.has(pendingCode))
 
   const stateOf = (i: number, node: SpineNode | 'reserve' | 'park'): NodeState => {
     if (node === 'reserve') return 'reserved'
     if (node === 'park') {
-      if (draftPark) return 'current'
+      if (effCode === 15) return 'current'
       // парковка — необязательный этап: после неё рисуется приглушённой
       return allPassed || (currentIdx >= 0 && i < currentIdx) ? 'parked' : 'parked'
     }
@@ -218,9 +247,14 @@ export function UnifiedSpine({ code, track, onNodeClick }: SpineProps) {
               : <SpineNodeChip
                   node={node}
                   state={state}
-                  onClick={onNodeClick && (state === 'passed' || state === 'current')
-                    ? () => onNodeClick(node.code, state === 'current' ? 'current' : 'passed')
-                    : undefined}
+                  onClick={
+                    editMode && onNodePick && EDIT_PICKABLE.has(node.code)
+                      ? () => onNodePick(node.code)
+                      : onNodeClick && (state === 'passed' || state === 'current')
+                        ? () => onNodeClick(node.code, state === 'current' ? 'current' : 'passed')
+                        : undefined
+                  }
+                  pickable={editMode && !!onNodePick && EDIT_PICKABLE.has(node.code)}
                 />
           return (
             <div key={i} className="flex shrink-0 items-start">
